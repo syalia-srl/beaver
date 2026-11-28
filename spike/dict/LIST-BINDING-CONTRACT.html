@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beaver Rust list binding contract</title>
+<style>
+body{max-width:52rem;margin:2rem auto;padding:0 1rem;font:1rem/1.55 system-ui,sans-serif;color:#17232a}
+h1,h2{line-height:1.15}code{font-size:.9em;overflow-wrap:anywhere}dt{font-weight:650;margin-top:.7rem}
+dd{margin-left:1rem}li{margin:.4rem 0}
+</style>
+</head>
+<body>
+<h1>Beaver Rust list binding contract</h1>
+<p>The async Rust crate at <code>spike/dict</code> owns list ordering, SQLite access,
+transaction boundaries, and file interchange. Language clients convert arguments
+and results at the boundary. Python and JavaScript list clients are outside this slice.</p>
+
+<h2>Operations</h2>
+<dl>
+<dt><code>Database::list(name)</code> and <code>Session::list(name)</code></dt>
+<dd>Open a cloneable handle without writing. Names are case-sensitive and independent
+of dictionary names. A session handle expires when its owning scope finishes.</dd>
+<dt><code>count()</code>, <code>get(i)</code>, <code>set(i, value)</code>, <code>delete(i)</code></dt>
+<dd>Count rows, including duplicates. Integer indices are zero-based. Negative
+indices count from the end. An invalid index yields <code>Error::ListIndex(i)</code>.
+Map this to Python <code>IndexError</code> and a distinct JavaScript range error.
+Convert language-level index types at the boundary, including values outside
+the native <code>i64</code> range.</dd>
+<dt><code>get_slice(ListSlice { start, stop, step })</code></dt>
+<dd>Half-open slice with optional endpoints. Negative bounds count from the end
+and both bounds are clamped. The default step is one. All other steps produce
+<code>Error::Invalid</code>, including zero and negative steps. Map to
+Python <code>ValueError</code>. An empty slice returns an empty vector.</dd>
+<dt><code>iter()</code> and <code>contains(value)</code></dt>
+<dd>Iteration awaits one ordered snapshot and returns an owned iterator with no
+database lease. The snapshot uses memory proportional to the list size. Membership
+compares decoded JSON values, ignoring whitespace and object key order, with
+array order, JSON types and arbitrary-precision number representations preserved.
+It does not coerce booleans, numbers or strings. Python 2.5 still uses SQL text
+equality for its own <code>contains</code>, so it can miss equivalent values written
+with a different serialization, including compact Rust JSON.</dd>
+<dt><code>push(value)</code>, <code>prepend(value)</code>, <code>insert(i, value)</code></dt>
+<dd>Append, insert at the head, or insert before the given position. As in 2.5,
+insertion indices at or below zero prepend, and indices at or above the length
+append. Unlike get, set and delete, insert does not count negative indices from the end.</dd>
+<dt><code>pop()</code>, <code>deque()</code>, <code>clear()</code></dt>
+<dd>Remove and return the tail or head, or clear the named list. <code>None</code>
+means an empty list. <code>Some(Value::Null)</code> means a stored null. Preserve the
+distinction where the host API allows it. Python 2.5 maps both to <code>None</code>.</dd>
+<dt><code>batched()</code>, <code>ListBatch::commit()</code> and <code>write_batch(pushes, prepends)</code></dt>
+<dd>Append pushes in call order and prepend in reverse call order. The most recent
+prepend becomes the head. Consume and commit the batch once on successful context
+exit. Dropping a batch discards its contents. An empty batch performs no I/O.</dd>
+</dl>
+
+<h2>JSON and Pydantic</h2>
+<ul>
+<li>The wire and storage values are portable JSON. Use <code>parse_list_json</code>
+for raw inputs so duplicate object properties, non-finite literals and malformed
+UTF-8 or JSON fail at the boundary. Distinct rows with identical values are valid.
+The core accepts up to 125 nested arrays or objects per value, so every
+accepted value fits in both dump formats. Keep arbitrary-precision number tokens out of host double conversions when exact
+round trips are required. Python 2.5 preserves large integers. Python floats and
+JavaScript <code>Number</code> have their hosts' usual precision limits.</li>
+<li>Python model instances serialize with <code>model_dump_json()</code>. A named
+model deserializes with <code>model_validate_json()</code>, including slice,
+iteration and removal results. The Rust engine stores the JSON payload alone.
+Validate typed import input before opening the mutation or calling <code>load</code>
+when validation must be part of the import guarantee. Use the untyped list for
+plain JSON storage.</li>
+<li>Use a root transaction when Python validation of a removed value must precede
+commit. If a model cannot validate an existing row on a caller-owned transaction,
+propagate the error and roll back that transaction if the removal must be undone.
+The native engine rolls back a removal when decoding stored JSON itself fails.</li>
+</ul>
+
+<h2>Files and transactions</h2>
+<ul>
+<li>SQLite uses <code>__beaver_lists__(list_name TEXT NOT NULL, item_order TEXT NOT NULL,
+item_value TEXT NOT NULL, PRIMARY KEY(list_name,item_order))</code>, with binary
+ascending base-62 order and a regular SQLite rowid. Files remain at
+<code>user_version=1</code>. Missing list or dictionary tables are created together
+as needed. Beaver 1.x tables, nonempty REAL-ordered pre-rc4 lists and incompatible
+table shapes fail open. An empty REAL-ordered list table is replaced atomically.</li>
+<li>JSON dumps contain <code>metadata</code> with <code>type: "List"</code>, <code>name</code>,
+<code>count</code> and a UTC ISO 8601 <code>dump_date</code>. The <code>items</code>
+array holds the values themselves. JSONL has one value per line. Loads skip
+blank JSONL lines, preserve value order and ignore JSON metadata. A JSON load
+requires exactly one <code>items</code> array.</li>
+<li><code>load(format, strategy, input)</code> uses one write scope. Append leaves
+existing rows first. Overwrite clears the list and adds the new rows in the same
+operation. Bad input, I/O failure, cancellation observed before commit or SQLite
+failure leaves the old list intact. The engine does not restart a running input
+or output callback on lock contention.</li>
+<li><code>dump</code> writes and flushes one snapshot to an owned sink. Use
+<code>dump_staged</code> for a private sink and one-time publication, or
+<code>dump_file</code> for a sibling temporary file and atomic native rename.
+A caller-owned stream can contain partial output after a write failure. A dump
+taken inside a transaction includes that transaction's writes. Publishing the
+dump is independent of the database transaction's eventual outcome.</li>
+<li>List and dictionary managers use the same root transaction. Nested
+<code>Session</code> scopes close locally. The root controls commit and rollback.
+Failed manager operations inside a session roll back their own changes. Use a
+write transaction for read-modify-write across modalities. A deferred snapshot
+that can no longer promote yields <code>SnapshotConflict</code> on native.
+The caller chooses whether to start a new transaction. Acquisition retries
+occur before user I/O and share the engine's timeout. As with the dictionary,
+a cancellation that races completion can happen after a successful commit or publication.</li>
+</ul>
+
+<h2>Changes from released 2.5</h2>
+<ul>
+<li>Mixed batches on an empty list allocate the prepend side after the push side.
+The 2.5 batch allocated both first keys from an empty interval and collided.</li>
+<li>Key generation maintains a strict interval. When external data contains a
+bound such as <code>V0</code> immediately after <code>V</code>, the engine reports
+an error. The 2.5 helper could return <code>V0V</code>, which sorts beyond the
+upper bound.</li>
+<li>Overwrite no longer clears before a load is known to succeed. Missing
+<code>items</code>, ambiguous duplicate object properties, and non-portable
+JSON are rejected so imports cannot silently discard data.</li>
+<li>Membership works across plain, Pydantic and Rust JSON encodings by comparing
+values. Removal and staged dump failures preserve the existing data or destination.</li>
+</ul>
+</body>
+</html>

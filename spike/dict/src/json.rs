@@ -16,7 +16,7 @@ pub fn parse_json_slice(input: &[u8]) -> serde_json::Result<Value> {
 ///
 /// Use with serde_json's text or Value deserializer.
 pub fn deserialize_json_value<'de, D: Deserializer<'de>>(de: D) -> Result<Value, D::Error> {
-    de.deserialize_any(JsonVisitor)
+    de.deserialize_any(JsonVisitor::<false>)
 }
 
 pub(crate) struct JsonValue(pub Value);
@@ -36,9 +36,56 @@ pub(crate) fn batch_entries(batch: JsonBatch) -> Vec<crate::SetEntry> {
         .collect()
 }
 
-struct JsonVisitor;
+/// Parse list JSON without discarding duplicate object properties.
+pub fn parse_list_json(input: &str) -> serde_json::Result<Value> {
+    serde_json::from_str::<ListJsonValue>(input).map(|value| value.0)
+}
 
-impl<'de> Visitor<'de> for JsonVisitor {
+pub(crate) struct ListJsonValue(pub Value);
+
+impl<'de> Deserialize<'de> for ListJsonValue {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        let value = de.deserialize_any(JsonVisitor::<true>)?;
+        validate_list_depth(&value).map_err(de::Error::custom)?;
+        Ok(Self(value))
+    }
+}
+
+// The JSON dump encloses each item in an object and an array. Leave those
+// two levels available under serde_json's default 127-container limit.
+pub(crate) fn validate_list_depth(value: &Value) -> Result<(), &'static str> {
+    fn check(value: &Value, remaining: usize) -> Result<(), &'static str> {
+        let children: &mut dyn Iterator<Item = &Value> = match value {
+            Value::Array(items) => &mut items.iter(),
+            Value::Object(fields) => &mut fields.values(),
+            _ => return Ok(()),
+        };
+        let remaining = remaining
+            .checked_sub(1)
+            .ok_or("list JSON nesting limit exceeded")?;
+        for child in children {
+            check(child, remaining)?;
+        }
+        Ok(())
+    }
+    check(value, 125)
+}
+
+struct JsonVisitor<const REJECT_DUPLICATES: bool>;
+
+impl<const REJECT_DUPLICATES: bool> JsonVisitor<REJECT_DUPLICATES> {
+    fn nested<'de, D: Deserializer<'de>>(de: D) -> Result<Value, D::Error> {
+        de.deserialize_any(Self)
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(transparent)]
+struct NestedJson<const REJECT_DUPLICATES: bool>(
+    #[serde(deserialize_with = "JsonVisitor::<REJECT_DUPLICATES>::nested")] Value,
+);
+
+impl<'de, const REJECT_DUPLICATES: bool> Visitor<'de> for JsonVisitor<REJECT_DUPLICATES> {
     type Value = Value;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -89,7 +136,7 @@ impl<'de> Visitor<'de> for JsonVisitor {
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
         let mut values = Vec::new();
-        while let Some(JsonValue(value)) = seq.next_element()? {
+        while let Some(NestedJson::<REJECT_DUPLICATES>(value)) = seq.next_element()? {
             values.push(value);
         }
         Ok(Value::Array(values))
@@ -100,8 +147,10 @@ impl<'de> Visitor<'de> for JsonVisitor {
         while let Some(key) = map.next_key_seed(JsonKey)? {
             match key {
                 Some(key) => {
-                    let JsonValue(value) = map.next_value()?;
-                    values.insert(key, value);
+                    let NestedJson::<REJECT_DUPLICATES>(value) = map.next_value()?;
+                    if values.insert(key, value).is_some() && REJECT_DUPLICATES {
+                        return Err(de::Error::custom("duplicate JSON object property"));
+                    }
                 }
                 None => {
                     let text = map.next_value::<String>()?;
