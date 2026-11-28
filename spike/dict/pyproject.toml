@@ -9,6 +9,7 @@ requires-python = ">=3.12"
 dependencies = ["pydantic>=2,<3"]
 
 [tool.maturin]
+compatibility = "linux"
 features = ["python"]
 module-name = "beaver_spike._native"
 python-source = "python"

@@ -468,5 +468,7 @@ fn check_cancel(flag: &AtomicBool) -> Result<()> {
 
 #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
 mod python;
+#[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+mod python_runtime;
 #[cfg(target_arch = "wasm32")]
 mod web;
