@@ -1,5 +1,7 @@
 # Beaver dictionary in a browser worker
 
+The [browser list guide](LIST-JS-GUIDE.html) covers lists and mixed transactions.
+
 Serve `web/beaver.js` and `web/pkg/` from HTTPS or localhost. Import the
 module inside a dedicated module worker. The worker owns the SQLite
 connection and Origin Private File System (OPFS) sync access handles. The

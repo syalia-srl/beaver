@@ -1,8 +1,9 @@
-import init, { install_opfs, open_db } from "./pkg/beaver_dict.js";
+import init, { inspect_list_input, install_opfs, open_db } from "./pkg/beaver_dict.js";
 
 let runtime;
 let opfs;
 const dictionaries = new WeakMap();
+const lists = new WeakMap();
 
 function failure(code, message) {
     return Object.assign(new Error(message), {name: "BeaverError", code});
@@ -158,13 +159,16 @@ class Scope {
         return encrypted(this.#context, name, secret, options);
     }
 
-    use(dict) {
-        const source = dictionaries.get(dict);
+    list(name, options) { return list(this.#context, name, options); }
+
+    use(manager) {
+        const source = lists.get(manager) ?? dictionaries.get(manager);
         const context = this.#context;
         let ancestor = context;
         while (ancestor && ancestor !== source?.context) ancestor = ancestor.parent;
-        if (!ancestor) throw invalid("dictionary must belong to this database or an ancestor scope");
+        if (!ancestor) throw invalid("manager must belong to this database or an ancestor scope");
         if (!context.life.accepting || !ancestor.life.accepting) throw closed();
+        if (lists.has(manager)) return list(context, source.name, source);
         const handle = source.handle && context.life.retain(source.handle.in_session(context.handle));
         return dictionary(context, source.name, handle);
     }
@@ -196,7 +200,8 @@ async function transaction(parent, callback, {write = true, timeoutMs, signal} =
         checkAbort(active);
         const handle = parent.parent ? await parent.handle.nested() : await abortable(active,
             cancel => parent.handle.session(write, timeoutMs, cancel, active));
-        const scope = new Scope({parent, handle, life, signal: active});
+        const listQueue = parent.listQueue ?? {tail: Promise.resolve()};
+        const scope = new Scope({parent, handle, life, signal: active, listQueue});
         let committing = false;
         try {
             const result = await beforeAbort(active, () => callback(scope));
@@ -282,6 +287,7 @@ export class AsyncBeaverDB {
     }
 
     dict(name) { return dictionary(this.#current(), string(name, "name")); }
+    list(name, options) { return list(this.#current(), name, options); }
     async encryptedDict(name, secret, options) { return encrypted(this.#current(), name, secret, options); }
     async transaction(callback, options) { return transaction(this.#current(), callback, options); }
 }
@@ -383,35 +389,248 @@ class Dictionary {
     async load(source, {format = "json", strategy = "overwrite", signal} = {}) {
         const jsonl = interchange(format, strategy);
         return onDictionary(this, signal, async (native, active) => {
-            let bytes;
-            if (typeof source === "string") bytes = new TextEncoder().encode(string(source, "input"));
-            else if (source instanceof Uint8Array) bytes = new Uint8Array(source);
-            else if (source instanceof Blob) bytes = new Uint8Array(
-                await beforeAbort(active, () => source.arrayBuffer()));
-            else throw invalid("load requires UTF-8 text, a Uint8Array or a Blob");
+            const bytes = await inputBytes(source, active);
             await abortable(active, cancel => native.load(bytes, jsonl, strategy === "overwrite", cancel, active));
         });
     }
 
     async dump({format = "json", sink, signal} = {}) {
         const jsonl = interchange(format);
-        if (sink !== undefined && !(sink instanceof FileSystemFileHandle)) {
-            throw invalid("dump sink must be a FileSystemFileHandle");
-        }
+        checkSink(sink);
         return onDictionary(this, signal, async (native, active) => {
             const bytes = await abortable(active, cancel => native.dump(jsonl, cancel, active));
+            return publishDump(bytes, sink, active);
+        });
+    }
+}
+
+async function inputBytes(source, signal) {
+    if (typeof source === "string") return new TextEncoder().encode(string(source, "input"));
+    if (source instanceof Uint8Array) return new Uint8Array(source);
+    if (source instanceof Blob) return new Uint8Array(await beforeAbort(signal, () => source.arrayBuffer()));
+    throw invalid("load requires UTF-8 text, a Uint8Array or a Blob");
+}
+
+function checkSink(sink) {
+    if (sink !== undefined && !(sink instanceof FileSystemFileHandle)) {
+        throw invalid("dump sink must be a FileSystemFileHandle");
+    }
+}
+
+async function publishDump(bytes, sink, signal) {
+    checkAbort(signal);
+    if (sink === undefined) return new TextDecoder().decode(bytes);
+    const output = await sink.createWritable();
+    try {
+        checkAbort(signal);
+        await output.write(bytes);
+        checkAbort(signal);
+        await output.close();
+    } catch (error) {
+        try { await output.abort(); } catch { /* Preserve the original error. */ }
+        throw error;
+    }
+}
+
+const minIndex = -(2n ** 63n);
+const maxIndex = 2n ** 63n - 1n;
+
+function indexArgument(index, clamp = false) {
+    if (typeof index !== "bigint" && !Number.isSafeInteger(index)) {
+        throw invalid("list index must be a safe integer or bigint");
+    }
+    const value = BigInt(index);
+    if (value >= minIndex && value <= maxIndex) return value;
+    if (clamp) return value < minIndex ? minIndex : maxIndex;
+    throw Object.assign(new RangeError(`list index out of range: ${index}`), {code: "LIST_INDEX"});
+}
+
+function list(context, name, {validate} = {}) {
+    if (validate !== undefined && typeof validate !== "function") throw invalid("validate must be a function");
+    const result = new BeaverList();
+    lists.set(result, {context, name: string(name, "name"), validate});
+    return result;
+}
+
+function validateItem(validate, value) {
+    if (validate === undefined) return value;
+    try {
+        // A predicate may inspect its own copy without changing what is stored or returned.
+        if (validate(structuredClone(value)) === true) return value;
+    } catch (cause) {
+        throw Object.assign(invalid("list value failed validation"), {cause});
+    }
+    throw invalid("list value failed validation");
+}
+
+function inListLifetime(manager, signal, operation) {
+    const {context} = lists.get(manager);
+    return context.life.run(() => {
+        const active = combine(context.signal, signal);
+        checkAbort(active);
+        return operation(active);
+    });
+}
+
+function onList(manager, signal, operation) {
+    const {context, name} = lists.get(manager);
+    return inListLifetime(manager, signal, async active => {
+        const queue = context.listQueue;
+        // Sibling and nested scopes share the same queue. In particular a
+        // validated removal must hold its turn across reading and deleting.
+        const previous = queue?.tail;
+        let release;
+        if (queue) queue.tail = new Promise(resolve => { release = resolve; });
+        try {
+            if (previous) await beforeAbort(active, () => previous);
             checkAbort(active);
-            if (sink === undefined) return new TextDecoder().decode(bytes);
-            const output = await sink.createWritable();
+            const native = context.handle.list(name);
+            try { return await operation(native, active); }
+            finally { native.free(); }
+        } finally {
+            // A canceled waiter must not let its successor overtake the holder.
+            if (previous) previous.then(release);
+        }
+    });
+}
+
+class BeaverList {
+    #decode(value) {
+        return validateItem(lists.get(this).validate, value);
+    }
+
+    #encode(value) {
+        const text = encode(value);
+        this.#decode(JSON.parse(text));
+        return text;
+    }
+
+    #call(op, index, input, signal) {
+        return onList(this, signal, async (native, active) => {
+            const text = await abortable(active, cancel => native.call(op, index, input, cancel, active));
+            return text === undefined ? undefined : JSON.parse(text);
+        });
+    }
+
+    async get(index, {signal} = {}) {
+        if (index !== null && typeof index === "object") return this.getSlice(index, {signal});
+        return this.#decode(await this.#call("get", indexArgument(index), "", signal));
+    }
+
+    async getSlice(slice = {}, {signal} = {}) {
+        if (slice === null || typeof slice !== "object" ||
+            (Object.getPrototypeOf(slice) !== Object.prototype && Object.getPrototypeOf(slice) !== null) ||
+            Object.keys(slice).some(key => key !== "start" && key !== "stop" && key !== "step")) {
+            throw invalid("slice must be a record with optional start, stop and step");
+        }
+        const {start, stop, step = 1} = slice;
+        const first = start == null ? undefined : indexArgument(start, true);
+        const last = stop == null ? undefined : indexArgument(stop, true);
+        const stride = indexArgument(step, true);
+        return onList(this, signal, async (native, active) => JSON.parse(
+            await abortable(active, cancel => native.slice(first, last, stride, cancel, active))
+        ).map(value => this.#decode(value)));
+    }
+
+    async set(index, value, {signal} = {}) {
+        await this.#call("set", indexArgument(index), this.#encode(value), signal);
+    }
+
+    async delete(index, {signal} = {}) {
+        await this.#call("delete", indexArgument(index), "", signal);
+    }
+
+    async count({signal} = {}) { return this.#call("count", 0n, "", signal); }
+    async contains(value, {signal} = {}) { return this.#call("contains", 0n, this.#encode(value), signal); }
+    async push(value, {signal} = {}) { await this.#call("push", 0n, this.#encode(value), signal); }
+    async prepend(value, {signal} = {}) { await this.#call("prepend", 0n, this.#encode(value), signal); }
+    async clear({signal} = {}) { await this.#call("clear", 0n, "", signal); }
+
+    async insert(index, value, {signal} = {}) {
+        await this.#call("insert", indexArgument(index, true), this.#encode(value), signal);
+    }
+
+    #remove(tail, signal) {
+        const {context} = lists.get(this);
+        if (!context.parent) return transaction(context, scope => scope.use(this).#remove(tail), {signal});
+        return onList(this, signal, async (native, active) => {
+            const index = tail ? -1n : 0n;
+            const values = JSON.parse(await abortable(active, cancel =>
+                native.slice(index, tail ? undefined : 1n, 1n, cancel, active)));
+            if (!values.length) return undefined;
+            const value = this.#decode(values[0]);
+            await abortable(active, cancel => native.call("delete", index, "", cancel, active));
+            return value;
+        });
+    }
+
+    async pop({signal} = {}) { return this.#remove(true, signal); }
+    async deque({signal} = {}) { return this.#remove(false, signal); }
+
+    #batch(pushes, prepends, signal) {
+        return onList(this, signal, (native, active) =>
+            abortable(active, cancel => native.batch(pushes, prepends, cancel, active)));
+    }
+
+    async writeBatch(pushes, prepends, {signal} = {}) {
+        const group = values => {
+            if (typeof values?.[Symbol.iterator] !== "function") throw invalid("batch groups must be iterable");
+            return Array.from(values, value => this.#encode(value));
+        };
+        await this.#batch(group(pushes), group(prepends), signal);
+    }
+
+    async batched(callback, {signal} = {}) {
+        if (typeof callback !== "function") throw invalid("batched requires a callback");
+        return inListLifetime(this, signal, async active => {
+            const pushes = [], prepends = [];
+            let collecting = true;
+            const add = (group, value) => {
+                if (!collecting) throw closed();
+                group.push(this.#encode(value));
+            };
             try {
-                checkAbort(active);
-                await output.write(bytes);
-                checkAbort(active);
-                await output.close();
-            } catch (error) {
-                try { await output.abort(); } catch { /* Preserve the original error. */ }
-                throw error;
+                await beforeAbort(active, () => callback(Object.freeze({
+                    push: value => add(pushes, value),
+                    prepend: value => add(prepends, value),
+                })));
+            } finally {
+                collecting = false;
             }
+            await this.#batch(pushes, prepends, active);
+        });
+    }
+
+    async *values({signal} = {}) {
+        const snapshot = await this.getSlice({}, {signal});
+        for (const value of snapshot) {
+            checkAbort(signal);
+            yield value;
+        }
+    }
+
+    [Symbol.asyncIterator]() { return this.values(); }
+
+    async load(source, {format = "json", strategy = "overwrite", signal} = {}) {
+        const jsonl = interchange(format, strategy);
+        return inListLifetime(this, signal, async active => {
+            const bytes = await inputBytes(source, active);
+            const {validate} = lists.get(this);
+            if (validate !== undefined) {
+                for (const value of JSON.parse(inspect_list_input(bytes, jsonl))) this.#decode(value);
+            }
+            await onList(this, active, (native, current) => abortable(current, cancel =>
+                native.load(bytes, jsonl, strategy === "overwrite", cancel, current)));
+        });
+    }
+
+    async dump({format = "json", sink, signal} = {}) {
+        const jsonl = interchange(format);
+        checkSink(sink);
+        return inListLifetime(this, signal, async active => {
+            const bytes = await onList(this, active, (native, current) =>
+                abortable(current, cancel => native.dump(jsonl, cancel, current)));
+            return publishDump(bytes, sink, active);
         });
     }
 }
