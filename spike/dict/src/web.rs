@@ -439,11 +439,10 @@ impl WebQueue {
             } else {
                 None
             };
-            // The decoder validates host JSON before the engine deletes the
-            // row. Nonfinite SQLite priority or timestamp fields are outside
-            // portable JSON and are reported after the committed dequeue.
-            let item = self.0.get_with(block, timeout, queue_data).await?;
-            queue_json(item)
+            // Convert the whole item, SQLite fields and data, before the
+            // engine deletes it. A legacy row with a nonfinite field or data
+            // outside portable JSON fails here with the row intact.
+            self.0.get_mapped(block, timeout, queue_json).await
         })
         .await
     }
