@@ -1,8 +1,9 @@
 use super::*;
-use sqlite_wasm_vfs::sahpool::{OpfsSAHPoolCfg, install};
 use std::io::{self, Cursor};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
+
+mod storage;
 
 type WebResult<T> = std::result::Result<T, JsValue>;
 
@@ -42,7 +43,7 @@ async fn cancellable<T>(
 ) -> WebResult<T> {
     let mut operation = std::pin::pin!(operation);
     let aborted = JsValue::from_str("aborted");
-    futures_lite::future::or(
+    storage::sqlite(futures_lite::future::or(
         async {
             let _ = JsFuture::from(cancel).await;
             Err(Error::Cancelled)
@@ -58,17 +59,14 @@ async fn cancellable<T>(
                 operation.as_mut().poll(cx)
             }
         }),
-    )
+    ))
     .await
     .map_err(error)
 }
 
 #[wasm_bindgen]
 pub async fn install_opfs() -> WebResult<()> {
-    install::<sqlite_wasm_rs::WasmOsCallback>(&OpfsSAHPoolCfg::default(), true)
-        .await
-        .map_err(|e| error(Error::Worker(e.to_string())))?;
-    Ok(())
+    storage::install_opfs().await
 }
 
 #[wasm_bindgen]
@@ -76,9 +74,7 @@ pub struct Db(Database);
 
 #[wasm_bindgen]
 pub async fn open_db(path: String, timeout_ms: u32) -> WebResult<Db> {
-    Ok(Db(Database::open_with_timeout(path, duration(timeout_ms))
-        .await
-        .map_err(error)?))
+    Ok(Db(storage::open(path, duration(timeout_ms)).await?))
 }
 
 fn duration(ms: u32) -> Duration {
@@ -163,11 +159,11 @@ impl Tx {
     }
 
     pub async fn nested(&self) -> WebResult<Tx> {
-        Ok(Tx(self.0.nested().await.map_err(error)?))
+        Ok(Tx(storage::sqlite(self.0.nested()).await.map_err(error)?))
     }
 
     pub async fn finish(&self, commit: bool) -> WebResult<()> {
-        self.0.finish(commit).await.map_err(error)
+        storage::sqlite(self.0.finish(commit)).await.map_err(error)
     }
 }
 

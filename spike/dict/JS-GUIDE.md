@@ -37,7 +37,16 @@ worker for an orderly shutdown. A new worker on the same origin can reopen
 committed data after termination. OPFS is subject to browser quotas, origin
 clearing and eviction. The filename is a virtual SQLite path in the OPFS
 VFS, so `getFileHandle("preferences.db")` on the OPFS root will not open the
-database. Use `:memory:` for a database that disappears on close.
+database. Disk paths are literal names of 1–499 UTF-8 bytes. SQLite `file:`
+URIs, NUL bytes, and names ending in `-journal` are reserved. Use `:memory:`
+for a database that disappears on close.
+
+Keep one live connection per disk path in the worker. A second instance
+connecting to a path that is already open receives `STORAGE_ERROR`. Close
+its owner before reopening it. Beaver grows the OPFS pool as more database
+names and rollback journals need slots. SQLite calls wait during growth.
+If the browser refuses storage, the open reports `STORAGE_ERROR` with the
+underlying OPFS error when slot allocation fails.
 
 ## Values and dictionary methods
 
@@ -168,3 +177,7 @@ wasm-bindgen --target web --out-dir web/pkg \
   "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/debug/beaver_dict.wasm"
 python tests/browser.py
 ```
+
+Run `python tests/pool_browser.py` from this directory after generating the
+WASM package and installing the browser test dependencies. The test uses
+Chromium's origin quota override to force an actual OPFS allocation error.

@@ -1,7 +1,6 @@
-import init, { inspect_list_input, install_opfs, open_db } from "./pkg/beaver_dict.js";
+import init, { inspect_list_input, open_db } from "./pkg/beaver_dict.js";
 
 let runtime;
-let opfs;
 const dictionaries = new WeakMap();
 const lists = new WeakMap();
 
@@ -259,10 +258,6 @@ export class AsyncBeaverDB {
         }
         runtime ??= init().catch(error => { runtime = undefined; throw error; });
         await runtime;
-        if (this.#path !== ":memory:") {
-            opfs ??= install_opfs().catch(error => { opfs = undefined; throw error; });
-            await opfs;
-        }
         const handle = await open_db(this.#path, this.#timeoutMs);
         const life = new Lifetime();
         this.#context = {handle, life, signal: life.controller.signal};
