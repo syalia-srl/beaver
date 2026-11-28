@@ -1,135 +1,478 @@
-"""Async Beaver dictionary migration experiment."""
+"""Async Python client for the Beaver dictionary engine."""
+
+from __future__ import annotations
+
 import asyncio
 import json
-from contextlib import asynccontextmanager
-from contextvars import ContextVar
+import math
+import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory, TemporaryFile
+from typing import IO, Any
+from weakref import WeakKeyDictionary
 
-from ._native import open_db
+from pydantic import BaseModel
+
+from ._native import (
+    BeaverIncompatibleSchemaError,
+    CredentialError,
+    SessionClosedError,
+    TransactionTimeoutError,
+    open_db,
+)
+
+__all__ = [
+    "AsyncBeaverDB",
+    "AsyncBeaverDict",
+    "AsyncDictBatch",
+    "BeaverIncompatibleSchemaError",
+    "CredentialError",
+    "Dictionary",
+    "SessionClosedError",
+    "TransactionTimeoutError",
+]
+
+
+class _Scope:
+    def __init__(self, tx, parent):
+        self.tx = tx
+        self.parent = parent
+        self.root = (parent.root or parent) if parent is not None else None
+        self.handles = parent.handles if parent is not None else WeakKeyDictionary()
 
 
 class AsyncBeaverDB:
-    def __init__(self, db_path):
+    def __init__(self, db_path: str, /, *, connection_timeout: float = 30.0):
         self.path = str(db_path)
+        self._timeout = connection_timeout
         self._db = None
-        self._active = ContextVar("beaver_transaction", default=None)
+        self._generation = 0
+        self._lifecycle = asyncio.Lock()
+        self._scopes = {}
+        self._handles = WeakKeyDictionary()
+        self._orphan_rollbacks = set()
 
     async def connect(self):
-        if self._db is None:
-            self._db = await open_db(self.path)
+        async with self._lifecycle:
+            if self._db is None:
+                self._db = await open_db(self.path, self._timeout)
         return self
 
     async def close(self):
-        self._db = None
+        async with self._lifecycle:
+            if self._scopes:
+                raise RuntimeError("cannot close a database with active transactions")
+            self._handles.clear()
+            self._db = None
+            self._generation += 1
+            if self._orphan_rollbacks:
+                await asyncio.gather(
+                    *(asyncio.shield(rollback) for rollback in self._orphan_rollbacks)
+                )
 
     async def __aenter__(self):
         return await self.connect()
 
-    async def __aexit__(self, *args):
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
         await self.close()
 
-    def dict(self, name):
-        return Dictionary(self, name)
+    def dict[T: BaseModel](
+        self, name: str, model: type[T] | None = None, secret: str | None = None
+    ) -> AsyncBeaverDict[T]:
+        return AsyncBeaverDict(name, self, model, secret)
 
-    def _session(self):
-        active = self._active.get()
-        if active and active[0] is asyncio.current_task():
-            return active[1]
-        return None
+    def _connected(self):
+        if self._db is None:
+            raise SessionClosedError("database is not connected")
+        return self._db
 
-    @asynccontextmanager
-    async def transaction(self, *, timeout=None, write=True):
-        if self._session() is not None:
-            yield
+    def transaction(self, *, timeout: float | None = None, write: bool = True):
+        return _Transaction(self, timeout, write)
+
+    def _release_orphan(self, task):
+        scope = self._scopes.pop(task, None)
+        if scope is None:
             return
-        async with asyncio.timeout(timeout):
-            tx = await self._db.session(write)
-        token = self._active.set((asyncio.current_task(), tx))
-        try:
-            yield
-        except BaseException:
-            await asyncio.shield(tx.finish(False))
-            raise
+        root = scope.root or scope
+        root.handles.clear()
+        completion = root.tx.finish(False)
+        self._orphan_rollbacks.add(completion)
+        completion.add_done_callback(self._orphan_finished)
+
+    def _orphan_finished(self, completion):
+        self._orphan_rollbacks.discard(completion)
+        completion.result()
+
+
+class _Transaction:
+    def __init__(self, db, timeout, write):
+        self.db = db
+        self._timeout = timeout
+        self._write = write
+        self._owner = None
+        self._scope = None
+
+    async def __aenter__(self):
+        if self._owner is not None:
+            raise RuntimeError("transaction context is already active")
+        db = self.db
+        task = asyncio.current_task()
+        parent = db._scopes.get(task)
+        if parent is not None:
+            tx = await parent.tx.nested()
         else:
-            await tx.finish(True)
-        finally:
-            self._active.reset(token)
+            native = db._connected()
+            tx = await native.transaction(self._write, self._timeout)
+            if db._db is not native:
+                await _rollback(tx)
+                raise SessionClosedError(
+                    "database closed during transaction acquisition"
+                )
+            task.add_done_callback(db._release_orphan)
+        scope = _Scope(tx, parent)
+        db._scopes[task] = scope
+        self._owner = task
+        self._scope = scope
+        return self
 
-    async def _call(self, *args):
-        tx = self._session()
-        if tx is not None:
-            return await tx.call(*args)
-        tx = await self._db.session(None)
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        db, owner, scope = self.db, self._owner, self._scope
+        if owner is not asyncio.current_task() or db._scopes.get(owner) is not scope:
+            raise SessionClosedError(
+                "transaction must exit in its owning task and scope"
+            )
         try:
-            return await tx.call(*args)
+            if exc_type is None:
+                try:
+                    await scope.tx.finish(True)
+                except asyncio.CancelledError:
+                    try:
+                        await _rollback(scope.tx)
+                    except SessionClosedError:
+                        # The engine already completed the commit or its rollback.
+                        pass
+                    raise
+            else:
+                await _rollback(scope.tx)
         finally:
-            await tx.finish(False)
+            self._owner = self._scope = None
+            if scope.parent is None:
+                owner.remove_done_callback(db._release_orphan)
+                del db._scopes[owner]
+                scope.handles.clear()
+            else:
+                db._scopes[owner] = scope.parent
 
 
-class Dictionary:
-    def __init__(self, db, name):
-        self.db, self.name = db, name
+async def _rollback(tx):
+    # Keep a strong reference and wait even if the owner is canceled again.
+    completion = tx.finish(False)
+    canceled = False
+    while not completion.done():
+        try:
+            await asyncio.shield(completion)
+        except asyncio.CancelledError:
+            canceled = True
+    completion.result()
+    if canceled:
+        raise asyncio.CancelledError
 
-    async def _call(self, op, key="", value=None, ttl=None):
-        if not isinstance(key, str):
-            raise TypeError("key must be a string")
-        raw = await self.db._call(op, self.name, key, json.dumps(value, allow_nan=False), ttl)
+
+def _key(key):
+    if not isinstance(key, str):
+        raise TypeError("key must be a string")
+    return key
+
+
+def _validate_format(format):
+    if format not in ("json", "jsonl"):
+        raise ValueError("format must be 'json' or 'jsonl'")
+
+
+class AsyncBeaverDict[T: BaseModel]:
+    def __init__(
+        self,
+        name: str,
+        db: AsyncBeaverDB,
+        model: type[T] | None = None,
+        secret: str | None = None,
+    ):
+        if not isinstance(name, str):
+            raise TypeError("name must be a string")
+        if secret is not None and not isinstance(secret, str):
+            raise TypeError("secret must be a string")
+        self._db = db
+        self._name = name
+        self._model = model
+        self._secret = secret
+
+    async def _handle(self):
+        db = self._db
+        native = db._connected()
+        scope = db._scopes.get(asyncio.current_task())
+        if self._secret is None:
+            owner = scope.tx if scope is not None else native
+            return owner.dict(self._name)
+        handle = db._handles.get(self)
+        if scope is not None:
+            if handle is None:
+                handle = scope.handles.get(self)
+                if handle is None:
+                    handle = await (scope.root or scope).tx.encrypted_dict(
+                        self._name, self._secret
+                    )
+                    scope.handles[self] = handle
+            return handle.in_session(scope.tx)
+        if handle is None:
+            handle = await native.encrypted_dict(self._name, self._secret)
+            if db._db is not native:
+                raise SessionClosedError("database closed during authentication")
+            db._handles[self] = handle
+        return handle
+
+    def _serialize(self, value):
+        if isinstance(value, BaseModel):
+            raw = value.model_dump_json()
+        else:
+            raw = json.dumps(value, allow_nan=False)
+        if self._model is not None:
+            return self._model.model_validate_json(raw).model_dump_json()
+        return raw
+
+    def _deserialize(self, raw):
+        if self._model is not None:
+            return self._model.model_validate_json(raw)
         return json.loads(raw)
 
-    async def set(self, key, value, ttl_seconds=None):
-        await self._call("set", key, value, ttl_seconds)
+    async def set(self, key: str, value: T, ttl_seconds: float | None = None) -> None:
+        key = _key(key)
+        raw = self._serialize(value)
+        await (await self._handle()).set(key, raw, ttl_seconds)
 
-    async def get(self, key):
-        return await self._call("get", key)
+    async def get(self, key: str) -> T:
+        key = _key(key)
+        return self._deserialize(await (await self._handle()).get(key))
 
-    async def fetch(self, key, default=None):
-        return await self._call("fetch", key, default)
+    async def fetch(self, key: str, default: Any = None) -> T | Any:
+        key = _key(key)
+        try:
+            raw = await (await self._handle()).get(key)
+        except KeyError:
+            return default
+        return self._deserialize(raw)
 
-    async def pop(self, key, default=None):
-        return await self._call("pop", key, default)
+    async def pop(self, key: str, default: Any = None) -> T | Any:
+        key = _key(key)
+        # Validate the stored value before deleting it. A Python default can be
+        # any object, including one that cannot be represented as JSON.
+        async with self._db.transaction():
+            handle = await self._handle()
+            try:
+                raw = await handle.get(key)
+            except KeyError:
+                return default
+            value = self._deserialize(raw)
+            await handle.delete(key)
+            return value
 
-    async def delete(self, key):
-        await self._call("delete", key)
+    async def delete(self, key: str) -> None:
+        key = _key(key)
+        await (await self._handle()).delete(key)
 
-    async def count(self):
-        return await self._call("count")
+    async def contains(self, key: str) -> bool:
+        key = _key(key)
+        return await (await self._handle()).contains(key)
 
-    async def contains(self, key):
-        return await self._call("contains", key)
+    async def count(self) -> int:
+        return await (await self._handle()).count()
 
-    async def clear(self):
-        await self._call("clear")
+    async def clear(self) -> None:
+        await (await self._handle()).clear()
 
-    @asynccontextmanager
-    async def batched(self):
-        batch = Batch()
-        yield batch
-        await self._call("batch", value=batch.entries)
+    def __aiter__(self):
+        return self.keys()
 
-    async def items(self):
-        for k, v in await self._call("items"):
-            yield k, v
+    async def _rows(self, page_method):
+        db = self._db
+        scope = db._scopes.get(asyncio.current_task())
+        generation = db._generation
+
+        def check_scope():
+            if db._generation != generation:
+                raise SessionClosedError("database closed during iteration")
+            if db._scopes.get(asyncio.current_task()) is not scope:
+                raise SessionClosedError("iterator cannot change transaction scope")
+
+        after = None
+        while True:
+            check_scope()
+            handle = await self._handle()
+            rows = await getattr(handle, page_method)(after)
+            del handle
+            if not rows:
+                return
+            for row in rows:
+                check_scope()
+                yield row
+            after = rows[-1] if page_method == "keys_page" else rows[-1][0]
 
     async def keys(self):
-        async for key, _ in self.items():
+        async for key in self._rows("keys_page"):
             yield key
+
+    async def items(self):
+        async for key, raw in self._rows("items_page"):
+            yield key, self._deserialize(raw)
 
     async def values(self):
         async for _, value in self.items():
             yield value
 
-    def __aiter__(self):
-        return self.keys()
+    def batched(self) -> AsyncDictBatch[T]:
+        return AsyncDictBatch(self)
 
-class Batch:
-    def __init__(self):
-        self.entries = []
+    async def dump(
+        self, fp: IO[str] | None = None, format: str = "json", indent: int = 2
+    ) -> dict | None:
+        _validate_format(format)
+        if format == "jsonl" and fp is None:
+            raise ValueError("JSONL format requires fp.")
+        handle = await self._handle()
+        with TemporaryDirectory() as directory:
+            snapshot = Path(directory) / "snapshot"
+            await handle.export_file(format, snapshot)
+            with snapshot.open(encoding="utf-8") as stream:
+                if format == "json":
+                    result = json.load(stream)
+                    if self._model is not None:
+                        for record in result["items"]:
+                            record["value"] = json.loads(
+                                self._serialize(record["value"])
+                            )
+                    if fp is None:
+                        return result
+                    fp.write(json.dumps(result, indent=indent))
+                elif self._model is None:
+                    shutil.copyfileobj(stream, fp)
+                else:
+                    # Validate all values before publishing to the supplied stream.
+                    with TemporaryFile("w+", encoding="utf-8") as staged:
+                        for line in stream:
+                            record = json.loads(line)
+                            record["value"] = json.loads(
+                                self._serialize(record["value"])
+                            )
+                            staged.write(json.dumps(record) + "\n")
+                        staged.seek(0)
+                        shutil.copyfileobj(staged, fp)
 
-    def set(self, key, value, ttl_seconds=None):
-        if not isinstance(key, str):
-            raise TypeError("key must be a string")
-        if ttl_seconds is not None and ttl_seconds <= 0:
-            raise ValueError("ttl_seconds must be positive")
-        self.entries.append((key, json.loads(json.dumps(value, allow_nan=False)), ttl_seconds))
+    async def load(
+        self, fp: IO[str], format: str = "json", strategy: str = "overwrite"
+    ) -> None:
+        _validate_format(format)
+        if strategy not in ("overwrite", "append"):
+            raise ValueError("strategy must be 'append' or 'overwrite'")
+        if self._model is not None:
+            fp = _TypedImport(fp, format, self._serialize)
+            format = "jsonl"
+        handle = await self._handle()
+        reader = _ImportReader(fp)
+        try:
+            await handle.import_stream(format, strategy, reader)
+        except asyncio.CancelledError:
+            reader.canceled = True
+            raise
 
-    def __setitem__(self, key, value):
+
+class _ImportReader:
+    def __init__(self, fp):
+        self.fp = fp
+        self.canceled = False
+
+    def read(self, size):
+        if self.canceled:
+            raise OSError("import canceled")
+        chunk = self.fp.read(size)
+        # The Python future and the engine's cancellation flag are updated on
+        # different threads. Do not let a read that unblocks after cancellation
+        # signal EOF and let the engine publish the import in that interval.
+        if self.canceled:
+            raise OSError("import canceled")
+        return chunk
+
+
+class _ImportObject(dict):
+    def __init__(self, pairs):
+        super().__init__(pairs)
+        self.items_fields = sum(key == "items" for key, _ in pairs)
+
+
+class _TypedImport:
+    """Normalize model values as the engine reads its atomic import stream."""
+
+    def __init__(self, fp, format, serialize):
+        self._records = self._normalize(fp, format, serialize)
+        self._pending = ""
+        self._offset = 0
+
+    @staticmethod
+    def _normalize(fp, format, serialize):
+        if format == "json":
+            document = json.load(fp, object_pairs_hook=_ImportObject)
+            if not isinstance(document, _ImportObject) or not isinstance(
+                document.get("items"), list
+            ):
+                raise ValueError("dictionary dump requires an items array")
+            if document.items_fields != 1:
+                raise ValueError("duplicate items field")
+            records = iter(document["items"])
+        else:
+            records = (json.loads(line) for line in fp if line.strip())
+        for record in records:
+            if (
+                not isinstance(record, dict)
+                or not isinstance(record.get("key"), str)
+                or "value" not in record
+            ):
+                raise ValueError("dictionary entry requires a string key and a value")
+            yield '{"key":' + json.dumps(record["key"]) + ',"value":' + serialize(
+                record["value"]
+            ) + "}\n"
+
+    def read(self, size):
+        if self._offset == len(self._pending):
+            self._pending = next(self._records, "")
+            self._offset = 0
+        start = self._offset
+        self._offset = min(start + size, len(self._pending))
+        return self._pending[start : self._offset]
+
+
+class AsyncDictBatch[T: BaseModel]:
+    def __init__(self, manager: AsyncBeaverDict[T]):
+        self._manager = manager
+        self._entries = []
+
+    def set(self, key: str, value: T, ttl_seconds: float | None = None) -> None:
+        _key(key)
+        if ttl_seconds is not None and (
+            not isinstance(ttl_seconds, (int, float))
+            or not math.isfinite(ttl_seconds)
+            or ttl_seconds <= 0
+        ):
+            raise ValueError("ttl_seconds must be finite and positive")
+        self._entries.append((key, self._manager._serialize(value), ttl_seconds))
+
+    def __setitem__(self, key: str, value: T) -> None:
         self.set(key, value)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        entries, self._entries = self._entries, []
+        if exc_type is None and entries:
+            await (await self._manager._handle()).set_batch(entries)
+
+
+Dictionary = AsyncBeaverDict
