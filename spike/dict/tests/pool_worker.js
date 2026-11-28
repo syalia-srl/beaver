@@ -20,6 +20,7 @@ async function seed(path, value) {
     await db.transaction(async tx => {
         await tx.dict("mixed").set("index", value);
         await tx.list("mixed").push(value);
+        await tx.queue("mixed").put({index: value}, value);
     });
     await db.close();
 }
@@ -28,6 +29,9 @@ async function verify(path, value) {
     const db = await open(path);
     check(await db.dict("mixed").get("index") === value, `dictionary ${path}`);
     check(await db.list("mixed").get(0) === value, `list ${path}`);
+    const head = await db.queue("mixed").peek();
+    check(head?.data.index === value && head.priority === value, `queue ${path}`);
+    check(await db.queue("mixed").count() === 1, `queue count ${path}`);
     await db.close();
 }
 

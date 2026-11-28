@@ -24,12 +24,17 @@ cp "$wasm" "$profile/coverage.wasm"
 "$LIST_PYTHON" tests/list_wasm_coverage.py prepare "$profile/coverage.wasm" "$profile/layout.json" \
   --objdump "$llvm/llvm-objdump"
 "$WASM_BINDGEN" --target web --out-name beaver_dict --out-dir web/pkg "$profile/coverage.wasm"
-for suite in list pool; do
+for suite in list pool queue; do
+  case "$suite" in
+    queue) script=queue_client_browser.py ;;
+    *) script=${suite}_browser.py ;;
+  esac
   LIST_V8_PROFILE="$profile/$suite-v8.json" LIST_WASM_LAYOUT="$profile/layout.json" \
-    LIST_WASM_COUNTERS="$profile/$suite-counters.json" "$LIST_PYTHON" "tests/${suite}_browser.py"
+    LIST_WASM_COUNTERS="$profile/$suite-counters.json" "$LIST_PYTHON" "tests/$script"
 done
 for capture in v8 counters; do
-  jq -s 'add' "$profile/list-$capture.json" "$profile/pool-$capture.json" > "$profile/$capture.json"
+  jq -s 'add' "$profile/list-$capture.json" "$profile/pool-$capture.json" \
+    "$profile/queue-$capture.json" > "$profile/$capture.json"
 done
 "$LIST_PYTHON" tests/list_wasm_coverage.py report "$profile/layout.json" \
   "$profile/counters.json" "$profile/browser.txt"

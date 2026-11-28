@@ -15,6 +15,8 @@ fn error(e: Error) -> JsValue {
     }
     let code = match &e {
         Error::Missing(_) => "MISSING_KEY",
+        Error::QueueEmpty => "QUEUE_EMPTY",
+        Error::QueueTimeout => "QUEUE_TIMEOUT",
         Error::Invalid(_) | Error::InvalidTtl | Error::Json(_) | Error::ReservedNamespace(_) => {
             "INVALID_DATA"
         }
@@ -112,6 +114,10 @@ impl Db {
         Dict(self.0.dict(name))
     }
 
+    pub fn queue(&self, name: &str) -> WebResult<WebQueue> {
+        self.0.queue(name).map(WebQueue).map_err(error)
+    }
+
     pub async fn encrypted_dict(
         &self,
         name: String,
@@ -140,6 +146,10 @@ impl Tx {
 
     pub fn dict(&self, name: &str) -> Dict {
         Dict(self.0.dict(name))
+    }
+
+    pub fn queue(&self, name: &str) -> WebResult<WebQueue> {
+        self.0.queue(name).map(WebQueue).map_err(error)
     }
 
     pub async fn encrypted_dict(
@@ -381,6 +391,154 @@ impl WebList {
         )
         .await
     }
+}
+
+#[wasm_bindgen]
+pub struct WebQueue(Queue);
+
+#[wasm_bindgen]
+impl WebQueue {
+    pub async fn put(
+        &self,
+        data: String,
+        priority: f64,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        cancellable(cancel, signal, async {
+            let data = queue_data(&data)?;
+            if !priority.is_finite() {
+                return Err(Error::Invalid("priority must be finite".into()));
+            }
+            self.0.put_raw(data, priority).await
+        })
+        .await
+    }
+
+    pub async fn peek(
+        &self,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<Option<String>> {
+        cancellable(cancel, signal, async {
+            self.0.peek_raw().await?.map(queue_json).transpose()
+        })
+        .await
+    }
+
+    pub async fn get(
+        &self,
+        block: bool,
+        timeout_ms: Option<f64>,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<String> {
+        cancellable(cancel, signal, async {
+            let timeout = if block {
+                queue_timeout(timeout_ms)?
+            } else {
+                None
+            };
+            // The decoder validates host JSON before the engine deletes the
+            // row. Nonfinite SQLite priority or timestamp fields are outside
+            // portable JSON and are reported after the committed dequeue.
+            let item = self.0.get_with(block, timeout, queue_data).await?;
+            queue_json(item)
+        })
+        .await
+    }
+
+    pub async fn count(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<f64> {
+        cancellable(cancel, signal, async { Ok(self.0.count().await? as f64) }).await
+    }
+
+    pub async fn clear(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<()> {
+        cancellable(cancel, signal, self.0.clear()).await
+    }
+
+    pub async fn snapshot(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<String> {
+        cancellable(cancel, signal, async {
+            let items = self.0.snapshot_raw().await?;
+            Ok(format!(
+                "[{}]",
+                items
+                    .into_iter()
+                    .map(queue_json)
+                    .collect::<Result<Vec<_>>>()?
+                    .join(",")
+            ))
+        })
+        .await
+    }
+
+    pub async fn load(
+        &self,
+        input: Vec<u8>,
+        jsonl: bool,
+        overwrite: bool,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        cancellable(cancel, signal, async {
+            std::str::from_utf8(&input)
+                .map_err(|_| Error::Invalid("input must be UTF-8".into()))?;
+            validate_portable_json(&input)?;
+            let strategy = if overwrite {
+                LoadStrategy::Overwrite
+            } else {
+                LoadStrategy::Append
+            };
+            self.0
+                .load(format(jsonl), strategy, Cursor::new(input))
+                .await
+        })
+        .await
+    }
+
+    pub async fn dump(
+        &self,
+        jsonl: bool,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<Vec<u8>> {
+        cancellable(cancel, signal, async {
+            let output = self.0.dump(format(jsonl), BufferOutput::default()).await?;
+            crate::format::publish(output).await
+        })
+        .await
+    }
+}
+
+// Store the host's text verbatim after checking it is one portable value.
+fn queue_data(text: &str) -> Result<String> {
+    validate_portable_json(text.as_bytes())?;
+    crate::parse_json(text)?;
+    Ok(text.to_owned())
+}
+
+fn queue_json(item: QueueItem<String>) -> Result<String> {
+    let data = queue_data(&item.data)?;
+    if !item.priority.is_finite() || !item.timestamp.is_finite() {
+        return Err(Error::Invalid("queue item fields must be finite".into()));
+    }
+    Ok(format!(
+        "{{\"priority\":{},\"timestamp\":{},\"data\":{}}}",
+        serde_json::to_string(&item.priority)?,
+        serde_json::to_string(&item.timestamp)?,
+        data
+    ))
+}
+
+fn queue_timeout(timeout_ms: Option<f64>) -> Result<Option<Duration>> {
+    let Some(millis) = timeout_ms else {
+        return Ok(None);
+    };
+    if !millis.is_finite() || !(0.0..=4_294_967_295.0).contains(&millis) {
+        return Err(Error::Invalid(
+            "timeoutMs is outside the queue timeout range".into(),
+        ));
+    }
+    Ok(Some(Duration::from_secs_f64(millis / 1000.0)))
 }
 
 fn web_list_value(text: &str) -> Result<serde_json::Value> {

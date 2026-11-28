@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Beaver priority queues in a Chromium worker</title>
+<style>
+:root{color-scheme:light dark;font:1rem/1.6 system-ui,sans-serif}
+body{max-width:56rem;margin:2rem auto;padding:0 1rem}
+h1,h2{line-height:1.15} h2{margin-top:2rem}
+pre,table{border:1px solid #8887;border-radius:.35rem}
+pre{padding:.9rem;overflow:auto} code{font-size:.92em;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%} td,th{padding:.4rem .7rem;text-align:left;border-bottom:1px solid #8887}
+@media (max-width:40rem){td,th{padding:.3rem} code{font-size:.88em}}
+</style>
+<h1>Beaver priority queues in a Chromium worker</h1>
+<p>Serve <code>web/beaver.js</code> and the generated <code>web/pkg/</code> directory
+over HTTPS or localhost. Import the module in a dedicated module worker. One
+worker per origin and storage partition owns the OPFS pool. Reuse one
+connection per path in the worker; a second open of the same path in that
+worker is rejected. Use <code>:memory:</code> for temporary data.</p>
+<pre><code>// jobs-worker.js
+import {AsyncBeaverDB} from "./web/beaver.js";
+
+const db = await new AsyncBeaverDB("/jobs.db").connect();
+const jobs = db.queue("jobs");
+await jobs.put({id: 1, task: "resize"}, 10);
+await jobs.put({id: 2, task: "reindex"}, -1);
+
+const next = await jobs.get({timeoutMs: 500});
+self.postMessage(next);       // {priority, timestamp, data}
+
+await db.transaction(async tx =&gt; {
+    const scoped = tx.queue("jobs");
+    await scoped.put({id: 3}, 0);
+    await scoped.get({block: false});
+});
+
+for await (const item of jobs) self.postMessage(item);
+await db.close();</code></pre>
+
+<h2>Operations and results</h2>
+<div class="table"><table>
+<thead><tr><th>Call</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td><code>db.queue(name)</code>, <code>tx.queue(name)</code>, <code>tx.use(queue)</code></td>
+<td>Synchronous handle construction. Names are required and nonempty. Handles
+are case-sensitive and independent of dictionaries and lists. <code>tx.use</code>
+binds a handle from this database or an ancestor callback scope.</td></tr>
+<tr><td><code>put(value, priority)</code></td>
+<td><code>undefined</code>. <code>value</code> is portable JSON.
+<code>priority</code> is a required finite number. The engine records Unix
+seconds as <code>timestamp</code>. Duplicate payloads stay separate rows.</td></tr>
+<tr><td><code>peek()</code></td>
+<td>The lowest-priority item without removing it, or <code>undefined</code>
+for an empty queue.</td></tr>
+<tr><td><code>get({block, timeoutMs})</code></td>
+<td>The lowest-priority item and removes exactly that row. <code>block</code>
+defaults to <code>true</code>. An empty queue with <code>block: false</code>
+raises <code>QUEUE_EMPTY</code>; a blocked wait that reaches its deadline
+raises <code>QUEUE_TIMEOUT</code>.</td></tr>
+<tr><td><code>count()</code>, <code>clear()</code></td>
+<td>Number of rows and <code>undefined</code> after deleting every row of this
+queue name.</td></tr>
+<tr><td><code>values()</code>, <code>for await ... of queue</code></td>
+<td>Items from one ordered snapshot. The connection is released before the
+first item reaches the caller, so later inserts and deletes do not change or
+extend the stream.</td></tr>
+<tr><td><code>load(source, {format, strategy})</code></td>
+<td><code>undefined</code>. Accepts UTF-8 text, a <code>Uint8Array</code> or a
+<code>Blob</code>. The whole batch, including an overwrite's initial clear, is
+atomic. <code>format</code> is <code>json</code> or <code>jsonl</code>;
+<code>strategy</code> is <code>overwrite</code> or <code>append</code>.</td></tr>
+<tr><td><code>dump({format, sink})</code></td>
+<td>UTF-8 text, or <code>undefined</code> when a
+<code>FileSystemFileHandle</code> sink receives the staged document. Nothing is
+published if the export fails.</td></tr>
+</tbody></table></div>
+
+<h2>Ordering, timestamps and priorities</h2>
+<p>Items order by ascending numeric priority, then ascending Unix timestamp,
+then the implicit SQLite rowid. The rowid stays internal. For equal priority,
+the timestamp assigned by <code>put</code> orders items; puts in the same
+millisecond fall back to the rowid and therefore keep insertion order.
+Negative, zero and fractional priorities are valid. JavaScript rejects a
+priority that is not a finite <code>number</code>, and every stored priority
+and timestamp is finite.</p>
+
+<h2>Waiting, timeouts and cancellation</h2>
+<p><code>timeoutMs</code> is an integer from <code>0</code> through
+<code>4294967295</code>; any other value raises <code>INVALID_DATA</code>.
+A zero timeout attempts once without waiting for a database-handle writer
+lock. A positive deadline covers lock admission. The option is ignored when
+<code>block</code> is false. The browser error codes stay distinct:
+<code>QUEUE_EMPTY</code>, <code>QUEUE_TIMEOUT</code> and
+<code>LOCK_TIMEOUT</code>.</p>
+<p>Every operation accepts <code>{signal}</code>. An
+<code>AbortSignal</code> cancels a waiting <code>get</code> in this worker,
+including while it waits for the SQLite connection or a scoped writer, and
+raises <code>CANCELLED</code>. An idle blocking get yields between engine
+polls of up to 100 ms, so other tasks in the same worker keep using the
+storage gate. An unscoped blocking get observes rows written by any task. A
+scoped get uses the transaction's connection, observes scoped puts by other
+tasks in that scope, and can exclude outside producers while the scope holds
+its write transaction.</p>
+<p>An empty scoped queue requires <code>block: false</code> or a finite
+timeout. A pre-aborted signal prevents the call. A cancellation observed at
+the engine checkpoint prevents deletion. After the last checkpoint and during
+commit or return, a row can still be deleted while the caller misses the
+result. Delivery acknowledgment, requeue and retry deduplication are
+application protocols, not properties of this client.</p>
+
+<h2>Transactions</h2>
+<p><code>db.transaction(callback, {write, timeoutMs, signal})</code> opens a
+root scope. <code>tx.queue(name)</code> and <code>tx.use(databaseQueue)</code>
+use the same connection. Each scoped mutation runs in a savepoint: an error
+rolls back that operation only. <code>tx.transaction(...)</code> opens a
+reentrant nested scope. Finishing a nested handle closes only that handle; the
+root chooses commit or rollback. A root rollback also undoes successful nested
+queue operations. A canceled or throwing callback rolls the root back.</p>
+
+<h2>Portable JSON</h2>
+<p>Values are encoded and decoded as ordinary JavaScript JSON data. Every
+number must be finite; integers must be safe integers, so
+<code>2**53</code> is rejected in both directions. Object prototypes,
+accessors, sparse arrays, symbol keys and cycles raise
+<code>INVALID_DATA</code> before storage.</p>
+<p>On dequeue, the row's data is parsed and checked before the engine deletes
+it, so a legacy row whose text is outside portable JSON (a huge integer,
+<code>NaN</code>, or non-JSON text) raises <code>INVALID_DATA</code> and stays
+in the queue. Python 2.5 can also store nonfinite priority or timestamp values.
+Those fields cannot enter a portable JavaScript document; <code>peek</code>
+reports them, and a <code>get</code> reports them after the engine's committed
+dequeue. Use the Rust or Python raw paths to migrate such rows.</p>
+
+<h2>JSON and JSON Lines</h2>
+<p>A JSON dump is one object with <code>metadata</code>
+(<code>type: "Queue"</code>, <code>name</code>, <code>count</code>, UTC
+<code>dump_date</code>) and an ordered <code>items</code> array of
+<code>{priority, timestamp, data}</code>. JSONL writes only the items, one per
+line with a trailing newline. Load ignores metadata and imported timestamps,
+accepts blank JSONL lines and assigns fresh timestamps. A parse, I/O or SQL
+failure preserves existing entries, including under <code>overwrite</code>.</p>
+
+<h2>Reproduce the checks</h2>
+<p>Run from <code>spike/dict</code> with Rust 1.96, its
+<code>wasm32-unknown-unknown</code> and <code>llvm-tools</code> components,
+Clang, <code>wasm-bindgen</code> from Cargo.lock, Node.js, Chromium and a
+Python environment with Playwright and the installed
+<code>beaver-db==2.5.0</code> package.</p>
+<pre><code>export CARGO_TARGET_DIR=/path/to/reused/target
+export CARGO_INCREMENTAL=0
+export WASM_BINDGEN=/path/to/wasm-bindgen
+export LIST_PYTHON=/path/to/reference/bin/python
+export CHROMIUM=/path/to/chromium
+
+# Production Wasm package and the browser suite.
+cargo build --locked --target wasm32-unknown-unknown --lib
+"$WASM_BINDGEN" --target web --out-name beaver_dict --out-dir web/pkg \
+  "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/beaver_dict.wasm"
+"$LIST_PYTHON" tests/queue_client_browser.py
+"$LIST_PYTHON" tests/list_browser.py
+"$LIST_PYTHON" tests/pool_browser.py
+
+# Ordered Rust, Python 2.5 and browser interchange over JSON, JSONL and SQLite.
+cargo build --locked --release --example queue_exchange
+BEAVER_REFERENCE=1 "$LIST_PYTHON" tests/list_matrix.py \
+  "$CARGO_TARGET_DIR/release/examples/queue_exchange" --modality queue
+
+# Instrumented Wasm and merged line, branch and region gates.
+LIST_COVERAGE_DIR=/path/to/evidence bash tests/list_coverage.sh</code></pre>
+
+<h2>Measured results</h2>
+<p>Chromium 156 with the installed <code>beaver-db 2.5.0</code> passed 222 queue
+assertions across seven worker phases: 176 client assertions, one exclusivity
+check, three reopen checks, two JSON and two JSONL exchanges, 37 SQLite
+fixture checks and one window check. The preserved list client passed 2,501
+assertions, the dictionary regression 143, the focused error worker 63 and the
+storage-pool suite 103. The 2.5 witness, the Rust engine and the browser
+client exchanged JSON, JSONL and physical SQLite files in all 27 ordered
+directions with matching priorities, timestamps and payloads. The direct Rust
+suite passed its four fast queue tests, and the ignored installed-release
+witness passed against 2.5. List and dictionary engine suites remained green.</p>
+
+<div class="table"><table>
+<thead><tr><th>Target</th><th>Scope</th><th>Lines or sites</th><th>Branch outcomes</th></tr></thead>
+<tbody>
+<tr><td>JS adapter</td><td><code>web/beaver.js</code></td><td>448/448 lines, 976/976 sites</td><td>n/a</td></tr>
+<tr><td>JS adapter</td><td>changed since <code>2b6ab9f</code></td><td>212/212 lines, 478/478 sites</td><td>n/a</td></tr>
+<tr><td>Wasm glue</td><td><code>src/web.rs</code></td><td>504/504 lines</td><td>43/43 reachable, 43/44 raw</td></tr>
+<tr><td>Wasm glue</td><td>changed since <code>2b6ab9f</code></td><td>260/260 lines</td><td>43/43 reachable</td></tr>
+<tr><td>Wasm storage</td><td><code>src/web/storage.rs</code></td><td>64/64 lines</td><td>14/14 reachable</td></tr>
+</tbody></table></div>
+<p>The JavaScript denominator counts executable AST sites; a line counts as
+covered only when every site on it ran. The Rust gate counts LLVM source
+lines, branch outcomes and regions from 30 Chromium snapshots (28 workers,
+two windows) over 1,076 counter arrays and merges them into one profile. The
+gates fail on any missed line, site, region or reachable branch outcome in
+those files. One raw branch outcome is physically unreachable: the existing
+<code>Error::Io</code> arm whose kind is not <code>InvalidData</code>. Six raw
+regions are excluded with an exact source match: two serializer error edges
+that cannot occur for finite priorities and timestamps, plus four propagation
+edges in code the engine cannot fail for an in-memory buffer or a validated
+row. No reachable path is suppressed to raise a percentage.</p>
+
+<h2>Outstanding gaps</h2>
+<ul>
+<li>No delivery acknowledgment, requeue or retry protocol. A committed
+dequeue deletes the row once; a cancelled caller can miss the result.</li>
+<li>Iteration materializes a snapshot in worker memory. Space scales with the
+captured rows and there is no ranged stream.</li>
+<li>Rows whose SQLite priority or timestamp is nonfinite cannot enter portable
+JSON; a <code>get</code> reports them after the committed dequeue.</li>
+<li>The Open Web Store API is Chromium and OPFS only. One worker owns the pool
+per origin and storage partition.</li>
+<li>Coverage is measured on Chromium's V8 and LLVM Wasm profiles. Other
+JavaScript engines and browsers are untested.</li>
+</ul>
+</html>
