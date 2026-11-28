@@ -1,4 +1,4 @@
-/* Count source lines from executable AST sites, using innermost worker V8 ranges. */
+/* Count source lines from executable AST sites, using innermost window and worker V8 ranges. */
 const fs = require("node:fs");
 const {execFileSync} = require("node:child_process");
 const {parse} = require("acorn");
@@ -7,8 +7,10 @@ const [profile, base = "2b6ab9f"] = process.argv.slice(2);
 const file = "web/beaver.js";
 const source = fs.readFileSync(file, "utf8");
 const captures = JSON.parse(fs.readFileSync(profile, "utf8"));
-if (!captures.length) throw Error("no dedicated worker coverage captures");
-const workers = captures.map(script => script.functions.flatMap(fn => fn.ranges));
+for (const context of ["worker", "window"]) {
+    if (!captures.some(script => script.context === context)) throw Error(`missing ${context} coverage`);
+}
+const contexts = captures.map(script => script.functions.flatMap(fn => fn.ranges));
 const sites = new Map();
 const ast = parse(source, {ecmaVersion: "latest", sourceType: "module", locations: true});
 
@@ -33,7 +35,7 @@ function visit(node, parent) {
 }
 
 function covered(offset) {
-    return workers.some(ranges => {
+    return contexts.some(ranges => {
         let inner;
         for (const range of ranges) {
             if (range.startOffset <= offset && offset < range.endOffset &&
@@ -64,9 +66,12 @@ for (const [label, include] of [["whole JS facade", () => true], ["changed JS", 
         if (covered(offset)) hit.add(line);
         else missedSites.push([line, column + 1]);
     }
+    const siteCount = [...sites.values()].filter(site => include(site.line)).length;
     const missing = [...all].filter(line => !hit.has(line)).sort((a, b) => a - b);
     const partial = missedSites.filter(([line]) => hit.has(line)).map(site => site.join(":"));
     console.log(`${label}: ${hit.size}/${all.size} executable lines (${(100 * hit.size / all.size).toFixed(2)}%)`);
+    console.log(`  executable sites: ${siteCount - missedSites.length}/${siteCount}`);
+    if (missedSites.length) process.exitCode = 1;
     console.log(`  uncovered lines: ${missing.join(", ") || "none"}`);
     console.log(`  uncovered sites on covered lines: ${partial.join(", ") || "none"}`);
 }

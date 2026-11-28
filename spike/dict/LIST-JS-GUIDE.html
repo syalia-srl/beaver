@@ -152,7 +152,8 @@ Interchange stages bytes in memory.</p>
 <code>wasm32-unknown-unknown</code> and <code>llvm-tools</code> components,
 Clang 18, wasm-bindgen 0.2.130, Node.js and Chromium. The browser harness
 uses Python 3.14, Playwright 1.65.2 and the installed
-<code>beaver-db==2.5.0</code> package.</p>
+<code>beaver-db==2.5.0</code> package with its security extra for the
+ciphertext fixture.</p>
 <pre><code># Configure an isolated test environment and reuse the browser build cache.
 export CARGO_HOME=/mnt/data/beaver-build/cargo
 export CARGO_TARGET_DIR=/mnt/data/beaver-build/slice1-js-target
@@ -162,7 +163,7 @@ export LIST_COVERAGE_DIR=/mnt/data/beaver-build/slice2-js-coverage
 export LIST_PYTHON=/mnt/data/beaver-build/slice2-js-venv/bin/python
 export WASM_BINDGEN=/mnt/data/beaver-build/bin/wasm-bindgen
 uv venv --python 3.14 "$(dirname "$(dirname "$LIST_PYTHON")")"
-uv pip install --python "$LIST_PYTHON" beaver-db==2.5.0 playwright==1.65.2
+uv pip install --python "$LIST_PYTHON" 'beaver-db[security]==2.5.0' playwright==1.65.2
 npm install --prefix "$LIST_COVERAGE_DIR" --no-audit --no-fund acorn@8.15.0
 # Set CHROMIUM to a local executable or install the Playwright browser.
 "$LIST_PYTHON" -m playwright install chromium
@@ -173,7 +174,7 @@ cargo build --locked --target wasm32-unknown-unknown
   "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/beaver_dict.wasm"
 "$LIST_PYTHON" tests/list_browser.py
 
-# Build the instrumented browser package and print both coverage reports.
+# Build the instrumented browser package and enforce both coverage reports.
 bash tests/list_coverage.sh</code></pre>
 <p>The harness serves the generated package locally and compares 768 seeded
 operations and their state against a Python list model. The released Python
@@ -190,53 +191,70 @@ and file output and test malformed Unicode, invalid JSON, unsafe numbers,
 and schema failures caught in a transaction that commits.</p>
 
 <h2>Measured results</h2>
-<p>Chromium 156.0.8078.4 and installed beaver-db 2.5.0 passed 2,492 list
-assertions and 143 dictionary regression assertions. The list count includes
-2,464 contract assertions, one exclusive-pool check, five post-interruption
-checks, two assertions in each text format and 18 SQLite assertions.
-The coordinator's independent oracle also passed 768 steps and three database
-reopens against installed beaver-db 2.5.0.</p>
+<p>Instrumented Chromium 159.0.8154.6 and installed beaver-db 2.5.0 passed
+2,707 assertions. The list, interchange and SQLite suite contributed 2,501
+assertions, including nine dictionary error checks in its SQLite fixture.
+The dictionary regression suite contributed 143 assertions. The focused error
+suite contributed 63 assertions across a dedicated worker (60), an OPFS schema
+fixture (1) and the main window (2).</p>
 <table>
 <thead><tr><th scope="col">Source and scope</th><th scope="col">Executable lines</th><th scope="col">Coverage</th></tr></thead>
 <tbody>
 <tr><td>Changed JS facade</td><td>150 / 150</td><td>100%</td></tr>
 <tr><td>Changed Rust Wasm binding</td><td>130 / 130</td><td>100%</td></tr>
-<tr><td>Whole JS facade</td><td>386 / 390</td><td>98.97%</td></tr>
-<tr><td>Whole Rust Wasm binding, unique source lines</td><td>377 / 384</td><td>98.18%</td></tr>
-<tr><td>Whole Rust Wasm binding, LLVM summary</td><td>417 / 424</td><td>98.35%</td></tr>
+<tr><td>Whole JS facade</td><td>390 / 390</td><td>100%</td></tr>
+<tr><td>Whole Rust Wasm binding, unique source lines</td><td>384 / 384</td><td>100%</td></tr>
+<tr><td>Whole browser client, unique source lines</td><td>774 / 774</td><td>100%</td></tr>
+<tr><td>Whole Rust Wasm binding, LLVM line summary</td><td>424 / 424</td><td>100%</td></tr>
 </tbody>
 </table>
-<p>Changed lines are the added lines compared with <code>2b6ab9f</code>.
-The JS denominator comes from executable AST sites. A line is hit when one
-of its sites runs. The report also lists unexecuted sites on otherwise hit
-lines. Chromium's DevTools profiler captures detailed V8 ranges from each
-dedicated worker before it terminates. No changed JS site was missed.</p>
-<p>The Wasm harness reads 2,201 live LLVM counters across 744 arrays from each
-of 11 worker instances. It merges them into an LLVM profile for the linked
-Rust Wasm object. The whole-binding summary also covers 596/638 regions,
-74/74 functions and 24/28 branch outcomes. LLVM's aggregate line total and
-its LCOV source-location count use different denominators. The table lists
-both. Generated wasm-bindgen JS, shared engine source and third-party code
-are outside these adapter totals.</p>
+<p>The JS denominator comes from executable AST sites. A line counts as hit
+when any of its sites runs. The gate requires every site, including all
+851 whole-facade sites and 346 changed sites. Chromium captures detailed V8
+ranges before the workers terminate and after the window assertions. Changed
+lines are the additions since <code>2b6ab9f</code>.</p>
+<p>The Wasm harness merges 2,201 live LLVM counters across 744 arrays from
+13 dedicated workers and one main window. The raw whole-binding totals are
+74/74 functions and 27/28 LLVM branch outcomes. All 27 reachable branch
+outcomes ran. The outcome at <code>src/web.rs:20:25</code> requires an
+<code>Error::Io</code> whose kind is other than <code>InvalidData</code>.
+Imports read a memory <code>Cursor</code>, exports write to an in-memory
+<code>BufferOutput</code>, and the portable JSON scanner only constructs
+<code>InvalidData</code>. Browser and SQLite storage failures use their own
+error variants. The gate accounts for this exact outcome and requires every
+other branch outcome and every executable line.</p>
+<p>The injected download rejection exercises retry and close during failed
+startup. The rollback fixture first runs the real rollback, then injects a
+failure in how the binding reports completion. The test verifies both causes
+in the resulting <code>AggregateError</code> and checks that the staged write
+was rolled back. Other cases exercise the old dictionary and new list Wasm
+entry points directly with invalid operations, malformed JSON, invalid UTF-8
+and closed transactions. A one-shot exception from Chromium's OPFS write API
+exercises real SQLite failure handling during a dictionary pop and verifies
+that the selected row survives. The main window rejects both facade connection and
+native OPFS installation. The dedicated workers cover working OPFS, locked
+OPFS and an unsupported SQLite schema.</p>
 <details>
-<summary>Uncovered lines, sites and regions</summary>
-<p>Whole-facade uncovered JS lines in <code>web/beaver.js</code> are
-194, 219, 220 and 258. Uncovered sites on covered lines are
-170:66, 170:72, 245:28, 256:28, 260:45, 260:66, 273:50, 285:29,
-285:35, 329:29, 329:36, 338:63, 338:69, 350:45, 350:51, 356:38,
-356:44, 375:46 and 375:52. These are pre-existing transaction, startup,
-close and dictionary paths. They include rollback failure and startup
-outside a worker.</p>
-<p>Whole-binding uncovered Rust lines in <code>src/web.rs</code> are
-21, 24, 26, 28, 210, 222 and 472. The four unexecuted LLVM branch outcomes
-are the false outcomes at 20:25, 449:27, 453:34 and 465:24. No changed
-line was missed. Zero-count compiler regions can still occur on covered
-lines, including error propagation for SQLite, portable conversion, UTF-8
-and serialization. The changed source lines containing such regions are
-305, 306, 307, 309, 310, 311, 312, 348, 391, 400, 406 and 420. The
-coverage command writes the full region, branch and line records to
-<code>rust.json</code>, <code>rust-lines.txt</code> and <code>rust.lcov</code>,
-and the worker ranges to <code>v8.json</code>.</p>
+<summary>LLVM regions and generated code</summary>
+<p>LLVM's aggregate line summary and LCOV's unique source locations use
+different denominators. The whole-client total uses unique source locations.
+LLVM recorded 634/638 raw regions and 634/634 reachable regions. The four
+zero-count regions are <code>src/web.rs:305:77</code>, <code>306:91</code>,
+<code>420:42</code> and <code>434:45</code>. The portable JSON result of list membership is a boolean.
+For list count, SQLite's 32-bit page numbers and 64 KiB maximum page size
+bound the file to fewer than 2<sup>48</sup> bytes. Every row occupies space,
+so the count is within JavaScript's safe-integer range. Serde's JSON
+serializers write into memory and receive only built-in JSON types and string
+keys. The error propagation regions for these results remain in LLVM's totals. Generated wasm-bindgen JS and
+Rust macro glue, shared engine code and third-party code are outside the two
+adapter source-file totals.</p>
+<p>The command writes line, branch and region records to <code>rust.lcov</code>,
+<code>rust-lines.txt</code> and <code>rust.json</code>, JS ranges to
+<code>v8.json</code> and context-tagged Wasm counters to <code>counters.json</code>.
+It exits nonzero on a missing JS site, Rust line, reachable LLVM branch
+outcome or reachable LLVM source region. Running both gates with only one recorded worker and the recorded
+window produced nonzero exits, confirming that each gate detects omitted
+coverage with genuine browser profiles.</p>
 </details>
 </body>
 </html>

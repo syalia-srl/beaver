@@ -369,6 +369,31 @@ self.onmessage = async ({data}) => {
         } else if (data.phase === "file-stub" || data.phase === "file-roundtrip") {
             const db = await new AsyncBeaverDB("/file-exchange.db").connect();
             if (data.phase === "file-roundtrip") {
+                await rejects(() => db.encryptedDict("bad-metadata", "fixture"), "SECURITY_METADATA");
+                const encrypted = await db.encryptedDict("bad-ciphertext", "fixture");
+                await rejects(() => encrypted.get("bad"), "INVALID_CIPHERTEXT");
+                await rejects(() => db.transaction(tx => tx.use(encrypted).pop("bad")), "INVALID_CIPHERTEXT");
+                eq(await encrypted.contains("bad"), true);
+                const pop = db.dict("pop-failure");
+                await rejects(() => pop.pop("unsafe"), "INVALID_DATA");
+                eq(await pop.contains("unsafe"), true);
+                const access = FileSystemSyncAccessHandle.prototype;
+                const write = access.write;
+                let failed = false;
+                access.write = function (...args) {
+                    if (!failed) {
+                        failed = true;
+                        throw new DOMException("injected OPFS write failure", "QuotaExceededError");
+                    }
+                    return write.apply(this, args);
+                };
+                try {
+                    await rejects(() => pop.pop("protected"), "STORAGE_ERROR");
+                    eq(failed, true);
+                } finally {
+                    access.write = write;
+                }
+                eq(await pop.get("protected"), 1);
                 const records = db.list("exchange");
                 eq(await all(records), data.expected);
                 const unsafe = db.list("unsafe");
