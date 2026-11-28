@@ -1,8 +1,13 @@
 use super::*;
+
+mod lists;
 use crate::python_runtime::{future_into_py, shutdown};
+use lists::{PyList, validate_list_json};
 use pyo3::{
     create_exception,
-    exceptions::{PyKeyError, PyOSError, PyRuntimeError, PyTimeoutError, PyValueError},
+    exceptions::{
+        PyIndexError, PyKeyError, PyOSError, PyRuntimeError, PyTimeoutError, PyValueError,
+    },
     prelude::*,
     types::PyBytes,
 };
@@ -18,6 +23,7 @@ create_exception!(_native, BeaverIncompatibleSchemaError, PyRuntimeError);
 fn error(e: Error) -> PyErr {
     let message = e.to_string();
     match e {
+        Error::ListIndex(_) => PyIndexError::new_err(message),
         Error::Missing(key) => PyKeyError::new_err(key),
         Error::Invalid(_) | Error::InvalidTtl | Error::ReservedNamespace(_) | Error::Json(_) => {
             PyValueError::new_err(message)
@@ -78,6 +84,10 @@ fn open_db(py: Python<'_>, path: String, timeout: Option<f64>) -> PyResult<Bound
 
 #[pymethods]
 impl Db {
+    fn list(&self, name: &str) -> PyList {
+        PyList(self.0.list(name))
+    }
+
     #[pyo3(signature = (write, timeout=None))]
     fn transaction<'py>(
         &self,
@@ -122,6 +132,10 @@ struct Tx(Session);
 
 #[pymethods]
 impl Tx {
+    fn list(&self, name: &str) -> PyList {
+        PyList(self.0.list(name))
+    }
+
     fn nested<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let tx = self.0.clone();
         future_into_py(py, async move { tx.nested().await.map(Tx).map_err(error) })
@@ -274,23 +288,30 @@ impl Dict {
     ) -> PyResult<Bound<'py, PyAny>> {
         let dict = self.0.clone();
         let format = data_format(format)?;
-        let strategy = match strategy {
-            "append" => LoadStrategy::Append,
-            "overwrite" => LoadStrategy::Overwrite,
-            _ => {
-                return Err(PyValueError::new_err(
-                    "strategy must be 'append' or 'overwrite'",
-                ));
-            }
-        };
+        let strategy = load_strategy(strategy)?;
         future_into_py(py, async move {
-            let input = BufReader::new(StreamReader {
-                reader,
-                pending: std::io::Cursor::new(Vec::new()),
-            });
-            dict.import(format, strategy, input).await.map_err(error)
+            dict.import(format, strategy, stream_input(reader))
+                .await
+                .map_err(error)
         })
     }
+}
+
+fn load_strategy(strategy: &str) -> PyResult<LoadStrategy> {
+    match strategy {
+        "append" => Ok(LoadStrategy::Append),
+        "overwrite" => Ok(LoadStrategy::Overwrite),
+        _ => Err(PyValueError::new_err(
+            "strategy must be 'append' or 'overwrite'",
+        )),
+    }
+}
+
+fn stream_input(reader: Py<PyAny>) -> BufReader<StreamReader> {
+    BufReader::new(StreamReader {
+        reader,
+        pending: std::io::Cursor::new(Vec::new()),
+    })
 }
 
 // The engine invokes synchronous reads on its blocking worker. Leftover UTF-8
@@ -329,6 +350,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         .import("atexit")?
         .call_method1("register", (wrap_pyfunction!(shutdown, m)?,))?;
     m.add_function(wrap_pyfunction!(open_db, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_list_json, m)?)?;
     m.add(
         "SnapshotConflictError",
         m.py().get_type::<SnapshotConflictError>(),
