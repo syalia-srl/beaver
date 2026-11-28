@@ -1,6 +1,9 @@
+#[cfg(not(target_arch = "wasm32"))]
+use crate::operation::reserve_write;
 use crate::{
     Database, Error, Result, Session, check_cancel,
     json::batch_entries,
+    operation::Owner,
     security::{Credential, now},
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -14,12 +17,6 @@ pub struct Dictionary {
     name: String,
     owner: Owner,
     credential: Option<Arc<Credential>>,
-}
-
-#[derive(Clone)]
-enum Owner {
-    Database(Database),
-    Session(Session),
 }
 
 pub type SetEntry = (String, Value, Option<f64>);
@@ -124,13 +121,6 @@ impl Dictionary {
         }
     }
 
-    async fn session(&self, write: bool) -> Result<Session> {
-        match &self.owner {
-            Owner::Database(db) => db.session(write.then_some(true)).await,
-            Owner::Session(session) => Ok(session.clone()),
-        }
-    }
-
     async fn with_secret(mut self, secret: String) -> Result<Self> {
         let secret = Zeroizing::new(secret);
         validate_namespace(&self.name)?;
@@ -143,7 +133,7 @@ impl Dictionary {
             ));
             return Ok(self);
         }
-        let session = self.session(true).await?;
+        let session = self.owner.session(true).await?;
         let credential = session
             .run(move |c, flag| {
                 let savepoint = c.savepoint()?;
@@ -184,40 +174,7 @@ impl Dictionary {
             Credential::authorize(c, &name, credential.as_deref())?;
             operation(c, &name, credential.as_deref(), flag)
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Owner::Database(db) = &self.owner {
-            return db
-                .operate(write, move |c, flag| {
-                    if write {
-                        return operation(c, flag);
-                    }
-                    // Authorization and data must see the same read snapshot.
-                    let snapshot = c.savepoint()?;
-                    let result = operation(&snapshot, flag)?;
-                    check_cancel(flag)?;
-                    snapshot.commit()?;
-                    Ok(result)
-                })
-                .await;
-        }
-        let session = self.session(write).await?;
-        let result = session
-            .run(move |c, flag| {
-                let savepoint = c.savepoint()?;
-                #[cfg(not(target_arch = "wasm32"))]
-                if write {
-                    reserve_write(&savepoint)?;
-                }
-                let result = operation(&savepoint, flag)?;
-                check_cancel(flag)?;
-                savepoint.commit()?;
-                Ok(result)
-            })
-            .await?;
-        if write && matches!(self.owner, Owner::Database(_)) {
-            session.finish(true).await?;
-        }
-        Ok(result)
+        self.owner.operate(write, operation).await
     }
 
     pub async fn set(&self, key: &str, value: Value, ttl: Option<f64>) -> Result<()> {
@@ -417,43 +374,6 @@ impl Dictionary {
             .into_iter()
             .map(|(_, value)| value)
             .collect())
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn reserve_write(c: &Connection) -> Result<()> {
-    use rusqlite::TransactionState;
-
-    let state = c.transaction_state(Some("main"))?;
-    if state == TransactionState::Write {
-        return Ok(());
-    }
-    // Acquire the writer before reading authorization metadata. This opens a
-    // SQLite write transaction even though the statement changes no rows.
-    let mut statement = c.prepare_cached("UPDATE __beaver_dicts__ SET value=value WHERE 0")?;
-    let mut attempt = 0;
-    loop {
-        match statement.execute([]).map_err(Error::from) {
-            Err(Error::LockTimeout) if state == TransactionState::Read => {
-                if attempt == 0 {
-                    let mode: String =
-                        c.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
-                    if mode != "wal" {
-                        // A rollback-journal writer may need this reader to
-                        // release its lock before it can commit.
-                        return Err(Error::SnapshotConflict);
-                    }
-                }
-                // SQLite bypasses the busy handler on promotion. In WAL a
-                // writer can finish while we retain our snapshot. If it
-                // committed changes, SQLite will return BUSY_SNAPSHOT.
-                if !crate::sqlite_busy(attempt) {
-                    return Err(Error::LockTimeout);
-                }
-                attempt = (attempt + 1).min(9);
-            }
-            result => return result.map(|_| ()),
-        }
     }
 }
 

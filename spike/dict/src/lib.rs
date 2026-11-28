@@ -1,12 +1,17 @@
-//! Async dictionary storage sharing Beaver 2.5's SQLite format.
+//! Async dictionary and list storage sharing Beaver 2.5's SQLite format.
 mod dictionary;
 mod format;
+mod fracdex;
 mod json;
+mod list;
+mod list_schema;
+mod operation;
 mod security;
 
 pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry};
 pub use format::{Format, LoadStrategy, StagedOutput};
-pub use json::{deserialize_json_value, parse_json, parse_json_slice};
+pub use json::{deserialize_json_value, parse_json, parse_json_slice, parse_list_json};
+pub use list::{List, ListBatch, ListSlice};
 
 use async_lock::{Mutex as AsyncMutex, MutexGuardArc};
 use futures_lite::future::race;
@@ -28,6 +33,8 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("missing key: {0}")]
     Missing(String),
+    #[error("list index out of range: {0}")]
+    ListIndex(i64),
     #[error("{0}")]
     Invalid(String),
     #[error("ttl_seconds must be finite and positive")]
@@ -502,6 +509,9 @@ fn initialize(connection: &Connection, write: bool) -> Result<bool> {
         return Err(Error::UnsupportedSchema(
             "unexpected dictionary index or trigger".into(),
         ));
+    }
+    if !list_schema::initialize(&transaction, write)? {
+        return Ok(false);
     }
     if version == 0 {
         if !write {

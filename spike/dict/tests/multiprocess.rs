@@ -10,6 +10,7 @@ use std::{
 
 const LIMIT: Duration = Duration::from_secs(30);
 const INCREMENTS: u64 = 40;
+const LIST_ITEMS: i64 = 160;
 
 fn wait_for(mut ready: impl FnMut() -> bool) {
     let start = Instant::now();
@@ -101,12 +102,44 @@ async fn process_worker() {
         .await
         .unwrap();
     let dict = db.dict("shared");
+    let list = db.list("shared");
     match role.as_str() {
         "init" => {
             for n in 0..10 {
                 let key = format!("{id}-{n}");
                 dict.set(&key, json!(n), None).await.unwrap();
                 assert_eq!(dict.get(&key).await.unwrap(), n);
+            }
+        }
+        "list-append" => {
+            for item in 0..LIST_ITEMS {
+                let tx = db.transaction().await.unwrap();
+                let token = format!("{id}:{item}");
+                tx.dict("ledger")
+                    .set(&token, json!("queued"), None)
+                    .await
+                    .unwrap();
+                tx.list("shared").push(json!(token)).await.unwrap();
+                tx.finish(true).await.unwrap();
+            }
+        }
+        "list-remove" => {
+            let tail = id.parse::<usize>().unwrap() % 2 == 0;
+            for _ in 0..LIST_ITEMS {
+                let tx = db.transaction().await.unwrap();
+                let queue = tx.list("shared");
+                let value = if tail {
+                    queue.pop().await
+                } else {
+                    queue.deque().await
+                }
+                .unwrap()
+                .unwrap();
+                let token = value.as_str().unwrap();
+                let ledger = tx.dict("ledger");
+                assert_eq!(ledger.get(token).await.unwrap(), "queued");
+                ledger.set(token, json!("removed"), None).await.unwrap();
+                tx.finish(true).await.unwrap();
             }
         }
         "increment" => {
@@ -129,12 +162,15 @@ async fn process_worker() {
                 .set("uncommitted", json!(true), None)
                 .await
                 .unwrap();
+            tx.list("shared").clear().await.unwrap();
+            tx.list("shared").push(json!("uncommitted")).await.unwrap();
             std::fs::write(dir.join("write-locked"), []).unwrap();
             // The parent kills this process with its transaction still open.
             std::future::pending::<()>().await;
         }
         "read" => {
             assert_eq!(dict.get("counter").await.unwrap(), 0);
+            assert_eq!(list.get(-1).await.unwrap(), "committed");
             assert!(matches!(
                 dict.get("uncommitted").await,
                 Err(Error::Missing(_))
@@ -143,7 +179,13 @@ async fn process_worker() {
         }
         "write" => {
             std::fs::write(dir.join("write-started"), []).unwrap();
-            dict.set("survived", json!(true), None).await.unwrap();
+            let tx = db.transaction().await.unwrap();
+            tx.dict("shared")
+                .set("survived", json!(true), None)
+                .await
+                .unwrap();
+            tx.list("shared").push(json!("survived")).await.unwrap();
+            tx.finish(true).await.unwrap();
         }
         _ => panic!("unknown worker role"),
     }
@@ -198,6 +240,11 @@ fn reader_overlaps_writer_and_waiting_write_survives_crash() {
     {
         let sql = raw(&dir.join("shared.db"));
         sql.execute(
+            r#"INSERT INTO __beaver_lists__ VALUES ('shared','V','"committed"')"#,
+            [],
+        )
+        .unwrap();
+        sql.execute(
             "INSERT INTO __beaver_dicts__ VALUES ('shared','counter','0',NULL)",
             [],
         )
@@ -248,6 +295,15 @@ fn reader_overlaps_writer_and_waiting_write_survives_crash() {
         )
         .unwrap();
     assert_eq!(rows, 0);
+    let mut rows = sql
+        .prepare("SELECT item_value FROM __beaver_lists__ ORDER BY item_order")
+        .unwrap();
+    let values = rows
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(values, [r#""committed""#, r#""survived""#]);
 }
 
 #[tokio::test]
@@ -337,4 +393,40 @@ async fn standalone_deadline_and_expiry_cleanup_under_contention() {
     assert_eq!(lookup.await.unwrap(), "missing");
     assert_eq!(dict.get("expiring").await.unwrap(), 1);
     assert!(!dict.contains("blocked").await.unwrap());
+}
+
+#[test]
+fn simultaneous_mixed_bootstrap_append_and_removal_account_for_each_item() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let mut producers: Vec<_> = (0..4)
+        .map(|id| Worker::start(dir, "list-append", id))
+        .collect();
+    wait_for(|| (0..4).all(|id| dir.join(format!("ready-{id}")).exists()));
+    std::fs::write(dir.join("start"), []).unwrap();
+    producers.iter_mut().for_each(Worker::finish);
+
+    let sql = raw(&dir.join("shared.db"));
+    let queued: i64 = sql
+        .query_row(
+            "SELECT count(*) FROM __beaver_lists__ WHERE list_name='shared'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(queued, 4 * LIST_ITEMS);
+    let mut consumers: Vec<_> = (4..8)
+        .map(|id| Worker::start(dir, "list-remove", id))
+        .collect();
+    consumers.iter_mut().for_each(Worker::finish);
+    let queued: i64 = sql
+        .query_row(
+            "SELECT count(*) FROM __beaver_lists__ WHERE list_name='shared'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let removed: i64 = sql.query_row(r#"SELECT count(*) FROM __beaver_dicts__ WHERE dict_name='ledger' AND value='"removed"'"#, [], |r| r.get(0)).unwrap();
+    assert_eq!(queued, 0);
+    assert_eq!(removed, 4 * LIST_ITEMS);
 }

@@ -102,28 +102,13 @@ impl Dictionary {
         S::Published: Send + 'static,
     {
         let output = self.export(format, output).await?;
-        let cancellation = crate::Cancellation::new();
-        let flag = cancellation.flag();
-        crate::work(move || {
-            check_cancel(&flag)?;
-            Ok(output.publish()?)
-        })
-        .await
+        publish(output).await
     }
 
     /// Stream into a sibling temporary file and atomically replace the destination.
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn export_file(&self, format: Format, path: std::path::PathBuf) -> Result<()> {
-        let output = crate::work(move || {
-            let directory = path
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-                .unwrap_or_else(|| std::path::Path::new("."));
-            let file = std::io::BufWriter::new(tempfile::NamedTempFile::new_in(directory)?);
-            Ok(FileOutput { file, path })
-        })
-        .await?;
-        self.export_staged(format, output).await
+        self.export_staged(format, file_output(path).await?).await
     }
 
     /// Stream entries through a single savepoint. Any parse, I/O, or SQL error
@@ -132,7 +117,7 @@ impl Dictionary {
         &self,
         format: Format,
         strategy: LoadStrategy,
-        mut input: R,
+        input: R,
     ) -> Result<()> {
         self.operate(true, move |c, name, credential, flag| {
             if strategy == LoadStrategy::Overwrite {
@@ -142,24 +127,62 @@ impl Dictionary {
                 check_cancel(flag)?;
                 dictionary::set(c, name, credential, &item.key, &item.value, None)
             };
-            match format {
-                Format::Json => parse_document(input, &mut apply),
-                Format::JsonLines => {
-                    let mut line = String::new();
-                    loop {
-                        check_cancel(flag)?;
-                        line.clear();
-                        if input.read_line(&mut line)? == 0 {
-                            return Ok(());
-                        }
-                        if !line.trim().is_empty() {
-                            apply(serde_json::from_str(&line)?)?;
-                        }
-                    }
-                }
-            }
+            read_items(format, input, flag, &mut apply)
         })
         .await
+    }
+}
+
+pub(crate) async fn publish<S>(output: S) -> Result<S::Published>
+where
+    S: StagedOutput + Send + 'static,
+    S::Published: Send + 'static,
+{
+    let cancellation = crate::Cancellation::new();
+    let flag = cancellation.flag();
+    crate::work(move || {
+        check_cancel(&flag)?;
+        Ok(output.publish()?)
+    })
+    .await
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn file_output(
+    path: std::path::PathBuf,
+) -> Result<impl StagedOutput<Published = ()> + Send + 'static> {
+    crate::work(move || {
+        let directory = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let file = std::io::BufWriter::new(tempfile::NamedTempFile::new_in(directory)?);
+        Ok(FileOutput { file, path })
+    })
+    .await
+}
+
+pub(crate) fn read_items<T: serde::de::DeserializeOwned>(
+    format: Format,
+    mut input: impl BufRead,
+    flag: &std::sync::atomic::AtomicBool,
+    mut apply: impl FnMut(T) -> Result<()>,
+) -> Result<()> {
+    match format {
+        Format::Json => parse_document(input, &mut apply),
+        Format::JsonLines => {
+            let mut line = String::new();
+            loop {
+                check_cancel(flag)?;
+                line.clear();
+                if input.read_line(&mut line)? == 0 {
+                    return Ok(());
+                }
+                if !line.trim().is_empty() {
+                    apply(serde_json::from_str::<T>(&line)?)?;
+                }
+            }
+        }
     }
 }
 
@@ -192,7 +215,10 @@ impl StagedOutput for FileOutput {
     }
 }
 
-fn parse_document(input: impl BufRead, apply: &mut impl FnMut(Item) -> Result<()>) -> Result<()> {
+fn parse_document<T: serde::de::DeserializeOwned>(
+    input: impl BufRead,
+    apply: &mut impl FnMut(T) -> Result<()>,
+) -> Result<()> {
     let mut apply_error = None;
     let mut visit = |item| match apply(item) {
         Ok(()) => Ok(()),
@@ -211,13 +237,13 @@ fn parse_document(input: impl BufRead, apply: &mut impl FnMut(Item) -> Result<()
     Ok(())
 }
 
-struct Document<'a>(&'a mut dyn FnMut(Item) -> std::result::Result<(), ()>);
+struct Document<'a, T>(&'a mut dyn FnMut(T) -> std::result::Result<(), ()>);
 
-impl<'de> Visitor<'de> for Document<'_> {
+impl<'de, T: Deserialize<'de>> Visitor<'de> for Document<'_, T> {
     type Value = ();
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a Beaver dictionary dump object")
+        formatter.write_str("a Beaver dump object")
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<(), A::Error> {
@@ -240,9 +266,9 @@ impl<'de> Visitor<'de> for Document<'_> {
     }
 }
 
-struct Items<'a>(&'a mut dyn FnMut(Item) -> std::result::Result<(), ()>);
+struct Items<'a, T>(&'a mut dyn FnMut(T) -> std::result::Result<(), ()>);
 
-impl<'de> DeserializeSeed<'de> for Items<'_> {
+impl<'de, T: Deserialize<'de>> DeserializeSeed<'de> for Items<'_, T> {
     type Value = ();
 
     fn deserialize<D: de::Deserializer<'de>>(self, de: D) -> std::result::Result<(), D::Error> {
@@ -250,11 +276,11 @@ impl<'de> DeserializeSeed<'de> for Items<'_> {
     }
 }
 
-impl<'de> Visitor<'de> for Items<'_> {
+impl<'de, T: Deserialize<'de>> Visitor<'de> for Items<'_, T> {
     type Value = ();
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("an array of dictionary entries")
+        formatter.write_str("an array of dump items")
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<(), A::Error> {
