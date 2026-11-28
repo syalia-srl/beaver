@@ -13,6 +13,14 @@ li{margin:.4rem 0}
 </head>
 <body>
 <h1>Beaver Rust list validation</h1>
+<p><strong>Follow-up coverage verification.</strong> Tests at <code>09ca993</code>
+exercised every changed production source line across Linux and WASM. Linux covered
+593/595 lines and the WASM worker covered 233/538. Joining by source location
+gives 595/595 unique changed lines and 96/96 changed branch outcomes. The
+native-only figures below record the first measurement. The
+<a href="coverage/README.md">coverage instructions</a> reproduce both target
+profiles, the negative control, and the combined count.</p>
+
 <p>This report covers Slice 2 on <code>slice2-list-engine</code>, based on
 <code>45062e4</code>. Commands run from <code>spike/dict</code>.
 The reference is the installed <code>beaver-db==2.5.0</code> distribution
