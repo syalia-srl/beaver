@@ -50,6 +50,7 @@ dependencies = [
  "pbkdf2",
  "pyo3",
  "pyo3-async-runtimes",
+ "rsqlite-vfs",
  "rusqlite",
  "serde",
  "serde_json",
