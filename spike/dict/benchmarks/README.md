@@ -63,7 +63,9 @@ cargo run --release --locked --example dict_latency -- /path/to/data-volume 300 
 The native microbenchmark opens both clients in one process and measures them
 separately. It isolates bridge and engine overhead from process contention.
 The multi-process harness uses fresh files, seeded through Beaver, and leaves
-journal mode at the engine default unless the operator overrides it. The raw
+journal mode at the engine default for both clients. The raw
 baseline deliberately performs the minimal SQLite work for the same logical
 operation. It performs JSON conversion, but omits Beaver's TTL and credential
 validation.
+
+See [measured results and raw trials](results/README.md).

@@ -1,0 +1,12 @@
+{"backend":"sqlite","journal":"wal","op":"write","ops_s":117.0,"p50_us":7849.999,"p95_us":13329.46,"raw_synchronous":2,"round":1}
+{"backend":"sqlite","journal":"wal","op":"read","ops_s":118897.0,"p50_us":6.5200000000000005,"p95_us":11.816,"raw_synchronous":2,"round":1}
+{"backend":"rust","journal":"wal","op":"write","ops_s":103.0,"p50_us":8442.535,"p95_us":17392.893,"raw_synchronous":2,"round":1}
+{"backend":"rust","journal":"wal","op":"read","ops_s":8506.0,"p50_us":89.35000000000001,"p95_us":246.89299999999997,"raw_synchronous":2,"round":1}
+{"backend":"rust","journal":"wal","op":"write","ops_s":110.0,"p50_us":7773.959000000001,"p95_us":15506.865,"raw_synchronous":2,"round":2}
+{"backend":"rust","journal":"wal","op":"read","ops_s":9305.0,"p50_us":98.86,"p95_us":204.428,"raw_synchronous":2,"round":2}
+{"backend":"sqlite","journal":"wal","op":"write","ops_s":112.0,"p50_us":8034.424,"p95_us":15766.644999999999,"raw_synchronous":2,"round":2}
+{"backend":"sqlite","journal":"wal","op":"read","ops_s":181992.0,"p50_us":4.053,"p95_us":6.613,"raw_synchronous":2,"round":2}
+{"backend":"sqlite","journal":"wal","op":"write","ops_s":103.0,"p50_us":8529.93,"p95_us":17973.510000000002,"raw_synchronous":2,"round":3}
+{"backend":"sqlite","journal":"wal","op":"read","ops_s":148382.0,"p50_us":4.8389999999999995,"p95_us":14.265,"raw_synchronous":2,"round":3}
+{"backend":"rust","journal":"wal","op":"write","ops_s":107.0,"p50_us":8087.139,"p95_us":16878.368000000002,"raw_synchronous":2,"round":3}
+{"backend":"rust","journal":"wal","op":"read","ops_s":10315.0,"p50_us":78.174,"p95_us":172.866,"raw_synchronous":2,"round":3}

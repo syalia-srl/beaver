@@ -108,15 +108,12 @@ def trial(
     readers,
     operations,
     batch_size,
-    journal,
     timeout,
 ):
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         path = str(Path(tmp) / "trial.db")
         asyncio.run(initialize(path, timeout))
         with sqlite3.connect(path) as conn:
-            if journal != "default":
-                conn.execute(f"PRAGMA journal_mode={journal}").fetchone()
             effective = conn.execute("PRAGMA journal_mode").fetchone()[0]
         roles = [label] * writers + ["reader"] * readers
         context = mp.get_context("spawn")
@@ -213,7 +210,6 @@ def main():
     p.add_argument("--operations", type=int, default=120)
     p.add_argument("--repeats", type=int, default=3)
     p.add_argument("--timeout", type=float, default=30)
-    p.add_argument("--journal", choices=["wal", "delete", "default"], default="default")
     p.add_argument("--batch-size", type=int, default=32)
     p.add_argument(
         "--backends",
@@ -245,7 +241,6 @@ def main():
                     readers,
                     args.operations,
                     args.batch_size,
-                    args.journal,
                     args.timeout,
                 )
                 failures += sum(result["failures"].values())
