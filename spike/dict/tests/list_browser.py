@@ -17,6 +17,7 @@ from threading import Thread
 
 from beaver import AsyncBeaverDB
 from playwright.async_api import async_playwright
+from opfs_fixture import transfer_sqlite
 
 ROOT = Path(__file__).resolve().parents[1]
 COUNTERS = []
@@ -182,30 +183,6 @@ def oracle_sequences():
                               state=copy.deepcopy(state)))
         result.append(dict(seed=seed, cases=cases, state=state))
     return result
-
-
-async def transfer_sqlite(page, replacement=None):
-    # Test-only access to sqlite-wasm-vfs's .opaque slots after worker shutdown.
-    return await page.evaluate("""async replacement => {
-        const root = await navigator.storage.getDirectory();
-        const pool = await root.getDirectoryHandle(".opfs-sahpool");
-        const slots = await pool.getDirectoryHandle(".opaque");
-        for await (const slot of slots.values()) {
-            const bytes = new Uint8Array(await (await slot.getFile()).arrayBuffer());
-            const end = bytes.indexOf(0);
-            const name = new TextDecoder().decode(bytes.subarray(0, end));
-            if (name !== "/file-exchange.db") continue;
-            if (replacement) {
-                const output = await slot.createWritable();
-                await output.write(bytes.subarray(0, 4096));
-                await output.write(Uint8Array.from(replacement));
-                await output.close();
-                return null;
-            }
-            return [...bytes.subarray(4096)];
-        }
-        throw Error("SQLite file slot missing");
-    }""", replacement)
 
 
 async def sqlite_exchange(page, coverage, directory):

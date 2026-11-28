@@ -2,12 +2,15 @@
 
 import argparse
 import asyncio
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, closing
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 import json
 import os
+import sqlite3
+
+from opfs_fixture import transfer_sqlite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -102,31 +105,62 @@ async def matrix(clients, native, tmp):
             finally:
                 await db.close()
 
-        def verify(actual):
+        def verify(actual, expected):
             # Canonical JSON distinguishes false from 0 and true from 1.
             assert json.dumps(actual, sort_keys=True) == json.dumps(
-                VALUES, sort_keys=True
+                expected, sort_keys=True
             ), actual
 
         passed = 0
         for source in clients:
             name = f"source-{source}.db"
-            await invoke(source, "seed", name, "json", json.dumps(VALUES))
+            expected = [*VALUES, {"producer": source}]
+            await invoke(source, "seed", name, "json", json.dumps(expected))
             for fmt in ("json", "jsonl"):
                 payload = await invoke(source, "dump", name, fmt)
                 if fmt == "json":
                     envelope = json.loads(payload)
-                    assert envelope["metadata"]["count"] == len(VALUES)
-                    verify(envelope["items"])
+                    assert envelope["metadata"]["count"] == len(expected)
+                    verify(envelope["items"], expected)
                 else:
-                    verify([json.loads(line) for line in payload.splitlines()])
+                    verify(
+                        [json.loads(line) for line in payload.splitlines()], expected
+                    )
                 for dest in clients:
                     target = f"target-{source}-{dest}-{fmt}.db"
+                    if dest == "js":
+                        target = "browser-target.db"
+                    await invoke(dest, "seed", target, fmt, '["destination control"]')
                     await invoke(dest, "load", target, fmt, payload)
-                    verify(json.loads(await invoke(dest, "read", target, fmt)))
+                    verify(
+                        json.loads(await invoke(dest, "read", target, fmt)), expected
+                    )
                     passed += 1
                     print(f"{source} -> {dest} ({fmt}): passed", flush=True)
-        assert passed == len(clients) ** 2 * 2
+            # Every writer is closed here. A SQLite file handed to a different
+            # host must be self-contained; use DELETE journal mode for OPFS.
+            if source == "js":
+                contents = bytes(await transfer_sqlite(page, path="/" + name))
+            else:
+                path = Path(tmp) / name
+                with closing(sqlite3.connect(path)) as sql:
+                    assert sql.execute("PRAGMA journal_mode=DELETE").fetchone() == (
+                        "delete",
+                    )
+                contents = path.read_bytes()
+            for dest in clients:
+                target = "file-target.db"
+                if dest == "js":
+                    await invoke(
+                        dest, "seed", target, "json", '["destination control"]'
+                    )
+                    await transfer_sqlite(page, list(contents), "/" + target)
+                else:
+                    (Path(tmp) / target).write_bytes(contents)
+                verify(json.loads(await invoke(dest, "read", target, "json")), expected)
+                passed += 1
+                print(f"{source} -> {dest} (SQLite): passed", flush=True)
+        assert passed == len(clients) ** 2 * 3
         print(f"{passed} ordered exchange cases passed")
 
 
