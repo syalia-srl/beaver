@@ -13,6 +13,41 @@ li{margin:.4rem 0}
 </head>
 <body>
 <h1>Beaver Rust list validation</h1>
+<h2>Integrated async list acceptance</h2>
+<p>The optimized Rust example, installed CPython 3.12 wheel and Chromium worker
+at <code>5ea4911</code> passed 27 of 27 ordered exchanges. Each client wrote a
+list and each client read it through JSON, JSONL and a closed SQLite database
+image. Each read matched the independent expected sequence, including duplicate
+values. Separate tests exchanged databases and dumps with Beaver 2.5.0.
+The Python list oracle passed 768 operations across three reopens.</p>
+<p>Three trials with four Rust and Python processes sharing one database each
+verified 320 ordered appends, 320 unique removals and SQLite integrity. Tests
+also covered reader isolation, cancellation, timeouts and recovery after
+terminating a writer. Chromium passed 2,768 assertions and retained committed
+data after worker termination, quota exhaustion and an injected journal metadata
+failure.</p>
+<table>
+<thead><tr><th>First-party implementation</th><th>Executable lines hit</th><th>Other coverage</th></tr></thead>
+<tbody>
+<tr><td>Shared Rust core, nine modules across five targets and runtimes</td><td>1,724/1,724</td><td>276/276 branch outcomes</td></tr>
+<tr><td>Python facade</td><td>491/491</td><td>130/130 branch outcomes</td></tr>
+<tr><td>Rust Python adapter and runtime</td><td>599/599</td><td>18/18 branch outcomes</td></tr>
+<tr><td>JavaScript facade</td><td>386/386</td><td>844/844 executable sites</td></tr>
+<tr><td>Rust browser adapter including storage</td><td>443/443</td><td>41/41 reachable branch outcomes, 41/42 raw</td></tr>
+</tbody></table>
+<p>Three generated PyO3 line mappings remain uncovered in the raw Python binding report.
+Omitting the three new schema and cancellation regressions reduced the measured shared
+core to 271/276 branch outcomes and caused the coverage check to fail.
+The <a href="coverage/whole-core-report.html">shared core report</a>,
+<a href="LIST-PYTHON-GUIDE.html">Python guide</a> and
+<a href="LIST-JS-GUIDE.html">browser guide</a> give the denominators and commands.</p>
+<p>File-backed Python support requires Beaver and the standard library to share the
+same SQLite runtime. The tested standalone 3.14 build supports in-memory use and
+rejects a file open before touching disk. Chromium uses one storage-owning worker
+per origin and one live connection per database path. The exchange matrix transfers
+a closed file between runtimes. The native process tests exercise simultaneous
+access to a live file.</p>
+<h2>Initial Rust list engine measurements</h2>
 <p><strong>Follow-up coverage verification.</strong> Tests at <code>09ca993</code>
 exercised every changed production source line across Linux and WASM. Linux covered
 593/595 lines and the WASM worker covered 233/538. Joining by source location
