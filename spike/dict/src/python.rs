@@ -1,6 +1,7 @@
 use super::*;
 
 mod lists;
+mod sqlite;
 use crate::python_runtime::{future_into_py, shutdown};
 use lists::{PyList, validate_list_json};
 use pyo3::{
@@ -72,6 +73,9 @@ struct Db(Database);
 #[pyfunction]
 fn open_db(py: Python<'_>, path: String, timeout: Option<f64>) -> PyResult<Bound<'_, PyAny>> {
     let timeout = timeout.map(duration).transpose()?;
+    if path != ":memory:" {
+        sqlite::require_shared_image(py)?;
+    }
     future_into_py(py, async move {
         match timeout {
             Some(timeout) => Database::open_with_timeout(path, timeout).await,
@@ -351,22 +355,54 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         .call_method1("register", (wrap_pyfunction!(shutdown, m)?,))?;
     m.add_function(wrap_pyfunction!(open_db, m)?)?;
     m.add_function(wrap_pyfunction!(validate_list_json, m)?)?;
-    m.add(
-        "SnapshotConflictError",
-        m.py().get_type::<SnapshotConflictError>(),
-    )?;
-    m.add("CredentialError", m.py().get_type::<CredentialError>())?;
-    m.add(
-        "TransactionTimeoutError",
-        m.py().get_type::<TransactionTimeoutError>(),
-    )?;
-    m.add(
-        "SessionClosedError",
-        m.py().get_type::<SessionClosedError>(),
-    )?;
-    m.add(
-        "BeaverIncompatibleSchemaError",
-        m.py().get_type::<BeaverIncompatibleSchemaError>(),
-    )?;
+    let py = m.py();
+    for (name, exception) in [
+        (
+            "SnapshotConflictError",
+            py.get_type::<SnapshotConflictError>(),
+        ),
+        ("CredentialError", py.get_type::<CredentialError>()),
+        (
+            "TransactionTimeoutError",
+            py.get_type::<TransactionTimeoutError>(),
+        ),
+        ("SessionClosedError", py.get_type::<SessionClosedError>()),
+        (
+            "BeaverIncompatibleSchemaError",
+            py.get_type::<BeaverIncompatibleSchemaError>(),
+        ),
+    ] {
+        m.add(name, exception)?;
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pyo3::types::PyModule;
+
+    #[test]
+    fn empty_stream_read_does_not_call_python_or_consume_pending_bytes() {
+        Python::initialize();
+        Python::attach(|py| {
+            let reader = PyModule::from_code(
+                py,
+                c"def read(size):\n    return b'y'",
+                c"reader.py",
+                c"reader",
+            )
+            .unwrap();
+            let mut stream = StreamReader {
+                reader: reader.into_any().unbind(),
+                pending: std::io::Cursor::new(vec![b'x']),
+            };
+            assert_eq!(stream.read(&mut []).unwrap(), 0);
+            let mut output = [0];
+            assert_eq!(stream.read(&mut output).unwrap(), 1);
+            assert_eq!(output, [b'x']);
+            assert_eq!(stream.read(&mut output).unwrap(), 1);
+            assert_eq!(output, [b'y']);
+        });
+    }
 }

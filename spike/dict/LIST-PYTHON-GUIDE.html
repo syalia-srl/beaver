@@ -94,85 +94,125 @@ A deferred read snapshot can raise <code>SnapshotConflictError</code> on promoti
 <p>The wheel covers the async list protocol and filesystem interchange. The released package's
 synchronous facade, HTTP transport, event hooks and public advisory locks are outside this port.</p>
 
-<h2>Reproduce verification</h2>
-<p>Install Rust with the matching <code>llvm-tools-preview</code> component, Python 3.14,
-<code>uv</code>, and a host SQLite shared library. From the repository root, run the wheel
-verification in a new directory. The published tests run unchanged with an adapter fixture
-that supplies a temporary SQLite file. The oracle comes directly from coordinator commit
-<code>01a1f7d</code>. Coverage tools read the installed module and native extension.</p>
-<pre><code>uv venv --python 3.12 /mnt/data/beaver-list-reference
-uv pip install --python /mnt/data/beaver-list-reference/bin/python 'beaver-db[remote]==2.5.0'
-spike/dict/tests/verify_python_list.sh \
+<h2>File-backed databases and SQLite</h2>
+<p>Beaver requires its native adapter and CPython’s <code>sqlite3</code> to use the same
+SQLite library for file-backed databases. SQLite uses process-local bookkeeping for
+POSIX file locks. Two independent copies of SQLite can admit concurrent writers in
+one process, including when both copies were built from the same version.</p>
+<p>Before the first file-backed open in a process, Beaver creates a uniquely named
+in-memory SQLite database and asks CPython’s <code>_sqlite3</code> to read its schema.
+The URI enables the shared cache just for that probe. Beaver caches the result and
+rejects file-backed opens if Python cannot see the schema. This check takes place
+before the native engine receives the path. A process that fails the check can still
+use <code>AsyncBeaverDB(":memory:")</code> for dictionaries and lists.</p>
+<p>On Linux, use a distribution CPython with <code>_sqlite3</code> linked to the system
+<code>libsqlite3</code> and build the wheel against that same shared library. Install
+the distribution’s SQLite development package, such as <code>libsqlite3-dev</code>
+on Debian or Ubuntu, for the unversioned linker name. Use the same CPython executable
+to build the wheel and create its installation environment. For example, from
+<code>spike/dict</code> on the verified Ubuntu host:</p>
+<pre><code>maturin build --locked --release -i /usr/bin/python3.12 -o /mnt/data/beaver-wheels
+uv venv --python /usr/bin/python3.12 /mnt/data/beaver-system
+uv pip install --python /mnt/data/beaver-system/bin/python /mnt/data/beaver-wheels/*.whl</code></pre>
+<p>Standalone CPython builds with private SQLite are usable for memory databases.
+A different Python version can support files when it links to the same SQLite
+library as the wheel and SQLite supports the shared-cache probe. Custom builds
+that disable shared cache fail closed. The check covers Beaver’s coexistence with
+the standard library SQLite module. Other SQLite consumers in the same process
+must also share the library to open the same files safely.</p>
+<p><a href="https://sqlite.org/howtocorrupt.html#_multiple_copies_of_sqlite_linked_into_the_same_application">SQLite’s notes on multiple library copies</a>
+and <a href="https://sqlite.org/inmemorydb.html">the named in-memory database mechanism</a>.</p>
+
+<h2>Reproduce the installed-wheel checks</h2>
+<p>Run from the repository root. The runner uses existing Maturin installations and
+cached Python coverage dependencies, builds two instrumented wheels in the shared
+Cargo target, and creates fresh wheel installation environments. It requires
+<code>/usr/bin/python3.12</code>, the standalone 3.14 interpreter from the previous
+verification environment, <code>patchelf</code>, <code>jq</code>, the CPython 3.12
+development library for the Rust reader test, and the Rust toolchain’s LLVM tools.
+Set <code>PATCHELF</code> to its executable path if it is outside <code>PATH</code>.</p>
+<pre><code>spike/dict/tests/verify_python_list.sh \
   /mnt/data/beaver-list-evidence \
-  /mnt/data/beaver-list-reference/bin/python</code></pre>
-<p>The runner defaults to the Python client Cargo target at
-<code>/mnt/data/beaver-build/python-client-target</code>, the shared Cargo cache at
-<code>/mnt/data/beaver-build/cargo</code> and SQLite at
-<code>/mnt/data/beaver-runtime-build/sqlite</code>. Set the corresponding environment variables
-to use different locations. Reuse the build target and choose a new evidence directory for each run.</p>
+  /mnt/data/beaver-build/slice1-reference/bin/python</code></pre>
+<p>The second argument is the Python executable with Beaver 2.5.0 installed.
+Use a new evidence directory for each run. The runner defaults to
+<code>/mnt/data/beaver-list-python-run</code> for the Python build tools,
+<code>/mnt/data/beaver-build/python-client-target</code> for the target and
+<code>/mnt/data/beaver-build/cargo</code> for Cargo’s cache. Overrides are
+<code>BEAVER_PYTHON_TOOLS</code>, <code>CARGO_TARGET_DIR</code> and <code>CARGO_HOME</code>.
+The runner derives the system SQLite library location from the system
+interpreter’s <code>_sqlite3</code> dependency.</p>
 
-<h2>Installed-wheel results</h2>
-<ul>
-<li>CPython 3.14.4 wheel, Rust 1.96.0, Maturin 1.16.0, Pydantic 2.14.4. The list,
-dictionary regression, and unchanged published local list suites passed all 34 tests.
-The independent oracle passed 768 operations across seeds 17, 71, and 2026 and verified
-three reopens.</li>
-<li>Beaver 2.5.0 and the spike wheel each opened and modified the other's SQLite file.
-Both producers reopened their own files and saw the changes. The two clients also passed
-8 cross-client dump imports and 8 same-client imports across JSON and JSONL, with
-plain and Pydantic values, Unicode, duplicates, null, and a 201-bit integer.</li>
-<li>The contention test verified 80 overlapping child-process appends and 81 unique
-fractional order keys including the seed row. It also checked a writer acquisition timeout,
-cancellation of a blocked append, and SQLite integrity after killing an uncommitted mixed
-list/dictionary writer. Separate tests covered deferred snapshot conflicts and cancellation
-while an untyped or typed import callback was blocked.</li>
-<li>The two released suites <code>test_lists.py</code> and <code>test_client_roundtrip_lists.py</code>
-passed all 21 tests on the installed Beaver 2.5.0 package. The 9 HTTP tests exercised the
-released transport. The 12 local tests also ran against the spike wheel as part of the 34.</li>
-<li>System CPython 3.12.3 and the rebuilt spike wheel passed all 5 tests in
-<code>test_native_runtime.py</code>. The standalone CPython 3.14.4 interpreter used for
-coverage has its own compiled-in SQLite. Two same-process lock checks in that suite failed
-when Python and the wheel loaded separate SQLite implementations. For same-process
-<code>sqlite3</code> access, use a Python interpreter that shares the wheel's SQLite library.
-The coverage runner uses 3.14 for coverage.py's branch-aware <code>sys.monitoring</code>,
-which records Python reader callbacks invoked by Rust worker threads.</li>
-</ul>
-
-<h2>Coverage of the installed adapters</h2>
+<h2>Verification matrix</h2>
 <table>
-<thead><tr><th>Scope</th><th>Executable lines hit / total</th><th>Branch outcomes hit / total</th></tr></thead>
+<thead><tr><th>Linux x86-64 profile</th><th>What the checks exercise</th></tr></thead>
 <tbody>
-<tr><td>Python changed list adapter</td><td>161 / 161 (100%)</td><td>30 / 30 (100%)</td></tr>
-<tr><td>Rust changed first-party adapter</td><td>235 / 235 (100%)</td><td>2 / 2 (100%)</td></tr>
-<tr><td>Rust changed with raw PyO3 macro attribution</td><td>235 / 236 (99.58%)</td><td>2 / 2 (100%)</td></tr>
-<tr><td>Whole Python client</td><td>459 / 491 (93.48%)</td><td>106 / 130 (81.54%)</td></tr>
-<tr><td>Whole Rust Python adapter, raw LLVM report</td><td>544 / 561 (96.97%)</td><td>12 / 14 (85.71%)</td></tr>
+<tr><td>System CPython 3.12.3 with SQLite 3.45.1</td><td>Both writer-lock directions,
+rollback and integrity, published local dictionary and list suites, native runtime
+tests, the dictionary contract, the list oracle and cross-client interoperability.</td></tr>
+<tr><td>System CPython 3.12.3 with a second image of SQLite 3.45.1</td><td>glibc loads
+a copy of the system SQLite library with its own SONAME for <code>_sqlite3</code>.
+The tests check fail-closed behavior for new and existing paths and exercise
+both collections in memory.</td></tr>
+<tr><td>Standalone CPython 3.14.4 with private SQLite 3.50.4</td><td>The baseline admitted
+both second writers. The fixed wheel rejects file-backed opens without creating
+or modifying the file or sidecars and passes the memory-only checks.</td></tr>
 </tbody>
 </table>
-<p>The Python slice includes 146 executable lines in <code>lists.py</code>, 11 in the shared
-reader in <code>_streams.py</code> and 4 changed executable lines in <code>__init__.py</code>.
-Coverage.py automatically excludes the static-only <code>TYPE_CHECKING</code> import block
-(<code>lists.py</code> lines 19–21). Runtime code uses no coverage exclusions. The Rust slice
-includes 26 hit changed executable lines in <code>python.rs</code> and 209 hit first-party
-lines in <code>python/lists.rs</code>. LLVM assigns one additional zero-count line to the
-<code>#[pymethods]</code> expansion at <code>python/lists.rs:23</code>. That count belongs to
-PyO3-generated wrappers for methods whose actual Rust bodies executed. It remains in the raw
-figures. The Rust branch counts are the outcomes reported by LLVM branch instrumentation.</p>
-<p>All remaining Python line gaps are in <code>__init__.py</code> at 71, 76, 107, 129,
-139–140, 160–163, 165–166, 186–187, 190, 195, 201, 213, 215, 241, 274, 291–292,
-314, 351, 365, 368, 386, 420, 422, 432, and 458. The missing Python branch arcs
-are 64→66, 70→71, 75→76, 106→107, 128→129, 138→139, 189→190, 194→195,
-200→201, 212→213, 214→215, 232→237, 240→241, 313→314, 350→351, 359→364,
-364→365, 367→368, 385→386, 417→420, 421→422, 427→432, 453→458, and 469→exit.</p>
-<p>Remaining raw Rust gaps are in <code>python.rs</code> (12 counted line mappings,
-including generated or expanded mappings), <code>python_runtime.rs</code> (4), and the
-list macro attribution above (1). The visible source lines with zero counts are
-<code>python.rs</code> 37, 41, 48, 133, 172, 327, 357, 362, 366, and 370 and
-<code>python_runtime.rs</code> 78–80 and 94. The two missing branches are the empty
-Rust input-buffer path at <code>python.rs:326</code> and the runtime-shutdown guard at
-<code>python_runtime.rs:77</code>. The runner writes <code>python-coverage.json</code>,
-<code>rust.json</code>, and <code>rust-lines.txt</code> with the raw records and counts.
-The whole-client figures cover the Python package and the three PyO3/runtime source files.
-Engine, third-party, JavaScript and WASM coverage are outside these denominators.</p>
+<p>The same-process locking checks exercise both orders, with each client holding
+an uncommitted write and the other attempting one. The interoperability suite uses
+separate processes for Beaver 2.5.0 and the spike wheel. It checks two cross-client
+SQLite writes and reopens, eight cross-client dump imports and eight same-client
+imports across JSON and JSONL.</p>
+<p>The instrumented system wheel passed 61 pytest cases, 13 shared dictionary
+contract cases plus transaction, cancellation, TTL and reopen checks, and the
+768-step list oracle with three reopens. The equal-version split passed three
+cases. The standalone wheel passed eleven cases, including three incompatible
+runtime regressions and eight memory-only callback checks. The Rust reader test
+passed separately. Optimized local wheels passed five native runtime tests on
+system Python, three incompatible runtime tests on standalone Python, and the
+same three incompatible tests against the equal-version split.</p>
+<p>The matrix covers local Linux/glibc x86-64 wheel builds. Published portable wheels,
+other architectures and operating systems, other SQLite builds and free-threaded Python
+remain unverified. The prior separate Beaver 2.5.0 run covered 12 local list and nine
+HTTP list tests. HTTP transport is outside this native client’s coverage denominator.</p>
+
+<h2>Coverage of the installed adapters</h2>
+<p>The Python report merges coverage from the system wheel’s full suites and the
+standalone wheel’s memory-only tests by source filename and branch arc.
+Coverage.py uses branch-aware <code>sys.monitoring</code> on 3.14 to record Python
+callbacks executed on Rust workers. The Rust report combines the system wheel’s
+raw LLVM records with the Rust reader contract test for the zero-length
+<code>Read</code> path. It counts branch outcomes by source span across
+monomorphizations. The raw profiles and reports for each wheel remain available
+separately in the evidence directory.</p>
+<table>
+<thead><tr><th>Scope</th><th>Lines hit / total</th><th>Branch outcomes hit / total</th></tr></thead>
+<tbody>
+<tr><td>Whole Python facade</td><td>491 / 491</td><td>130 / 130</td></tr>
+<tr><td>Python dictionary and database facade</td><td>334 / 334</td><td>100 / 100</td></tr>
+<tr><td>Python shared reader</td><td>11 / 11</td><td>4 / 4</td></tr>
+<tr><td>Python list facade</td><td>146 / 146</td><td>26 / 26</td></tr>
+<tr><td>Python system wheel alone</td><td>467 / 491</td><td>115 / 130</td></tr>
+<tr><td>Python standalone memory and rejection subset alone</td><td>308 / 491</td><td>61 / 130</td></tr>
+<tr><td>Rust first-party adapter and runtime</td><td>599 / 599</td><td>18 / 18</td></tr>
+<tr><td>Rust system wheel, raw LLVM report</td><td>598 / 602</td><td>17 / 18</td></tr>
+<tr><td>Rust system wheel plus reader test, including generated attribution</td><td>599 / 602</td><td>18 / 18</td></tr>
+<tr><td>PyO3-generated-only attribution within the raw figures</td><td>0 / 3</td><td>—</td></tr>
+<tr><td>Rust standalone memory and rejection subset, raw LLVM report</td><td>305 / 602</td><td>11 / 18</td></tr>
+</tbody>
+</table>
+<p>Every executable first-party line and every reported source branch outcome was
+exercised across the runs. Coverage.py excludes the static <code>TYPE_CHECKING</code>
+block. The raw system wheel misses <code>python.rs:331</code> and the true outcome
+of its zero-length buffer guard. The native reader test covers both. The remaining
+three zero-count line mappings belong to generated PyO3 wrappers at
+<code>python.rs:137</code>, <code>python.rs:176</code>, and <code>python/lists.rs:23</code>.
+Their Rust method bodies ran. Raw system-wheel LLVM region and function totals
+are 930 / 968 and 119 / 122. The source branch denominator comes from LLVM
+instrumentation and does not enumerate every implicit <code>?</code> error path.
+OS-level failures such as unavailable entropy or failure to start the Tokio
+runtime were outside this verification. The runner saves coverage.py JSON,
+LLVM JSON and LCOV, and annotated native line counts for review.</p>
 </body>
 </html>
