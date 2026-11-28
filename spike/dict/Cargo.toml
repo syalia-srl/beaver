@@ -41,3 +41,11 @@ sqlite-wasm-rs = { version = "0.6", features = ["wasm-bindgen"] }
 sqlite-wasm-vfs = { version = "0.3", features = ["sahpool"] }
 js-sys = "0.3"
 getrandom = { version = "0.2", features = ["js"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+rusqlite = { version = "0.43", features = ["functions", "hooks"] }
+
+[[example]]
+name = "list_coverage_wasm"
+path = "coverage/wasm_probe.rs"
+crate-type = ["cdylib"]

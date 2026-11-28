@@ -713,3 +713,6 @@ mod python;
 mod python_runtime;
 #[cfg(target_arch = "wasm32")]
 mod web;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod list_coverage_tests;
