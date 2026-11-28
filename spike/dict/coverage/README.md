@@ -1,4 +1,12 @@
-# List core coverage
+# Shared core coverage
+
+`whole_core.py` accounts for exactly eleven shared Rust modules: `dictionary`,
+`format`, `fracdex`, `json`, `lib`, `list`, `list_schema`, `operation`, `queue`,
+`queue_schema` and `security`. The Python, Python runtime and web binding
+modules and the test-only source modules are out of scope. `queue_core.sh`
+builds the native and Node worker lanes and enforces the exact queue-slice
+counters. The five-lane integration adds the two installed Python extensions
+and the Chromium worker through `core_manifest.py`.
 
 Run from `spike/dict` with Rust 1.96 and its matching `llvm-tools-preview`,
 the `wasm32-unknown-unknown` target, clang with WASM support,
@@ -22,20 +30,37 @@ python3 coverage/list_rows.py "$output/linux/native.lcov" "$output/wasm/wasm.lco
   --rows "$output/rows.tsv"
 ```
 
+The queue slice uses the checked-in gate directly:
+
+```bash
+LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
+```
+
+It writes `native-lane/`, `wasm-lane/`, `manifest.json` and `check/` under the
+output directory and fails unless the eleven-module union is exactly
+2,136/2,136 executable lines and 332/332 branch outcomes. `core_manifest.py`
+also accepts `--python312 PROFILE OBJECT`, `--python314 PROFILE OBJECT` and
+`--browser PROFILE OBJECT` for the five-lane integration; pass the matching
+`--lanes` list to `whole_core.py`. If a lane was built in another worktree, add
+`--python312-crate PATH`, `--python314-crate PATH` or `--browser-crate PATH`;
+the collector byte-compares that worktree's shared sources to the audited
+snapshot before accepting the lane.
+
 The Node worker runs a Rust probe against the actual WASM SQLite engine. The
-probe calls the public list API on a database and on a transaction. The worker
+probe calls the public list and queue APIs on a database and on a transaction. The worker
 reads the compiler-emitted 64-bit LLVM execution counters after assertions pass.
 The collector reconstructs LLVM's textual instrumentation profile. Keep the
 unmodified linked WASM object alongside the profile for `llvm-cov`.
 
-The row report unions executable LCOV rows by source file and line. A row
-counts as covered if either target recorded a positive hit. It intersects this
-union with the list changes since `45062e4` and counts production source only.
-Branch reporting uses the same changed source scope and unions the true and
-false outcomes for each unique source range across LLVM instantiations and
-targets. All measured production rows and outcomes in scope enter the count. The TSV
-records a hit as `1`, a measured miss as `0`, and a target without a row as `-`.
-Use reports from the same source snapshot and Rust toolchain.
+`list_rows.py` unions executable LCOV rows for the list changes since
+`45062e4`. `whole_core.py` reads a lane manifest, re-exports the measured
+objects, verifies every source digest and byte against the audited snapshot,
+and unions all executable rows for the eleven shared modules. A row counts when
+any requested lane records a positive hit. Branch reporting uses the same
+source ranges and directions across LLVM instantiations and lanes. Every measured
+production row and outcome in scope enters the count. The TSV records a hit as
+`1`, a measured miss as `0`, and a lane without a row as `-`. Use reports from
+the same source snapshot and Rust toolchain.
 
 ## Reusing the WASM profile collector in a binding test
 

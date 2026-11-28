@@ -7,7 +7,7 @@
 body{max-width:58rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}code{overflow-wrap:anywhere}h1,h2,h3{line-height:1.2}li{margin:.4rem 0}pre{overflow:auto;background:#eef2f3;padding:1rem}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.45rem;border-bottom:1px solid #bac3c8}.table{overflow:auto}
 </style>
 <h1>Priority queue core validation</h1>
-<p>Rust core slice 3, based on <code>5e3afb9</code>. The acceptance witnesses are the Rust engine, raw SQLite, the separately installed <code>beaver-db==2.5.0</code>, and WASM running in workers.</p>
+<p>Rust core slice 3, based on integrated commit <code>1e622aa</code>. The acceptance witnesses are the Rust engine, raw SQLite, the separately installed <code>beaver-db==2.5.0</code>, and WASM running in workers.</p>
 <h2>Observed behavior</h2>
 <ul>
 <li>The installed reference exchanges physical files and JSON and JSONL in both directions. Its witness checks table columns, index keys including implicit rowid, Pydantic instance serialization, typed decode of plain objects, numeric strings and booleans accepted as priority, rejection of queue credentials, and Python's extended nonfinite JSON.</li>
@@ -23,13 +23,10 @@ export TMPDIR=/path/to/scratch
 export SQLITE3_LIB_DIR=/path/to/compatible/sqlite
 export LD_LIBRARY_PATH="$SQLITE3_LIB_DIR"
 export BEAVER_REFERENCE_PYTHON=/path/to/reference/bin/python
-LIST_COVERAGE_DIR=/path/to/new/native bash coverage/native_core.sh
-LIST_COVERAGE_DIR=/path/to/new/wasm bash coverage/wasm_core.sh
-CHROMIUM_PATH=/path/to/chromium python tests/queue_browser.py /path/to/new/wasm
-python coverage/wasm_profile.py report /path/to/new/wasm/layout.json \
-  /path/to/new/wasm/chromium-counters.json /path/to/new/wasm/chromium.txt
+LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 (cd ../.. &amp;&amp; rift check)</code></pre>
-<p>The WASM script compiles the linked engine with LLVM branch counters. It collects Node worker counters. The Chromium script collects counters from all three browser phases before worker termination. Convert them with <code>wasm_profile.py</code> and merge the two sets with <code>llvm-profdata</code> before exporting coverage from the instrumented <code>coverage.wasm</code>. Evidence retains independent LLVM JSON and LCOV results and the worker counter dumps.</p>
+<p><code>coverage/queue_core.sh</code> builds the native and Node worker profiles, writes <code>manifest.json</code> with <code>coverage/core_manifest.py</code>, and runs <code>whole_core.py</code> over the eleven modules with <code>--lanes native wasm-probe --expect-lines 2136 --expect-branches 332</code>. It refuses a non-fresh output directory. The raw per-row ledgers are <code>coverage/queue-core-lines.tsv</code> and <code>coverage/queue-core-branches.tsv</code>. Evidence retains the manifest, independent LLVM JSON and LCOV results, the worker counter dumps and the negative-check logs.</p>
+<p>The Chromium lane stays outside the shared-core gate. Build its linked WASM with the browser adapter task, run <code>tests/queue_browser.py</code> against the instrumented package, report the counters with <code>wasm_profile.py</code>, then pass <code>--browser PROFILE coverage.wasm</code> to <code>core_manifest.py</code> and add <code>wasm-browser</code> to <code>--lanes</code>. The Python 3.12 and 3.14 lanes use the installed instrumented extension as the object and its merged profile, through <code>--python312</code> and <code>--python314</code>.</p>
 <h2>Binding handoff gaps</h2>
 <ul>
 <li>Run installed-wheel and production JavaScript adapter tests. Compare queue result shape and empty, timeout, lock, validation and cancellation errors. Verify cancellation reaches the engine, including during admission to SQLite and after the last cancellation checkpoint.</li>
@@ -38,24 +35,24 @@ python coverage/wasm_profile.py report /path/to/new/wasm/layout.json \
 <li>Measure Python, JavaScript and WASM glue separately with the installed adapters. The figures below measure the engine and do not qualify client coverage.</li>
 </ul>
 <h2>Coverage</h2>
-<p>LLVM counts instrumented production lines and branch outcomes per file. LCOV lists missed source lines. Branch coordinates list missed true or false arms, including generated Rust control flow. The script totals use the source selection from the existing coverage scripts. They include shared code and can include instrumented test or WASM export code. They are separate from queue-file and adapter coverage. The 100% per-modality target remains open wherever the table shows a gap.</p>
-<div class="table"><table><thead><tr><th>Target</th><th>Scope</th><th>Lines</th><th>Branch outcomes</th></tr></thead><tbody>
-<tr><td>Native</td><td>queue.rs</td><td>372/384</td><td>38/42</td></tr>
-<tr><td>Native</td><td>queue_schema.rs</td><td>58/64</td><td>9/10</td></tr>
-<tr><td>Native</td><td>format.rs</td><td>209/214</td><td>30/32</td></tr>
-<tr><td>Native</td><td>lib.rs</td><td>473/489</td><td>91/106</td></tr>
-<tr><td>Native</td><td>Coverage script total</td><td>2905/2984</td><td>322/366</td></tr>
-<tr><td>WASM workers</td><td>queue.rs</td><td>304/384</td><td>24/42</td></tr>
-<tr><td>WASM workers</td><td>queue_schema.rs</td><td>51/64</td><td>6/10</td></tr>
-<tr><td>WASM workers</td><td>format.rs</td><td>25/180</td><td>3/32</td></tr>
-<tr><td>WASM workers</td><td>lib.rs</td><td>316/374</td><td>47/80</td></tr>
-<tr><td>WASM workers</td><td>Coverage script total</td><td>1216/2549</td><td>126/312</td></tr>
+<p>LLVM counts instrumented production lines and reachable branch outcomes for the eleven shared Rust modules. The measured source is integrated commit <code>1e622aa</code>. Native and the Node worker union to <strong>2,136/2,136 executable lines and 332/332 branch outcomes</strong>, with no missed row or outcome. The gate enforces exactly eleven source files, byte-compares every mapped file, validates each recorded SHA-256 digest, rejects LLVM diagnostics, and fails when either the raw denominator or the covered count differs.</p>
+<p>The table keeps the raw numerator and denominator per lane. Native maps 2,117 of the 2,136 union rows and the Node worker maps 1,937; a row counts when either lane records a positive hit. The <code>python312</code>, <code>python314</code> and <code>wasm-browser</code> lanes are not measured here. Because <code>queue.rs</code>, <code>format.rs</code> and <code>lib.rs</code> changed at this commit, their earlier profiles fail strict source matching and must be regenerated; the exact five-lane manifest requisites are in <code>coverage/queue-core-report.html</code>.</p>
+<div class="table"><table><thead><tr><th>Module</th><th>Native lines</th><th>Node worker lines</th><th>Combined lines</th><th>Combined branch outcomes</th></tr></thead><tbody>
+<tr><td>dictionary.rs</td><td>362/363</td><td>108/356</td><td>363/363</td><td>36/36</td></tr>
+<tr><td>format.rs</td><td>198/198</td><td>25/170</td><td>198/198</td><td>32/32</td></tr>
+<tr><td>fracdex.rs</td><td>38/38</td><td>25/38</td><td>38/38</td><td>12/12</td></tr>
+<tr><td>json.rs</td><td>111/111</td><td>59/111</td><td>111/111</td><td>10/10</td></tr>
+<tr><td>lib.rs</td><td>451/451</td><td>295/349</td><td>470/470</td><td>106/106</td></tr>
+<tr><td>list.rs</td><td>321/321</td><td>121/317</td><td>321/321</td><td>36/36</td></tr>
+<tr><td>list_schema.rs</td><td>81/81</td><td>45/81</td><td>81/81</td><td>18/18</td></tr>
+<tr><td>operation.rs</td><td>62/64</td><td>25/25</td><td>64/64</td><td>18/18</td></tr>
+<tr><td>queue.rs</td><td>328/328</td><td>262/328</td><td>328/328</td><td>42/42</td></tr>
+<tr><td>queue_schema.rs</td><td>63/63</td><td>47/63</td><td>63/63</td><td>10/10</td></tr>
+<tr><td>security.rs</td><td>99/99</td><td>88/99</td><td>99/99</td><td>12/12</td></tr>
+<tr><td><strong>Total</strong></td><td><strong>2,114/2,117</strong></td><td><strong>1,100/1,937</strong></td><td><strong>2,136/2,136</strong></td><td><strong>332/332</strong></td></tr>
 </tbody></table></div>
-<h3>Native · queue.rs</h3><p>Uncovered lines from LCOV <code>180, 198, 214, 283, 290, 414, 437</code></p><p>Uncovered branch coordinates <code>174:24 false, 213:16 true, 295:50 true, 433:8 true</code></p>
-<h3>Native · queue_schema.rs</h3><p>Uncovered lines from LCOV <code>14, 20, 33, 41, 49, 62</code></p><p>Uncovered branch coordinates <code>14:17 true</code></p>
-<h3>WASM workers · queue.rs</h3><p>Uncovered lines from LCOV <code>51, 99, 100, 101, 120, 121, 122, 123, 124, 125, 126, 128, 129, 130, 131, 132, 133, 134, 135, 162, 163, 164, 178, 180, 198, 214, 217, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 251, 252, 253, 254, 255, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 290, 291, 296, 297, 298, 301, 307, 311, 345, 414, 421, 423, 437</code></p><p>Uncovered branch coordinates <code>50:12 true, 157:28 false, 161:63 true, 161:63 false, 174:24 false, 213:16 true, 216:16 true, 278:16 true, 295:20 true, 295:50 true, 300:20 true, 300:46 true, 300:46 false, 305:20 false, 310:16 true, 344:16 true, 422:8 true, 433:8 true</code></p>
-<h3>WASM workers · queue_schema.rs</h3><p>Uncovered lines from LCOV <code>14, 20, 21, 33, 35, 41, 44, 49, 62, 64, 69, 70, 71</code></p><p>Uncovered branch coordinates <code>14:17 true, 34:8 true, 43:12 true, 63:8 true</code></p>
-<p>Queue line gaps include SQL and I/O error continuations, and the WASM worker probe covers a smaller set of inputs than the native suite. Use the uncovered coordinates above to extend direct engine tests. Production adapter fixtures and their own coverage are a separate acceptance step.</p>
 <h2>Browser client</h2>
-<p>The JavaScript adapter and its Wasm glue are measured separately in the <a href="QUEUE-JS-GUIDE.html">queue JavaScript guide</a>. Chromium 156 with the installed <code>beaver-db 2.5.0</code> passed 222 queue assertions, including cancellation through <code>AbortSignal</code> during SQLite admission, scoped waits, nested rollback, worker termination recovery, timeout and empty codes, portable JSON limits, decode-before-delete, OPFS quota and reopen, and JSON, JSONL and SQLite exchange. The Rust, Python 2.5 and browser clients exchanged all 27 ordered transport cases. The browser gate reports 448/448 JavaScript lines, 976/976 sites, 504/504 Wasm glue lines and 43/43 reachable branch outcomes; the compiled engine gaps listed above remain open and are measured separately.</p>
-<h2>Gate status</h2><p>The shared native suite and three explicit installed-release exchanges passed. Worker compilation, Node execution, and all three Chromium phases passed. The repository rift check passed with the existing undocumented <code>wrapper</code> warning. Changed Rust files pass rustfmt. The full crate rustfmt gate still reports the formatting already present in <code>src/list_coverage_tests.rs</code> at the base commit.</p></html>
+<p>The JavaScript adapter and its Wasm glue are measured separately in the <a href="QUEUE-JS-GUIDE.html">queue JavaScript guide</a>. Chromium 156 with the installed <code>beaver-db 2.5.0</code> passed 222 queue assertions, including cancellation through <code>AbortSignal</code> during SQLite admission, scoped waits, nested rollback, worker termination recovery, timeout and empty codes, portable JSON limits, decode-before-delete, OPFS quota and reopen, and JSON, JSONL and SQLite exchange. The Rust, Python 2.5 and browser clients exchanged all 27 ordered transport cases. The browser gate reports 448/448 JavaScript lines, 976/976 sites, 504/504 Wasm glue lines and 43/43 reachable branch outcomes.</p>
+<h3>Closed gaps</h3><p>queue.rs now covers the zero-timeout decode error, the has-item query error, the post-decode deadline guard, the JSON clock query, metadata serialization failure, the count query error and the rejected insert row count. queue_schema.rs covers the read-only bootstrap probe, table creation failure, column-check function error, index lookup authorization error, index creation failure and index authorization error. Branch outcomes include the Session zero-timeout arm, the nonfinite-timestamp operand and the insert row-count comparison.</p>
+<p>The new cases live in <code>tests/queue.rs</code> and <code>src/queue_coverage_tests.rs</code>. The latter is a test-only module excluded from production accounting. Each case asserts observable behavior, not a coverage counter.</p>
+<h2>Gate status</h2><p>At <code>1e622aa</code> the shared native suite and three explicit installed-release exchanges passed. The Node worker probe passed, and the exact eleven-module gate passed at 2,136/2,136 lines and 332/332 branch outcomes. Three negative checks exit 1: a mutated Node source digest, a one-line expectation change, and native-only lanes. The repository <code>rift check</code> passes with the existing undocumented <code>wrapper</code> warning, and the changed Rust files pass <code>rustfmt --check</code>.</p><p>The Python 3.12/3.14 and Chromium lanes remain outstanding for the five-lane integration. The coordinator owns the installed Python profiles, and the JavaScript worker task owns the browser adapter. No shared engine semantics changed; only regression tests and coverage tooling were added.</p></html>
