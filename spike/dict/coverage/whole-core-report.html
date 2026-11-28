@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shared Rust core coverage audit</title>
+<style>
+:root { color-scheme: light dark; font: 16px/1.55 system-ui, sans-serif; }
+body { max-width: 76rem; margin: 2rem auto; padding: 0 1rem; }
+h1, h2 { line-height: 1.2; }
+h2 { margin-top: 2rem; }
+.table, pre { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: .4rem .6rem; border-bottom: 1px solid #80808066; text-align: right; }
+th:first-child { text-align: left; }
+tr:last-child { font-weight: 700; }
+pre { background: #80808016; padding: .8rem; }
+code { font-family: ui-monospace, monospace; }
+li + li { margin-top: .35rem; }
+</style>
+<main>
+<h1>Shared Rust core coverage audit</h1>
+<p>Baseline <code>a607d7d</code>, branch <code>whole-core-coverage</code>. The five execution profiles cover <strong>1724/1725 executable source lines</strong> and <strong>272/278 source branch outcomes</strong>. Dictionary and list implementation lines reach 100% in the union. The measured misses are in shared database and lease code.</p>
+<h2>Executable source lines</h2>
+<div class="table"><table><thead><tr><th>Source</th><th>Native</th><th>Python 3.12</th><th>Python 3.14</th><th>Python union</th><th>Browser WASM</th><th>Worker WASM</th><th>WASM union</th><th>All inputs</th></tr></thead><tbody>
+<tr><th scope="row">dictionary.rs</th><td>362/363</td><td>252/363</td><td>147/363</td><td>252/363</td><td>250/356</td><td>108/356</td><td>250/356</td><td>363/363</td></tr>
+<tr><th scope="row">format.rs</th><td>180/180</td><td>172/180</td><td>157/180</td><td>172/180</td><td>144/152</td><td>0/152</td><td>144/152</td><td>180/180</td></tr>
+<tr><th scope="row">fracdex.rs</th><td>38/38</td><td>34/38</td><td>22/38</td><td>34/38</td><td>34/38</td><td>25/38</td><td>34/38</td><td>38/38</td></tr>
+<tr><th scope="row">json.rs</th><td>111/111</td><td>83/111</td><td>52/111</td><td>83/111</td><td>92/111</td><td>46/111</td><td>92/111</td><td>111/111</td></tr>
+<tr><th scope="row">lib.rs</th><td>448/449</td><td>394/449</td><td>316/449</td><td>394/449</td><td>291/347</td><td>272/347</td><td>298/347</td><td>467/468</td></tr>
+<tr><th scope="row">list.rs</th><td>321/321</td><td>293/321</td><td>87/321</td><td>293/321</td><td>262/317</td><td>121/317</td><td>275/317</td><td>321/321</td></tr>
+<tr><th scope="row">list_schema.rs</th><td>81/81</td><td>56/81</td><td>45/81</td><td>56/81</td><td>56/81</td><td>45/81</td><td>56/81</td><td>81/81</td></tr>
+<tr><th scope="row">operation.rs</th><td>62/64</td><td>50/64</td><td>45/64</td><td>50/64</td><td>25/25</td><td>25/25</td><td>25/25</td><td>64/64</td></tr>
+<tr><th scope="row">security.rs</th><td>99/99</td><td>92/99</td><td>23/99</td><td>92/99</td><td>93/99</td><td>88/99</td><td>93/99</td><td>99/99</td></tr>
+<tr><th scope="row">Total</th><td>1702/1706</td><td>1426/1706</td><td>894/1706</td><td>1426/1706</td><td>1247/1526</td><td>730/1526</td><td>1267/1526</td><td>1724/1725</td></tr>
+</tbody></table></div>
+<h2>Branch outcomes</h2>
+<div class="table"><table><thead><tr><th>Source</th><th>Native</th><th>Python 3.12</th><th>Python 3.14</th><th>Python union</th><th>Browser WASM</th><th>Worker WASM</th><th>WASM union</th><th>All inputs</th></tr></thead><tbody>
+<tr><th scope="row">dictionary.rs</th><td>35/36</td><td>21/36</td><td>10/36</td><td>21/36</td><td>25/34</td><td>7/34</td><td>25/34</td><td>36/36</td></tr>
+<tr><th scope="row">format.rs</th><td>30/30</td><td>29/30</td><td>21/30</td><td>29/30</td><td>29/30</td><td>0/30</td><td>29/30</td><td>30/30</td></tr>
+<tr><th scope="row">fracdex.rs</th><td>12/12</td><td>9/12</td><td>5/12</td><td>9/12</td><td>9/12</td><td>6/12</td><td>9/12</td><td>12/12</td></tr>
+<tr><th scope="row">json.rs</th><td>10/10</td><td>8/10</td><td>3/10</td><td>8/10</td><td>8/10</td><td>3/10</td><td>8/10</td><td>10/10</td></tr>
+<tr><th scope="row">lib.rs</th><td>100/106</td><td>67/106</td><td>46/106</td><td>67/106</td><td>48/80</td><td>42/80</td><td>48/80</td><td>100/106</td></tr>
+<tr><th scope="row">list.rs</th><td>36/36</td><td>35/36</td><td>6/36</td><td>35/36</td><td>32/36</td><td>11/36</td><td>34/36</td><td>36/36</td></tr>
+<tr><th scope="row">list_schema.rs</th><td>18/18</td><td>9/18</td><td>6/18</td><td>9/18</td><td>9/18</td><td>6/18</td><td>9/18</td><td>18/18</td></tr>
+<tr><th scope="row">operation.rs</th><td>18/18</td><td>10/18</td><td>9/18</td><td>10/18</td><td>2/2</td><td>2/2</td><td>2/2</td><td>18/18</td></tr>
+<tr><th scope="row">security.rs</th><td>12/12</td><td>8/12</td><td>0/12</td><td>8/12</td><td>9/12</td><td>7/12</td><td>9/12</td><td>12/12</td></tr>
+<tr><th scope="row">Total</th><td>271/278</td><td>196/278</td><td>106/278</td><td>196/278</td><td>171/234</td><td>84/234</td><td>173/234</td><td>272/278</td></tr>
+</tbody></table></div>
+<h2>Source scope and counting</h2>
+<p>The audit scans Rust files under <code>spike/dict/src</code>. Scope includes the nine modules above, including platform-specific code when it has an LLVM mapping. It excludes <code>python.rs</code>, <code>python/</code>, <code>python_runtime.rs</code>, <code>web.rs</code>, the native test module and its declaration, and the inline tests at the end of <code>fracdex.rs</code>. Generated files and dependency code are outside the linked source-path filter. Every mapped production row in scope enters the denominator.</p>
+<p>Each line is a unique <code>(file, line)</code> from LLVM LCOV <code>DA</code> records. Each branch outcome is a unique <code>(file, start line and column, end line and column, outcome)</code> from LLVM JSON. A positive counter from any linked instantiation covers the source key. The combined columns union source keys and their hits across profiles. LLVM per-object summary totals can differ from these source counts. The TSV files record <code>1</code> for a hit, <code>0</code> for a mapped miss and <code>-</code> for an absent mapping. Raw per-input LCOV and LLVM JSON retain execution counts.</p>
+<h2>Uncovered lines and attempted reproductions</h2>
+<ul>
+<li><code>src/lib.rs:542</code> Return from Lease::drop when there is no connection guard. Its only constructor installs Some(guard), and the only take is inside Drop. Tests dropped live transactions both inside and outside Tokio, finished and borrowed sessions, and forced SQLite rollback before run and finish. Each actual Lease still reached Drop owning a guard. Constructing a Lease with None solely for a coverage hit would bypass this invariant.</li>
+</ul>
+<details><summary>All uncovered branch outcomes</summary><ul>
+<li><code>src/lib.rs:326:35–326:73</code> true</li>
+<li><code>src/lib.rs:470:24–470:56</code> false</li>
+<li><code>src/lib.rs:471:24–471:57</code> false</li>
+<li><code>src/lib.rs:472:24–472:51</code> false</li>
+<li><code>src/lib.rs:508:27–508:39</code> true</li>
+<li><code>src/lib.rs:541:13–541:24</code> false</li>
+</ul></details>
+<h2>Executed inputs</h2>
+<ul>
+<li><strong>Native.</strong> Rust 1.96.0 and the matching LLVM tools on Linux x86-64 with SQLite 3.45.1 at runtime. The suite passed 29 crate unit tests, 9 dictionary engine tests, 13 list tests, 5 parent multiprocess tests and the public dictionary integration test. The subprocess suite covered real writer contention, snapshots, deadlines and writer crash recovery. Both separately selected tests against the installed Beaver 2.5.0 reference passed.</li>
+<li><strong>Installed Python wheels.</strong> Retained genuine Python 3.12 and 3.14 profiles from the binding verification checkout at <code>835e565</code>. The Python 3.12 run passed 61 pytest cases, 768 oracle steps, dictionary conformance and cross-client file and dump exchanges. Python 3.14 added focused SQLite compatibility and streaming cases. The collector verified all in-scope production source against this checkout before exporting either extension's maps. Profile provenance and original commands are in <code>/mnt/data/beaver-list-python-verify-final/resume.sh</code> and its run log <code>/mnt/data/beaver-list-python-verify-resume.log</code>.</li>
+<li><strong>Browser WASM.</strong> Chromium 159 ran the list browser suite against the instrumented wasm-bindgen worker and OPFS. It passed 2,492 list assertions and 143 dictionary assertions. Eleven worker instances supplied real LLVM counter snapshots.</li>
+<li><strong>Worker WASM.</strong> The Node worker exercised linked Rust SQLite directly. Assertions cover list mutations and rollback, encrypted dictionary creation and reopening, a held-session timeout, and SQLite's locked-error translation.</li>
+</ul>
+<h2>Reproduce</h2>
+<p>Run from <code>spike/dict</code> with the tools and reference environment in <code>coverage/README.md</code>. Use a reusable Cargo target, a supported SQLite library and fresh output directories on the scratch volume. Use the Chromium installation matching Playwright and the V8 coverage runner's Node dependencies for the browser job.</p>
+<pre><code># Collect fresh native and WASM profiles
+evidence=/path/to/fresh/evidence
+export CARGO_TARGET_DIR=/path/to/reusable/coverage-target
+export BEAVER_REFERENCE_PYTHON=/path/to/beaver-2.5/bin/python
+export LIST_PYTHON=/path/to/playwright-env/bin/python
+export WASM_BINDGEN=/path/to/wasm-bindgen
+LIST_COVERAGE_DIR="$evidence/native" bash coverage/native_core.sh
+LIST_COVERAGE_DIR="$evidence/probe" bash coverage/wasm_core.sh
+LIST_COVERAGE_DIR="$evidence/browser" bash tests/list_coverage.sh
+
+# Export coverage from the recorded manifest
+llvm="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/^host:/ {print $2}')/bin"
+python3 coverage/whole_core.py "$evidence/final-manifest.json" \
+    "$evidence/final-report" --llvm-cov "$llvm/llvm-cov"</code></pre>
+<p>For a fresh audit, use the new native <code>native.profdata</code> and the test executables with <code>profile.test</code> and a non-null <code>executable</code> in <code>native-artifacts.jsonl</code>. Run the Python binding verifier with coverage instrumentation and use each merged Rust profile and its installed <code>_native*.so</code>. Use <code>coverage.wasm</code> from before wasm-bindgen for each WASM profile. Each manifest <code>crate</code> names the original mapped source checkout. Preserve file times when copying linked objects. The collector exits with status 1 when measured source lines remain uncovered, after writing the complete results.</p>
+<p>The committed <code>whole-core-lines.tsv</code> and <code>whole-core-branches.tsv</code> contain the recorded result for every measured source key. The manifest below reproduces this audit with the retained objects and profiles.</p>
+<details><summary>Manifest for the recorded audit</summary><pre><code>{
+  &quot;native&quot;: {
+    &quot;crate&quot;: &quot;/mnt/data/beaver-whole-core/spike/dict&quot;,
+    &quot;profile&quot;: &quot;/mnt/data/beaver-whole-evidence/native6/native.profdata&quot;,
+    &quot;objects&quot;: [
+      &quot;/mnt/data/beaver-whole-evidence/objects/multiprocess-aca9b9133f234a32&quot;,
+      &quot;/mnt/data/beaver-whole-evidence/objects/engine-27b38e1144f2e53b&quot;,
+      &quot;/mnt/data/beaver-whole-evidence/objects/list-49396dc26f04492e&quot;,
+      &quot;/mnt/data/beaver-whole-evidence/objects/native-2bab76b9df9483f4&quot;,
+      &quot;/mnt/data/beaver-whole-evidence/objects/beaver_dict-0d9a4212bd2ec049&quot;
+    ]
+  },
+  &quot;python312&quot;: {
+    &quot;crate&quot;: &quot;/mnt/data/beaver-list-python-verify/spike/dict&quot;,
+    &quot;profile&quot;: &quot;/mnt/data/beaver-whole-evidence/objects/python312.profdata&quot;,
+    &quot;objects&quot;: [
+      &quot;/mnt/data/beaver-whole-evidence/objects/python312.so&quot;
+    ]
+  },
+  &quot;python314&quot;: {
+    &quot;crate&quot;: &quot;/mnt/data/beaver-list-python-verify/spike/dict&quot;,
+    &quot;profile&quot;: &quot;/mnt/data/beaver-whole-evidence/objects/python314.profdata&quot;,
+    &quot;objects&quot;: [
+      &quot;/mnt/data/beaver-whole-evidence/objects/python314.so&quot;
+    ]
+  },
+  &quot;wasm-browser&quot;: {
+    &quot;crate&quot;: &quot;/mnt/data/beaver-whole-core/spike/dict&quot;,
+    &quot;profile&quot;: &quot;/mnt/data/beaver-whole-evidence/browser/browser.profdata&quot;,
+    &quot;objects&quot;: [
+      &quot;/mnt/data/beaver-whole-evidence/browser/coverage.wasm&quot;
+    ]
+  },
+  &quot;wasm-probe&quot;: {
+    &quot;crate&quot;: &quot;/mnt/data/beaver-whole-core/spike/dict&quot;,
+    &quot;profile&quot;: &quot;/mnt/data/beaver-whole-evidence/probe4/wasm.profdata&quot;,
+    &quot;objects&quot;: [
+      &quot;/mnt/data/beaver-whole-evidence/probe4/coverage.wasm&quot;
+    ]
+  }
+}
+</code></pre></details>
+</main>
+</html>
