@@ -37,9 +37,19 @@ async function operations(db, d) {
     await rejects(d.set("bad", {sparse: Array(1)}), "INVALID_DATA");
     await rejects(d.set("\ud800", 0), "INVALID_DATA");
     await rejects(d.set("bad", "\ud800"), "INVALID_DATA");
-    await rejects(d.set("bad", {"$serde_json::private::Number": "42"}), "INVALID_DATA");
     equal(await d.contains("bad"), false);
     await rejects(d.setBatch(["ab"]), "INVALID_DATA");
+
+    const property = "$serde_json::private::Number";
+    const marker = {[property]: "42"};
+    const nested = {array: [marker, {[property]: "label", second: 42}]};
+    await d.set("marker", marker);
+    equal(await d.get("marker"), marker);
+    await d.setBatch([["marker", nested]]);
+    equal(await d.get("marker"), nested);
+    equal(await d.pop("marker"), nested);
+    equal(await d.fetch("marker", marker), marker);
+    equal(await d.pop("marker", marker), marker);
 
     await d.set("ttl", 1, 0.01);
     await delay(40);
@@ -134,8 +144,19 @@ async function interchange(db) {
         equal(await (await file.getFile()).text(), text);
         await rejects(d.load(document(first, last), {format, signal: abort}), "CANCELLED");
         equal(await d.dump(options), text);
+        const marker = String.raw`{"key":"marker","value":[{"\u0024serde_json::private::Number":"42"},{"$serde_json::private::Number":"text","second":42}]}`;
+        const expected = [
+            {"$serde_json::private::Number": "42"},
+            {"$serde_json::private::Number": "text", second: 42},
+        ];
+        await d.load(document(marker, marker), {format, strategy: "append"});
+        equal(await d.get("marker"), expected);
+        await copy.load(await d.dump(options), options);
+        equal(await copy.get("marker"), expected);
+        const unsafe = '{"key":"large","value":340282366920938463463374607431768211455}';
+        await rejects(d.load(document(marker, unsafe), options), "INVALID_DATA");
+        equal(await d.get("marker"), expected);
     }
-    await rejects(d.load(String.raw`{"items":[{"key":"bad","value":{"\u0024serde_json::private::Number":"42"}}]}`), "INVALID_DATA");
     await rejects(d.load(Uint8Array.of(255)), "INVALID_DATA");
     const original = await (await file.getFile()).text();
     const exportAbort = new AbortController();

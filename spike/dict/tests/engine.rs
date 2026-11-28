@@ -9,6 +9,102 @@ struct Profile {
     count: u128,
 }
 
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+struct JsonPayload {
+    #[serde(rename = "$serde_json::private::Number")]
+    label: String,
+    #[serde(deserialize_with = "beaver_dict::deserialize_json_value")]
+    nested: Value,
+    integer: u128,
+}
+
+#[tokio::test]
+async fn json_properties_and_numbers_survive_storage_and_interchange() {
+    use beaver_dict::{parse_json, parse_json_slice};
+
+    const PROPERTY: &str = "$serde_json::private::Number";
+    let nested = json!([{(PROPERTY): "42"}, {(PROPERTY): "label", "second": 42}]);
+    let literal = r#"[{"$serde_json::private::Number":"42"},{"\u0024serde_json::private::Number":"label","second":42}]"#;
+    assert_eq!(parse_json(literal).unwrap(), nested);
+    assert_eq!(parse_json_slice(literal.as_bytes()).unwrap(), nested);
+    assert!(parse_json(&format!("{literal} null")).is_err());
+    assert_eq!(parse_json("42").unwrap(), json!(42));
+    assert_eq!(
+        parse_json("340282366920938463463374607431768211456")
+            .unwrap()
+            .to_string(),
+        "340282366920938463463374607431768211456"
+    );
+
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let plain = db.dict("plain");
+    let vault = db.encrypted_dict("vault", "fixture".into()).await.unwrap();
+    let payload = JsonPayload {
+        label: "42".into(),
+        nested: nested.clone(),
+        integer: u128::MAX,
+    };
+    plain.set_typed("item", &payload, None).await.unwrap();
+    assert_eq!(
+        plain.get_typed::<JsonPayload>("item").await.unwrap(),
+        payload
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let item = format!(
+        r#"{{"key":"item","value":{{"\u0024serde_json::private::Number":"42","nested":{literal},"integer":{}}}}}"#,
+        u128::MAX
+    );
+    for format in [Format::Json, Format::JsonLines] {
+        let input = match format {
+            Format::Json => format!(r#"{{"items":[{item}]}}"#),
+            Format::JsonLines => format!("{item}\n"),
+        };
+        vault
+            .import(
+                format,
+                LoadStrategy::Overwrite,
+                Cursor::new(input.into_bytes()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            vault.get_typed::<JsonPayload>("item").await.unwrap(),
+            payload
+        );
+        let path = dir.path().join("dump");
+        vault.export_file(format, path.clone()).await.unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(&u128::MAX.to_string()));
+        assert!(text.contains(&format!(r#""{PROPERTY}":"42""#)));
+        plain
+            .import(
+                format,
+                LoadStrategy::Overwrite,
+                std::io::BufReader::new(std::fs::File::open(path).unwrap()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            plain.get_typed::<JsonPayload>("item").await.unwrap(),
+            payload
+        );
+    }
+
+    let tx = db.transaction().await.unwrap();
+    tx.call(
+        "batch".into(),
+        "plain".into(),
+        String::new(),
+        json!([["batch", nested, null]]),
+        None,
+    )
+    .await
+    .unwrap();
+    tx.finish(true).await.unwrap();
+    assert_eq!(plain.get("batch").await.unwrap(), nested);
+}
+
 #[tokio::test]
 async fn typed_roundtrip_and_keyset_pages() {
     let db = Database::open(":memory:".into()).await.unwrap();
@@ -327,9 +423,16 @@ async fn released_25_encryption_and_dump_exchange() {
     let vault = db.encrypted_dict("python", "test-🔑".into()).await.unwrap();
     assert_eq!(
         vault.get("python").await.unwrap(),
-        json!({"unicode":"café","integer":u128::MAX})
+        json!({"unicode":"café","integer":u128::MAX,"nested":{"$serde_json::private::Number":"42"}})
     );
-    vault.set("rust", json!({"value":42}), None).await.unwrap();
+    vault
+        .set(
+            "rust",
+            json!({"value":42,"nested":{"$serde_json::private::Number":"42","second":7}}),
+            None,
+        )
+        .await
+        .unwrap();
     let from_rust = db.encrypted_dict("rust", "test-🔑".into()).await.unwrap();
     for (format, extension) in [(Format::Json, "json"), (Format::JsonLines, "jsonl")] {
         let interchange = dump.with_extension(extension);
@@ -343,7 +446,7 @@ async fn released_25_encryption_and_dump_exchange() {
             .unwrap();
         assert_eq!(
             from_rust.get("python").await.unwrap(),
-            json!({"unicode":"café","integer":u128::MAX})
+            json!({"unicode":"café","integer":u128::MAX,"nested":{"$serde_json::private::Number":"42"}})
         );
         from_rust.export_file(format, interchange).await.unwrap();
     }

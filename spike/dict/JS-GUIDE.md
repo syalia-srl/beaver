@@ -45,9 +45,10 @@ accept null, booleans, strings, dense arrays, plain objects and finite JS
 numbers. Integer numbers must be in `[-(2**53 - 1), 2**53 - 1]`. Fractional
 numbers use JavaScript's floating-point rounding and negative zero is written
 as zero. BigInt, `undefined`, functions, symbols, accessors, class instances
-and cycles are rejected. The current engine misreads the object property
-`$serde_json::private::Number` as a numeric marker. The browser rejects that
-property in writes and imports until the engine can preserve it.
+and cycles are rejected. Objects accept arbitrary property names, including
+`$serde_json::private::Number`. The same number limits apply to imported
+JSON and JSONL. An export as JSON text can carry exact native numbers that
+cannot be returned as JS Number values or loaded through the browser API.
 
 - `set(key, value, ttlSeconds?, {signal}?)`, `get(key, {signal}?)`,
   `delete(key, {signal}?)`, `contains(key, {signal}?)`, `count({signal}?)`

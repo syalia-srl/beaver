@@ -45,6 +45,42 @@ spike interface. New adapters should use the typed methods below.
   Entries apply in input order in one savepoint. A failed batch leaves the
   surrounding transaction available for subsequent operations.
 
+### JSON conversion at binding boundaries
+
+Use `beaver_dict::parse_json(&text)` or `beaver_dict::parse_json_slice(&bytes)`
+for a complete JSON value. These helpers preserve arbitrary object property
+names and use Serde JSON's arbitrary-precision numbers. Serialize engine
+values with `serde_json::to_string`, `to_vec`, or `to_writer`.
+
+For Python, call the helpers after Python or Pydantic produces JSON and
+before passing values to `set`, `fetch`, or `pop`. For batches, decode the
+complete JSON payload with the helper before unpacking rows, or
+parse each value with the helper while building `Vec<SetEntry>`. Move each
+decoded `Value` directly into its entry. Pass JSON and JSONL dump input to
+the streaming engine `import` and leave file parsing to the engine. For
+output, pass serialized JSON back to Python's decoder, which supports large
+integers. Keep Python-only defaults in Python.
+
+The helpers use the `serde_json::Value` model. Object member order and
+duplicate members are discarded (the last value wins). JSON strings must
+decode to Unicode scalar values, and regular Serde JSON parsing limits
+nesting depth. Numbers retain precision, while spelling and formatting may
+change. JSON has no NaN or infinity literals. Serde serialization converts
+nonfinite Rust floats to null. Rust numeric targets still have their own
+range and precision limits.
+
+For typed reads, use `get` for a top-level `Value`. Add
+`#[serde(deserialize_with = "beaver_dict::deserialize_json_value")]` to a
+`Value` field in a typed struct. This hook preserves nested arrays, objects,
+and exact numbers. Ordinary typed map or struct keys work directly. Serde
+JSON's upstream `Value::deserialize` still interprets its private number
+marker, including when called by a generic typed read or inside another
+type. Use the helper instead of `serde_json::from_str::<Value>`,
+`from_slice::<Value>`, or a `from_value` conversion through unannotated
+`Value` fields. Serde JSON also uses the marker as an internal Serde **struct
+name** when serializing its Number type. Custom serializers must avoid
+impersonating that protocol. The marker is a valid JSON property name.
+
 ## Transactions and cancellation
 
 - Call `db.transaction().await` for a write root. Use

@@ -1,10 +1,11 @@
-use crate::{Dictionary, Result, check_cancel, dictionary};
+use crate::{Dictionary, Result, check_cancel, dictionary, json::JsonValue};
 use serde::{
     Deserialize, Serialize,
     de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     fmt,
     io::{BufRead, Write},
 };
@@ -31,22 +32,20 @@ pub trait StagedOutput: Write {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(try_from = "serde_json::Map<String, Value>")]
+#[serde(try_from = "BTreeMap<String, JsonValue>")]
 struct Item {
     key: String,
     value: Value,
 }
 
-impl TryFrom<serde_json::Map<String, Value>> for Item {
+impl TryFrom<BTreeMap<String, JsonValue>> for Item {
     type Error = &'static str;
 
-    fn try_from(
-        mut fields: serde_json::Map<String, Value>,
-    ) -> std::result::Result<Self, Self::Error> {
-        let Some(Value::String(key)) = fields.remove("key") else {
+    fn try_from(mut fields: BTreeMap<String, JsonValue>) -> std::result::Result<Self, Self::Error> {
+        let Some(JsonValue(Value::String(key))) = fields.remove("key") else {
             return Err("dictionary entry requires a string key");
         };
-        let value = fields
+        let JsonValue(value) = fields
             .remove("value")
             .ok_or("dictionary entry requires a value")?;
         Ok(Self { key, value })

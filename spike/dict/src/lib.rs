@@ -1,10 +1,12 @@
 //! Async dictionary storage sharing Beaver 2.5's SQLite format.
 mod dictionary;
 mod format;
+mod json;
 mod security;
 
 pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry};
 pub use format::{Format, LoadStrategy, StagedOutput};
+pub use json::{deserialize_json_value, parse_json, parse_json_slice};
 
 use async_lock::{Mutex as AsyncMutex, MutexGuardArc};
 use futures_lite::future::race;

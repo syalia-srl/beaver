@@ -180,15 +180,15 @@ impl Dict {
             validate_portable_json(input.as_bytes())?;
             let dict = &self.0;
             match op.as_str() {
-                "set" => dict.set(&key, serde_json::from_str(&input)?, ttl).await?,
+                "set" => dict.set(&key, crate::parse_json(&input)?, ttl).await?,
                 "get" => return portable_json(dict.get(&key).await?),
                 "fetch" => {
-                    return portable_json(dict.fetch(&key, serde_json::from_str(&input)?).await?);
+                    return portable_json(dict.fetch(&key, crate::parse_json(&input)?).await?);
                 }
                 "pop" => {
                     // The client always supplies a transaction-scoped dictionary.
                     // Check an existing value before the engine can delete it.
-                    let fallback = serde_json::from_str(&input)?;
+                    let fallback = crate::parse_json(&input)?;
                     match dict.get(&key).await {
                         Ok(value) => {
                             portable_json(value)?;
@@ -202,7 +202,10 @@ impl Dict {
                 "contains" => return portable_json(dict.contains(&key).await?),
                 "count" => return portable_json(dict.count().await?),
                 "clear" => dict.clear().await?,
-                "batch" => dict.set_batch(serde_json::from_str(&input)?).await?,
+                "batch" => {
+                    dict.set_batch(crate::json::batch_entries(serde_json::from_str(&input)?))
+                        .await?
+                }
                 _ => return Err(Error::Invalid("unknown dictionary operation".into())),
             }
             Ok("null".into())
@@ -299,19 +302,6 @@ fn validate_portable_json(bytes: &[u8]) -> io::Result<()> {
                         b'\\' if index < bytes.len() => index += 1,
                         _ => {}
                     }
-                }
-                let token = &bytes[start..index];
-                // serde_json with arbitrary_precision interprets this object
-                // property as a number instead of keeping the original value.
-                if (token.contains(&b'$') || token.contains(&b'\\'))
-                    && bytes[index..].iter().find(|b| !b.is_ascii_whitespace()) == Some(&b':')
-                    && serde_json::from_slice::<String>(token)
-                        .is_ok_and(|key| key == "$serde_json::private::Number")
-                {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "the engine reserves the $serde_json::private::Number property",
-                    ));
                 }
             }
             b'-' | b'0'..=b'9' => {

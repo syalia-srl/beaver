@@ -129,12 +129,12 @@ impl Credential {
         match credential {
             Some(credential) => {
                 let token = URL_SAFE.decode(raw).map_err(|_| Error::Ciphertext)?;
-                Ok(serde_json::from_slice(&decrypt(
+                Ok(crate::parse_json_slice(&decrypt(
                     &credential.cipher,
                     &token,
                 )?)?)
             }
-            None => Ok(serde_json::from_str(raw)?),
+            None => Ok(crate::parse_json(raw)?),
         }
     }
 }

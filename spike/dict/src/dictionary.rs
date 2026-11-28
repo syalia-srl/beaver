@@ -1,5 +1,6 @@
 use crate::{
     Database, Error, Result, Session, check_cancel,
+    json::batch_entries,
     security::{Credential, now},
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -105,7 +106,10 @@ impl Session {
             "contains" => Ok(json!(dict.contains(&key).await?)),
             "count" => Ok(json!(dict.count().await?)),
             "items" => Ok(json!(dict.items().await?)),
-            "batch" => Ok(json!(dict.set_batch(serde_json::from_value(value)?).await?)),
+            "batch" => Ok(json!(
+                dict.set_batch(batch_entries(serde_json::from_value(value)?))
+                    .await?
+            )),
             _ => Err(Error::Invalid(format!("unknown operation: {op}"))),
         }
     }
@@ -200,6 +204,9 @@ impl Dictionary {
         self.set(key, to_json(value)?, ttl).await
     }
 
+    /// For a top-level untyped value, use [Self::get]. For an untyped field
+    /// inside a Serde type, use [crate::deserialize_json_value] as its
+    /// `deserialize_with` hook to preserve all JSON property names.
     pub async fn get_typed<T: DeserializeOwned>(&self, key: &str) -> Result<T> {
         Ok(serde_json::from_value(self.get(key).await?)?)
     }
@@ -377,7 +384,7 @@ fn validate_namespace(name: &str) -> Result<()> {
 
 // JSON has no nonfinite values. Serde JSON normalizes nonfinite floats to null.
 fn to_json<T: Serialize>(value: T) -> Result<Value> {
-    Ok(serde_json::to_value(value)?)
+    Ok(crate::parse_json(&serde_json::to_string(&value)?)?)
 }
 
 pub(crate) fn set(
