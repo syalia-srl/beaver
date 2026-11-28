@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beaver Python list client</title>
+<style>
+body{max-width:54rem;margin:2rem auto;padding:0 1rem;font:1rem/1.55 system-ui,sans-serif;color:#17232a}
+h1,h2{line-height:1.2}pre{overflow:auto;padding:1rem;background:#eff3f4}code{font-size:.9em;overflow-wrap:anywhere}li{margin:.45rem 0}
+table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #cbd4d8;padding:.45rem;text-align:left}td:not(:first-child){white-space:nowrap}
+</style>
+</head>
+<body>
+<h1>Beaver Python list client</h1>
+<p>The Linux wheel <code>beaver-dict-spike</code> exposes the async list manager as
+<code>beaver_spike.AsyncBeaverDB.list(name, model=None)</code>. List and dictionary
+managers can share one SQLite file and one transaction in the same asyncio task.</p>
+<pre><code>import asyncio
+from io import StringIO
+
+from beaver_spike import AsyncBeaverDB
+from pydantic import BaseModel
+
+
+class Entry(BaseModel):
+    task: str
+
+
+async def main():
+    async with AsyncBeaverDB("example.db") as db:
+        rows = db.list("entries", model=Entry)
+        async with db.transaction():
+            await rows.clear()
+            async with rows.batched() as batch:
+                batch.push(Entry(task="write"))
+                batch.prepend(Entry(task="read"))
+            await db.dict("state").set("entries", await rows.count())
+        assert [row.task for row in await rows.get(slice(None))] == ["read", "write"]
+        data = StringIO()
+        await rows.dump(data, format="jsonl")
+        data.seek(0)
+        await db.list("copy", model=Entry).load(data, format="jsonl")
+        await rows.dump_file("entries.json")
+
+
+asyncio.run(main())</code></pre>
+
+<h2>Operations and errors</h2>
+<ul>
+<li><code>get</code>, <code>set</code> and <code>delete</code> accept zero-based indices.
+Negative indices count from the end. An out-of-range index raises <code>IndexError</code>.
+An object without the integer indexing protocol raises <code>TypeError</code>.
+<code>insert</code> clips positions to the ends and inserts all negative positions at the head.</li>
+<li><code>get(slice(...))</code> returns a list. The half-open bounds clip like Python
+list bounds. The omitted step and step one are supported. Other steps raise <code>ValueError</code>.</li>
+<li><code>count</code> counts duplicates. <code>contains</code> compares JSON types and values,
+ignoring object key order. <code>push</code> and <code>prepend</code> add to opposite ends.
+<code>pop</code> and <code>deque</code> remove and return the tail and head respectively.
+They return <code>None</code> for both an empty list and a removed JSON null.</li>
+<li><code>set</code>, <code>delete</code>, <code>insert</code>, <code>push</code>,
+<code>prepend</code>, <code>clear</code>, <code>load</code> and <code>dump_file</code>
+return <code>None</code>. A batch commits on normal exit. Pushes retain call order and
+prepends reverse it. Pending entries are discarded on exceptional exit.</li>
+<li>Plain managers use portable JSON. Python preserves integers such as <code>2**200</code>.
+Python floats have host precision and range. Use <code>dump_file</code> or untyped JSONL
+interchange to carry JSON number tokens without converting them to host floats. JavaScript
+readers must choose a numeric representation capable of preserving large integer tokens.</li>
+<li>Pydantic instances are serialized with <code>model_dump_json()</code>. Typed managers
+validate writes, reads, removals, imports, and exports. Removal reads and validates the value
+before deleting it in the same transaction, including when the caller catches
+<code>ValidationError</code> and commits the outer scope.</li>
+</ul>
+
+<h2>Interchange, cancellation, and lifetimes</h2>
+<p>JSON dumps contain <code>metadata</code> and <code>items</code>. Pass a text stream to write
+JSON or JSONL, or omit the stream to return the JSON document as a Python dictionary.
+JSONL requires a stream. A supplied stream can retain partial output if its own write fails.
+<code>dump_file</code> publishes by replacing the destination after staging the complete export.
+A dump inside a transaction sees its writes, and publication survives a later rollback.</p>
+<p><code>load</code> defaults to overwrite. Append preserves existing values before the new values.
+Malformed JSON, duplicate properties in list values, duplicate <code>items</code>, invalid
+strategies and unsupported formats raise <code>ValueError</code>. Blank JSONL lines are skipped.
+Typed loads stream through the engine parser and stage validated values in a private temporary
+file. Storage failures and cancellation observed before commit preserve existing rows.
+Cancellation can race commit. A synchronous stream callback that is already blocked must
+return before its native worker can finish unwinding.</p>
+<p>A manager resolves its connection and transaction on every operation. Before connection
+or after close, an operation raises <code>SessionClosedError</code>. The manager can be used
+again after reopening the database. Once iteration obtains a snapshot, the iterator owns its
+ordered values and can finish after changes, transaction exit or database close. This uses
+memory proportional to the number and size of values. A root transaction controls commit or
+rollback across both modalities. Native contention can raise <code>TransactionTimeoutError</code>.
+A deferred read snapshot can raise <code>SnapshotConflictError</code> on promotion to a writer.</p>
+<p>The wheel covers the async list protocol and filesystem interchange. The released package's
+synchronous facade, HTTP transport, event hooks and public advisory locks are outside this port.</p>
+
+<h2>Reproduce verification</h2>
+<p>Install Rust with the matching <code>llvm-tools-preview</code> component, Python 3.14,
+<code>uv</code>, and a host SQLite shared library. From the repository root, run the wheel
+verification in a new directory. The published tests run unchanged with an adapter fixture
+that supplies a temporary SQLite file. The oracle comes directly from coordinator commit
+<code>01a1f7d</code>. Coverage tools read the installed module and native extension.</p>
+<pre><code>uv venv --python 3.12 /mnt/data/beaver-list-reference
+uv pip install --python /mnt/data/beaver-list-reference/bin/python 'beaver-db[remote]==2.5.0'
+spike/dict/tests/verify_python_list.sh \
+  /mnt/data/beaver-list-evidence \
+  /mnt/data/beaver-list-reference/bin/python</code></pre>
+<p>The runner defaults to the Python client Cargo target at
+<code>/mnt/data/beaver-build/python-client-target</code>, the shared Cargo cache at
+<code>/mnt/data/beaver-build/cargo</code> and SQLite at
+<code>/mnt/data/beaver-runtime-build/sqlite</code>. Set the corresponding environment variables
+to use different locations. Reuse the build target and choose a new evidence directory for each run.</p>
+
+<h2>Installed-wheel results</h2>
+<ul>
+<li>CPython 3.14.4 wheel, Rust 1.96.0, Maturin 1.16.0, Pydantic 2.14.4. The list,
+dictionary regression, and unchanged published local list suites passed all 34 tests.
+The independent oracle passed 768 operations across seeds 17, 71, and 2026 and verified
+three reopens.</li>
+<li>Beaver 2.5.0 and the spike wheel each opened and modified the other's SQLite file.
+Both producers reopened their own files and saw the changes. The two clients also passed
+8 cross-client dump imports and 8 same-client imports across JSON and JSONL, with
+plain and Pydantic values, Unicode, duplicates, null, and a 201-bit integer.</li>
+<li>The contention test verified 80 overlapping child-process appends and 81 unique
+fractional order keys including the seed row. It also checked a writer acquisition timeout,
+cancellation of a blocked append, and SQLite integrity after killing an uncommitted mixed
+list/dictionary writer. Separate tests covered deferred snapshot conflicts and cancellation
+while an untyped or typed import callback was blocked.</li>
+<li>The two released suites <code>test_lists.py</code> and <code>test_client_roundtrip_lists.py</code>
+passed all 21 tests on the installed Beaver 2.5.0 package. The 9 HTTP tests exercised the
+released transport. The 12 local tests also ran against the spike wheel as part of the 34.</li>
+<li>System CPython 3.12.3 and the rebuilt spike wheel passed all 5 tests in
+<code>test_native_runtime.py</code>. The standalone CPython 3.14.4 interpreter used for
+coverage has its own compiled-in SQLite. Two same-process lock checks in that suite failed
+when Python and the wheel loaded separate SQLite implementations. For same-process
+<code>sqlite3</code> access, use a Python interpreter that shares the wheel's SQLite library.
+The coverage runner uses 3.14 for coverage.py's branch-aware <code>sys.monitoring</code>,
+which records Python reader callbacks invoked by Rust worker threads.</li>
+</ul>
+
+<h2>Coverage of the installed adapters</h2>
+<table>
+<thead><tr><th>Scope</th><th>Executable lines hit / total</th><th>Branch outcomes hit / total</th></tr></thead>
+<tbody>
+<tr><td>Python changed list adapter</td><td>161 / 161 (100%)</td><td>30 / 30 (100%)</td></tr>
+<tr><td>Rust changed first-party adapter</td><td>235 / 235 (100%)</td><td>2 / 2 (100%)</td></tr>
+<tr><td>Rust changed with raw PyO3 macro attribution</td><td>235 / 236 (99.58%)</td><td>2 / 2 (100%)</td></tr>
+<tr><td>Whole Python client</td><td>459 / 491 (93.48%)</td><td>106 / 130 (81.54%)</td></tr>
+<tr><td>Whole Rust Python adapter, raw LLVM report</td><td>544 / 561 (96.97%)</td><td>12 / 14 (85.71%)</td></tr>
+</tbody>
+</table>
+<p>The Python slice includes 146 executable lines in <code>lists.py</code>, 11 in the shared
+reader in <code>_streams.py</code> and 4 changed executable lines in <code>__init__.py</code>.
+Coverage.py automatically excludes the static-only <code>TYPE_CHECKING</code> import block
+(<code>lists.py</code> lines 19–21). Runtime code uses no coverage exclusions. The Rust slice
+includes 26 hit changed executable lines in <code>python.rs</code> and 209 hit first-party
+lines in <code>python/lists.rs</code>. LLVM assigns one additional zero-count line to the
+<code>#[pymethods]</code> expansion at <code>python/lists.rs:23</code>. That count belongs to
+PyO3-generated wrappers for methods whose actual Rust bodies executed. It remains in the raw
+figures. The Rust branch counts are the outcomes reported by LLVM branch instrumentation.</p>
+<p>All remaining Python line gaps are in <code>__init__.py</code> at 71, 76, 107, 129,
+139–140, 160–163, 165–166, 186–187, 190, 195, 201, 213, 215, 241, 274, 291–292,
+314, 351, 365, 368, 386, 420, 422, 432, and 458. The missing Python branch arcs
+are 64→66, 70→71, 75→76, 106→107, 128→129, 138→139, 189→190, 194→195,
+200→201, 212→213, 214→215, 232→237, 240→241, 313→314, 350→351, 359→364,
+364→365, 367→368, 385→386, 417→420, 421→422, 427→432, 453→458, and 469→exit.</p>
+<p>Remaining raw Rust gaps are in <code>python.rs</code> (12 counted line mappings,
+including generated or expanded mappings), <code>python_runtime.rs</code> (4), and the
+list macro attribution above (1). The visible source lines with zero counts are
+<code>python.rs</code> 37, 41, 48, 133, 172, 327, 357, 362, 366, and 370 and
+<code>python_runtime.rs</code> 78–80 and 94. The two missing branches are the empty
+Rust input-buffer path at <code>python.rs:326</code> and the runtime-shutdown guard at
+<code>python_runtime.rs:77</code>. The runner writes <code>python-coverage.json</code>,
+<code>rust.json</code>, and <code>rust-lines.txt</code> with the raw records and counts.
+The whole-client figures cover the Python package and the three PyO3/runtime source files.
+Engine, third-party, JavaScript and WASM coverage are outside these denominators.</p>
+</body>
+</html>

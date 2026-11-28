@@ -1,5 +1,8 @@
 # Python dictionary client
 
+See the [Python list client guide](LIST-PYTHON-GUIDE.html) for list operations,
+transaction semantics, interoperability, and wheel verification.
+
 Build from this directory on Linux with CPython 3.12 or newer, Cargo, a C
 linker, Maturin 1.8 or newer within the 1.x series, and the host SQLite shared
 library. The verified configuration is Ubuntu 24.04 x86-64, CPython 3.12.3,

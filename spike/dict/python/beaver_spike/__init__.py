@@ -1,4 +1,4 @@
-"""Async Python client for the Beaver dictionary engine."""
+"""Async Python client for the Beaver dictionary and list engines."""
 
 from __future__ import annotations
 
@@ -13,6 +13,9 @@ from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel
 
+from ._streams import _ImportReader
+from .lists import AsyncBeaverList, AsyncListBatch
+
 from ._native import (
     BeaverIncompatibleSchemaError,
     CredentialError,
@@ -25,6 +28,8 @@ from ._native import (
 __all__ = [
     "AsyncBeaverDB",
     "AsyncBeaverDict",
+    "AsyncBeaverList",
+    "AsyncListBatch",
     "AsyncDictBatch",
     "BeaverIncompatibleSchemaError",
     "CredentialError",
@@ -82,6 +87,11 @@ class AsyncBeaverDB:
         self, name: str, model: type[T] | None = None, secret: str | None = None
     ) -> AsyncBeaverDict[T]:
         return AsyncBeaverDict(name, self, model, secret)
+
+    def list[T: BaseModel](
+        self, name: str, model: type[T] | None = None
+    ) -> AsyncBeaverList[T]:
+        return AsyncBeaverList(name, self, model)
 
     def _connected(self):
         if self._db is None:
@@ -384,23 +394,6 @@ class AsyncBeaverDict[T: BaseModel]:
         except asyncio.CancelledError:
             reader.canceled = True
             raise
-
-
-class _ImportReader:
-    def __init__(self, fp):
-        self.fp = fp
-        self.canceled = False
-
-    def read(self, size):
-        if self.canceled:
-            raise OSError("import canceled")
-        chunk = self.fp.read(size)
-        # The Python future and the engine's cancellation flag are updated on
-        # different threads. Do not let a read that unblocks after cancellation
-        # signal EOF and let the engine publish the import in that interval.
-        if self.canceled:
-            raise OSError("import canceled")
-        return chunk
 
 
 class _ImportObject(dict):
