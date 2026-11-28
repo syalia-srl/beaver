@@ -17,6 +17,7 @@ from ._native import (
     BeaverIncompatibleSchemaError,
     CredentialError,
     SessionClosedError,
+    SnapshotConflictError,
     TransactionTimeoutError,
     open_db,
 )
@@ -29,6 +30,7 @@ __all__ = [
     "CredentialError",
     "Dictionary",
     "SessionClosedError",
+    "SnapshotConflictError",
     "TransactionTimeoutError",
 ]
 
@@ -42,7 +44,7 @@ class _Scope:
 
 
 class AsyncBeaverDB:
-    def __init__(self, db_path: str, /, *, connection_timeout: float = 30.0):
+    def __init__(self, db_path: str, /, *, connection_timeout: float | None = None):
         self.path = str(db_path)
         self._timeout = connection_timeout
         self._db = None

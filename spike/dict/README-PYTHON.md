@@ -75,6 +75,13 @@ representation. Invalid inputs raise `TypeError`, `ValueError`, or Pydantic's
 a `TimeoutError` subclass. Finished scopes and closed connections report
 `SessionClosedError`.
 
+Native on-disk databases use WAL with FULL synchronous commits. Separate
+processes can read committed snapshots during a write. Writers wait their
+turn by default. Pass connection_timeout or a per-transaction timeout for a
+bounded wait. Use a write transaction from the start for read-modify-write.
+Promoting a stale deferred snapshot raises SnapshotConflictError. End the
+scope and decide whether to retry the entire application operation.
+
 An explicit transaction belongs to the asyncio task that enters it. A nested
 context in the same task shares the root transaction. If the root catches a
 nested error and commits, completed nested writes commit with it. Another task

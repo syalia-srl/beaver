@@ -11,6 +11,7 @@ use std::io::{BufReader, Read};
 
 create_exception!(_native, CredentialError, PyValueError);
 create_exception!(_native, TransactionTimeoutError, PyTimeoutError);
+create_exception!(_native, SnapshotConflictError, PyRuntimeError);
 create_exception!(_native, SessionClosedError, PyRuntimeError);
 create_exception!(_native, BeaverIncompatibleSchemaError, PyRuntimeError);
 
@@ -29,9 +30,8 @@ fn error(e: Error) -> PyErr {
         Error::UnsupportedSchema(_) | Error::LegacySchema(_) => {
             BeaverIncompatibleSchemaError::new_err(message)
         }
-        Error::LockTimeout => TransactionTimeoutError::new_err(
-            "database write lock or connection lease timed out, or the snapshot became stale",
-        ),
+        Error::LockTimeout => TransactionTimeoutError::new_err(message),
+        Error::SnapshotConflict => SnapshotConflictError::new_err(message),
         Error::SessionClosed => SessionClosedError::new_err(message),
         Error::Io(e) => {
             if let Some(python) = e.get_ref().and_then(|cause| cause.downcast_ref::<PyErr>()) {
@@ -64,13 +64,15 @@ fn data_format(format: &str) -> PyResult<Format> {
 struct Db(Database);
 
 #[pyfunction]
-fn open_db(py: Python<'_>, path: String, timeout: f64) -> PyResult<Bound<'_, PyAny>> {
-    let timeout = duration(timeout)?;
+fn open_db(py: Python<'_>, path: String, timeout: Option<f64>) -> PyResult<Bound<'_, PyAny>> {
+    let timeout = timeout.map(duration).transpose()?;
     future_into_py(py, async move {
-        Database::open_with_timeout(path, timeout)
-            .await
-            .map(Db)
-            .map_err(error)
+        match timeout {
+            Some(timeout) => Database::open_with_timeout(path, timeout).await,
+            None => Database::open(path).await,
+        }
+        .map(Db)
+        .map_err(error)
     })
 }
 
@@ -327,6 +329,10 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         .import("atexit")?
         .call_method1("register", (wrap_pyfunction!(shutdown, m)?,))?;
     m.add_function(wrap_pyfunction!(open_db, m)?)?;
+    m.add(
+        "SnapshotConflictError",
+        m.py().get_type::<SnapshotConflictError>(),
+    )?;
     m.add("CredentialError", m.py().get_type::<CredentialError>())?;
     m.add(
         "TransactionTimeoutError",

@@ -120,3 +120,36 @@ asyncio.run(main())
     assert process.returncode == 0, process.stderr
     assert marker.exists(), "the interpreter exited while the reader was running"
     assert marker.read_text() == "joined"
+
+
+@pytest.mark.asyncio
+async def test_snapshot_conflict_requires_a_fresh_transaction(tmp_path):
+    from beaver_spike import SnapshotConflictError
+
+    path = tmp_path / "snapshot.db"
+    async with AsyncBeaverDB(path) as reader, AsyncBeaverDB(path) as writer:
+        await writer.dict("state").set("count", 0)
+        with pytest.raises(SnapshotConflictError):
+            async with reader.transaction(write=False):
+                assert await reader.dict("state").get("count") == 0
+                await writer.dict("state").set("count", 1)
+                assert await reader.dict("state").get("count") == 0
+                await reader.dict("state").set("count", 2)
+        assert await reader.dict("state").get("count") == 1
+
+
+@pytest.mark.asyncio
+async def test_cancel_default_wait_with_independent_writer(tmp_path):
+    import asyncio
+
+    path = tmp_path / "blocked.db"
+    async with AsyncBeaverDB(path) as holder, AsyncBeaverDB(path) as waiter:
+        async with holder.transaction():
+            pending = asyncio.create_task(waiter.dict("state").set("cancelled", True))
+            await asyncio.sleep(0.05)
+            assert not pending.done()
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(pending, 2)
+        await waiter.dict("state").set("after", True)
+        assert not await waiter.dict("state").contains("cancelled")
