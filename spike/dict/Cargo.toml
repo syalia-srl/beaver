@@ -1,0 +1,30 @@
+[package]
+name = "beaver-dict-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "beaver_dict"
+crate-type = ["rlib", "cdylib"]
+
+[features]
+python = ["dep:pyo3", "dep:pyo3-async-runtimes"]
+
+[dependencies]
+rusqlite = {version = "0.43", features = ["bundled"]}
+async-lock = "3"
+serde_json = "1"
+thiserror = "2"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+pyo3 = { version = "0.27", features = ["extension-module"], optional = true }
+pyo3-async-runtimes = { version = "0.27", features = ["tokio-runtime"], optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+sqlite-wasm-rs = { version = "0.6", features = ["wasm-bindgen"] }
+sqlite-wasm-vfs = { version = "0.3", features = ["sahpool"] }
+js-sys = "0.3"
