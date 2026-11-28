@@ -49,7 +49,7 @@ fn duration(seconds: f64) -> PyResult<Duration> {
 }
 
 fn parse(raw: &str) -> PyResult<Value> {
-    serde_json::from_str(raw).map_err(|e| error(e.into()))
+    crate::parse_json(raw).map_err(|e| error(e.into()))
 }
 
 fn data_format(format: &str) -> PyResult<Format> {

@@ -90,7 +90,3 @@ Reserved namespaces, enabling encryption on populated plaintext dictionaries,
 and incompatible schemas are rejected. Events, the synchronous facade, remote
 APIs, public manager locks, read-only opens, other SQLite constructor tunables,
 and other modalities are outside this slice.
-
-The engine revision used for this slice fails on some JSON objects containing
-a literal `$serde_json::private::Number` key. The coordinator's acceptance
-fixture reaches this limitation when reading a dictionary written by Beaver 2.5.
