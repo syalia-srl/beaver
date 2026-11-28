@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beaver lists in a Chromium worker</title>
+<style>
+:root{color-scheme:light dark;font:1rem/1.6 system-ui,sans-serif}
+body{max-width:56rem;margin:2rem auto;padding:0 1rem}
+h1,h2{line-height:1.15} h2{margin-top:2rem}
+pre,table{border:1px solid #8887;border-radius:.35rem}
+pre{padding:.9rem;overflow:auto} code{font-size:.92em;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%} td,th{padding:.4rem .7rem;text-align:left;border-bottom:1px solid #8887}
+@media (max-width:40rem){td,th{padding:.3rem} code{font-size:.88em}}
+</style>
+</head>
+<body>
+<h1>Beaver lists in a Chromium worker</h1>
+<p>Serve <code>web/beaver.js</code> and the generated <code>web/pkg/</code> directory
+over HTTPS or localhost. Import the module in a dedicated module worker. One
+worker per origin and storage partition owns the OPFS pool. Reuse one
+connection per path in the worker. Use <code>:memory:</code> for temporary data.</p>
+
+<pre><code>// records-worker.js
+import {AsyncBeaverDB} from "./web/beaver.js";
+
+const db = await new AsyncBeaverDB("/records.db").connect();
+const records = db.list("records", {validate: value =&gt;
+    value !== null &amp;&amp; Number.isSafeInteger(value.id)
+});
+
+await db.transaction(async tx =&gt; {
+    const queue = tx.use(records);
+    await queue.batched(batch =&gt; {
+        batch.push({id: 20});
+        batch.prepend({id: 10});
+    });
+    await tx.dict("state").set("ready", true);
+});
+
+const last = await records.get(-1);
+for await (const value of records) {
+    self.postMessage(value);
+}
+await db.close();</code></pre>
+
+<h2>Operations and results</h2>
+<table>
+<thead><tr><th scope="col">Call</th><th scope="col">Result</th></tr></thead>
+<tbody>
+<tr><td><code>db.list(name, {validate}?)</code><br><code>tx.list(name, {validate}?)</code><br><code>tx.use(list)</code></td>
+<td>Synchronous handle construction. Names are case-sensitive and independent
+of dictionaries. <code>tx.use</code> binds a handle from this database or an
+ancestor callback scope and keeps its validator.</td></tr>
+<tr><td><code>count()</code>, <code>contains(value)</code></td>
+<td>Number of rows and a boolean membership result. Duplicates remain distinct
+rows. Membership compares decoded JSON, including array order and value types.
+Python 2.5 membership compares stored JSON text, so formatting differences can
+affect a Python membership lookup after a browser write.</td></tr>
+<tr><td><code>get(index)</code>, <code>set(index, value)</code>, <code>delete(index)</code></td>
+<td>Value or <code>undefined</code> for a mutation. Negative indices count
+from the end. An out-of-range index raises a <code>RangeError</code> with code
+<code>LIST_INDEX</code>.</td></tr>
+<tr><td><code>get({start, stop, step})</code>, <code>getSlice(slice?)</code></td>
+<td>Array from a half-open range. Endpoints default to the entire list, count
+from the end when negative and clamp at either end. Step defaults to
+one. Other steps reject with <code>INVALID_DATA</code>.</td></tr>
+<tr><td><code>push(value)</code>, <code>prepend(value)</code>, <code>insert(index, value)</code>, <code>clear()</code></td>
+<td><code>undefined</code>. Insertion clamps the index. Negative indices prepend.
+Positions at or past the length append.</td></tr>
+<tr><td><code>pop()</code>, <code>deque()</code></td>
+<td>Tail or head value. An empty list returns <code>undefined</code>. A stored
+<code>null</code> returns <code>null</code>.</td></tr>
+<tr><td><code>writeBatch(pushes, prepends)</code>, <code>batched(callback)</code></td>
+<td><code>undefined</code>. The first takes two iterables. The second gives
+the callback <code>push</code> and <code>prepend</code>, snapshots values as
+they are added and applies the complete batch after the callback succeeds.
+Push order is preserved. The most recent prepend becomes the head.
+The batch handle expires with its callback.</td></tr>
+<tr><td><code>values()</code>, <code>for await ... of list</code></td>
+<td>Async iterator over one owned snapshot, read on the first
+<code>next()</code>. The snapshot uses memory proportional to list size.
+It remains iterable after the manager or database closes and holds no SQLite
+lease.</td></tr>
+</tbody>
+</table>
+<p>Async methods take a final <code>{signal}</code> options object.
+List indices accept safe integer <code>Number</code> values and arbitrary
+<code>bigint</code> values. <code>getSlice({}, {signal})</code> reads the whole list.</p>
+
+<h2>Values and validation</h2>
+<p>Values are portable JSON. Use plain records, dense arrays, well-formed
+Unicode, booleans, null and finite numbers with safe integer values.
+Fractional numbers have JavaScript's usual precision. The engine accepts
+at most 125 nested arrays or objects per value. It rejects malformed JSON
+and duplicate properties in input text. It permits identical records in
+different rows. Preserve arbitrary-precision values on the native client
+or represent them as strings when they need to pass through JS.</p>
+<p><code>validate</code> is an optional synchronous predicate over a detached
+JSON value. Return <code>true</code> to accept the value. Other results and
+thrown exceptions reject with <code>INVALID_DATA</code>. The callback
+checks inputs to writes, membership and batches, and checks reads, snapshots
+and removal results. The typed import checks every value before mutation.
+Removal validates the selected end before deleting, inside a write transaction
+or the caller's current transaction. Nested list calls share the root's queue
+so a competing list call cannot replace the selected row between validation
+and deletion. A caught validation error leaves the list unchanged and the
+caller can still commit other operations. Dumps describe the stored snapshot
+and apply portable JSON checks without running the schema predicate.</p>
+
+<h2>Transactions, cancellation and errors</h2>
+<p><code>db.transaction(callback, {write, timeoutMs, signal})</code> defaults
+to a write transaction. <code>write: false</code> starts a deferred transaction
+and can still attempt a write. The timeout bounds acquisition. Use scoped
+list and dictionary handles together in the callback. A nested
+<code>tx.transaction</code> shares the root transaction. If you catch a
+nested callback's exception, its completed writes are eligible for root
+commit. A root callback exception or abort before commit rolls back the root.
+Manager handles expire on scope exit. An owned list snapshot can outlive
+the handle that read it.</p>
+<p>Abort can stop a pending acquisition, callback, staged import or dump.
+The worker processes abort events between synchronous Wasm calls. Once a
+commit or a file publication starts, cancellation can race its completion.
+The browser recovers committed SQLite data when a new worker opens the pool
+after termination. Error codes include <code>LIST_INDEX</code>,
+<code>INVALID_DATA</code>, <code>SESSION_CLOSED</code>,
+<code>LOCK_TIMEOUT</code>, <code>CANCELLED</code>,
+<code>UNSUPPORTED_SCHEMA</code> and <code>STORAGE_ERROR</code>.
+Browser file APIs can reject with a browser exception.</p>
+
+<h2>JSON and JSON Lines</h2>
+<pre><code>const root = await navigator.storage.getDirectory();
+const sink = await root.getFileHandle("records.jsonl", {create: true});
+await records.dump({format: "jsonl", sink});
+await records.load(await sink.getFile(), {format: "jsonl", strategy: "append"});</code></pre>
+<p><code>dump({format, sink, signal})</code> defaults to JSON. It returns a
+string when the sink is omitted and publishes once to a
+<code>FileSystemFileHandle</code> when supplied. A write, validation or
+cancellation failure before publication preserves an existing destination.
+A dump in a transaction can publish its uncommitted view. A later database
+rollback leaves the published file as it was written.</p>
+<p><code>load(source, {format, strategy, signal})</code> accepts a string,
+<code>Uint8Array</code>, <code>Blob</code> or <code>File</code> of UTF-8 bytes.
+A JSON document has an <code>items</code> array and may contain metadata.
+JSONL stores one value per nonblank line. Overwrite is the default. Append
+keeps the old rows first. Both strategies apply the whole input atomically.
+A JSON dump has <code>metadata</code> with type, name, count and UTC date.
+Interchange stages bytes in memory.</p>
+
+<h2>Reproduce the checks</h2>
+<p>Run from <code>spike/dict</code> with Rust 1.96, its
+<code>wasm32-unknown-unknown</code> and <code>llvm-tools</code> components,
+Clang 18, wasm-bindgen 0.2.130, Node.js and Chromium. The browser harness
+uses Python 3.14, Playwright 1.65.2 and the installed
+<code>beaver-db==2.5.0</code> package.</p>
+<pre><code># Configure an isolated test environment and reuse the browser build cache.
+export CARGO_HOME=/mnt/data/beaver-build/cargo
+export CARGO_TARGET_DIR=/mnt/data/beaver-build/slice1-js-target
+export SQLITE3_LIB_DIR=/mnt/data/beaver-runtime-build/sqlite
+export CC_wasm32_unknown_unknown=clang-18
+export LIST_COVERAGE_DIR=/mnt/data/beaver-build/slice2-js-coverage
+export LIST_PYTHON=/mnt/data/beaver-build/slice2-js-venv/bin/python
+export WASM_BINDGEN=/mnt/data/beaver-build/bin/wasm-bindgen
+uv venv --python 3.14 "$(dirname "$(dirname "$LIST_PYTHON")")"
+uv pip install --python "$LIST_PYTHON" beaver-db==2.5.0 playwright==1.65.2
+npm install --prefix "$LIST_COVERAGE_DIR" --no-audit --no-fund acorn@8.15.0
+# Set CHROMIUM to a local executable or install the Playwright browser.
+"$LIST_PYTHON" -m playwright install chromium
+
+# Build and test the normal browser package.
+cargo build --locked --target wasm32-unknown-unknown
+"$WASM_BINDGEN" --target web --out-dir web/pkg \
+  "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/beaver_dict.wasm"
+"$LIST_PYTHON" tests/list_browser.py
+
+# Build the instrumented browser package and print both coverage reports.
+bash tests/list_coverage.sh</code></pre>
+<p>The harness serves the generated package locally and compares 768 seeded
+operations and their state against a Python list model. The released Python
+client exchanges JSON and JSONL with the worker. A separate SQLite test
+moves the database image in both directions, preserves the 4 KiB OPFS VFS
+slot header in the fixture, and checks <code>PRAGMA integrity_check</code>
+after transfer. It uses test-only access to the pool layout. Application
+code can use JSON or JSONL interchange.</p>
+<p>The browser tests race root and nested calls, cancel waiters, terminate an
+active writer, reopen the database, and verify both list and dictionary state.
+A partial SQLite unique index rejects the second inserted row and proves that
+append and overwrite restore the original data. Other fixtures abort input
+and file output and test malformed Unicode, invalid JSON, unsafe numbers,
+and schema failures caught in a transaction that commits.</p>
+
+<h2>Measured results</h2>
+<p>Chromium 156.0.8078.4 and installed beaver-db 2.5.0 passed 2,492 list
+assertions and 143 dictionary regression assertions. The list count includes
+2,464 contract assertions, one exclusive-pool check, five post-interruption
+checks, two assertions in each text format and 18 SQLite assertions.
+The coordinator's independent oracle also passed 768 steps and three database
+reopens against installed beaver-db 2.5.0.</p>
+<table>
+<thead><tr><th scope="col">Source and scope</th><th scope="col">Executable lines</th><th scope="col">Coverage</th></tr></thead>
+<tbody>
+<tr><td>Changed JS facade</td><td>150 / 150</td><td>100%</td></tr>
+<tr><td>Changed Rust Wasm binding</td><td>130 / 130</td><td>100%</td></tr>
+<tr><td>Whole JS facade</td><td>386 / 390</td><td>98.97%</td></tr>
+<tr><td>Whole Rust Wasm binding, unique source lines</td><td>377 / 384</td><td>98.18%</td></tr>
+<tr><td>Whole Rust Wasm binding, LLVM summary</td><td>417 / 424</td><td>98.35%</td></tr>
+</tbody>
+</table>
+<p>Changed lines are the added lines compared with <code>2b6ab9f</code>.
+The JS denominator comes from executable AST sites. A line is hit when one
+of its sites runs. The report also lists unexecuted sites on otherwise hit
+lines. Chromium's DevTools profiler captures detailed V8 ranges from each
+dedicated worker before it terminates. No changed JS site was missed.</p>
+<p>The Wasm harness reads 2,201 live LLVM counters across 744 arrays from each
+of 11 worker instances. It merges them into an LLVM profile for the linked
+Rust Wasm object. The whole-binding summary also covers 596/638 regions,
+74/74 functions and 24/28 branch outcomes. LLVM's aggregate line total and
+its LCOV source-location count use different denominators. The table lists
+both. Generated wasm-bindgen JS, shared engine source and third-party code
+are outside these adapter totals.</p>
+<details>
+<summary>Uncovered lines, sites and regions</summary>
+<p>Whole-facade uncovered JS lines in <code>web/beaver.js</code> are
+194, 219, 220 and 258. Uncovered sites on covered lines are
+170:66, 170:72, 245:28, 256:28, 260:45, 260:66, 273:50, 285:29,
+285:35, 329:29, 329:36, 338:63, 338:69, 350:45, 350:51, 356:38,
+356:44, 375:46 and 375:52. These are pre-existing transaction, startup,
+close and dictionary paths. They include rollback failure and startup
+outside a worker.</p>
+<p>Whole-binding uncovered Rust lines in <code>src/web.rs</code> are
+21, 24, 26, 28, 210, 222 and 472. The four unexecuted LLVM branch outcomes
+are the false outcomes at 20:25, 449:27, 453:34 and 465:24. No changed
+line was missed. Zero-count compiler regions can still occur on covered
+lines, including error propagation for SQLite, portable conversion, UTF-8
+and serialization. The changed source lines containing such regions are
+305, 306, 307, 309, 310, 311, 312, 348, 391, 400, 406 and 420. The
+coverage command writes the full region, branch and line records to
+<code>rust.json</code>, <code>rust-lines.txt</code> and <code>rust.lcov</code>,
+and the worker ranges to <code>v8.json</code>.</p>
+</details>
+</body>
+</html>
