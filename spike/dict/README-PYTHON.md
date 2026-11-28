@@ -1,12 +1,35 @@
 # Python dictionary client
 
-Build the wheel from this directory with Python 3.12 or newer and a Rust
-toolchain.
+Build from this directory on Linux with CPython 3.12 or newer, Cargo, a C
+linker, Maturin 1.8 or newer within the 1.x series, and the host SQLite shared
+library. The verified configuration is Ubuntu 24.04 x86-64, CPython 3.12.3,
+Rust 1.96.0, and the distribution's `libsqlite3.so.0`. Use an isolated venv.
 
 ```bash
-maturin build --locked
-python -m pip install target/wheels/beaver_dict_spike-*.whl
+python3.12 -m venv /path/to/venv
+. /path/to/venv/bin/activate
+python -m pip install 'maturin>=1.8,<2' pytest pytest-asyncio
+maturin build --locked --interpreter "$(command -v python)" --out /path/to/wheels
+python -m pip install /path/to/wheels/beaver_dict_spike-*.whl
+python -m pytest -o asyncio_default_fixture_loop_scope=function tests/test_native_runtime.py
 ```
+
+On Debian or Ubuntu, `libsqlite3-dev` supplies the linker name. If only the
+runtime library is installed, create that name in a writable build directory
+before running `maturin build` or `cargo test --locked`:
+
+```bash
+mkdir -p /path/to/build/sqlite
+ln -s /usr/lib/x86_64-linux-gnu/libsqlite3.so.0 /path/to/build/sqlite/libsqlite3.so
+export SQLITE3_LIB_DIR=/path/to/build/sqlite
+```
+
+Adjust the system library path to match your distribution and architecture.
+The resulting Linux wheel requires the host SQLite shared library at runtime.
+Its `linux` compatibility setting keeps the dependency external. Do not run
+`auditwheel repair` or use a Maturin compatibility setting that vendors
+SQLite, because that would give the wheel a separate copy of SQLite in the
+process. The browser WASM build continues to embed its own SQLite.
 
 ```python
 from io import StringIO
@@ -60,9 +83,10 @@ back before the task exits. Commit cancellation cannot undo a commit that has
 already started. Use `write=False` for an engine deferred transaction, which may
 attempt writes.
 
-The wheel bundles SQLite. Keep other SQLite libraries in separate processes
-when they access the same file. A write lock held by Python's standard-library
-SQLite connection in the same process was invisible to the bundled SQLite.
+When the wheel and Python's `sqlite3` module load the same system SQLite
+library, they share SQLite's process-local file lock bookkeeping. A Python
+build that embeds or separately loads SQLite must use a separate process to
+access the same file.
 
 Iteration reads up to 64 rows per page in key order. An iterator within a
 transaction must stay in its original scope and task. Use a deferred
@@ -78,8 +102,10 @@ one engine savepoint for `append` upserts or `overwrite` replacement, including
 rollback on a malformed final record. Metadata and TTLs are ignored on load.
 JSONL uses bounded memory and reads one record at a time. Formatted JSON dumps
 and Pydantic JSON loads materialize the document. Import readers are synchronous
-and called on a blocking worker. After cancellation, the engine can release its lease once an active read
-callback returns.
+and called on a blocking worker. After cancellation, the engine can release
+its lease once an active read callback returns. Interpreter shutdown joins
+Beaver's workers before CPython finalizes. If a read is already blocked, its
+callback must return before shutdown can finish.
 
 This wheel uses the `beaver_spike` namespace. It preserves the released
 dictionary operation signatures and the transaction context signature.

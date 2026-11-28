@@ -1,11 +1,11 @@
 use super::*;
+use crate::python_runtime::{future_into_py, shutdown};
 use pyo3::{
     create_exception,
     exceptions::{PyKeyError, PyOSError, PyRuntimeError, PyTimeoutError, PyValueError},
     prelude::*,
     types::PyBytes,
 };
-use pyo3_async_runtimes::tokio::future_into_py;
 use serde_json::Value;
 use std::io::{BufReader, Read};
 
@@ -323,6 +323,9 @@ impl Read for StreamReader {
 
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.py()
+        .import("atexit")?
+        .call_method1("register", (wrap_pyfunction!(shutdown, m)?,))?;
     m.add_function(wrap_pyfunction!(open_db, m)?)?;
     m.add("CredentialError", m.py().get_type::<CredentialError>())?;
     m.add(
