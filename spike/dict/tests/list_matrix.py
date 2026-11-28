@@ -1,0 +1,144 @@
+"""Exchange both formats for every ordered client pair, reopening between steps."""
+
+import argparse
+import asyncio
+from contextlib import AsyncExitStack
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from io import StringIO
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+
+if os.environ.get("BEAVER_REFERENCE"):
+    from beaver import AsyncBeaverDB
+else:
+    from beaver_spike import AsyncBeaverDB
+
+VALUES = [
+    None,
+    False,
+    "café",
+    {"$serde_json::private::Number": "42"},
+    [1, True],
+    9007199254740991,
+    "",
+    ["repeat"],
+    ["repeat"],
+]
+
+
+async def matrix(clients, native, tmp):
+    async with AsyncExitStack() as stack:
+        if "js" in clients:
+            from playwright.async_api import async_playwright
+
+            root = Path(__file__).resolve().parents[1]
+            handler = partial(SimpleHTTPRequestHandler, directory=root)
+            server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), handler))
+            Thread(target=server.serve_forever, daemon=True).start()
+            stack.callback(server.shutdown)
+            pw = await stack.enter_async_context(async_playwright())
+            browser = await pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+            stack.push_async_callback(browser.close)
+            page = await browser.new_page()
+            await page.goto(f"http://127.0.0.1:{server.server_port}")
+
+        async def invoke(client, action, name, fmt, data=""):
+            if client == "js":
+                response = await asyncio.wait_for(
+                    page.evaluate(
+                        """data => new Promise((resolve,reject) => {
+                    const w = new Worker('/tests/list_matrix_worker.js',{type:'module'});
+                    w.onmessage = e => {w.terminate(); resolve(e.data);};
+                    w.onerror = e => {w.terminate(); reject(Error(e.message));};
+                    w.postMessage(data);
+                })""",
+                        dict(action=action, path="/" + name, format=fmt, input=data),
+                    ),
+                    timeout=30,
+                )
+                if "error" in response:
+                    raise AssertionError(response["error"])
+                return response["output"]
+            path = str(Path(tmp) / name)
+            if client == "rust":
+                proc = await asyncio.create_subprocess_exec(
+                    native,
+                    action,
+                    path,
+                    fmt,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                )
+                out, _ = await asyncio.wait_for(
+                    proc.communicate(data.encode()), timeout=30
+                )
+                assert proc.returncode == 0, (action, proc.returncode)
+                return out.decode()
+            db = AsyncBeaverDB(path)
+            await db.connect()
+            try:
+                collection = db.list("records")
+                if action == "seed":
+                    async with db.transaction():
+                        await collection.clear()
+                        for value in json.loads(data):
+                            await collection.push(value)
+                elif action == "load":
+                    await collection.load(
+                        StringIO(data), format=fmt, strategy="overwrite"
+                    )
+                elif action == "dump":
+                    buf = StringIO()
+                    await collection.dump(buf, format=fmt)
+                    return buf.getvalue()
+                elif action == "read":
+                    return json.dumps([v async for v in collection])
+                else:
+                    raise ValueError(action)
+            finally:
+                await db.close()
+
+        def verify(actual):
+            # Canonical JSON distinguishes false from 0 and true from 1.
+            assert json.dumps(actual, sort_keys=True) == json.dumps(
+                VALUES, sort_keys=True
+            ), actual
+
+        passed = 0
+        for source in clients:
+            name = f"source-{source}.db"
+            await invoke(source, "seed", name, "json", json.dumps(VALUES))
+            for fmt in ("json", "jsonl"):
+                payload = await invoke(source, "dump", name, fmt)
+                if fmt == "json":
+                    envelope = json.loads(payload)
+                    assert envelope["metadata"]["count"] == len(VALUES)
+                    verify(envelope["items"])
+                else:
+                    verify([json.loads(line) for line in payload.splitlines()])
+                for dest in clients:
+                    target = f"target-{source}-{dest}-{fmt}.db"
+                    await invoke(dest, "load", target, fmt, payload)
+                    verify(json.loads(await invoke(dest, "read", target, fmt)))
+                    passed += 1
+                    print(f"{source} -> {dest} ({fmt}): passed", flush=True)
+        assert passed == len(clients) ** 2 * 2
+        print(f"{passed} ordered exchange cases passed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("rust_binary", type=Path)
+    parser.add_argument(
+        "--clients",
+        nargs="+",
+        choices=("rust", "python", "js"),
+        default=("rust", "python", "js"),
+    )
+    args = parser.parse_args()
+    with TemporaryDirectory() as tmp:
+        asyncio.run(matrix(args.clients, str(args.rust_binary.resolve()), tmp))
