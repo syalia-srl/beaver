@@ -104,7 +104,22 @@ async fn snapshots_order_codec_and_exchange() {
 
     target.put_raw("NaN".into(), f64::INFINITY).await.unwrap();
     assert!(matches!(target.get(false, None).await, Err(Error::Json(_))));
+    assert!(matches!(
+        target.get(true, Some(Duration::ZERO)).await,
+        Err(Error::Json(_))
+    ));
     assert!(target.dump(Format::Json, Vec::new()).await.is_err());
+    let clock = db.queue("clock").unwrap();
+    raw.execute(
+        "INSERT INTO __beaver_priority_queues__
+         (queue_name, priority, timestamp, data) VALUES ('clock', 1.0, ?, '1')",
+        [f64::INFINITY],
+    )
+    .unwrap();
+    assert!(matches!(
+        clock.dump(Format::Json, Vec::new()).await,
+        Err(Error::Invalid(_))
+    ));
     let item = target.get_raw(true, Some(Duration::ZERO)).await.unwrap();
     assert_eq!(item.data, "NaN");
     assert_eq!(item.priority, f64::INFINITY);
@@ -192,6 +207,14 @@ async fn atomic_scopes_and_sql_errors() {
     q.put(json!(8), 2.0).await.unwrap();
     assert!(q.clear().await.is_err());
     assert_eq!(values(&q).await, [json!("base"), json!(8)]);
+    raw.execute_batch(
+        "CREATE TRIGGER ignore_insert BEFORE INSERT ON __beaver_priority_queues__
+         WHEN new.data = '9' BEGIN SELECT RAISE(IGNORE); END;",
+    )
+    .unwrap();
+    assert!(matches!(q.put(json!(9), 3.0).await, Err(Error::Invalid(_))));
+    assert_eq!(values(&q).await, [json!("base"), json!(8)]);
+    raw.execute_batch("DROP TRIGGER ignore_insert").unwrap();
 }
 
 #[tokio::test]
@@ -235,6 +258,10 @@ async fn waiting_and_deadline_under_writer_contention() {
     assert!(matches!(
         scoped.get(true, None).await,
         Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        scoped.get(true, Some(Duration::ZERO)).await,
+        Err(Error::QueueTimeout)
     ));
     assert!(matches!(
         scoped.get(true, Some(SHORT)).await,

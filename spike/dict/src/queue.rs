@@ -438,3 +438,7 @@ fn insert(c: &Connection, name: &str, priority: f64, data: &str) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "queue_coverage_tests.rs"]
+mod coverage_tests;

@@ -9,8 +9,18 @@ from collections import defaultdict
 from pathlib import Path
 
 CRATE = Path(__file__).resolve().parents[1]
-LANES = {"native", "python312", "python314", "wasm-browser", "wasm-probe"}
-EXCLUDED = {"python.rs", "python_runtime.rs", "web.rs", "list_coverage_tests.rs"}
+LANES = ("native", "python312", "python314", "wasm-browser", "wasm-probe")
+SOURCES = {
+    "dictionary.rs", "format.rs", "fracdex.rs", "json.rs", "lib.rs", "list.rs",
+    "list_schema.rs", "operation.rs", "queue.rs", "queue_schema.rs", "security.rs",
+}
+EXCLUDED = {
+    "python.rs",
+    "python_runtime.rs",
+    "web.rs",
+    "list_coverage_tests.rs",
+    "queue_coverage_tests.rs",
+}
 
 
 def production_sources(root):
@@ -29,6 +39,10 @@ def production_sources(root):
         if name == "lib.rs" and "mod list_coverage_tests;" in lines:
             lines = lines[:lines.index("mod list_coverage_tests;") - 2]
         sources[name] = lines
+    if set(sources) != SOURCES:
+        extra = sorted(set(sources) - SOURCES)
+        missing = sorted(SOURCES - set(sources))
+        raise ValueError(f"shared source set changed: extra={extra} missing={missing}")
     return sources
 
 
@@ -121,6 +135,7 @@ def main():
     parser.add_argument("manifest", type=Path, help="JSON mapping lanes to crate, profile, objects, and source_sha256")
     parser.add_argument("output", type=Path)
     parser.add_argument("--llvm-cov", type=Path, required=True)
+    parser.add_argument("--lanes", nargs="+", choices=LANES, default=list(LANES))
     parser.add_argument("--expect-lines", type=int, required=True)
     parser.add_argument("--expect-branches", type=int, required=True)
     args = parser.parse_args()
@@ -128,8 +143,8 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     lines, branches = {}, {}
     manifest = json.loads(args.manifest.read_text())
-    if manifest.keys() != LANES:
-        raise ValueError(f"expected lanes {sorted(LANES)}, got {sorted(manifest)}")
+    if set(manifest) != set(args.lanes):
+        raise ValueError(f"expected lanes {sorted(args.lanes)}, got {sorted(manifest)}")
     for name, entry in manifest.items():
         lines[name], branches[name] = collect(args.llvm_cov, name, entry, args.output, sources)
     failed = False
