@@ -38,7 +38,7 @@ LLVM_PROFILE_FILE="$run/build-unit-%m-%p.profraw" PYO3_PYTHON=/usr/bin/python3.1
     cargo rustc --locked --lib --profile test --features python \
     --message-format=json -- -C link-arg=-lpython3.12 > "$run/native-unit-build.json"
 unit=$(jq -er 'select(.profile.test and .executable) | .executable' "$run/native-unit-build.json")
-cp "$repo/tests/unit/"test_{lists,dicts}.py "$run/published/"
+cp "$repo/tests/unit/"test_{lists,dicts,queues}.py "$run/published/"
 cat > "$run/published/conftest.py" <<'PYTEST'
 import sys
 
@@ -70,9 +70,10 @@ coverage() {
 "$python" -c 'from beaver_spike import _native; print(_native.__file__)'
 pytest_args=(-q -c /dev/null -o asyncio_default_fixture_loop_scope=function)
 coverage -m pytest "${pytest_args[@]}" \
-    "$tests/test_python_list.py" "$tests/test_python_slice.py" \
+    "$tests/test_python_list.py" "$tests/test_python_queue.py" "$tests/test_python_slice.py" \
     "$tests/test_native_runtime.py" "$tests/test_python_adapter.py" "$run/published"
 coverage list_oracle.py
+coverage "$tests/queue_oracle.py"
 coverage "$tests/python_contract.py"
 "$python" "$tests/list_python_exchange.py" "$reference"
 
@@ -101,7 +102,7 @@ coverage -m pytest "${pytest_args[@]}" "$tests/incompatible_sqlite.py" \
 # line and branch denominators are not doubled by site-packages paths.
 host=$(rustc -vV | awk '/^host:/ {print $2}')
 llvm="$(rustc --print sysroot)/lib/rustlib/$host/bin"
-sources=("$repo/spike/dict/src/python.rs" "$repo/spike/dict/src/python/"{lists,sqlite}.rs
+sources=("$repo/spike/dict/src/python.rs" "$repo/spike/dict/src/python/"{lists,queues,sqlite}.rs
          "$repo/spike/dict/src/python_runtime.rs")
 for version in 312 314; do
     export COVERAGE_FILE="$run/.coverage$version"

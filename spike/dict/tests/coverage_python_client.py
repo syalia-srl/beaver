@@ -58,7 +58,11 @@ def check_rust():
     unit = rust_files("rust-unit")
     wheel_lines = rust_lines("rust312")
     unit_lines = rust_lines("rust-unit")
-    raw_total = raw_hit = generated = generated_hit = missed = outcomes = branch_hits = 0
+    assert set(wheel_lines) == set(wheel)
+    assert {Path(path).name for path in wheel_lines} == {
+        "python.rs", "lists.rs", "queues.rs", "sqlite.rs", "python_runtime.rs"
+    }
+    unique_total = raw_total = raw_hit = generated = generated_hit = missed = outcomes = branch_hits = 0
     for path, lines in sorted(wheel_lines.items()):
         summary = wheel[path]["summary"]
         source = Path(path).read_text().splitlines()
@@ -66,7 +70,10 @@ def check_rust():
         generated += len(macro_lines)
         generated_hit += sum(lines[line] > 0 for line in macro_lines)
         uncovered = {line for line, count in lines.items() if count == 0}
-        assert len(uncovered) == summary["lines"]["count"] - summary["lines"]["covered"], path
+        # LCOV identifies a source line once. LLVM's summary can count several
+        # expansions at the same location, including PyO3 method wrappers.
+        assert lines
+        unique_total += len(lines)
         raw_total += summary["lines"]["count"]
         raw_hit += summary["lines"]["covered"]
         unit_hits = {line for line, count in unit_lines.get(path, {}).items() if count}
@@ -94,8 +101,9 @@ def check_rust():
             if not all(counts):
                 print(f"  missed branch at {span}: true={counts[0]}, false={counts[1]}")
 
-    first_party = raw_total - generated
+    first_party = unique_total - generated
     print(f"Rust wheel raw {raw_hit}/{raw_total} lines")
+    print(f"Unique wheel source locations {unique_total}")
     print(f"PyO3-generated-only attribution {generated_hit}/{generated} lines")
     print(f"Rust adapters {first_party-missed}/{first_party} first-party lines, "
           f"{branch_hits}/{outcomes} branch outcomes")

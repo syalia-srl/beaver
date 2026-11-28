@@ -179,15 +179,12 @@ tests, passed 54 cases.</p>
 <thead><tr><th>Adapter scope</th><th>Lines</th><th>Branches</th><th>Outstanding</th></tr></thead>
 <tbody>
 <tr><td><code>python/beaver_spike/queues.py</code></td><td>116/116 (100%)</td><td>36/36 (100%)</td><td>none</td></tr>
-<tr><td><code>src/python/queues.rs</code> (PyO3)</td><td>138/140 (98.55%)</td><td>6/6 (100%)</td><td><code>queues.rs:50</code>, the <code>#[pymethods]</code> attribute line, and the adjacent <code>impl</code> declaration; neither has an executable statement</td></tr>
-<tr><td>All installed PyO3 host files</td><td>737/748 (98.53%)</td><td>22/24 (91.67%)</td><td><code>python.rs</code> attribute lines 145 and 188, <code>python.rs:343</code> empty-stream read (has a separate Rust unit test; this installed-wheel run does not execute it), and pre-existing list/dictionary socket paths</td></tr>
-<tr><td>Whole installed Python package</td><td>581/610 (95.25%)</td><td>147/166 (88.55%)</td><td>Pre-existing typed dictionary import/export and canceled import-reader paths; the queue module has no gap</td></tr>
-</tbody>
-</table>
-<p>Rust function coverage for <code>queues.rs</code> reports 28/30 because LLVM
-counts generated <code>__pymethod_*</code> thunks and the outlined copy of the
-inlined timeout helper as separate unexecuted functions. Line and branch coverage
-above is the gate that matters; no reachable line was suppressed.</p>
+<tr><td>Whole installed Python facade</td><td>610/610</td><td>166/166</td><td>Union of system CPython 3.12 and standalone CPython 3.14.</td></tr>
+<tr><td>Queue PyO3 adapter</td><td>120/120 first-party locations</td><td>6/6</td><td>LCOV maps one additional generated attribute line at <code>queues.rs:50</code>. LLVM counts 136/138 line instances.</td></tr>
+<tr><td>First-party PyO3 adapters and runtime</td><td>668/668 distinct source locations</td><td>24/24</td><td>Installed wheel plus the native zero-length reader test.</td></tr>
+<tr><td>Raw CPython 3.12 wheel</td><td>742/748 LLVM line instances</td><td>See first-party union above</td><td>LCOV maps 672 distinct source locations, including four generated attribute locations. LLVM can attribute multiple expansions to one line.</td></tr>
+</tbody></table>
+<p>The integrated run passed 89 system-wheel tests, 11 standalone tests and three equal-version split-SQLite tests. Both list and queue oracles passed. Replaying the gate with only the restricted interpreter profile reduced the Rust adapter result to 286/668 lines and 13/24 branch outcomes and returned a failing exit code. Run <code>bash tests/verify_python_list.sh EVIDENCE_DIRECTORY REFERENCE_PYTHON</code> to rebuild and check both instrumented installations. The evidence directory must be new.</p>
 
 <h2>Engine notes</h2>
 <p>No engine defect was found. Two deliberate engine behaviors shape this adapter:
