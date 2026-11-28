@@ -7,6 +7,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 import json
+import math
 import os
 import sqlite3
 
@@ -33,7 +34,7 @@ VALUES = [
 ]
 
 
-async def matrix(clients, native, tmp):
+async def matrix(clients, native, tmp, modality="list"):
     async with AsyncExitStack() as stack:
         if "js" in clients:
             from playwright.async_api import async_playwright
@@ -59,7 +60,7 @@ async def matrix(clients, native, tmp):
                     w.onerror = e => {w.terminate(); reject(Error(e.message));};
                     w.postMessage(data);
                 })""",
-                        dict(action=action, path="/" + name, format=fmt, input=data),
+                        dict(action=action, path="/" + name, format=fmt, input=data, modality=modality),
                     ),
                     timeout=30,
                 )
@@ -84,12 +85,15 @@ async def matrix(clients, native, tmp):
             db = AsyncBeaverDB(path)
             await db.connect()
             try:
-                collection = db.list("records")
+                collection = getattr(db, modality)("records")
                 if action == "seed":
                     async with db.transaction():
                         await collection.clear()
                         for value in json.loads(data):
-                            await collection.push(value)
+                            if modality == "queue":
+                                await collection.put(value["data"], priority=value["priority"])
+                            else:
+                                await collection.push(value)
                 elif action == "load":
                     await collection.load(
                         StringIO(data), format=fmt, strategy="overwrite"
@@ -99,13 +103,25 @@ async def matrix(clients, native, tmp):
                     await collection.dump(buf, format=fmt)
                     return buf.getvalue()
                 elif action == "read":
+                    if modality == "queue":
+                        return json.dumps([dict(priority=v.priority, timestamp=v.timestamp, data=v.data)
+                                           async for v in collection])
                     return json.dumps([v async for v in collection])
                 else:
                     raise ValueError(action)
             finally:
                 await db.close()
 
-        def verify(actual, expected):
+        def verify(actual, expected, timestamps=None):
+            if modality == "queue":
+                assert len(actual) == len(expected)
+                for i, row in enumerate(actual):
+                    assert set(row) == {"data", "timestamp", "priority"}
+                    assert math.isfinite(row["timestamp"]) and row["timestamp"] > 0
+                    if timestamps is not None:
+                        assert row["timestamp"] == timestamps[i]
+                actual = [dict(priority=float(row["priority"]), data=row["data"]) for row in actual]
+
             # Canonical JSON distinguishes false from 0 and true from 1.
             assert json.dumps(actual, sort_keys=True) == json.dumps(
                 expected, sort_keys=True
@@ -115,22 +131,32 @@ async def matrix(clients, native, tmp):
         for source in clients:
             name = f"source-{source}.db"
             expected = [*VALUES, {"producer": source}]
-            await invoke(source, "seed", name, "json", json.dumps(expected))
+            seeds = expected
+            control = ["destination control"]
+            if modality == "queue":
+                seeds = [dict(priority=(1.5, -2.25, 0.0)[i % 3], data=value)
+                         for i, value in enumerate(expected)]
+                expected = sorted(seeds, key=lambda row: row["priority"])
+                control = [dict(priority=0, data="destination control")]
+            await invoke(source, "seed", name, "json", json.dumps(seeds))
+            rows = json.loads(await invoke(source, "read", name, "json"))
+            verify(rows, expected)
+            timestamps = [row["timestamp"] for row in rows] if modality == "queue" else None
             for fmt in ("json", "jsonl"):
                 payload = await invoke(source, "dump", name, fmt)
                 if fmt == "json":
                     envelope = json.loads(payload)
                     assert envelope["metadata"]["count"] == len(expected)
-                    verify(envelope["items"], expected)
+                    verify(envelope["items"], expected, timestamps)
                 else:
                     verify(
-                        [json.loads(line) for line in payload.splitlines()], expected
+                        [json.loads(line) for line in payload.splitlines()], expected, timestamps
                     )
                 for dest in clients:
                     target = f"target-{source}-{dest}-{fmt}.db"
                     if dest == "js":
                         target = "browser-target.db"
-                    await invoke(dest, "seed", target, fmt, '["destination control"]')
+                    await invoke(dest, "seed", target, fmt, json.dumps(control))
                     await invoke(dest, "load", target, fmt, payload)
                     verify(
                         json.loads(await invoke(dest, "read", target, fmt)), expected
@@ -152,12 +178,12 @@ async def matrix(clients, native, tmp):
                 target = "file-target.db"
                 if dest == "js":
                     await invoke(
-                        dest, "seed", target, "json", '["destination control"]'
+                        dest, "seed", target, "json", json.dumps(control)
                     )
                     await transfer_sqlite(page, list(contents), "/" + target)
                 else:
                     (Path(tmp) / target).write_bytes(contents)
-                verify(json.loads(await invoke(dest, "read", target, "json")), expected)
+                verify(json.loads(await invoke(dest, "read", target, "json")), expected, timestamps)
                 passed += 1
                 print(f"{source} -> {dest} (SQLite): passed", flush=True)
         assert passed == len(clients) ** 2 * 3
@@ -167,6 +193,7 @@ async def matrix(clients, native, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rust_binary", type=Path)
+    parser.add_argument("--modality", choices=("list", "queue"), default="list")
     parser.add_argument(
         "--clients",
         nargs="+",
@@ -175,4 +202,4 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
-        asyncio.run(matrix(args.clients, str(args.rust_binary.resolve()), tmp))
+        asyncio.run(matrix(args.clients, str(args.rust_binary.resolve()), tmp, args.modality))
