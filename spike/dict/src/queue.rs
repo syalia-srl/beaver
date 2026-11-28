@@ -134,17 +134,22 @@ impl Queue {
             .await
     }
 
-    /// Decode inside the dequeue operation, before any deletion. A binding
-    /// decoder must be synchronous, non-reentrant, and free of delivery side effects.
-    pub async fn get_with<T: Send + 'static>(
+    /// Decode a complete item inside the dequeue operation, before any
+    /// deletion, and return the caller's conversion of it.
+    ///
+    /// [`get_with`](Self::get_with) is the data-only form used by native and
+    /// Python callers. A binding that also renders the SQLite fields uses this
+    /// form so a value that cannot be represented fails before the row is
+    /// consumed.
+    pub(crate) async fn get_mapped<T: Send + 'static>(
         &self,
         block: bool,
         timeout: Option<Duration>,
-        decode_data: impl Fn(&str) -> Result<T> + Send + Sync + 'static,
-    ) -> Result<QueueItem<T>> {
-        let decoder = std::sync::Arc::new(decode_data);
+        convert: impl Fn(QueueItem<String>) -> Result<T> + Send + Sync + 'static,
+    ) -> Result<T> {
+        let convert = std::sync::Arc::new(convert);
         if !block {
-            return self.try_pop(decoder, None).await?.ok_or(Error::QueueEmpty);
+            return self.try_pop(convert, None).await?.ok_or(Error::QueueEmpty);
         }
 
         let start = Instant::now();
@@ -154,7 +159,7 @@ impl Queue {
                 // Outside a scope, an idle poll only leases a reader. The
                 // write attempt re-selects under SQLite's writer lock.
                 if (matches!(self.owner, Owner::Session(_)) || self.has_item().await?)
-                    && let Some(item) = self.try_pop(decoder.clone(), deadline).await?
+                    && let Some(item) = self.try_pop(convert.clone(), deadline).await?
                 {
                     return Ok(item);
                 }
@@ -174,7 +179,7 @@ impl Queue {
                 if let Owner::Database(db) = &mut queue.owner {
                     db.timeout = Some(Duration::ZERO);
                 }
-                match queue.try_pop(decoder.clone(), None).await {
+                match queue.try_pop(convert.clone(), None).await {
                     Ok(Some(item)) => Ok(item),
                     Ok(None) | Err(Error::LockTimeout) => Err(Error::QueueTimeout),
                     Err(error) => Err(error),
@@ -190,6 +195,19 @@ impl Queue {
         }
     }
 
+    /// Decode inside the dequeue operation, before any deletion. A binding
+    /// decoder must be synchronous, non-reentrant, and free of delivery side effects.
+    pub async fn get_with<T: Send + 'static>(
+        &self,
+        block: bool,
+        timeout: Option<Duration>,
+        decode_data: impl Fn(&str) -> Result<T> + Send + Sync + 'static,
+    ) -> Result<QueueItem<T>> {
+        let decoder = std::sync::Arc::new(decode_data);
+        self.get_mapped(block, timeout, move |item| decode(item, |raw| decoder(raw)))
+            .await
+    }
+
     async fn has_item(&self) -> Result<bool> {
         self.operate(false, |c, name, _| {
             Ok(c.query_row(
@@ -201,14 +219,14 @@ impl Queue {
 
     async fn try_pop<T: Send + 'static>(
         &self,
-        decoder: std::sync::Arc<impl Fn(&str) -> Result<T> + Send + Sync + 'static>,
+        convert: std::sync::Arc<impl Fn(QueueItem<String>) -> Result<T> + Send + Sync + 'static>,
         deadline: Option<(Instant, Duration)>,
-    ) -> Result<Option<QueueItem<T>>> {
+    ) -> Result<Option<T>> {
         self.operate(true, move |c, name, flag| {
             let Some((id, item)) = c.query_row(HEAD, [name], read_row).optional()? else {
                 return Ok(None);
             };
-            let item = decode(item, |raw| decoder(raw))?;
+            let converted = convert(item)?;
             check_cancel(flag)?;
             if deadline.is_some_and(|(start, limit)| start.elapsed() >= limit) {
                 return Err(Error::QueueTimeout);
@@ -216,7 +234,7 @@ impl Queue {
             if c.execute("DELETE FROM __beaver_priority_queues__ WHERE rowid=?", [id])? != 1 {
                 return Err(Error::Invalid("queue head was not deleted".into()));
             }
-            Ok(Some(item))
+            Ok(Some(converted))
         })
         .await
     }
