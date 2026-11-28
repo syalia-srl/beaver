@@ -1,8 +1,7 @@
 # Rust dictionary binding contract
 
 The `beaver_dict` crate is the dictionary engine for both bindings. The
-`python` and browser adapters in this directory still exercise the original
-spike interface. New adapters should use the typed methods below.
+Python and browser adapters use the typed dictionary and session methods below.
 
 ## Opening and dictionary handles
 

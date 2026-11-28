@@ -1,4 +1,4 @@
-# Async transactional dictionary spike
+# Async transactional dictionaries
 
 Migration work lives on the long-lived `rust-core` branch. Hold code changes to
 `main` until the migration decision. This directory is an independent package
@@ -73,6 +73,7 @@ CC_wasm32_unknown_unknown=clang cargo build --locked --target wasm32-unknown-unk
 wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/debug/beaver_dict.wasm
 playwright install chromium
 python tests/browser.py
+python tests/browser_exchange.py
 ```
 
 Set CHROMIUM to use an existing Chromium executable. To compare against the
@@ -84,33 +85,36 @@ BEAVER_REFERENCE=1 "$REFERENCE_PYTHON" tests/python_contract.py
 python tests/exchange.py "$REFERENCE_PYTHON"
 ```
 
-## Slice 1 engine
+## Dictionary contract and verification
 
-See [the binding contract](BINDING-CONTRACT.md) for the Rust API, 2.5 file and
-dump compatibility, and responsibilities for the next Python and JavaScript
-adapters. The evidence below describes the original spike.
+The [Rust contract](BINDING-CONTRACT.md) defines transactions, physical TTL
+visibility, encrypted dictionary authentication and the Beaver 2.5 interchange
+formats. The [Python guide](README-PYTHON.md) covers Pydantic models, task
+ownership and file-like input. The [JavaScript guide](JS-GUIDE.md) covers
+callback scopes, worker storage and staged file output.
 
-## Evidence and boundaries
+The migration includes CRUD, paginated iteration, transactional batches, typed
+values, encrypted namespaces and atomic JSON/JSONL import. Native tests check
+the schema, timeouts, cancellation, recovery and encrypted exchange against
+2.5. The same 13 public operation cases run on Rust, both installed Python
+implementations and a real browser worker. Additional client tests exercise
+runtime-specific lifecycle and error behavior. The browser exchange test
+moves JSON and JSONL from Python to Chromium and back and checks the resulting
+objects, including literal JSON property names.
 
-The native crate, installed CPython 3.12 wheel, published Python 2.5.0 and
-Chromium 159 worker run the same 13 JSON-value cases. Additional tests cover
-explicit commit, rollback across dictionary names, failed batches, and
-reads queued behind uncommitted writes. Python checks task cancellation,
-nested transactions, TTL, iteration and reopen. Chromium reloads the page
-and starts another worker after terminating a writer mid-transaction.
-The last committed value survives. The exchange test alternates between
-2.5.0 and the wheel four times on one file and checks SQLite integrity.
+Run the opt-in Rust interchange test with a Python environment containing the
+published beaver-db[security]==2.5.0. The environment used to test the new
+wheel also needs pytest and pytest-asyncio for its Python-specific tests.
 
-Use disposable plaintext databases. The spike shares the 2.5 dictionary table
-layout. Existing encrypted dictionaries, legacy/future schema detection,
-Pydantic models, events, dump/load, sync wrappers, remote transport and
-additional modalities are outside this experiment. Iteration materializes a
-snapshot. Portable values in the tests are finite JSON values with integers
-in JavaScript's safe range. The async Rust API and Python bindings use the
-same operation implementation as WASM; the native and WASM SQLite builds
-use different platform VFS implementations.
+```bash
+REFERENCE_PYTHON="$REFERENCE_PYTHON" cargo test --locked -- --include-ignored
+python -m pytest -q -o asyncio_mode=auto tests/test_python_slice.py
+```
 
-Concurrency evidence covers a single database handle, plus recovery after
-worker termination. Multiple tabs writing simultaneously, additional browsers,
-long-running contention, timeout error equivalence and performance under load
-remain open. No public package has been released.
+The Python package is installed as beaver_spike so both implementations can
+be tested independently. The browser uses one OPFS worker per origin and the
+JavaScript Number safe-integer range. Browser import and export stage full
+payloads in memory. Python typed JSON loads and formatted JSON dumps can
+also materialize the whole document. Measure workload capacity separately
+before sizing a deployment. Other modalities, events and the sync facade
+follow separate migration decisions.
