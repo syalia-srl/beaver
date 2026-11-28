@@ -123,13 +123,14 @@ number must be finite; integers must be safe integers, so
 <code>2**53</code> is rejected in both directions. Object prototypes,
 accessors, sparse arrays, symbol keys and cycles raise
 <code>INVALID_DATA</code> before storage.</p>
-<p>On dequeue, the row's data is parsed and checked before the engine deletes
-it, so a legacy row whose text is outside portable JSON (a huge integer,
-<code>NaN</code>, or non-JSON text) raises <code>INVALID_DATA</code> and stays
-in the queue. Python 2.5 can also store nonfinite priority or timestamp values.
-Those fields cannot enter a portable JavaScript document; <code>peek</code>
-reports them, and a <code>get</code> reports them after the engine's committed
-dequeue. Use the Rust or Python raw paths to migrate such rows.</p>
+<p>On dequeue, the complete item is parsed and checked before the engine
+deletes it: the row's data must be portable JSON, and its priority and
+timestamp must be finite. A legacy row whose text is outside portable JSON (a
+huge integer, <code>NaN</code>, or non-JSON text), or whose SQLite priority or
+timestamp is nonfinite, raises <code>INVALID_DATA</code> and stays in the
+queue. The check runs inside the same dequeue for root, scoped and reopened
+handles. Python 2.5 can store nonfinite priority or timestamp values; use the
+Rust or Python raw paths to migrate such rows.</p>
 
 <h2>JSON and JSON Lines</h2>
 <p>A JSON dump is one object with <code>metadata</code>
@@ -185,14 +186,14 @@ witness passed against 2.5. List and dictionary engine suites remained green.</p
 <tbody>
 <tr><td>JS adapter</td><td><code>web/beaver.js</code></td><td>448/448 lines, 976/976 sites</td><td>n/a</td></tr>
 <tr><td>JS adapter</td><td>changed since <code>2b6ab9f</code></td><td>212/212 lines, 478/478 sites</td><td>n/a</td></tr>
-<tr><td>Wasm glue</td><td><code>src/web.rs</code></td><td>504/504 lines</td><td>43/43 reachable, 43/44 raw</td></tr>
-<tr><td>Wasm glue</td><td>changed since <code>2b6ab9f</code></td><td>260/260 lines</td><td>43/43 reachable</td></tr>
+<tr><td>Wasm glue</td><td><code>src/web.rs</code></td><td>503/503 lines</td><td>43/43 reachable, 43/44 raw</td></tr>
+<tr><td>Wasm glue</td><td>changed since <code>2b6ab9f</code></td><td>259/259 lines</td><td>43/43 reachable</td></tr>
 <tr><td>Wasm storage</td><td><code>src/web/storage.rs</code></td><td>64/64 lines</td><td>14/14 reachable</td></tr>
 </tbody></table></div>
 <p>The JavaScript denominator counts executable AST sites; a line counts as
 covered only when every site on it ran. The Rust gate counts LLVM source
 lines, branch outcomes and regions from 30 Chromium snapshots (28 workers,
-two windows) over 1,076 counter arrays and merges them into one profile. The
+two windows) over 1,074 counter arrays and merges them into one profile. The
 gates fail on any missed line, site, region or reachable branch outcome in
 those files. One raw branch outcome is physically unreachable: the existing
 <code>Error::Io</code> arm whose kind is not <code>InvalidData</code>. Six raw
@@ -207,8 +208,6 @@ row. No reachable path is suppressed to raise a percentage.</p>
 dequeue deletes the row once; a cancelled caller can miss the result.</li>
 <li>Iteration materializes a snapshot in worker memory. Space scales with the
 captured rows and there is no ranged stream.</li>
-<li>Rows whose SQLite priority or timestamp is nonfinite cannot enter portable
-JSON; a <code>get</code> reports them after the committed dequeue.</li>
 <li>The Open Web Store API is Chromium and OPFS only. One worker owns the pool
 per origin and storage partition.</li>
 <li>Coverage is measured on Chromium's V8 and LLVM Wasm profiles. Other
