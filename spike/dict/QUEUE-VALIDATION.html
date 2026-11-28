@@ -6,8 +6,23 @@
 <style>
 body{max-width:58rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}code{overflow-wrap:anywhere}h1,h2,h3{line-height:1.2}li{margin:.4rem 0}pre{overflow:auto;background:#eef2f3;padding:1rem}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.45rem;border-bottom:1px solid #bac3c8}.table{overflow:auto}
 </style>
-<h1>Priority queue core validation</h1>
-<p>Rust core slice 3, based on integrated commit <code>1e622aa</code>. The acceptance witnesses are the Rust engine, raw SQLite, the separately installed <code>beaver-db==2.5.0</code>, and WASM running in workers.</p>
+<h1>Priority queue acceptance</h1>
+<p>Slice 3 passed on <code>rust-core</code> at <code>6085ee9</code> with the release Rust executable, the installed release CPython wheel and the release Wasm package in Chromium. The reference distribution was <code>beaver-db==2.5.0</code>.</p>
+<h2>Client parity and persistence</h2>
+<ul><li>All 27 ordered exchanges passed across Rust, Python and JavaScript using JSON, JSONL and closed SQLite database images. The checks compare priorities, duplicate values, relative order and persistent timestamps for physical files. Imports from dumps assign new timestamps.</li>
+<li>The independent queue model passed 384 steps over two named queues and nine reopens. The Python run passed 90 system-wheel tests, 11 standalone tests and three split-SQLite tests. Native tests also exchanged files and dumps with the released package.</li>
+<li>Concurrent Rust, Python and raw SQLite processes produced and consumed 160 items on one database without missing or repeated identities. Killing a writer with an uncommitted dequeue restored the committed item and the database passed its integrity check.</li>
+<li>The optimized Chromium queue suite passed 275 assertions. A rejected dequeue of a legacy row with an infinite priority or timestamp preserves its rowid, field values and payload bytes, including after an outer transaction commits and after reopen. On the original implementation two errors reduced a four-row queue to two rows.</li></ul>
+<h2>Measured coverage</h2>
+<table><thead><tr><th>Implementation</th><th>Executable lines</th><th>Other measures</th></tr></thead><tbody>
+<tr><td>Shared Rust core across five environments</td><td>2,146/2,146</td><td>332/332 branch outcomes</td></tr>
+<tr><td>Python facade</td><td>610/610</td><td>166/166 branch outcomes</td></tr>
+<tr><td>First-party Rust Python adapters and runtime</td><td>668/668 distinct locations</td><td>24/24 branch outcomes. Four generated PyO3 attribute locations had zero hits.</td></tr>
+<tr><td>JavaScript facade</td><td>448/448</td><td>976/976 executable sites</td></tr>
+<tr><td>Rust browser adapter and storage</td><td>567/567</td><td>57/57 reachable branch outcomes, 57/58 raw</td></tr></tbody></table>
+<p>Coverage details, platform requirements and source locations are in the <a href="coverage/queue-core-report.html">shared core report</a>, <a href="QUEUE-PYTHON-GUIDE.html">Python guide</a> and <a href="QUEUE-JS-GUIDE.html">browser guide</a>.</p>
+<h2>Runtime limits</h2>
+<p>A committed dequeue removes the row once. A process crash or cancellation after commit can prevent the consumer from receiving the item. There is no delivery acknowledgment. The browser client was verified in Chromium with one worker owning OPFS per origin and storage partition. File-backed Python requires a shared SQLite runtime with the standard library. The tested standalone CPython 3.14 build supports in-memory queues. An empty queue inside a transaction requires a finite timeout for a blocking get.</p>
 <h2>Observed behavior</h2>
 <ul>
 <li>The installed reference exchanges physical files and JSON and JSONL in both directions. Its witness checks table columns, index keys including implicit rowid, Pydantic instance serialization, typed decode of plain objects, numeric strings and booleans accepted as priority, rejection of queue credentials, and Python's extended nonfinite JSON.</li>
@@ -15,44 +30,8 @@ body{max-width:58rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,
 <li>The process test starts six children behind one barrier on a fresh file. A raw SQLite producer creates the released schema if needed and races two Rust producers and three Rust consumers. An independent ID set of 120 records must match the union of consumer results, and raw SQLite must report zero remaining rows. A second phase cancels a dequeue blocked by another process's active write, kills the writer, then opens the file afresh and checks integrity and rolled-back rows.</li>
 <li>The WASM probe runs the Rust core in a Node worker and in Chromium workers. Chromium runs an in-memory phase, starts an OPFS transaction with an uncommitted dequeue and enqueue, terminates that worker, and verifies the committed item in a new worker.</li>
 </ul>
-<h2>Reproduce</h2>
-<pre><code>cd spike/dict
-export CARGO_HOME=/path/to/existing/cargo
-export CARGO_TARGET_DIR=/path/to/existing/target
-export TMPDIR=/path/to/scratch
-export SQLITE3_LIB_DIR=/path/to/compatible/sqlite
-export LD_LIBRARY_PATH="$SQLITE3_LIB_DIR"
-export BEAVER_REFERENCE_PYTHON=/path/to/reference/bin/python
-LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
-(cd ../.. &amp;&amp; rift check)</code></pre>
-<p><code>coverage/queue_core.sh</code> builds the native and Node worker profiles, writes <code>manifest.json</code> with <code>coverage/core_manifest.py</code>, and runs <code>whole_core.py</code> over the eleven modules with <code>--lanes native wasm-probe --expect-lines 2136 --expect-branches 332</code>. It refuses a non-fresh output directory. The raw per-row ledgers are <code>coverage/queue-core-lines.tsv</code> and <code>coverage/queue-core-branches.tsv</code>. Evidence retains the manifest, independent LLVM JSON and LCOV results, the worker counter dumps and the negative-check logs.</p>
-<p>The Chromium lane stays outside the shared-core gate. Build its linked WASM with the browser adapter task, run <code>tests/queue_browser.py</code> against the instrumented package, report the counters with <code>wasm_profile.py</code>, then pass <code>--browser PROFILE coverage.wasm</code> to <code>core_manifest.py</code> and add <code>wasm-browser</code> to <code>--lanes</code>. The Python 3.12 and 3.14 lanes use the installed instrumented extension as the object and its merged profile, through <code>--python312</code> and <code>--python314</code>.</p>
-<h2>Binding handoff gaps</h2>
-<ul>
-<li>Run installed-wheel and production JavaScript adapter tests. Compare queue result shape and empty, timeout, lock, validation and cancellation errors. Verify cancellation reaches the engine, including during admission to SQLite and after the last cancellation checkpoint.</li>
-<li>Exercise Python Pydantic model and plain-value codecs, extension literals and numeric-priority coercions, file-like export and import, and model validation during dequeue. Verify Python's GIL and connection ownership while an operation waits. Keep exactly-once committed dequeue separate from any delivery or acknowledgment guarantee.</li>
-<li>Run a same-client reopen and cross-client transport matrix, including simultaneous Python/Rust process access and JavaScript worker termination through the production worker API. Verify the worker gate releases while the queue waits. Cover worker lifetime and AbortSignal wiring, portable JSON precision limits, and error serialization.</li>
-<li>Measure Python, JavaScript and WASM glue separately with the installed adapters. The figures below measure the engine and do not qualify client coverage.</li>
-</ul>
-<h2>Coverage</h2>
-<p>LLVM counts instrumented production lines and reachable branch outcomes for the eleven shared Rust modules. The measured source is integrated commit <code>1e622aa</code>. Native and the Node worker union to <strong>2,136/2,136 executable lines and 332/332 branch outcomes</strong>, with no missed row or outcome. The gate enforces exactly eleven source files, byte-compares every mapped file, validates each recorded SHA-256 digest, rejects LLVM diagnostics, and fails when either the raw denominator or the covered count differs.</p>
-<p>The table keeps the raw numerator and denominator per lane. Native maps 2,117 of the 2,136 union rows and the Node worker maps 1,937; a row counts when either lane records a positive hit. The <code>python312</code>, <code>python314</code> and <code>wasm-browser</code> lanes are not measured here. Because <code>queue.rs</code>, <code>format.rs</code> and <code>lib.rs</code> changed at this commit, their earlier profiles fail strict source matching and must be regenerated; the exact five-lane manifest requisites are in <code>coverage/queue-core-report.html</code>.</p>
-<div class="table"><table><thead><tr><th>Module</th><th>Native lines</th><th>Node worker lines</th><th>Combined lines</th><th>Combined branch outcomes</th></tr></thead><tbody>
-<tr><td>dictionary.rs</td><td>362/363</td><td>108/356</td><td>363/363</td><td>36/36</td></tr>
-<tr><td>format.rs</td><td>198/198</td><td>25/170</td><td>198/198</td><td>32/32</td></tr>
-<tr><td>fracdex.rs</td><td>38/38</td><td>25/38</td><td>38/38</td><td>12/12</td></tr>
-<tr><td>json.rs</td><td>111/111</td><td>59/111</td><td>111/111</td><td>10/10</td></tr>
-<tr><td>lib.rs</td><td>451/451</td><td>295/349</td><td>470/470</td><td>106/106</td></tr>
-<tr><td>list.rs</td><td>321/321</td><td>121/317</td><td>321/321</td><td>36/36</td></tr>
-<tr><td>list_schema.rs</td><td>81/81</td><td>45/81</td><td>81/81</td><td>18/18</td></tr>
-<tr><td>operation.rs</td><td>62/64</td><td>25/25</td><td>64/64</td><td>18/18</td></tr>
-<tr><td>queue.rs</td><td>328/328</td><td>262/328</td><td>328/328</td><td>42/42</td></tr>
-<tr><td>queue_schema.rs</td><td>63/63</td><td>47/63</td><td>63/63</td><td>10/10</td></tr>
-<tr><td>security.rs</td><td>99/99</td><td>88/99</td><td>99/99</td><td>12/12</td></tr>
-<tr><td><strong>Total</strong></td><td><strong>2,114/2,117</strong></td><td><strong>1,100/1,937</strong></td><td><strong>2,136/2,136</strong></td><td><strong>332/332</strong></td></tr>
-</tbody></table></div>
-<h2>Browser client</h2>
-<p>The JavaScript adapter and its Wasm glue are measured separately in the <a href="QUEUE-JS-GUIDE.html">queue JavaScript guide</a>. Chromium 156 with the installed <code>beaver-db 2.5.0</code> passed 222 queue assertions, including cancellation through <code>AbortSignal</code> during SQLite admission, scoped waits, nested rollback, worker termination recovery, timeout and empty codes, portable JSON limits, decode-before-delete, OPFS quota and reopen, and JSON, JSONL and SQLite exchange. The Rust, Python 2.5 and browser clients exchanged all 27 ordered transport cases. The browser gate reports 448/448 JavaScript lines, 976/976 sites, 504/504 Wasm glue lines and 43/43 reachable branch outcomes.</p>
-<h3>Closed gaps</h3><p>queue.rs now covers the zero-timeout decode error, the has-item query error, the post-decode deadline guard, the JSON clock query, metadata serialization failure, the count query error and the rejected insert row count. queue_schema.rs covers the read-only bootstrap probe, table creation failure, column-check function error, index lookup authorization error, index creation failure and index authorization error. Branch outcomes include the Session zero-timeout arm, the nonfinite-timestamp operand and the insert row-count comparison.</p>
-<p>The new cases live in <code>tests/queue.rs</code> and <code>src/queue_coverage_tests.rs</code>. The latter is a test-only module excluded from production accounting. Each case asserts observable behavior, not a coverage counter.</p>
-<h2>Gate status</h2><p>At <code>1e622aa</code> the shared native suite and three explicit installed-release exchanges passed. The Node worker probe passed, and the exact eleven-module gate passed at 2,136/2,136 lines and 332/332 branch outcomes. Three negative checks exit 1: a mutated Node source digest, a one-line expectation change, and native-only lanes. The repository <code>rift check</code> passes with the existing undocumented <code>wrapper</code> warning, and the changed Rust files pass <code>rustfmt --check</code>.</p><p>The Python 3.12/3.14 and Chromium lanes remain outstanding for the five-lane integration. The coordinator owns the installed Python profiles, and the JavaScript worker task owns the browser adapter. No shared engine semantics changed; only regression tests and coverage tooling were added.</p></html>
+
+<h2>Repeat the optimized exchange</h2><p>From <code>spike/dict</code>, install the queue wheel and Playwright in the test interpreter, generate the release browser package under <code>web/pkg</code>, and run the release Rust example and matrix.</p>
+<pre><code>cargo build --locked --release --example queue_exchange
+python tests/list_matrix.py "${CARGO_TARGET_DIR:-target}/release/examples/queue_exchange" --modality queue</code></pre>
+</html>

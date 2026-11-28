@@ -18,38 +18,40 @@ code { overflow-wrap: anywhere; }
 </style>
 </head>
 <body><main>
-<h1>Beaver shared queue core coverage</h1>
-<p><strong>2,136/2,136 executable lines and 332/332 branch outcomes</strong> across the eleven shared Rust modules at integrated commit <code>1e622aa</code>. The measured lanes are the native test suite and the direct Node worker running the instrumented Rust core. No row or outcome is missed.</p>
-<h2>Exact counters</h2>
-<p>Each cell is covered/measured for that lane. Native maps 2,117 union rows and the Node worker maps 1,937; a row counts when either lane records a positive hit. The raw ledgers are <code>coverage/queue-core-lines.tsv</code> and <code>coverage/queue-core-branches.tsv</code>.</p>
-<div class="table"><table>
-<thead><tr><th>Module</th><th>Native lines</th><th>Node worker lines</th><th>Combined lines</th><th>Combined branches</th></tr></thead>
-<tbody><tr><td>dictionary.rs</td><td>362/363</td><td>108/356</td><td><strong>363/363</strong></td><td><strong>36/36</strong></td></tr><tr><td>format.rs</td><td>198/198</td><td>25/170</td><td><strong>198/198</strong></td><td><strong>32/32</strong></td></tr><tr><td>fracdex.rs</td><td>38/38</td><td>25/38</td><td><strong>38/38</strong></td><td><strong>12/12</strong></td></tr><tr><td>json.rs</td><td>111/111</td><td>59/111</td><td><strong>111/111</strong></td><td><strong>10/10</strong></td></tr><tr><td>lib.rs</td><td>451/451</td><td>295/349</td><td><strong>470/470</strong></td><td><strong>106/106</strong></td></tr><tr><td>list.rs</td><td>321/321</td><td>121/317</td><td><strong>321/321</strong></td><td><strong>36/36</strong></td></tr><tr><td>list_schema.rs</td><td>81/81</td><td>45/81</td><td><strong>81/81</strong></td><td><strong>18/18</strong></td></tr><tr><td>operation.rs</td><td>62/64</td><td>25/25</td><td><strong>64/64</strong></td><td><strong>18/18</strong></td></tr><tr><td>queue.rs</td><td>328/328</td><td>262/328</td><td><strong>328/328</strong></td><td><strong>42/42</strong></td></tr><tr><td>queue_schema.rs</td><td>63/63</td><td>47/63</td><td><strong>63/63</strong></td><td><strong>10/10</strong></td></tr><tr><td>security.rs</td><td>99/99</td><td>88/99</td><td><strong>99/99</strong></td><td><strong>12/12</strong></td></tr><tr><td><strong>Total</strong></td><td><strong>2114/2117</strong></td><td><strong>1100/1937</strong></td><td><strong>2136/2136</strong></td><td><strong>332/332</strong></td></tr></tbody></table></div>
-<h2>Reproduction</h2>
-<pre><code>cd spike/dict
-export CARGO_HOME=/path/to/existing/cargo
-export CARGO_TARGET_DIR=/path/to/existing/target
-export TMPDIR=/path/to/scratch
-export SQLITE3_LIB_DIR=/path/to/compatible/sqlite
-export LD_LIBRARY_PATH="$SQLITE3_LIB_DIR"
-export BEAVER_REFERENCE_PYTHON=/path/to/reference/bin/python
-LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
-(cd ../.. &amp;&amp; rift check)</code></pre>
-<p><code>queue_core.sh</code> runs <code>native_core.sh</code> and <code>wasm_core.sh</code>, builds the manifest with <code>core_manifest.py</code>, and calls <code>whole_core.py</code> with <code>--lanes native wasm-probe --expect-lines 2136 --expect-branches 332</code>. The collector byte-compares every mapped source, validates every recorded digest, rejects LLVM diagnostics, and fails when either the denominator or the covered count differs.</p>
-<h2>Negative checks</h2>
-<ul>
-<li>Changing the recorded <code>queue.rs</code> digest for the Node lane: exit 1, <code>ValueError: wasm-probe: source digest mismatch for queue.rs</code>.</li>
-<li>Expecting 2,135 lines: exit 1, <code>Expected 2135/2135 lines, got 2136/2136</code>.</li>
-<li>Restricting the lanes to native only: exit 1, <code>Expected 2136/2136 lines, got 2114/2117</code>.</li>
-</ul>
-<h2>Source identity</h2>
-<div class="table"><table><thead><tr><th>Source</th><th>SHA-256</th></tr></thead><tbody><tr><td>dictionary.rs</td><td><code>c7c951ee9eed1ebde272a910f542a681a7f82f528f371a2eb5aa67b33322eb11</code></td></tr><tr><td>format.rs</td><td><code>62382792d12800468f51ee8c8d795f88247a5771692ec99936f7c3f42ccae085</code></td></tr><tr><td>fracdex.rs</td><td><code>d221d9628b2bd7732828603261e8b546111fc0b3260a914940ba73914fa09c01</code></td></tr><tr><td>json.rs</td><td><code>e19ac7b8e924706483149297692fef6da115f18455423b2e23f951e98a1f6e2a</code></td></tr><tr><td>lib.rs</td><td><code>5fd8f25058a50e02bfa72ca71842613f322593e08b117fab5c6bfb3c31b65f31</code></td></tr><tr><td>list.rs</td><td><code>047065a555964af8882a38576d805776c83cb01986a306e2cf1bf613f787af9b</code></td></tr><tr><td>list_schema.rs</td><td><code>20d1d54f75f64c31d183e8cf89bb5eb8d8bb6f3246230734f44a110b3b1cc9f5</code></td></tr><tr><td>operation.rs</td><td><code>ac52d22943ee3fa23d75cffc3d9f707f6daeaaf568ad97f8d49c6668d9e115fc</code></td></tr><tr><td>queue.rs</td><td><code>efe38b4e60b4ff49e869c582f1e400d93848f4100a345acaa15695b71deca672</code></td></tr><tr><td>queue_schema.rs</td><td><code>c184491aa7f6aeb358b82f89ea0eee8fefb2b5a273acc264396f8c9631cc97ae</code></td></tr><tr><td>security.rs</td><td><code>fd5b34271b740332a6a89f5ab0c7978bf1b4dc795ce4c72fce71d7fa7a4e797c</code></td></tr><tr><td>Cargo.lock</td><td><code>56b40a0301f2cb5bdf5397a53ee953aade6ae7952e533e3878c391d55ff0d140</code></td></tr></tbody></table></div>
-<h2>Provenance</h2>
-<p>rustc 1.96.0 (ac68faa20 2026-05-25);   Optimized build.; clang 18.1.3; wasm-bindgen 0.2.130; Node 22.22.2; SQLite 3.45.1. The native build reused the warmed instrumented target directory and the locked Cargo cache. Only test sources and coverage tooling changed; no shared engine semantics were modified.</p>
-<h2>Five-lane integration requisites</h2>
-<p>At the time of this run <code>/mnt/data/beaver-build/queue-python-integrated/rust312.profdata</code> and <code>rust314.profdata</code> existed with their installed extensions, but the coordinator's client gate had not passed; <code>/mnt/data/beaver-build/slice3-coverage-final/browser.profdata</code> and <code>coverage.wasm</code> belong to the in-flight browser adapter task. Neither set is counted until its owning task lands and the five-lane manifest is regenerated.</p>
-<p>The Python and Chromium lanes are not measured in this slice. Because <code>queue.rs</code>, <code>format.rs</code> and <code>lib.rs</code> changed at <code>1e622aa</code>, the earlier profiles cannot be reused under the strict digest check; each lane must be rebuilt from this source snapshot. Feed each lane to <code>core_manifest.py</code>:</p>
-<pre><code>python3 coverage/core_manifest.py "$output" \
+<h1>Shared Rust core coverage for priority queues</h1>
+<p>All eleven modules at <code>6085ee9</code> were rebuilt and measured across five execution environments. Their union covered <strong>2,146/2,146 executable source lines and 332/332 branch outcomes</strong>. Native tests exercised all 338 queue source lines, including conversion of the complete queue item before deletion. The final change added ten executable source lines to the previous queue implementation.</p>
+<p>Each cell gives hits and the measured denominator for that environment. The combined column counts each source location or branch direction once. The ledgers retain every mapped row and its five independent counters.</p>
+<h2>Executable lines</h2><div class="table"><table><thead><tr><th>Module</th><th>Native</th><th>Node worker</th><th>CPython 3.12</th><th>CPython 3.14</th><th>Chromium</th><th>Combined</th></tr></thead><tbody>
+<tr><td>dictionary.rs</td><td>362/363</td><td>108/356</td><td>252/363</td><td>147/363</td><td>255/356</td><td>363/363</td></tr>
+<tr><td>format.rs</td><td>198/198</td><td>25/170</td><td>182/198</td><td>167/198</td><td>162/170</td><td>198/198</td></tr>
+<tr><td>fracdex.rs</td><td>38/38</td><td>25/38</td><td>34/38</td><td>22/38</td><td>34/38</td><td>38/38</td></tr>
+<tr><td>json.rs</td><td>111/111</td><td>59/111</td><td>83/111</td><td>52/111</td><td>92/111</td><td>111/111</td></tr>
+<tr><td>lib.rs</td><td>451/451</td><td>295/349</td><td>398/451</td><td>319/451</td><td>297/349</td><td>470/470</td></tr>
+<tr><td>list.rs</td><td>321/321</td><td>121/317</td><td>293/321</td><td>87/321</td><td>262/317</td><td>321/321</td></tr>
+<tr><td>list_schema.rs</td><td>81/81</td><td>45/81</td><td>56/81</td><td>45/81</td><td>56/81</td><td>81/81</td></tr>
+<tr><td>operation.rs</td><td>62/64</td><td>25/25</td><td>50/64</td><td>45/64</td><td>25/25</td><td>64/64</td></tr>
+<tr><td>queue.rs</td><td>338/338</td><td>272/338</td><td>207/338</td><td>0/338</td><td>252/338</td><td>338/338</td></tr>
+<tr><td>queue_schema.rs</td><td>63/63</td><td>47/63</td><td>50/63</td><td>47/63</td><td>50/63</td><td>63/63</td></tr>
+<tr><td>security.rs</td><td>99/99</td><td>88/99</td><td>92/99</td><td>23/99</td><td>94/99</td><td>99/99</td></tr>
+<tr><td>Total</td><td>2124/2127</td><td>1110/1947</td><td>1697/2127</td><td>954/2127</td><td>1579/1947</td><td>2146/2146</td></tr>
+</tbody></table></div>
+<h2>Branch outcomes</h2><div class="table"><table><thead><tr><th>Module</th><th>Native</th><th>Node worker</th><th>CPython 3.12</th><th>CPython 3.14</th><th>Chromium</th><th>Combined</th></tr></thead><tbody>
+<tr><td>dictionary.rs</td><td>35/36</td><td>7/34</td><td>21/36</td><td>10/36</td><td>27/34</td><td>36/36</td></tr>
+<tr><td>format.rs</td><td>32/32</td><td>3/32</td><td>30/32</td><td>21/32</td><td>31/32</td><td>32/32</td></tr>
+<tr><td>fracdex.rs</td><td>12/12</td><td>6/12</td><td>9/12</td><td>5/12</td><td>9/12</td><td>12/12</td></tr>
+<tr><td>json.rs</td><td>10/10</td><td>5/10</td><td>8/10</td><td>3/10</td><td>8/10</td><td>10/10</td></tr>
+<tr><td>lib.rs</td><td>106/106</td><td>47/80</td><td>69/106</td><td>46/106</td><td>51/80</td><td>106/106</td></tr>
+<tr><td>list.rs</td><td>36/36</td><td>11/36</td><td>35/36</td><td>6/36</td><td>32/36</td><td>36/36</td></tr>
+<tr><td>list_schema.rs</td><td>18/18</td><td>6/18</td><td>9/18</td><td>6/18</td><td>9/18</td><td>18/18</td></tr>
+<tr><td>operation.rs</td><td>18/18</td><td>2/2</td><td>10/18</td><td>9/18</td><td>2/2</td><td>18/18</td></tr>
+<tr><td>queue.rs</td><td>42/42</td><td>24/42</td><td>22/42</td><td>0/42</td><td>35/42</td><td>42/42</td></tr>
+<tr><td>queue_schema.rs</td><td>10/10</td><td>5/10</td><td>6/10</td><td>5/10</td><td>6/10</td><td>10/10</td></tr>
+<tr><td>security.rs</td><td>12/12</td><td>7/12</td><td>8/12</td><td>0/12</td><td>10/12</td><td>12/12</td></tr>
+<tr><td>Total</td><td>331/332</td><td>123/288</td><td>227/332</td><td>111/332</td><td>220/288</td><td>332/332</td></tr>
+</tbody></table></div>
+<h2>Checks on the measurement</h2>
+<p>The verifier compares source bytes and digests across all eleven modules and checks the exact denominators. It rejected the previous expectation of 2,136 lines. It also rejected native input alone at 2,124/2,127 lines and 331/332 branch outcomes. The ledger files are <code>queue-core-lines.tsv</code> and <code>queue-core-branches.tsv</code>.</p>
+<h2>Reproduction</h2><p>Run <code>coverage/queue_core.sh</code> for the native and Node worker profiles, <code>tests/verify_python_list.sh</code> for the two installed Python extensions, and <code>tests/list_coverage.sh</code> for the Chromium linked Wasm object and profile. Pass each profile and its linked object from the same build to the collector.</p><pre><code>python3 coverage/core_manifest.py "$output" \
   --native "$output/native-lane" --wasm "$output/wasm-lane" \
   --python312 rust312.profdata _native.cpython-312-x86_64-linux-gnu.so \
   --python314 rust314.profdata _native.cpython-314-x86_64-linux-gnu.so \
@@ -58,8 +60,5 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 python3 coverage/whole_core.py "$output/manifest.json" "$output/check" \
   --llvm-cov "$llvm/llvm-cov" \
   --lanes native wasm-probe python312 python314 wasm-browser \
-  --expect-lines 2136 --expect-branches 332</code></pre>
-<p>When a lane is built in a different worktree, pass <code>--python312-crate</code>, <code>--python314-crate</code> or <code>--browser-crate</code> with that worktree's <code>spike/dict</code>. The collector byte-compares its eleven shared sources against this snapshot, so only a byte-identical build enters the manifest.</p>
-<p>Each Python lane needs the installed instrumented extension as its object and its merged <code>llvm-profdata</code> profile. The Chromium lane needs the linked instrumented <code>coverage.wasm</code> retained before wasm-bindgen plus the profile merged from the three browser counter dumps. The browser adapter itself is owned by the separate JavaScript worker task and contributes no shared-core rows here.</p>
-</main></body>
-</html>
+  --expect-lines 2146 --expect-branches 332</code></pre>
+</main></body></html>

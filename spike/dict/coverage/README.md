@@ -38,7 +38,7 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 
 It writes `native-lane/`, `wasm-lane/`, `manifest.json` and `check/` under the
 output directory and fails unless the eleven-module union is exactly
-2,136/2,136 executable lines and 332/332 branch outcomes. `core_manifest.py`
+2,146/2,146 executable lines and 332/332 branch outcomes. `core_manifest.py`
 also accepts `--python312 PROFILE OBJECT`, `--python314 PROFILE OBJECT` and
 `--browser PROFILE OBJECT` for the five-lane integration; pass the matching
 `--lanes` list to `whole_core.py`. If a lane was built in another worktree, add
