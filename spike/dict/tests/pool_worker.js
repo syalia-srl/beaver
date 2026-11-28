@@ -111,6 +111,33 @@ self.onmessage = async ({data: phase}) => {
         } else if (phase === "retry") {
             await seed("/quota.db", 19);
             await verify("/quota.db", 19);
+        } else if (phase === "metadata-failure") {
+            const db = await open(names[0]);
+            const handle = FileSystemSyncAccessHandle.prototype;
+            const write = handle.write;
+            let failures = 0;
+            // Fail journal slot association and its cleanup. No database page
+            // is changed since these writes target the VFS header at offset 0.
+            handle.write = function (buffer, options) {
+                if (options?.at === 0) {
+                    failures++;
+                    throw new DOMException("Injected OPFS header write failure", "UnknownError");
+                }
+                return write.call(this, buffer, options);
+            };
+            try {
+                await rejects(() => db.dict("mixed").set("failed-write", 1), "STORAGE_ERROR", /./);
+            } finally {
+                handle.write = write;
+                await db.close();
+            }
+            check(failures >= 2, "namespace write and cleanup both failed");
+            await rejects(() => open(names[1]), "STORAGE_ERROR", /recover/i);
+        } else if (phase === "recovery") {
+            await verify(names[0], 0);
+            const db = await open(names[0]);
+            check(await db.dict("mixed").fetch("failed-write", null) === null, "failed write rolled back");
+            await db.close();
         } else if (phase === "install") {
             const [first, second] = await Promise.all([open(":memory:"), open(":memory:")]);
             await first.list("memory").push(1);

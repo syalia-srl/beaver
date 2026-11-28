@@ -10,7 +10,7 @@ from threading import Thread
 
 from playwright.async_api import async_playwright
 
-from list_browser import COUNTERS, COUNTER_SPANS, ROOT, WorkerCoverage, run_worker
+from list_browser import COUNTERS, COUNTER_SPANS, ROOT, BrowserCoverage, run_worker
 
 
 async def main(url):
@@ -19,7 +19,7 @@ async def main(url):
         page = await browser.new_page()
         await page.goto(url)
         cdp = await page.context.new_cdp_session(page)
-        coverage = WorkerCoverage(cdp)
+        coverage = BrowserCoverage(cdp)
         await cdp.send(
             "Target.setAutoAttach",
             {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": False},
@@ -40,6 +40,8 @@ async def main(url):
         finally:
             await cdp.send("Storage.overrideQuotaForOrigin", {"origin": url})
         checks += await run("retry")
+        checks += await run("metadata-failure")
+        checks += await run("recovery")
         if profile := os.getenv("LIST_V8_PROFILE"):
             Path(profile).write_text(json.dumps(coverage.results))
         if COUNTER_SPANS is not None:

@@ -85,7 +85,7 @@ def report(args):
 
 def lines(args):
     diff = subprocess.check_output(
-        ["git", "diff", "--no-ext-diff", "-U0", args.base, "--", "src/web.rs"],
+        ["git", "diff", "--no-ext-diff", "-U0", args.base, "--", str(args.source)],
         text=True,
     )
     changed = set()
@@ -109,7 +109,7 @@ def lines(args):
     # BufferOutput. The scanner creates the only Error::Io this adapter can
     # receive, with InvalidData. Storage errors use SQLite or Worker variants.
     unreachable = 'Error::Io(e) if e.kind() == io::ErrorKind::InvalidData => "INVALID_DATA",'
-    source = Path("src/web.rs").read_text().splitlines()
+    source = args.source.read_text().splitlines()
     branches = [
         (int(line), arm, int(count) if count != "-" else 0)
         for line, arm, count in re.findall(
@@ -130,7 +130,7 @@ def lines(args):
 
 
 def regions(args):
-    binding = Path("src/web.rs").resolve()
+    binding = args.source.resolve()
     source = binding.read_text().splitlines()
     data = json.loads(args.report.read_text())["data"][0]
     all_regions, hits = set(), set()
@@ -188,5 +188,7 @@ if __name__ == "__main__":
     regions_command = commands.add_parser("regions")
     regions_command.add_argument("report", type=Path)
     regions_command.set_defaults(command=regions)
+    for check in (lines_command, regions_command):
+        check.add_argument("--source", type=Path, default=Path("src/web.rs"))
     args = parser.parse_args()
     args.command(args)

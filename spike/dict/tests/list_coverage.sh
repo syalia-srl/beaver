@@ -24,20 +24,26 @@ cp "$wasm" "$profile/coverage.wasm"
 "$LIST_PYTHON" tests/list_wasm_coverage.py prepare "$profile/coverage.wasm" "$profile/layout.json" \
   --objdump "$llvm/llvm-objdump"
 "$WASM_BINDGEN" --target web --out-name beaver_dict --out-dir web/pkg "$profile/coverage.wasm"
-LIST_V8_PROFILE="$profile/v8.json" LIST_WASM_LAYOUT="$profile/layout.json" \
-  LIST_WASM_COUNTERS="$profile/counters.json" "$LIST_PYTHON" tests/list_browser.py
+for suite in list pool; do
+  LIST_V8_PROFILE="$profile/$suite-v8.json" LIST_WASM_LAYOUT="$profile/layout.json" \
+    LIST_WASM_COUNTERS="$profile/$suite-counters.json" "$LIST_PYTHON" "tests/${suite}_browser.py"
+done
+for capture in v8 counters; do
+  jq -s 'add' "$profile/list-$capture.json" "$profile/pool-$capture.json" > "$profile/$capture.json"
+done
 "$LIST_PYTHON" tests/list_wasm_coverage.py report "$profile/layout.json" \
   "$profile/counters.json" "$profile/browser.txt"
 "$llvm/llvm-profdata" merge "$profile/browser.txt" -o "$profile/browser.profdata"
-"$llvm/llvm-cov" report "$profile/coverage.wasm" -instr-profile="$profile/browser.profdata" src/web.rs
-"$llvm/llvm-cov" show "$profile/coverage.wasm" -instr-profile="$profile/browser.profdata" \
-  --show-branches=count src/web.rs > "$profile/rust-lines.txt"
-"$llvm/llvm-cov" export --format=lcov "$profile/coverage.wasm" \
-  -instr-profile="$profile/browser.profdata" src/web.rs > "$profile/rust.lcov"
-"$llvm/llvm-cov" export "$profile/coverage.wasm" \
-  -instr-profile="$profile/browser.profdata" src/web.rs > "$profile/rust.json"
 failed=0
-"$LIST_PYTHON" tests/list_wasm_coverage.py lines "$profile/rust.lcov" || failed=1
-"$LIST_PYTHON" tests/list_wasm_coverage.py regions "$profile/rust.json" || failed=1
+for source in src/web.rs src/web/storage.rs; do
+  name=$(basename "$source" .rs)
+  "$llvm/llvm-cov" report "$profile/coverage.wasm" -instr-profile="$profile/browser.profdata" "$source"
+  "$llvm/llvm-cov" export --format=lcov "$profile/coverage.wasm" \
+    -instr-profile="$profile/browser.profdata" "$source" > "$profile/$name.lcov"
+  "$llvm/llvm-cov" export "$profile/coverage.wasm" \
+    -instr-profile="$profile/browser.profdata" "$source" > "$profile/$name.json"
+  "$LIST_PYTHON" tests/list_wasm_coverage.py lines "$profile/$name.lcov" --source "$source" || failed=1
+  "$LIST_PYTHON" tests/list_wasm_coverage.py regions "$profile/$name.json" --source "$source" || failed=1
+done
 NODE_PATH="$profile/node_modules${NODE_PATH:+:$NODE_PATH}" node tests/list_v8_coverage.cjs "$profile/v8.json" || failed=1
 exit "$failed"
