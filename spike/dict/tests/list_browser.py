@@ -1,4 +1,4 @@
-"""Run dedicated-worker tests with the installed 2.5.0 client and Chromium."""
+"""Run browser client tests with the installed 2.5.0 client and Chromium."""
 
 import asyncio
 import copy
@@ -26,8 +26,8 @@ if layout := os.getenv("LIST_WASM_LAYOUT"):
 RECORDS = [None, False, {"n": 2**53 - 1, "text": "café"}, [7, None], {"id": 4}]
 
 
-class WorkerCoverage:
-    """Route CDP messages to worker targets before their modules execute."""
+class BrowserCoverage:
+    """Collect window coverage and attach to worker targets before their modules execute."""
 
     def __init__(self, cdp):
         self.cdp = cdp
@@ -68,15 +68,21 @@ class WorkerCoverage:
             else:
                 future.set_result(message["result"])
 
-    async def collect(self):
-        session = await asyncio.wait_for(self.ready.get(), 10)
-        profile = await self.send(session, "Profiler.takePreciseCoverage")
+    async def collect(self, *, window=False):
+        async def command(method, params=None):
+            if window:
+                return await self.cdp.send(method, params)
+            return await self.send(session, method, params)
+
+        session = None if window else await asyncio.wait_for(self.ready.get(), 10)
+        profile = await command("Profiler.takePreciseCoverage")
         scripts = [record for record in profile["result"]
                    if record["url"].endswith("/web/beaver.js")]
         assert len(scripts) == 1, [record["url"] for record in profile["result"]]
+        scripts[0]["context"] = "window" if window else "worker"
         self.results.extend(scripts)
         if COUNTER_SPANS is not None:
-            sample = await self.send(session, "Runtime.evaluate", {
+            sample = await command("Runtime.evaluate", {
                 "expression": f"""(async () => {{
                     const module = await import(new URL("/web/pkg/beaver_dict.js", location.href));
                     const {{memory}} = await module.default();
@@ -87,7 +93,7 @@ class WorkerCoverage:
                 "returnByValue": True,
             })
             assert "exceptionDetails" not in sample, sample
-            COUNTERS.append(sample["result"]["value"])
+            COUNTERS.append({"context": scripts[0]["context"], "counters": sample["result"]["value"]})
 
 
 async def run_worker(page, coverage, worker="list_worker.js", message=None, while_open=None, **args):
@@ -216,6 +222,8 @@ async def sqlite_exchange(page, coverage, directory):
             await db.list("exchange").push(value)
         await db.list("unsafe").push(2**53 + 1)
         await db.list("constraint-sentinel").push(999)
+        encrypted = db.dict("bad-ciphertext", secret="fixture")
+        await encrypted.set("bad", 1)
     finally:
         await db.close()
     with closing(sqlite3.connect(path)) as sql:
@@ -224,6 +232,13 @@ async def sqlite_exchange(page, coverage, directory):
         sql.executescript("""
             CREATE UNIQUE INDEX list_import_failure ON __beaver_lists__(item_value)
             WHERE item_value = '999';
+            INSERT INTO __beaver_dicts__ (dict_name, key, value)
+                VALUES ('__security__', 'bad-metadata', 'null');
+            UPDATE __beaver_dicts__ SET value='invalid token'
+                WHERE dict_name='bad-ciphertext' AND key='bad';
+            INSERT INTO __beaver_dicts__ (dict_name, key, value) VALUES
+                ('pop-failure', 'unsafe', '9007199254740992'),
+                ('pop-failure', 'protected', '1');
         """)
     await run_worker(page, coverage, phase="file-stub")
     await transfer_sqlite(page, list(path.read_bytes()))
@@ -239,7 +254,36 @@ async def sqlite_exchange(page, coverage, directory):
         assert await db.list("unsafe").get(0) == 2**53 + 1
     finally:
         await db.close()
-    return result["checks"] + 6
+    with closing(sqlite3.connect(path)) as sql:
+        sql.execute("PRAGMA user_version=999")
+    await transfer_sqlite(page, list(path.read_bytes()))
+    unsupported = await run_worker(page, coverage, worker="coverage_worker.js", phase="unsupported-schema")
+    return result["checks"] + 6, unsupported["checks"]
+
+
+async def check_window(page, coverage):
+    await coverage.cdp.send("Profiler.enable")
+    await coverage.cdp.send("Profiler.startPreciseCoverage", {"callCount": True, "detailed": True})
+    checks = await page.evaluate("""async () => {
+        const {AsyncBeaverDB} = await import('/web/beaver.js');
+        const wasm = await import('/web/pkg/beaver_dict.js');
+        let checks = 0;
+        async function rejects(operation, message) {
+            try { await operation(); }
+            catch (error) {
+                if (error.code !== 'STORAGE_ERROR' || !message.test(error.message)) throw error;
+                checks++;
+                return;
+            }
+            throw Error('expected window storage rejection');
+        }
+        await rejects(() => new AsyncBeaverDB(':memory:').connect(), /requires a dedicated module worker/);
+        await wasm.default();
+        await rejects(() => wasm.install_opfs(), /support/i);
+        return checks;
+    }""")
+    await coverage.collect(window=True)
+    return checks
 
 
 async def main(url, directory):
@@ -251,7 +295,7 @@ async def main(url, directory):
         contender = await context.new_page()
         await contender.goto(url)
         cdp = await page.context.new_cdp_session(page)
-        coverage = WorkerCoverage(cdp)
+        coverage = BrowserCoverage(cdp)
         await cdp.send("Target.setAutoAttach", {
             "autoAttach": True, "waitForDebuggerOnStart": True, "flatten": False,
         })
@@ -259,7 +303,7 @@ async def main(url, directory):
         oracle = oracle_sequences()
         async def check_contender():
             other_cdp = await contender.context.new_cdp_session(contender)
-            other = WorkerCoverage(other_cdp)
+            other = BrowserCoverage(other_cdp)
             await other_cdp.send("Target.setAutoAttach", {
                 "autoAttach": True, "waitForDebuggerOnStart": True, "flatten": False,
             })
@@ -274,7 +318,7 @@ async def main(url, directory):
             )
             counts[phase] = result["checks"]
         counts.update(await exchange(page, coverage, directory))
-        counts["sqlite"] = await sqlite_exchange(page, coverage, directory)
+        counts["sqlite"], unsupported = await sqlite_exchange(page, coverage, directory)
         print(f"Chromium {browser.version}, installed beaver-db {version('beaver-db')}: "
               f"{sum(counts.values())} assertions {counts}")
         dictionary = {}
@@ -283,7 +327,11 @@ async def main(url, directory):
             assert result["ok"], result
             dictionary[phase] = result["checks"]
         print(f"Dictionary regression: {sum(dictionary.values())} assertions {dictionary}")
-        assert len(coverage.results) == 11, len(coverage.results)
+        focused = await run_worker(page, coverage, worker="coverage_worker.js")
+        window = await check_window(page, coverage)
+        print(f"Focused browser errors: {focused['checks'] + window + unsupported} assertions "
+              f"(worker {focused['checks']}, OPFS schema {unsupported}, window {window})")
+        assert len(coverage.results) == 14, len(coverage.results)
         if profile := os.getenv("LIST_V8_PROFILE"):
             Path(profile).write_text(json.dumps(coverage.results))
         if COUNTER_SPANS is not None:

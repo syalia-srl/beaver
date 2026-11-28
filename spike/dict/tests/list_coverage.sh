@@ -36,5 +36,8 @@ LIST_V8_PROFILE="$profile/v8.json" LIST_WASM_LAYOUT="$profile/layout.json" \
   -instr-profile="$profile/browser.profdata" src/web.rs > "$profile/rust.lcov"
 "$llvm/llvm-cov" export "$profile/coverage.wasm" \
   -instr-profile="$profile/browser.profdata" src/web.rs > "$profile/rust.json"
-"$LIST_PYTHON" tests/list_wasm_coverage.py lines "$profile/rust.lcov"
-NODE_PATH="$profile/node_modules${NODE_PATH:+:$NODE_PATH}" node tests/list_v8_coverage.cjs "$profile/v8.json"
+failed=0
+"$LIST_PYTHON" tests/list_wasm_coverage.py lines "$profile/rust.lcov" || failed=1
+"$LIST_PYTHON" tests/list_wasm_coverage.py regions "$profile/rust.json" || failed=1
+NODE_PATH="$profile/node_modules${NODE_PATH:+:$NODE_PATH}" node tests/list_v8_coverage.cjs "$profile/v8.json" || failed=1
+exit "$failed"
