@@ -11,6 +11,7 @@ use std::{
 const LIMIT: Duration = Duration::from_secs(30);
 const INCREMENTS: u64 = 40;
 const LIST_ITEMS: i64 = 160;
+const QUEUE_ITEMS: usize = 40;
 
 fn wait_for(mut ready: impl FnMut() -> bool) {
     let start = Instant::now();
@@ -98,12 +99,76 @@ async fn process_worker() {
         return;
     }
 
+    if role == "queue-raw" {
+        let sql = raw(&path);
+        sql.execute_batch(
+            "BEGIN IMMEDIATE;
+             CREATE TABLE IF NOT EXISTS __beaver_priority_queues__(
+               queue_name TEXT NOT NULL, priority REAL NOT NULL,
+               timestamp REAL NOT NULL, data TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS idx_priority_queue_order
+               ON __beaver_priority_queues__(queue_name, priority ASC, timestamp ASC);
+             COMMIT;",
+        )
+        .unwrap();
+        for n in 0..QUEUE_ITEMS {
+            sql.execute(
+                "INSERT INTO __beaver_priority_queues__ VALUES ('race', ?, 1, ?)",
+                rusqlite::params![n as f64 * -0.25, json!(format!("{id}:{n}")).to_string()],
+            )
+            .unwrap();
+        }
+        return;
+    }
+
     let db = Database::open(path.to_string_lossy().into_owned())
         .await
         .unwrap();
     let dict = db.dict("shared");
     let list = db.list("shared");
     match role.as_str() {
+        "queue-put" => {
+            let queue = db.queue("race").unwrap();
+            for n in 0..QUEUE_ITEMS {
+                queue
+                    .put(json!(format!("{id}:{n}")), n as f64 * -0.25)
+                    .await
+                    .unwrap();
+            }
+        }
+        "queue-get" => {
+            let queue = db.queue("race").unwrap();
+            let mut delivered = Vec::new();
+            for _ in 0..QUEUE_ITEMS {
+                delivered.push(
+                    queue
+                        .get_typed::<String>(true, Some(LIMIT))
+                        .await
+                        .unwrap()
+                        .data,
+                );
+            }
+            std::fs::write(dir.join(format!("delivered-{id}")), delivered.join("\n")).unwrap();
+        }
+        "queue-hold" => {
+            let tx = db.transaction().await.unwrap();
+            let queue = tx.queue("race").unwrap();
+            assert_eq!(queue.get(false, None).await.unwrap().data, "committed");
+            queue.put(json!("uncommitted"), -2.0).await.unwrap();
+            std::fs::write(dir.join("queue-write-locked"), []).unwrap();
+            std::future::pending::<()>().await;
+        }
+        "queue-cancel" => {
+            let queue = db.queue("race").unwrap();
+            assert_eq!(queue.peek().await.unwrap().unwrap().data, "committed");
+            let mut dequeue = Box::pin(queue.get(true, None));
+            tokio::select! {
+                result = &mut dequeue => panic!("dequeue completed while writer held: {result:?}"),
+                _ = tokio::time::sleep(Duration::from_millis(80)) => {}
+            }
+            drop(dequeue);
+            assert_eq!(queue.peek().await.unwrap().unwrap().data, "committed");
+        }
         "init" => {
             for n in 0..10 {
                 let key = format!("{id}-{n}");
@@ -429,4 +494,73 @@ fn simultaneous_mixed_bootstrap_append_and_removal_account_for_each_item() {
     let removed: i64 = sql.query_row(r#"SELECT count(*) FROM __beaver_dicts__ WHERE dict_name='ledger' AND value='"removed"'"#, [], |r| r.get(0)).unwrap();
     assert_eq!(queued, 0);
     assert_eq!(removed, 4 * LIST_ITEMS);
+}
+
+#[test]
+fn queue_process_race_and_crash_recovery() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let roles = [
+        "queue-raw",
+        "queue-put",
+        "queue-put",
+        "queue-get",
+        "queue-get",
+        "queue-get",
+    ];
+    let mut workers: Vec<_> = roles
+        .iter()
+        .enumerate()
+        .map(|(id, role)| Worker::start(dir, role, id))
+        .collect();
+    wait_for(|| (0..roles.len()).all(|id| dir.join(format!("ready-{id}")).exists()));
+    std::fs::write(dir.join("start"), []).unwrap();
+    workers.iter_mut().for_each(Worker::finish);
+    let mut delivered = Vec::new();
+    for id in 3..6 {
+        let output = std::fs::read_to_string(dir.join(format!("delivered-{id}"))).unwrap();
+        delivered.extend(output.lines().map(str::to_owned));
+    }
+    delivered.sort();
+    let mut expected: Vec<_> = (0..3)
+        .flat_map(|id| (0..QUEUE_ITEMS).map(move |n| format!("{id}:{n}")))
+        .collect();
+    expected.sort();
+    assert_eq!(delivered, expected);
+
+    let path = dir.join("shared.db");
+    let sql = raw(&path);
+    assert_eq!(
+        sql.query_row(
+            "SELECT count(*) FROM __beaver_priority_queues__",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    sql.execute(
+        "INSERT INTO __beaver_priority_queues__ VALUES ('race', 0, 1, ?)",
+        [json!("committed").to_string()],
+    )
+    .unwrap();
+    drop(sql);
+
+    let mut holder = Worker::start(dir, "queue-hold", 6);
+    wait_for(|| dir.join("queue-write-locked").exists());
+    Worker::start(dir, "queue-cancel", 7).finish();
+    holder.0.kill().unwrap();
+    assert!(!holder.0.wait().unwrap().success());
+    let db = raw(&path);
+    assert_eq!(
+        db.query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+    assert_eq!(
+        db.query_row("SELECT data FROM __beaver_priority_queues__", [], |row| row
+            .get::<_, String>(0))
+            .unwrap(),
+        json!("committed").to_string()
+    );
 }

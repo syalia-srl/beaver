@@ -164,12 +164,31 @@ pub(crate) async fn file_output(
 
 pub(crate) fn read_items<T: serde::de::DeserializeOwned>(
     format: Format,
+    input: impl BufRead,
+    flag: &std::sync::atomic::AtomicBool,
+    apply: impl FnMut(T) -> Result<()>,
+) -> Result<()> {
+    read_items_inner(format, input, flag, apply, true)
+}
+
+pub(crate) fn read_queue_items<T: serde::de::DeserializeOwned>(
+    format: Format,
+    input: impl BufRead,
+    flag: &std::sync::atomic::AtomicBool,
+    apply: impl FnMut(T) -> Result<()>,
+) -> Result<()> {
+    read_items_inner(format, input, flag, apply, false)
+}
+
+fn read_items_inner<T: serde::de::DeserializeOwned>(
+    format: Format,
     mut input: impl BufRead,
     flag: &std::sync::atomic::AtomicBool,
     mut apply: impl FnMut(T) -> Result<()>,
+    require_items: bool,
 ) -> Result<()> {
     match format {
-        Format::Json => parse_document(input, &mut apply),
+        Format::Json => parse_document(input, &mut apply, require_items),
         Format::JsonLines => {
             let mut line = String::new();
             loop {
@@ -218,6 +237,7 @@ impl StagedOutput for FileOutput {
 fn parse_document<T: serde::de::DeserializeOwned>(
     input: impl BufRead,
     apply: &mut impl FnMut(T) -> Result<()>,
+    require_items: bool,
 ) -> Result<()> {
     let mut apply_error = None;
     let mut visit = |item| match apply(item) {
@@ -228,7 +248,7 @@ fn parse_document<T: serde::de::DeserializeOwned>(
         }
     };
     let mut de = serde_json::Deserializer::from_reader(input);
-    let parsed = de::Deserializer::deserialize_map(&mut de, Document(&mut visit));
+    let parsed = de::Deserializer::deserialize_map(&mut de, Document(&mut visit, require_items));
     if let Some(error) = apply_error {
         return Err(error);
     }
@@ -237,7 +257,7 @@ fn parse_document<T: serde::de::DeserializeOwned>(
     Ok(())
 }
 
-struct Document<'a, T>(&'a mut dyn FnMut(T) -> std::result::Result<(), ()>);
+struct Document<'a, T>(&'a mut dyn FnMut(T) -> std::result::Result<(), ()>, bool);
 
 impl<'de, T: Deserialize<'de>> Visitor<'de> for Document<'_, T> {
     type Value = ();
@@ -259,7 +279,7 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Document<'_, T> {
                 map.next_value::<IgnoredAny>()?;
             }
         }
-        if !has_items {
+        if !has_items && self.1 {
             return Err(de::Error::missing_field("items"));
         }
         Ok(())

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Priority queue core validation</title>
+<style>
+body{max-width:58rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}code{overflow-wrap:anywhere}h1,h2,h3{line-height:1.2}li{margin:.4rem 0}pre{overflow:auto;background:#eef2f3;padding:1rem}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.45rem;border-bottom:1px solid #bac3c8}.table{overflow:auto}
+</style>
+<h1>Priority queue core validation</h1>
+<p>Rust core slice 3, based on <code>5e3afb9</code>. The acceptance witnesses are the Rust engine, raw SQLite, the separately installed <code>beaver-db==2.5.0</code>, and WASM running in workers.</p>
+<h2>Observed behavior</h2>
+<ul>
+<li>The installed reference exchanges physical files and JSON and JSONL in both directions. Its witness checks table columns, index keys including implicit rowid, Pydantic instance serialization, typed decode of plain objects, numeric strings and booleans accepted as priority, rejection of queue credentials, and Python's extended nonfinite JSON.</li>
+<li>The direct Rust suite checks ordering with equal priority and timestamp, duplicate values, signed fractional priorities, iteration snapshots, item fields, two import strategies, newly assigned timestamps, decoder failure, failed SQL statements, nested scope failure and parent rollback. Queue bootstrap repairs a missing index and refuses malformed existing tables or indexes.</li>
+<li>The process test starts six children behind one barrier on a fresh file. A raw SQLite producer creates the released schema if needed and races two Rust producers and three Rust consumers. An independent ID set of 120 records must match the union of consumer results, and raw SQLite must report zero remaining rows. A second phase cancels a dequeue blocked by another process's active write, kills the writer, then opens the file afresh and checks integrity and rolled-back rows.</li>
+<li>The WASM probe runs the Rust core in a Node worker and in Chromium workers. Chromium runs an in-memory phase, starts an OPFS transaction with an uncommitted dequeue and enqueue, terminates that worker, and verifies the committed item in a new worker.</li>
+</ul>
+<h2>Reproduce</h2>
+<pre><code>cd spike/dict
+export CARGO_HOME=/path/to/existing/cargo
+export CARGO_TARGET_DIR=/path/to/existing/target
+export TMPDIR=/path/to/scratch
+export SQLITE3_LIB_DIR=/path/to/compatible/sqlite
+export LD_LIBRARY_PATH="$SQLITE3_LIB_DIR"
+export BEAVER_REFERENCE_PYTHON=/path/to/reference/bin/python
+LIST_COVERAGE_DIR=/path/to/new/native bash coverage/native_core.sh
+LIST_COVERAGE_DIR=/path/to/new/wasm bash coverage/wasm_core.sh
+CHROMIUM_PATH=/path/to/chromium python tests/queue_browser.py /path/to/new/wasm
+python coverage/wasm_profile.py report /path/to/new/wasm/layout.json \
+  /path/to/new/wasm/chromium-counters.json /path/to/new/wasm/chromium.txt
+(cd ../.. &amp;&amp; rift check)</code></pre>
+<p>The WASM script compiles the linked engine with LLVM branch counters. It collects Node worker counters. The Chromium script collects counters from all three browser phases before worker termination. Convert them with <code>wasm_profile.py</code> and merge the two sets with <code>llvm-profdata</code> before exporting coverage from the instrumented <code>coverage.wasm</code>. Evidence retains independent LLVM JSON and LCOV results and the worker counter dumps.</p>
+<h2>Binding handoff gaps</h2>
+<ul>
+<li>Run installed-wheel and production JavaScript adapter tests. Compare queue result shape and empty, timeout, lock, validation and cancellation errors. Verify cancellation reaches the engine, including during admission to SQLite and after the last cancellation checkpoint.</li>
+<li>Exercise Python Pydantic model and plain-value codecs, extension literals and numeric-priority coercions, file-like export and import, and model validation during dequeue. Verify Python's GIL and connection ownership while an operation waits. Keep exactly-once committed dequeue separate from any delivery or acknowledgment guarantee.</li>
+<li>Run a same-client reopen and cross-client transport matrix, including simultaneous Python/Rust process access and JavaScript worker termination through the production worker API. Verify the worker gate releases while the queue waits. Cover worker lifetime and AbortSignal wiring, portable JSON precision limits, and error serialization.</li>
+<li>Measure Python, JavaScript and WASM glue separately with the installed adapters. The figures below measure the engine and do not qualify client coverage.</li>
+</ul>
+<h2>Coverage</h2>
+<p>LLVM counts instrumented production lines and branch outcomes per file. LCOV lists missed source lines. Branch coordinates list missed true or false arms, including generated Rust control flow. The script totals use the source selection from the existing coverage scripts. They include shared code and can include instrumented test or WASM export code. They are separate from queue-file and adapter coverage. The 100% per-modality target remains open wherever the table shows a gap.</p>
+<div class="table"><table><thead><tr><th>Target</th><th>Scope</th><th>Lines</th><th>Branch outcomes</th></tr></thead><tbody>
+<tr><td>Native</td><td>queue.rs</td><td>372/384</td><td>38/42</td></tr>
+<tr><td>Native</td><td>queue_schema.rs</td><td>58/64</td><td>9/10</td></tr>
+<tr><td>Native</td><td>format.rs</td><td>209/214</td><td>30/32</td></tr>
+<tr><td>Native</td><td>lib.rs</td><td>473/489</td><td>91/106</td></tr>
+<tr><td>Native</td><td>Coverage script total</td><td>2905/2984</td><td>322/366</td></tr>
+<tr><td>WASM workers</td><td>queue.rs</td><td>304/384</td><td>24/42</td></tr>
+<tr><td>WASM workers</td><td>queue_schema.rs</td><td>51/64</td><td>6/10</td></tr>
+<tr><td>WASM workers</td><td>format.rs</td><td>25/180</td><td>3/32</td></tr>
+<tr><td>WASM workers</td><td>lib.rs</td><td>316/374</td><td>47/80</td></tr>
+<tr><td>WASM workers</td><td>Coverage script total</td><td>1216/2549</td><td>126/312</td></tr>
+</tbody></table></div>
+<h3>Native · queue.rs</h3><p>Uncovered lines from LCOV <code>180, 198, 214, 283, 290, 414, 437</code></p><p>Uncovered branch coordinates <code>174:24 false, 213:16 true, 295:50 true, 433:8 true</code></p>
+<h3>Native · queue_schema.rs</h3><p>Uncovered lines from LCOV <code>14, 20, 33, 41, 49, 62</code></p><p>Uncovered branch coordinates <code>14:17 true</code></p>
+<h3>WASM workers · queue.rs</h3><p>Uncovered lines from LCOV <code>51, 99, 100, 101, 120, 121, 122, 123, 124, 125, 126, 128, 129, 130, 131, 132, 133, 134, 135, 162, 163, 164, 178, 180, 198, 214, 217, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 251, 252, 253, 254, 255, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 290, 291, 296, 297, 298, 301, 307, 311, 345, 414, 421, 423, 437</code></p><p>Uncovered branch coordinates <code>50:12 true, 157:28 false, 161:63 true, 161:63 false, 174:24 false, 213:16 true, 216:16 true, 278:16 true, 295:20 true, 295:50 true, 300:20 true, 300:46 true, 300:46 false, 305:20 false, 310:16 true, 344:16 true, 422:8 true, 433:8 true</code></p>
+<h3>WASM workers · queue_schema.rs</h3><p>Uncovered lines from LCOV <code>14, 20, 21, 33, 35, 41, 44, 49, 62, 64, 69, 70, 71</code></p><p>Uncovered branch coordinates <code>14:17 true, 34:8 true, 43:12 true, 63:8 true</code></p>
+<p>Queue line gaps include SQL and I/O error continuations, and the WASM worker probe covers a smaller set of inputs than the native suite. Use the uncovered coordinates above to extend direct engine tests. Production adapter fixtures and their own coverage are a separate acceptance step.</p>
+<h2>Gate status</h2><p>The shared native suite and three explicit installed-release exchanges passed. Worker compilation, Node execution, and all three Chromium phases passed. The repository rift check passed with the existing undocumented <code>wrapper</code> warning. Changed Rust files pass rustfmt. The full crate rustfmt gate still reports the formatting already present in <code>src/list_coverage_tests.rs</code> at the base commit.</p></html>
