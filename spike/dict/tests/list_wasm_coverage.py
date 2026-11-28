@@ -153,6 +153,10 @@ def regions(args):
         # Built-in JSON values and string keys written to memory.
         'Ok(serde_json::to_string(&values)?)',
         'let text = serde_json::to_string(&value)?;',
+        # queue_json rejects nonfinite fields, so both finite-float writers
+        # cannot fail.
+        'serde_json::to_string(&item.priority)?,',
+        'serde_json::to_string(&item.timestamp)?,',
     }
     physical = set()
     for line, col, end_line, end_col in all_regions - hits:

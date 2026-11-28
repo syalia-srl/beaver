@@ -3,6 +3,7 @@ import init, { inspect_list_input, open_db } from "./pkg/beaver_dict.js";
 let runtime;
 const dictionaries = new WeakMap();
 const lists = new WeakMap();
+const queues = new WeakMap();
 
 function failure(code, message) {
     return Object.assign(new Error(message), {name: "BeaverError", code});
@@ -70,6 +71,21 @@ function ttl(value) {
     if (value == null) return;
     if (!Number.isFinite(value) || value <= 0) {
         throw invalid("ttl_seconds must be finite and positive");
+    }
+    return value;
+}
+
+function priority(value) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+        throw invalid("priority must be a finite number");
+    }
+    return value;
+}
+
+function queueTimeout(value) {
+    if (value === undefined) return;
+    if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+        throw invalid("timeoutMs must be an integer between 0 and 4294967295");
     }
     return value;
 }
@@ -160,13 +176,16 @@ class Scope {
 
     list(name, options) { return list(this.#context, name, options); }
 
+    queue(name) { return queue(this.#context, string(name, "name")); }
+
     use(manager) {
-        const source = lists.get(manager) ?? dictionaries.get(manager);
+        const source = queues.get(manager) ?? lists.get(manager) ?? dictionaries.get(manager);
         const context = this.#context;
         let ancestor = context;
         while (ancestor && ancestor !== source?.context) ancestor = ancestor.parent;
         if (!ancestor) throw invalid("manager must belong to this database or an ancestor scope");
         if (!context.life.accepting || !ancestor.life.accepting) throw closed();
+        if (queues.has(manager)) return queue(context, source.name);
         if (lists.has(manager)) return list(context, source.name, source);
         const handle = source.handle && context.life.retain(source.handle.in_session(context.handle));
         return dictionary(context, source.name, handle);
@@ -283,6 +302,7 @@ export class AsyncBeaverDB {
 
     dict(name) { return dictionary(this.#current(), string(name, "name")); }
     list(name, options) { return list(this.#current(), name, options); }
+    queue(name) { return queue(this.#current(), string(name, "name")); }
     async encryptedDict(name, secret, options) { return encrypted(this.#current(), name, secret, options); }
     async transaction(callback, options) { return transaction(this.#current(), callback, options); }
 }
@@ -625,6 +645,88 @@ class BeaverList {
         return inListLifetime(this, signal, async active => {
             const bytes = await onList(this, active, (native, current) =>
                 abortable(current, cancel => native.dump(jsonl, cancel, current)));
+            return publishDump(bytes, sink, active);
+        });
+    }
+}
+
+function queue(context, name) {
+    if (name.length === 0) throw invalid("queue name must be nonempty");
+    const result = new BeaverQueue();
+    queues.set(result, {context, name});
+    return result;
+}
+
+function onQueue(manager, signal, operation) {
+    const {context, name} = queues.get(manager);
+    return context.life.run(async () => {
+        const active = combine(context.signal, signal);
+        checkAbort(active);
+        const native = context.handle.queue(name);
+        try { return await operation(native, active); }
+        finally { native.free(); }
+    });
+}
+
+class BeaverQueue {
+    async put(value, level, {signal} = {}) {
+        const input = encode(value);
+        const rank = priority(level);
+        await onQueue(this, signal, (native, active) =>
+            abortable(active, cancel => native.put(input, rank, cancel, active)));
+    }
+
+    async peek({signal} = {}) {
+        const text = await onQueue(this, signal, (native, active) =>
+            abortable(active, cancel => native.peek(cancel, active)));
+        return text === undefined ? undefined : JSON.parse(text);
+    }
+
+    // An idle blocking get yields to the worker between engine polls, so the
+    // storage gate stays free for other tasks in this worker.
+    async get({block = true, timeoutMs, signal} = {}) {
+        if (typeof block !== "boolean") throw invalid("block must be a boolean");
+        const timeout = block ? queueTimeout(timeoutMs) : undefined;
+        const text = await onQueue(this, signal, (native, active) =>
+            abortable(active, cancel => native.get(block, timeout, cancel, active)));
+        return JSON.parse(text);
+    }
+
+    async count({signal} = {}) {
+        return onQueue(this, signal, (native, active) =>
+            abortable(active, cancel => native.count(cancel, active)));
+    }
+
+    async clear({signal} = {}) {
+        await onQueue(this, signal, (native, active) =>
+            abortable(active, cancel => native.clear(cancel, active)));
+    }
+
+    async *values({signal} = {}) {
+        const items = JSON.parse(await onQueue(this, signal, (native, active) =>
+            abortable(active, cancel => native.snapshot(cancel, active))));
+        for (const item of items) {
+            checkAbort(signal);
+            yield item;
+        }
+    }
+
+    [Symbol.asyncIterator]() { return this.values(); }
+
+    async load(source, {format = "json", strategy = "overwrite", signal} = {}) {
+        const jsonl = interchange(format, strategy);
+        return onQueue(this, signal, async (native, active) => {
+            const bytes = await inputBytes(source, active);
+            await abortable(active, cancel =>
+                native.load(bytes, jsonl, strategy === "overwrite", cancel, active));
+        });
+    }
+
+    async dump({format = "json", sink, signal} = {}) {
+        const jsonl = interchange(format);
+        checkSink(sink);
+        return onQueue(this, signal, async (native, active) => {
+            const bytes = await abortable(active, cancel => native.dump(jsonl, cancel, active));
             return publishDump(bytes, sink, active);
         });
     }
