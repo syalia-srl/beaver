@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from ._streams import _ImportReader
 from .lists import AsyncBeaverList, AsyncListBatch
+from .queues import AsyncBeaverQueue, QueueItem
 
 from ._native import (
     BeaverIncompatibleSchemaError,
@@ -29,11 +30,13 @@ __all__ = [
     "AsyncBeaverDB",
     "AsyncBeaverDict",
     "AsyncBeaverList",
+    "AsyncBeaverQueue",
     "AsyncListBatch",
     "AsyncDictBatch",
     "BeaverIncompatibleSchemaError",
     "CredentialError",
     "Dictionary",
+    "QueueItem",
     "SessionClosedError",
     "SnapshotConflictError",
     "TransactionTimeoutError",
@@ -92,6 +95,11 @@ class AsyncBeaverDB:
         self, name: str, model: type[T] | None = None
     ) -> AsyncBeaverList[T]:
         return AsyncBeaverList(name, self, model)
+
+    def queue[T: BaseModel](
+        self, name: str, model: type[T] | None = None
+    ) -> AsyncBeaverQueue[T]:
+        return AsyncBeaverQueue(name, self, model)
 
     def _connected(self):
         if self._db is None:

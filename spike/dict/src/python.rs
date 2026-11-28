@@ -1,6 +1,7 @@
 use super::*;
 
 mod lists;
+mod queues;
 mod sqlite;
 use crate::python_runtime::{future_into_py, shutdown};
 use lists::{PyList, validate_list_json};
@@ -12,6 +13,7 @@ use pyo3::{
     prelude::*,
     types::PyBytes,
 };
+use queues::PyQueue;
 use serde_json::Value;
 use std::io::{BufReader, Read};
 
@@ -24,6 +26,8 @@ create_exception!(_native, BeaverIncompatibleSchemaError, PyRuntimeError);
 fn error(e: Error) -> PyErr {
     let message = e.to_string();
     match e {
+        Error::QueueEmpty => PyIndexError::new_err(message),
+        Error::QueueTimeout => PyTimeoutError::new_err(message),
         Error::ListIndex(_) => PyIndexError::new_err(message),
         Error::Missing(key) => PyKeyError::new_err(key),
         Error::Invalid(_) | Error::InvalidTtl | Error::ReservedNamespace(_) | Error::Json(_) => {
@@ -92,6 +96,10 @@ impl Db {
         PyList(self.0.list(name))
     }
 
+    fn queue(&self, name: &str) -> PyResult<PyQueue> {
+        self.0.queue(name).map(PyQueue).map_err(error)
+    }
+
     #[pyo3(signature = (write, timeout=None))]
     fn transaction<'py>(
         &self,
@@ -138,6 +146,10 @@ struct Tx(Session);
 impl Tx {
     fn list(&self, name: &str) -> PyList {
         PyList(self.0.list(name))
+    }
+
+    fn queue(&self, name: &str) -> PyResult<PyQueue> {
+        self.0.queue(name).map(PyQueue).map_err(error)
     }
 
     fn nested<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
