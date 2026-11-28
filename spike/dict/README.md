@@ -55,7 +55,7 @@ identifies the owning asyncio task and keeps the existing context-manager syntax
 
 ## Reproduce
 
-Run in this directory. The native build requires a C compiler. The WASM build
+Run in this directory. The native Linux build requires a C compiler and the host SQLite shared library. See the [Python build prerequisites](README-PYTHON.md) for the linker setup. The WASM build
 also requires a Clang installation with the wasm32 backend. Match the
 wasm-bindgen CLI to Cargo.lock. The browser test starts its own local HTTP server.
 
@@ -63,7 +63,7 @@ wasm-bindgen CLI to Cargo.lock. The browser test starts its own local HTTP serve
 cargo test --locked
 python3.12 -m venv .venv
 . .venv/bin/activate
-pip install maturin playwright
+pip install 'maturin>=1.8,<2' playwright pytest pytest-asyncio
 maturin build --locked -i python
 pip install target/wheels/*.whl
 python tests/python_contract.py
@@ -108,7 +108,7 @@ wheel also needs pytest and pytest-asyncio for its Python-specific tests.
 
 ```bash
 REFERENCE_PYTHON="$REFERENCE_PYTHON" cargo test --locked -- --include-ignored
-python -m pytest -q -o asyncio_mode=auto tests/test_python_slice.py
+python -m pytest -q -o asyncio_mode=auto tests/test_python_slice.py tests/test_native_runtime.py
 ```
 
 The Python package is installed as beaver_spike so both implementations can
