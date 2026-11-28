@@ -14,17 +14,29 @@ python = ["dep:pyo3", "dep:pyo3-async-runtimes"]
 [dependencies]
 rusqlite = {version = "0.43", features = ["bundled"]}
 async-lock = "3"
-serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+base64 = "0.22"
+fernet = { version = "0.2.2", default-features = false, features = ["rustcrypto", "fernet_danger_timestamps"] }
+getrandom = "0.2"
+pbkdf2 = "0.12"
+sha2 = "0.10"
+zeroize = "1"
+futures-lite = "2"
+web-time = "1"
 thiserror = "2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 pyo3 = { version = "0.27", features = ["extension-module"], optional = true }
 pyo3-async-runtimes = { version = "0.27", features = ["tokio-runtime"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+futures-timer = { version = "3", features = ["wasm-bindgen"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 sqlite-wasm-rs = { version = "0.6", features = ["wasm-bindgen"] }
 sqlite-wasm-vfs = { version = "0.3", features = ["sahpool"] }
 js-sys = "0.3"
+getrandom = { version = "0.2", features = ["js"] }

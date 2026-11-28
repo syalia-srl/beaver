@@ -84,6 +84,12 @@ BEAVER_REFERENCE=1 "$REFERENCE_PYTHON" tests/python_contract.py
 python tests/exchange.py "$REFERENCE_PYTHON"
 ```
 
+## Slice 1 engine
+
+See [the binding contract](BINDING-CONTRACT.md) for the Rust API, 2.5 file and
+dump compatibility, and responsibilities for the next Python and JavaScript
+adapters. The evidence below describes the original spike.
+
 ## Evidence and boundaries
 
 The native crate, installed CPython 3.12 wheel, published Python 2.5.0 and
