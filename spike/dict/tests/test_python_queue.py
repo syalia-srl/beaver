@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import math
+import sqlite3
 import sys
 import threading
 
@@ -142,6 +143,31 @@ async def test_native_raw_get_paths():
         priority, timestamp, raw = await handle.get_raw(True, 1)
         assert (priority, raw) == (0.0, '"blocking"')
         assert math.isfinite(timestamp)
+
+
+@pytest.mark.asyncio
+async def test_raw_get_delivers_infinite_sqlite_fields(tmp_path):
+    path = tmp_path / "fields.db"
+    async with AsyncBeaverDB(path) as db:
+        await db.queue("fields").put("seed", 0)
+    with sqlite3.connect(path) as sql:
+        sql.execute("DELETE FROM __beaver_priority_queues__")
+        sql.execute(
+            "INSERT INTO __beaver_priority_queues__"
+            " (queue_name, priority, timestamp, data)"
+            " VALUES ('fields', -9e999, 1, '\"negative\"'),"
+            " ('fields', 9e999, -9e999, '\"positive\"')"
+        )
+        sql.commit()
+    async with AsyncBeaverDB(path) as db:
+        queue = db.queue("fields")
+        handle = queue._handle()
+        priority, timestamp, raw = await handle.get_raw(False, None)
+        assert (priority, raw) == (-math.inf, '"negative"')
+        assert math.isfinite(timestamp) and timestamp == 1.0
+        priority, timestamp, raw = await handle.get_raw(False, None)
+        assert (priority, timestamp, raw) == (math.inf, -math.inf, '"positive"')
+        assert await queue.count() == 0
 
 
 @pytest.mark.asyncio

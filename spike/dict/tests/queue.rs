@@ -128,6 +128,41 @@ async fn snapshots_order_codec_and_exchange() {
 }
 
 #[tokio::test]
+async fn nonfinite_sqlite_fields_stay_on_the_native_raw_path() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("queue.db");
+    let db = open(&path).await;
+    let q = db.queue("fields").unwrap();
+    let raw = Connection::open(&path).unwrap();
+    raw.execute_batch(
+        "INSERT INTO __beaver_priority_queues__ VALUES
+        ('fields', -9e999, 1, '\"negative\"'), ('fields', 9e999, -9e999, '\"positive\"')",
+    )
+    .unwrap();
+    // A failing decoder keeps the row even when its SQLite fields are nonfinite.
+    assert!(matches!(
+        q.get_with(false, None, |_: &str| Err::<(), Error>(Error::Invalid(
+            "rejected".into()
+        )))
+        .await,
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(q.count().await.unwrap(), 2);
+    // The native raw path still delivers Infinity unchanged.
+    let first = q.get_raw(false, None).await.unwrap();
+    assert_eq!(
+        (first.priority, first.data.as_str()),
+        (f64::NEG_INFINITY, "\"negative\"")
+    );
+    let second = q.get_raw(false, None).await.unwrap();
+    assert_eq!(
+        (second.priority, second.timestamp),
+        (f64::INFINITY, f64::NEG_INFINITY)
+    );
+    assert_eq!(q.count().await.unwrap(), 0);
+}
+
+#[tokio::test]
 async fn atomic_scopes_and_sql_errors() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("queue.db");

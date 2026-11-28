@@ -424,7 +424,7 @@ self.onmessage = async ({data: message}) => {
             const db = await new AsyncBeaverDB("/file-exchange.db").connect();
             await db.close();
         } else if (message.phase === "file-roundtrip") {
-            const db = await new AsyncBeaverDB("/file-exchange.db").connect();
+            let db = await new AsyncBeaverDB("/file-exchange.db").connect();
             const records = db.queue("exchange");
             const original = await all(records);
             eq(data(original), message.expected);
@@ -443,14 +443,6 @@ self.onmessage = async ({data: message}) => {
             await rejects(() => Array.fromAsync(db.queue("unsafe")), "INVALID_DATA");
             await rejects(() => db.queue("notjson").dump(), "INVALID_DATA");
             await rejects(() => db.queue("unsafe").dump(), "INVALID_DATA");
-            // Nonfinite SQLite fields cannot enter portable JSON. The engine
-            // commits the dequeue before the adapter can report the row.
-            const fields = db.queue("fields");
-            await rejects(() => fields.peek(), "INVALID_DATA");
-            eq(await fields.count(), 2);
-            await rejects(() => fields.get({block: false}), "INVALID_DATA");
-            eq(await fields.count(), 1);
-            await rejects(() => fields.peek(), "INVALID_DATA");
             for (const strategy of ["overwrite", "append"]) {
                 await rejects(() => records.load(
                     '{"items":[{"priority":0,"data":"dup"},{"priority":1,"data":"dup"}]}',
@@ -458,6 +450,51 @@ self.onmessage = async ({data: message}) => {
                 eq(await all(records), original);
             }
             await records.put({from: "browser"}, 0.5);
+
+            // Nonfinite SQLite fields cannot enter portable JSON. The whole
+            // item is converted before the engine deletes the row, so every
+            // rejected get leaves the queue unchanged. One queue isolates the
+            // timestamp operands, which only run when priority is finite.
+            const failQueue = async (name, count) => {
+                const handle = db.queue(name);
+                await rejects(() => handle.peek(), "INVALID_DATA");
+                await rejects(() => handle.get({block: false}), "INVALID_DATA");
+                await rejects(() => handle.get({timeoutMs: 100}), "INVALID_DATA");
+                eq(await handle.count(), count);
+                await db.transaction(async tx => {
+                    const scoped = tx.queue(name);
+                    await rejects(() => scoped.peek(), "INVALID_DATA");
+                    await rejects(() => scoped.get({block: false}), "INVALID_DATA");
+                    eq(await scoped.count(), count);
+                });
+                eq(await handle.count(), count);
+            };
+            for (const [name, count] of [["fields", 4], ["stamps", 2]]) {
+                await failQueue(name, count);
+            }
+
+            // An ordinary dequeue still succeeds beside the rejected rows.
+            const after = db.queue("after-fields");
+            await after.put("direct", 0);
+            eq((await after.get({block: false})).data, "direct");
+            eq(await after.count(), 0);
+            await db.transaction(async tx => {
+                await tx.queue("after-fields").put("scoped", 1);
+                eq((await tx.queue("after-fields").get({block: false})).data, "scoped");
+            });
+            eq(await after.count(), 0);
+            await db.close();
+
+            // Reopening the file preserves the exact rows and their values.
+            db = await new AsyncBeaverDB("/file-exchange.db").connect();
+            for (const [name, count] of [["fields", 4], ["stamps", 2]]) {
+                await failQueue(name, count);
+                await failQueue(name, count);
+            }
+            const reopened = db.queue("after-fields");
+            await reopened.put("reopened", 2);
+            eq((await reopened.get({block: false})).data, "reopened");
+            eq(await reopened.count(), 0);
             await db.close();
         } else if (message.phase === "exchange") {
             const db = await new AsyncBeaverDB("/exchange.db").connect();

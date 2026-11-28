@@ -73,11 +73,39 @@ async def sqlite_exchange(page, coverage, directory):
         assert sql.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
         insert = ("INSERT INTO __beaver_priority_queues__"
                   " (queue_name, priority, timestamp, data) VALUES (?, ?, ?, ?)")
-        sql.execute(insert, ("fields", math.inf, 1.0, "1"))
-        sql.execute(insert, ("fields", 1.0, math.inf, "2"))
+        fields = [
+            ("fields", -math.inf, 1.0, '"priority-negative"'),
+            ("fields", 3.0, -math.inf, '"timestamp-negative"'),
+            ("fields", 4.0, math.inf, '"timestamp-positive"'),
+            ("fields", math.inf, 2.0, '"priority-positive"'),
+        ]
+        # A separate queue makes the timestamp operand the head of the select.
+        stamps = [
+            ("stamps", 1.0, -math.inf, '"stamp-negative"'),
+            ("stamps", 2.0, math.inf, '"stamp-positive"'),
+        ]
+        for row in [*fields, *stamps]:
+            sql.execute(insert, row)
         sql.execute(insert, ("notjson", 0.0, 1.0, "not json"))
         sql.execute(insert, ("nan-data", 0.0, 1.0, "NaN"))
         sql.commit()
+
+        def field_rows(name):
+            return sql.execute(
+                "SELECT rowid, priority, timestamp, typeof(priority), typeof(timestamp),"
+                " hex(data) FROM __beaver_priority_queues__ WHERE queue_name=?"
+                " ORDER BY priority, timestamp, rowid", (name,)).fetchall()
+
+        fields_before = field_rows("fields")
+        stamps_before = field_rows("stamps")
+        assert [(row[1], row[2]) for row in fields_before] == [
+            (-math.inf, 1.0), (3.0, -math.inf), (4.0, math.inf), (math.inf, 2.0)]
+        assert [(row[1], row[2]) for row in stamps_before] == [
+            (1.0, -math.inf), (2.0, math.inf)]
+        assert [bytes.fromhex(row[5]).decode() for row in fields_before] == [
+            row[3] for row in fields]
+        assert [bytes.fromhex(row[5]).decode() for row in stamps_before] == [
+            row[3] for row in stamps]
         sql.execute("CREATE UNIQUE INDEX queue_import_failure"
                     " ON __beaver_priority_queues__(data)")
     await run_worker(page, coverage, worker="queue_worker.js", phase="file-stub")
@@ -92,14 +120,22 @@ async def sqlite_exchange(page, coverage, directory):
         # Nonportable rows survive every rejected decode.
         assert sql.execute("SELECT count(*) FROM __beaver_priority_queues__"
                            " WHERE queue_name='unsafe'").fetchone() == (1,)
-        assert sql.execute("SELECT count(*) FROM __beaver_priority_queues__"
-                           " WHERE queue_name='fields'").fetchone() == (1,)
+        # Rejected nonfinite fields keep every row, byte for byte, through the
+        # root, scoped and reopened gets exercised by the worker.
+        assert sql.execute(
+            "SELECT rowid, priority, timestamp, typeof(priority), typeof(timestamp),"
+            " hex(data) FROM __beaver_priority_queues__ WHERE queue_name='fields'"
+            " ORDER BY priority, timestamp, rowid").fetchall() == fields_before
+        assert sql.execute(
+            "SELECT rowid, priority, timestamp, typeof(priority), typeof(timestamp),"
+            " hex(data) FROM __beaver_priority_queues__ WHERE queue_name='stamps'"
+            " ORDER BY priority, timestamp, rowid").fetchall() == stamps_before
     db = await AsyncBeaverDB(str(browser_file)).connect()
     try:
         assert [item.data for item in await rows(db.queue("exchange"))] == RECEIVED
     finally:
         await db.close()
-    return result["checks"] + 6
+    return result["checks"] + 10
 
 
 async def check_window(page, coverage):
