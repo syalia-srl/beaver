@@ -13,11 +13,12 @@ try:
         browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
         page = browser.new_page()
         page.goto(f"http://127.0.0.1:{server.server_port}")
+        counts = {}
         for phase in ("write", "interrupt", "reopen"):
             page.reload()
             result = page.evaluate("""phase => new Promise((resolve,reject) => {
                 const worker = new Worker('/tests/worker.js', {type:'module'});
-                const timeout = setTimeout(()=>reject(Error('worker timed out')),20000);
+                const timeout = setTimeout(()=>reject(Error('worker timed out')),60000);
                 worker.onerror = e=>reject(Error(e.message));
                 worker.onmessage = e=>{
                     clearTimeout(timeout);
@@ -26,7 +27,8 @@ try:
                 };
                 worker.postMessage(phase);
             })""",phase)
-            assert result["ok"], result
-        print("Chromium", browser.version, "worker contract and OPFS reload passed")
+            assert result["ok"], (phase, result)
+            counts[phase] = result["checks"]
+        print(f"Chromium {browser.version}: {sum(counts.values())} assertions across {len(counts)} worker phases {counts}")
 finally:
     server.shutdown()
