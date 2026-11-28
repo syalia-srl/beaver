@@ -2,13 +2,14 @@
 
 import argparse
 import csv
+import hashlib
 import json
-import re
 import subprocess
 from collections import defaultdict
 from pathlib import Path
 
 CRATE = Path(__file__).resolve().parents[1]
+LANES = {"native", "python312", "python314", "wasm-browser", "wasm-probe"}
 EXCLUDED = {"python.rs", "python_runtime.rs", "web.rs", "list_coverage_tests.rs"}
 
 
@@ -16,7 +17,7 @@ def production_sources(root):
     sources = {}
     for path in sorted((root / "src").rglob("*.rs")):
         name = path.relative_to(root / "src").as_posix()
-        if name in EXCLUDED or name.startswith("python/"):
+        if name in EXCLUDED or name.startswith(("python/", "web/")):
             continue
         lines = path.read_text().splitlines()
         # The only inline test module is the final item in fracdex.rs.
@@ -33,10 +34,13 @@ def production_sources(root):
 
 def collect(llvm, name, entry, output, sources):
     root = Path(entry["crate"]).resolve()
-    mapped_sources = production_sources(root)
-    for path, lines in sources.items():
-        if mapped_sources.get(path) != lines:
+    for path in sources:
+        current = (CRATE / "src" / path).read_bytes()
+        mapped = (root / "src" / path).read_bytes()
+        if mapped != current:
             raise ValueError(f"{name}: incompatible source {root / 'src' / path}")
+        if entry["source_sha256"].get(path) != hashlib.sha256(current).hexdigest():
+            raise ValueError(f"{name}: source digest mismatch for {path}")
     first, *extra = entry["objects"]
     command = [str(llvm), "export", first, f"-instr-profile={entry['profile']}"]
     for obj in extra:
@@ -74,7 +78,10 @@ def collect(llvm, name, entry, output, sources):
                     for direction, count in (("true", yes), ("false", no)):
                         key = path, start, column, end, end_column, direction
                         branches[key] |= count > 0
-    if not rows or not any(rows.values()) or not branches or not any(branches.values()):
+    missing = sources.keys() - {key[0] for key in rows}
+    if missing:
+        raise ValueError(f"{name}: modules without mappings: {sorted(missing)}")
+    if not any(rows.values()) or not any(branches.values()):
         raise ValueError(f"{name}: expected executed rows and branch outcomes")
     return rows, dict(branches)
 
@@ -102,32 +109,39 @@ def summarize(targets, mode, output, sources):
     for path in sources:
         print(path, *(score(entries, path) for entries in targets.values()), sep="\t")
     print("Total", *(score(entries) for entries in targets.values()), sep="\t")
-    if mode == "lines":
-        missing_sources = sources.keys() - {key[0] for key in union}
-        if missing_sources:
-            raise ValueError(f"modules without mappings: {sorted(missing_sources)}")
-        for (path, line), hit in sorted(union.items()):
-            if not hit:
-                print(f"Miss: {path}:{line} {sources[path][line - 1].strip()}")
-    return all(union.values())
+    for (path, line, *location), hit in sorted(union.items()):
+        if not hit:
+            detail = f" {location}" if location else ""
+            print(f"Miss: {path}:{line}{detail} {sources[path][line - 1].strip()}")
+    return sum(union.values()), len(union)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("manifest", type=Path, help="JSON mapping target labels to crate, profile, and objects")
+    parser.add_argument("manifest", type=Path, help="JSON mapping lanes to crate, profile, objects, and source_sha256")
     parser.add_argument("output", type=Path)
     parser.add_argument("--llvm-cov", type=Path, required=True)
+    parser.add_argument("--expect-lines", type=int, required=True)
+    parser.add_argument("--expect-branches", type=int, required=True)
     args = parser.parse_args()
     sources = production_sources(CRATE)
     args.output.mkdir(parents=True, exist_ok=True)
     lines, branches = {}, {}
-    for name, entry in json.loads(args.manifest.read_text()).items():
-        if not re.fullmatch(r"[a-z][a-z0-9-]*", name) or name == "combined":
-            raise ValueError(f"invalid target label: {name}")
+    manifest = json.loads(args.manifest.read_text())
+    if manifest.keys() != LANES:
+        raise ValueError(f"expected lanes {sorted(LANES)}, got {sorted(manifest)}")
+    for name, entry in manifest.items():
         lines[name], branches[name] = collect(args.llvm_cov, name, entry, args.output, sources)
-    complete = summarize(lines, "lines", args.output, sources)
-    summarize(branches, "branches", args.output, sources)
-    return not complete
+    failed = False
+    for mode, targets, expected in [
+        ("lines", lines, args.expect_lines),
+        ("branches", branches, args.expect_branches),
+    ]:
+        hit, total = summarize(targets, mode, args.output, sources)
+        if (hit, total) != (expected, expected):
+            print(f"Expected {expected}/{expected} {mode}, got {hit}/{total}")
+            failed = True
+    return failed
 
 
 if __name__ == "__main__":
