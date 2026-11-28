@@ -1,6 +1,6 @@
 //! Fault-injection tests for queue paths that public calls cannot reach.
 
-use super::{QueueItem, parse};
+use super::{QueueItem, decode, parse};
 use crate::{Database, Error, Format, queue_schema};
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::{Connection, ErrorCode, OpenFlags};
@@ -19,7 +19,10 @@ async fn expired_deadline_after_decoding_preserves_the_item() {
     let queue = db.queue("deadline").unwrap();
     queue.put(json!("kept"), 0.0).await.unwrap();
     let result: crate::Result<Option<QueueItem<Value>>> = queue
-        .try_pop(Arc::new(parse), Some((Instant::now(), Duration::ZERO)))
+        .try_pop(
+            Arc::new(|item| decode(item, parse)),
+            Some((Instant::now(), Duration::ZERO)),
+        )
         .await;
     assert!(matches!(result, Err(Error::QueueTimeout)));
     assert_eq!(queue.count().await.unwrap(), 1);
