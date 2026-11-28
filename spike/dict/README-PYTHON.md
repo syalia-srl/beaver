@@ -1,7 +1,9 @@
 # Python dictionary client
 
 See the [Python list client guide](LIST-PYTHON-GUIDE.html) for list operations,
-transaction semantics, interoperability, and wheel verification.
+transaction semantics, interoperability, and wheel verification. See the
+[Python priority queue client guide](QUEUE-PYTHON-GUIDE.html) for queue
+operations, codecs, cancellation, and file interchange.
 
 Build from this directory on Linux with CPython 3.12 or newer, Cargo, a C
 linker, Maturin 1.8 or newer within the 1.x series, and the host SQLite shared
