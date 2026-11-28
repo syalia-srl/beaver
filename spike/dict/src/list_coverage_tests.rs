@@ -331,6 +331,82 @@ fn dictionary_schema_checks_incomplete_and_extra_columns_and_version() {
     assert!(super::initialize(&connection, true).unwrap());
 }
 
+#[test]
+fn dictionary_schema_rejects_mismatched_column_attributes() {
+    for (attribute, value, key) in [
+        ("type", "value BLOB NOT NULL", "PRIMARY KEY(dict_name,key)"),
+        ("nullability", "value TEXT", "PRIMARY KEY(dict_name,key)"),
+        ("primary key position", "value TEXT NOT NULL", "PRIMARY KEY(key,dict_name)"),
+    ] {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(&format!(
+            "CREATE TABLE __beaver_dicts__(
+                dict_name TEXT NOT NULL, key TEXT NOT NULL, {value}, expires_at REAL, {key})"
+        )).unwrap();
+        assert!(
+            matches!(super::initialize(&connection, false), Err(Error::UnsupportedSchema(message)) if message == "unexpected dictionary columns"),
+            "accepted mismatched {attribute}"
+        );
+    }
+}
+
+#[test]
+fn dictionary_schema_rejects_trigger_with_valid_primary_key() {
+    let connection = Connection::open_in_memory().unwrap();
+    assert!(super::initialize(&connection, true).unwrap());
+    connection.execute_batch(
+        "CREATE TRIGGER forbidden AFTER INSERT ON __beaver_dicts__ BEGIN SELECT 1; END"
+    ).unwrap();
+    assert!(
+        matches!(super::initialize(&connection, false), Err(Error::UnsupportedSchema(message)) if message == "unexpected dictionary index or trigger")
+    );
+    connection.execute_batch("DROP TRIGGER forbidden").unwrap();
+    assert!(super::initialize(&connection, false).unwrap());
+}
+
+#[test]
+fn native_busy_callback_sees_cancellation_on_first_attempt() {
+    use std::time::Duration;
+
+    thread_local! {
+        static CALLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let writer = Connection::open(file.path()).unwrap();
+    let mut reader = Connection::open(file.path()).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    reader
+        .busy_handler(Some(|attempt| {
+            assert_eq!(attempt, 0);
+            assert!(super::NATIVE_WAIT.with_borrow(|wait| {
+                wait.as_ref()
+                    .unwrap()
+                    .cancelled
+                    .load(std::sync::atomic::Ordering::Acquire)
+            }));
+            CALLED.set(true);
+            super::sqlite_busy(attempt)
+        }))
+        .unwrap();
+    let cancellation = super::Cancellation::new();
+    let wait = super::LockWait::new(Some(Duration::from_secs(5)), &cancellation);
+    let result = wait.run(|| {
+        drop(cancellation);
+        let error = reader.execute_batch("BEGIN IMMEDIATE").unwrap_err();
+        assert_eq!(
+            error.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy)
+        );
+        Err::<(), _>(Error::from(error))
+    });
+    assert!(matches!(result, Err(Error::Cancelled)));
+    assert!(CALLED.get());
+    assert!(reader.is_autocommit());
+    writer.execute_batch("ROLLBACK").unwrap();
+    reader.execute_batch("BEGIN IMMEDIATE; ROLLBACK").unwrap();
+}
+
 #[tokio::test]
 async fn native_open_retries_while_a_rollback_journal_reader_is_active() {
     use std::time::Duration;
@@ -596,7 +672,6 @@ async fn invalidated_sqlite_transaction_cannot_run_or_finish_as_autocommit() {
             .as_mut()
             .unwrap()
             .connection()
-            .unwrap()
             .execute_batch("ROLLBACK")
             .unwrap();
         let error = if finish {

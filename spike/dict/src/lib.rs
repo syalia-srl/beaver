@@ -169,7 +169,7 @@ impl Database {
             self.timeout,
             move |mut lease, wait| {
                 wait.run(|| {
-                    let connection = lease.connection()?;
+                    let connection = lease.connection();
                     let result = operation(connection, &wait.cancelled)?;
                     if write {
                         check_cancel(&wait.cancelled)?;
@@ -531,16 +531,15 @@ struct Lease {
 }
 
 impl Lease {
-    fn connection(&mut self) -> Result<&mut Connection> {
-        self.guard.as_deref_mut().ok_or(Error::SessionClosed)
+    fn connection(&mut self) -> &mut Connection {
+        self.guard.as_deref_mut().expect("live lease owns its guard")
     }
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        let Some(guard) = self.guard.take() else {
-            return;
-        };
+        // Only Drop takes the guard, transferring it to deferred rollback if needed.
+        let guard = self.guard.take().expect("live lease owns its guard");
         if guard.is_autocommit() {
             return;
         }
@@ -629,7 +628,7 @@ impl Session {
                 timeout: lease.timeout,
                 cancelled: flag.clone(),
             };
-            let connection = lease.connection()?;
+            let connection = lease.connection();
             if transaction && connection.is_autocommit() {
                 return Err(Error::SessionClosed);
             }
@@ -664,7 +663,7 @@ impl Session {
                 timeout: lease.timeout,
                 cancelled: flag.clone(),
             };
-            let connection = lease.connection()?;
+            let connection = lease.connection();
             if transaction && connection.is_autocommit() {
                 return Err(Error::SessionClosed);
             }
