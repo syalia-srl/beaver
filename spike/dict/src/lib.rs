@@ -1,4 +1,4 @@
-//! Async dictionary and list storage sharing Beaver 2.5's SQLite format.
+//! Async dictionary, list and priority queue storage sharing Beaver 2.5's SQLite format.
 mod dictionary;
 mod format;
 mod fracdex;
@@ -6,12 +6,15 @@ mod json;
 mod list;
 mod list_schema;
 mod operation;
+mod queue;
+mod queue_schema;
 mod security;
 
 pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry};
 pub use format::{Format, LoadStrategy, StagedOutput};
 pub use json::{deserialize_json_value, parse_json, parse_json_slice, parse_list_json};
 pub use list::{List, ListBatch, ListSlice};
+pub use queue::{Queue, QueueItem};
 
 use async_lock::{Mutex as AsyncMutex, MutexGuardArc};
 use futures_lite::future::race;
@@ -31,6 +34,10 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    #[error("get from an empty queue")]
+    QueueEmpty,
+    #[error("timeout expired while waiting for a queue item")]
+    QueueTimeout,
     #[error("missing key: {0}")]
     Missing(String),
     #[error("list index out of range: {0}")]
@@ -510,7 +517,9 @@ fn initialize(connection: &Connection, write: bool) -> Result<bool> {
             "unexpected dictionary index or trigger".into(),
         ));
     }
-    if !list_schema::initialize(&transaction, write)? {
+    if !list_schema::initialize(&transaction, write)?
+        || !queue_schema::initialize(&transaction, write)?
+    {
         return Ok(false);
     }
     if version == 0 {
@@ -532,7 +541,9 @@ struct Lease {
 
 impl Lease {
     fn connection(&mut self) -> &mut Connection {
-        self.guard.as_deref_mut().expect("live lease owns its guard")
+        self.guard
+            .as_deref_mut()
+            .expect("live lease owns its guard")
     }
 }
 
