@@ -135,10 +135,20 @@ impl Dictionary {
         let secret = Zeroizing::new(secret);
         validate_namespace(&self.name)?;
         let name = self.name.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Owner::Database(db) = &self.owner {
+            self.credential = Some(Arc::new(
+                db.operate(true, move |c, _| Credential::open(c, &name, &secret))
+                    .await?,
+            ));
+            return Ok(self);
+        }
         let session = self.session(true).await?;
         let credential = session
             .run(move |c, flag| {
                 let savepoint = c.savepoint()?;
+                #[cfg(not(target_arch = "wasm32"))]
+                reserve_write(&savepoint)?;
                 let credential = Credential::open(&savepoint, &name, &secret)?;
                 check_cancel(flag)?;
                 savepoint.commit()?;
@@ -170,12 +180,35 @@ impl Dictionary {
         validate_namespace(&self.name)?;
         let name = self.name.clone();
         let credential = self.credential.clone();
+        let operation = move |c: &Connection, flag: &AtomicBool| {
+            Credential::authorize(c, &name, credential.as_deref())?;
+            operation(c, &name, credential.as_deref(), flag)
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Owner::Database(db) = &self.owner {
+            return db
+                .operate(write, move |c, flag| {
+                    if write {
+                        return operation(c, flag);
+                    }
+                    // Authorization and data must see the same read snapshot.
+                    let snapshot = c.savepoint()?;
+                    let result = operation(&snapshot, flag)?;
+                    check_cancel(flag)?;
+                    snapshot.commit()?;
+                    Ok(result)
+                })
+                .await;
+        }
         let session = self.session(write).await?;
         let result = session
             .run(move |c, flag| {
                 let savepoint = c.savepoint()?;
-                Credential::authorize(&savepoint, &name, credential.as_deref())?;
-                let result = operation(&savepoint, &name, credential.as_deref(), flag)?;
+                #[cfg(not(target_arch = "wasm32"))]
+                if write {
+                    reserve_write(&savepoint)?;
+                }
+                let result = operation(&savepoint, flag)?;
                 check_cancel(flag)?;
                 savepoint.commit()?;
                 Ok(result)
@@ -212,30 +245,45 @@ impl Dictionary {
     }
 
     async fn lookup(&self, key: &str, pop: bool) -> Result<Option<Value>> {
-        let key = key.to_owned();
-        self.operate(true, move |c, name, credential, _| {
+        let lookup_key = key.to_owned();
+        let write = pop || cfg!(target_arch = "wasm32");
+        let (value, expired_at) = self.operate(write, move |c, name, credential, _| {
             let row: Option<(String, Option<f64>)> = c
-                .query_row(
+                .prepare_cached(
                     "SELECT value,expires_at FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=? AND key COLLATE BINARY=?",
-                    params![name, key],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
+                )?
+                .query_row(params![name, lookup_key], |row| Ok((row.get(0)?, row.get(1)?)))
                 .optional()?;
             let Some((raw, expires)) = row else {
-                return Ok(None);
+                return Ok((None, None));
             };
-            let expired = expires.is_some_and(|expiry| expiry < now());
-            let value = if expired {
+            let cutoff = expires.map(|_| now());
+            let expired_at = cutoff.filter(|cutoff| expires.is_some_and(|expiry| expiry < *cutoff));
+            let value = if expired_at.is_some() {
                 None
             } else {
                 Some(Credential::decode(credential, &raw)?)
             };
-            if expired || pop {
-                delete(c, name, &key)?;
+            if write && (expired_at.is_some() || pop) {
+                delete(c, name, &lookup_key)?;
             }
-            Ok(value)
+            Ok((value, expired_at))
         })
-        .await
+        .await?;
+        if let Some(cutoff) = expired_at.filter(|_| !write) {
+            let key = key.to_owned();
+            self.operate(true, move |c, name, _, _| {
+                // A concurrent writer may have refreshed or removed the row.
+                c.prepare_cached(
+                    "DELETE FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=?
+                     AND key COLLATE BINARY=? AND expires_at<?",
+                )?
+                .execute(params![name, key, cutoff])?;
+                Ok(())
+            })
+            .await?;
+        }
+        Ok(value)
     }
 
     pub async fn get(&self, key: &str) -> Result<Value> {
@@ -369,6 +417,43 @@ impl Dictionary {
             .into_iter()
             .map(|(_, value)| value)
             .collect())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn reserve_write(c: &Connection) -> Result<()> {
+    use rusqlite::TransactionState;
+
+    let state = c.transaction_state(Some("main"))?;
+    if state == TransactionState::Write {
+        return Ok(());
+    }
+    // Acquire the writer before reading authorization metadata. This opens a
+    // SQLite write transaction even though the statement changes no rows.
+    let mut statement = c.prepare_cached("UPDATE __beaver_dicts__ SET value=value WHERE 0")?;
+    let mut attempt = 0;
+    loop {
+        match statement.execute([]).map_err(Error::from) {
+            Err(Error::LockTimeout) if state == TransactionState::Read => {
+                if attempt == 0 {
+                    let mode: String =
+                        c.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+                    if mode != "wal" {
+                        // A rollback-journal writer may need this reader to
+                        // release its lock before it can commit.
+                        return Err(Error::SnapshotConflict);
+                    }
+                }
+                // SQLite bypasses the busy handler on promotion. In WAL a
+                // writer can finish while we retain our snapshot. If it
+                // committed changes, SQLite will return BUSY_SNAPSHOT.
+                if !crate::sqlite_busy(attempt) {
+                    return Err(Error::LockTimeout);
+                }
+                attempt = (attempt + 1).min(9);
+            }
+            result => return result.map(|_| ()),
+        }
     }
 }
 

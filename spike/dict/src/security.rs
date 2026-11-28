@@ -22,12 +22,9 @@ pub(crate) struct Credential {
 }
 
 fn metadata(c: &Connection, name: &str) -> Result<Option<String>> {
-    Ok(c.query_row(
+    Ok(c.prepare_cached(
         "SELECT value FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY='__security__' AND key COLLATE BINARY=?",
-        [name],
-        |row| row.get(0),
-    )
-    .optional()?)
+    )?.query_row([name], |row| row.get(0)).optional()?)
 }
 
 fn derive(secret: &str, salt: &[u8]) -> Result<Fernet> {

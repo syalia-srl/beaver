@@ -6,10 +6,15 @@ Python and browser adapters use the typed dictionary and session methods below.
 ## Opening and dictionary handles
 
 - Call `Database::open(path)` or `Database::open_with_timeout(path, duration)`.
-  The default connection acquisition timeout is five seconds. Use `:memory:`
-  for an ephemeral database. On browser WASM, install the SQLite VFS before
-  opening and run the engine in a dedicated worker. Release all database
-  handles to close the connection.
+  Native connections opened with `open` wait without a time limit for the
+  connection lease and ordinary SQLite lock contention. Native disk files use
+  WAL with `synchronous=FULL`. Independent connections can read committed data
+  while a writer runs, and SQLite serializes writers. Use a local filesystem
+  that supports SQLite WAL shared memory and locking.
+- Use `:memory:` for an ephemeral database. Rust's browser WASM default remains
+  five seconds. On WASM, install the SQLite VFS before opening and run the
+  engine in a dedicated worker. Release all database handles to close the
+  connection.
 - Call `db.dict(name)` for a plaintext handle. Its first operation validates the
   name and checks whether credentials are required. Call
   `db.encrypted_dict(name, secret).await` to authenticate an encrypted
@@ -39,7 +44,10 @@ Python and browser adapters use the typed dictionary and session methods below.
   a key without a TTL removes its previous TTL. `get`, `fetch`, and `pop`
   treat an expired row as missing and remove it. As in 2.5, `contains`,
   `count`, iteration, and dumps see the physical row until it is deleted.
-  `delete` can remove an expired row that is still present.
+  `delete` can remove an expired row that is still present. On native,
+  `get` and `fetch` read live and missing keys without a writer lock. A lookup
+  that observes expiry acquires a writer separately for cleanup and deletes
+  the row only if it is still expired at the observed cutoff.
 - Collect a binding batch as `Vec<SetEntry>` and call `set_batch` once.
   Entries apply in input order in one savepoint. A failed batch leaves the
   surrounding transaction available for subsequent operations.
@@ -84,9 +92,21 @@ impersonating that protocol. The marker is a valid JSON property name.
 
 - Call `db.transaction().await` for a write root. Use
   `db.session_with_timeout(Some(true), duration).await` for a per-call
-  acquisition timeout. `Some(false)` begins a deferred transaction and can
-  acquire a read snapshot on the first read. A deferred transaction can
-  attempt writes. A busy SQLite upgrade or commit returns `LockTimeout`.
+  acquisition timeout. Native `open_with_timeout` sets the wait budget for
+  opening and for each later acquisition, standalone operation, or session
+  call. Acquisition counts time waiting for both the local connection and the
+  SQLite writer. Expiry cleanup starts a separate operation with its own
+  budget. Zero tries immediately. The budget bounds lock waits. An operation
+  that proceeds without waiting can take longer to execute or commit.
+- `Some(false)` begins a deferred transaction. On native, a write before the
+  first read can wait for the writer. Once a deferred transaction has a read
+  snapshot, a WAL upgrade can wait for an active writer to finish. If SQLite
+  detects that the snapshot is stale, the upgrade returns `SnapshotConflict`
+  immediately. Reads can keep using that snapshot. To write after a conflict,
+  roll back and explicitly start a fresh write transaction. Use a write
+  transaction from the start for read-modify-write and for physical expiry
+  cleanup that must be able to write. WASM retains its existing `LockTimeout`
+  for a busy upgrade.
 - Use `tx.dict(name)` or `dict.in_session(&tx)` for every operation inside
   the root. The latter keeps the dictionary's authenticated credentials.
   An operation on the outer database waits for the connection lease.
@@ -105,7 +125,8 @@ impersonating that protocol. The marker is a valid JSON property name.
   runs on Tokio's blocking pool. A canceled operation checks for cancellation
   before committing its savepoint. Cancellation cannot interrupt a
   synchronous I/O callback or reverse a commit that has already started.
-  Browser WASM executes SQLite work synchronously in the worker. The binding
+  Native retries can repeat lock acquisition before work begins. The engine
+  never replays a user callback. Browser WASM executes SQLite work synchronously in the worker. The binding
   owns AbortSignal handling and worker lifecycle.
 
 ## Iteration and interchange
@@ -138,15 +159,18 @@ impersonating that protocol. The marker is a valid JSON property name.
 ## Binding-owned behavior
 
 Match on the public `Error` variants for exceptions or rejection codes.
-Preserve the distinction between a missing key, a timeout, a closed session,
-a credential error, and invalid data. Carry language-specific values and
+Preserve the distinction between a missing key, a timeout, a native snapshot
+conflict, a closed session, a credential error, and invalid data. Carry language-specific values and
 defaults at the boundary. Python owns Pydantic conversion, task ownership,
 events, sync facades, and mapping semantics. JS owns number conversion,
 worker and handle lifecycle, and cancellation. A JS Number cannot represent
 every integer the engine can store. Public manager locks, remote APIs,
 read-only database opens, and other modalities are outside this slice.
 
-The Rust regression suite runs with `cargo test --locked`. To exercise
+The Rust regression suite runs with `cargo test --locked`. The native
+multiprocess suite launches independent engines and direct SQLite clients
+against one database, including crash recovery with an open transaction.
+To exercise
 interchange against the published release, set `REFERENCE_PYTHON` to a Python
 interpreter with `beaver-db[security]==2.5.0`, then run
 `cargo test --locked --test engine released_25_encryption_and_dump_exchange -- --ignored`.
