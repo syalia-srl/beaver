@@ -322,7 +322,9 @@ async def matrix(clients, native, tmp, modality="list"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rust_binary", type=Path)
-    parser.add_argument("--modality", choices=("list", "queue", "log", "blob"), default="list")
+    parser.add_argument(
+        "--modality", choices=("list", "queue", "log", "blob"), default="list"
+    )
     parser.add_argument(
         "--clients",
         nargs="+",

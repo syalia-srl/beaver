@@ -178,7 +178,8 @@ async def test_batches_and_transaction_scope():
 async def test_released_file_round_trip(tmp_path):
     path = tmp_path / "released.db"
     raw = sqlite3.connect(path)
-    raw.executescript("""
+    raw.executescript(
+        """
         CREATE TABLE __beaver_blobs__(
             store_name TEXT NOT NULL, key TEXT NOT NULL,
             data BLOB NOT NULL, metadata TEXT,
@@ -187,7 +188,8 @@ async def test_released_file_round_trip(tmp_path):
             ('files', 'a', X'00FF', '{"n": 2}'),
             ('files', 'b', X'', NULL);
         PRAGMA user_version = 1;
-        """)
+        """
+    )
     raw.commit()
     raw.close()
 
