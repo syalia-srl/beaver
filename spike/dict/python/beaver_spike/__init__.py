@@ -1,4 +1,4 @@
-"""Async Python client for the Beaver dictionary and list engines."""
+"""Async Python client for the Beaver dictionary, list, queue and log engines."""
 
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from pydantic import BaseModel
 
 from ._streams import _ImportReader
 from .lists import AsyncBeaverList, AsyncListBatch
+from .logs import AsyncBeaverLog, AsyncLogBatch, FieldIndex, LogEntry, QueryPlan
+from .queries import Filter, Query, q
 from .queues import AsyncBeaverQueue, QueueItem
 
 from ._native import (
@@ -30,16 +32,24 @@ __all__ = [
     "AsyncBeaverDB",
     "AsyncBeaverDict",
     "AsyncBeaverList",
+    "AsyncBeaverLog",
     "AsyncBeaverQueue",
     "AsyncListBatch",
+    "AsyncLogBatch",
     "AsyncDictBatch",
     "BeaverIncompatibleSchemaError",
     "CredentialError",
     "Dictionary",
+    "FieldIndex",
+    "Filter",
+    "LogEntry",
+    "Query",
+    "QueryPlan",
     "QueueItem",
     "SessionClosedError",
     "SnapshotConflictError",
     "TransactionTimeoutError",
+    "q",
 ]
 
 
@@ -100,6 +110,14 @@ class AsyncBeaverDB:
         self, name: str, model: type[T] | None = None
     ) -> AsyncBeaverQueue[T]:
         return AsyncBeaverQueue(name, self, model)
+
+    def log[T: BaseModel](
+        self,
+        name: str,
+        model: type[T] | None = None,
+        indexed: list[str] | None = None,
+    ) -> AsyncBeaverLog[T]:
+        return AsyncBeaverLog(name, self, model, indexed)
 
     def _connected(self):
         if self._db is None:
