@@ -46,21 +46,49 @@ BLOBS = [
 
 
 DOCS = [
-    {"id": "d0", "body": {"title": "alpha beta", "body": {"text": "gamma delta",
-     "tags": ["alpha", "epsilon"]}, "n": 1}, "fts": True, "fuzzy": True},
-    {"id": "d1", "body": {"title": "beta gamma", "body": {"text": "alpha here"},
-     "n": 2}, "fts": True, "fuzzy": True},
-    {"id": "d2", "body": {"title": "café ☃", "body": {"text": "montaña"}, "n": 3},
-     "fts": True, "fuzzy": True},
+    {
+        "id": "d0",
+        "body": {
+            "title": "alpha beta",
+            "body": {"text": "gamma delta", "tags": ["alpha", "epsilon"]},
+            "n": 1,
+        },
+        "fts": True,
+        "fuzzy": True,
+    },
+    {
+        "id": "d1",
+        "body": {"title": "beta gamma", "body": {"text": "alpha here"}, "n": 2},
+        "fts": True,
+        "fuzzy": True,
+    },
+    {
+        "id": "d2",
+        "body": {"title": "café ☃", "body": {"text": "montaña"}, "n": 3},
+        "fts": True,
+        "fuzzy": True,
+    },
     {"id": "d3", "body": {"title": "ALPHA upper", "n": 4}, "fts": True, "fuzzy": True},
     {"id": "d4", "body": {}, "fts": True, "fuzzy": True},
     {"id": "d5", "body": "top level alpha string", "fts": True, "fuzzy": True},
-    {"id": "d6", "body": {"title": "   ", "body": {"text": "alpha   spaced"}},
-     "fts": True, "fuzzy": True},
-    {"id": "d7", "body": {"title": "nothing", "tags": [1, True, None, "alpha"]},
-     "fts": True, "fuzzy": True},
-    {"id": "d8", "body": {"title": "alphabet soup", "n": 9.5}, "fts": True,
-     "fuzzy": False},
+    {
+        "id": "d6",
+        "body": {"title": "   ", "body": {"text": "alpha   spaced"}},
+        "fts": True,
+        "fuzzy": True,
+    },
+    {
+        "id": "d7",
+        "body": {"title": "nothing", "tags": [1, True, None, "alpha"]},
+        "fts": True,
+        "fuzzy": True,
+    },
+    {
+        "id": "d8",
+        "body": {"title": "alphabet soup", "n": 9.5},
+        "fts": True,
+        "fuzzy": False,
+    },
 ]
 
 
@@ -212,9 +240,7 @@ async def matrix(clients, native, tmp, modality="list"):
                                     {"id": doc.id, "body": doc.body}
                                     async for doc in collection
                                 ],
-                                "fts": [
-                                    [hit.document.id, hit.score] for hit in fts
-                                ],
+                                "fts": [[hit.document.id, hit.score] for hit in fts],
                                 "fuzzy": [
                                     [hit.document.id, hit.score] for hit in fuzzy
                                 ],
@@ -240,8 +266,10 @@ async def matrix(clients, native, tmp, modality="list"):
 
         def normalise_hits(hits):
             return sorted(
-                [[row[0], round(row[1], 9) if row[1] is not None else None]
-                 for row in hits]
+                [
+                    [row[0], round(row[1], 9) if row[1] is not None else None]
+                    for row in hits
+                ]
             )
 
         def verify_docs(actual, expected):
@@ -287,8 +315,12 @@ async def matrix(clients, native, tmp, modality="list"):
                     }
                 )
                 control = [
-                    {"id": "control", "body": {"title": "alpha control"},
-                     "fts": True, "fuzzy": True}
+                    {
+                        "id": "control",
+                        "body": {"title": "alpha control"},
+                        "fts": True,
+                        "fuzzy": True,
+                    }
                 ]
                 await invoke(source, "seed", name, "json", json.dumps(seeds))
                 rows = json.loads(await invoke(source, "read", name, "json"))
@@ -338,7 +370,9 @@ async def matrix(clients, native, tmp, modality="list"):
                     read = json.loads(await invoke(dest, "read", target, "json"))
                     verify_docs(read["documents"], seeds)
                     assert normalise_hits(read["fts"]) == expected_fts, read["fts"]
-                    assert normalise_hits(read["fuzzy"]) == expected_fuzzy, read["fuzzy"]
+                    assert normalise_hits(read["fuzzy"]) == expected_fuzzy, read[
+                        "fuzzy"
+                    ]
                     passed += 1
                     print(f"{source} -> {dest} (SQLite): passed", flush=True)
             assert passed == len(clients) ** 2 * 3
