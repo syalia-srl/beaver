@@ -3,6 +3,7 @@ use crate::format::file_output;
 use crate::{
     Database, Error, Format, LoadStrategy, Result, Session, check_cancel, delay, field_index,
     format::{StagedOutput, publish, read_queue_items},
+    log_schema,
     operation::Owner,
     parse_json, work,
 };
@@ -446,6 +447,13 @@ impl Log {
                     field_index::insert_marker(c, KIND, name, &key)?;
                 }
             }
+            if !subset {
+                // Every payload row was projected in this transaction, so the
+                // log earns the stamp that a bypassing writer would have
+                // removed. A selective rebuild proves nothing about the rows it
+                // did not visit, so it keeps the previous state.
+                log_schema::mark_covered(c, name)?;
+            }
             if !subset || proven {
                 field_index::mark_complete(c, KIND, name, &target)?;
             }
@@ -799,6 +807,10 @@ fn insert_exact(
 }
 
 /// The first timestamp at or after `timestamp` that no row of this log holds.
+/// Only a row at the candidate moves it: rows below it were already passed, and
+/// the first row above it proves the candidate is free. Re-bumping for a row
+/// below the candidate would skip a free microstep whenever the log holds an
+/// off-grid timestamp, because the cursor keeps rows read before the bump.
 /// Every occupant is visited, however many there are, and cancellation is
 /// honoured while the run is walked.
 fn first_free(c: &Connection, name: &str, timestamp: f64, flag: &AtomicBool) -> Result<f64> {
@@ -810,11 +822,14 @@ fn first_free(c: &Connection, name: &str, timestamp: f64, flag: &AtomicBool) -> 
     let mut cursor = statement.query(params![name, candidate])?;
     while let Some(row) = cursor.next()? {
         check_cancel(flag)?;
-        if row.get::<_, f64>(0)? > candidate {
+        let occupied = row.get::<_, f64>(0)?;
+        if occupied > candidate {
             break;
         }
-        candidate = bump(candidate)
-            .ok_or_else(|| Error::Invalid("log timestamp space is exhausted".into()))?;
+        if occupied == candidate {
+            candidate = bump(candidate)
+                .ok_or_else(|| Error::Invalid("log timestamp space is exhausted".into()))?;
+        }
     }
     Ok(candidate)
 }
@@ -825,6 +840,25 @@ fn occupied(c: &Connection, name: &str, timestamp: f64) -> Result<bool> {
          WHERE log_name COLLATE BINARY=? AND timestamp=?)",
     )?
     .query_row(params![name, timestamp], |row| row.get(0))?)
+}
+
+/// No payload writer and no index writer has touched this log: it holds no
+/// rows and its field index holds nothing, not even a stale projection or a
+/// marker whose payload was removed. Only such a log can earn coverage from
+/// the first append, because every index row afterwards comes from that same
+/// transaction. A log with even one residual row stays untrusted until a full
+/// rebuild proves it.
+fn untouched(c: &Connection, name: &str) -> Result<bool> {
+    Ok(c.query_row(
+        &format!(
+            "SELECT NOT EXISTS(SELECT 1 FROM {} WHERE log_name COLLATE BINARY=?)
+                AND NOT EXISTS(SELECT 1 FROM {} WHERE kind=? AND name=?)",
+            log_schema::TABLE,
+            field_index::TABLE
+        ),
+        params![name, KIND, name],
+        |row| row.get(0),
+    )?)
 }
 
 fn append_one(
@@ -857,10 +891,22 @@ fn append_one_at(
         parse_json(data).ok()
     };
     let degraded = !fields.is_empty() && parsed.is_none();
+    // A raw writer may have left this log unproven; only a stamp that was
+    // already there, or a log no writer ever touched, can be certified by the
+    // projection this append performs.
+    let covered = log_schema::covered(c, name)?;
+    let initial = !covered && untouched(c, name)?;
     let timestamp = insert_exact(c, name, timestamp, data, flag)?;
     check_cancel(flag)?;
     if let Some(item) = parsed {
         field_index::index_item(c, KIND, name, &timestamp.to_string(), &item, fields)?;
+        if covered || initial {
+            // The insert trigger cleared the stamp for this log. Every declared
+            // field now has a row and a marker for this item, and for a log
+            // that was empty and unindexed those are all its index rows, so
+            // coverage holds from here on.
+            log_schema::mark_covered(c, name)?;
+        }
     } else if degraded {
         // A nonportable host payload cannot be projected. Stop trusting every
         // complete flag for this log rather than leave a silently stale index.
@@ -877,15 +923,21 @@ fn count_rows(c: &Connection, name: &str) -> Result<u64> {
     )? as u64)
 }
 
-/// The index still describes the file: it projected exactly as many items as
-/// the log holds. Anything else may have arrived through a writer that does not
-/// maintain this index, so no filter may trust the flags.
+/// The index still describes the file: no payload write bypassed its
+/// projections since they were completed, and it projected exactly as many
+/// items as the log holds. Anything else may have arrived through a writer that
+/// does not maintain this index, so no filter may trust the flags.
 ///
-/// Only marker rows prove coverage, because the released 2.5 writer stores no
-/// per-row proof: a file it indexed may already have been broken by another
-/// 2.5 handle before this engine ever opened it. A marker-less index therefore
-/// scans until `reindex` rebuilds it, which trades speed for never hiding a row.
+/// The stamp is the strong half. Marker count alone cannot see an in-place
+/// `UPDATE` or a `DELETE` plus `INSERT` that keeps the count, and the released
+/// 2.5 writer leaves no markers at all. Only a stamp written after this engine
+/// projected every row proves content, because the payload triggers remove it
+/// on any later write. A file without one therefore scans until `reindex`
+/// rebuilds it, which trades speed for never hiding a row.
 fn fresh(c: &Connection, name: &str) -> Result<bool> {
+    if !log_schema::covered(c, name)? {
+        return Ok(false);
+    }
     Ok(field_index::indexed_items(c, KIND, name)? == count_rows(c, name)?)
 }
 
@@ -905,6 +957,9 @@ fn clear_rows(c: &Connection, name: &str) -> Result<()> {
     c.prepare_cached("DELETE FROM __beaver_logs__ WHERE log_name COLLATE BINARY=?")?
         .execute([name])?;
     field_index::clear_index(c, KIND, name)?;
+    // Nothing is left to project, so empty rows and an empty index agree: the
+    // stamp is as true here as it is after a full rebuild.
+    log_schema::mark_covered(c, name)?;
     Ok(())
 }
 

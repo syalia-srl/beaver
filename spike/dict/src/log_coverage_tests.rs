@@ -305,3 +305,90 @@ async fn reindex_accepts_an_explicit_subset() {
     assert_eq!(log.reindex(Some(vec!["actor".into()])).await.unwrap(), 1);
     assert!(log.indexes().await.unwrap()[0].complete);
 }
+
+/// A first append may earn coverage only when the log was empty and unindexed.
+/// A payload row an outside writer left behind keeps it untrusted, because that
+/// row was never projected.
+#[tokio::test]
+async fn first_append_does_not_trust_a_residual_payload_row() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("residual-row.db");
+    drop(Database::open(path.to_string_lossy().into_owned()).await.unwrap());
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO __beaver_logs__ VALUES
+               ('audit', 0.5, '{\"actor\":\"legacy\"}');",
+        )
+        .unwrap();
+
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let log = db.indexed_log("audit", vec!["actor".into()]).unwrap();
+    log.append_at(json!({"actor": "new"}), Some(1.0))
+        .await
+        .unwrap();
+    assert_eq!(log.count().await.unwrap(), 2);
+    assert!(
+        !log.indexes().await.unwrap()[0].complete,
+        "the unprojected legacy row must keep the index untrusted"
+    );
+
+    assert_eq!(log.reindex(None).await.unwrap(), 2);
+    assert!(log.indexes().await.unwrap()[0].complete);
+}
+
+/// Stray projections count as residue even without payload rows: allowing a
+/// stamp over them would let an old value answer a filtered read that the log
+/// no longer contains.
+#[tokio::test]
+async fn first_append_does_not_trust_a_stray_projection() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("stray-projection.db");
+    drop(Database::open(path.to_string_lossy().into_owned()).await.unwrap());
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO __beaver_field_index__ VALUES
+               ('log', 'audit', '9', 'actor', 'stray', NULL);",
+        )
+        .unwrap();
+
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let log = db.indexed_log("audit", vec!["actor".into()]).unwrap();
+    log.append_at(json!({"actor": "a"}), Some(1.0))
+        .await
+        .unwrap();
+    assert!(
+        !log.indexes().await.unwrap()[0].complete,
+        "a stray projection must keep the index untrusted"
+    );
+    let stray = LogRange::new().filter(Filter {
+        path: "actor".into(),
+        operator: Operator::Eq,
+        value: json!("stray"),
+    });
+    assert_eq!(log.range(stray).await.unwrap().len(), 0);
+
+    assert_eq!(log.reindex(None).await.unwrap(), 1);
+    assert!(log.indexes().await.unwrap()[0].complete);
+    let stray = LogRange::new().filter(Filter {
+        path: "actor".into(),
+        operator: Operator::Eq,
+        value: json!("stray"),
+    });
+    assert_eq!(log.range(stray).await.unwrap().len(), 0);
+    let leftovers: i64 = Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM __beaver_field_index__ WHERE item_key='9'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(leftovers, 0, "the rebuild drops the stray projection");
+}
+
