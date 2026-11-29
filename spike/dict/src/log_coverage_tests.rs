@@ -391,4 +391,3 @@ async fn first_append_does_not_trust_a_stray_projection() {
         .unwrap();
     assert_eq!(leftovers, 0, "the rebuild drops the stray projection");
 }
-
