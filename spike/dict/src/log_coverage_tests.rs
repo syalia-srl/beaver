@@ -1,5 +1,6 @@
 use super::*;
-use rusqlite::Connection;
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+use rusqlite::{Connection, OpenFlags};
 use serde_json::json;
 
 #[test]
@@ -390,4 +391,284 @@ async fn first_append_does_not_trust_a_stray_projection() {
         )
         .unwrap();
     assert_eq!(leftovers, 0, "the rebuild drops the stray projection");
+}
+
+#[test]
+fn duplicate_rejects_sqlite_failures_that_are_not_constraints() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let writable = Connection::open(file.path()).unwrap();
+    writable
+        .execute_batch("CREATE TABLE t (a TEXT); INSERT INTO t VALUES ('kept');")
+        .unwrap();
+    drop(writable);
+    let reader =
+        Connection::open_with_flags(file.path(), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let error = reader
+        .execute("INSERT INTO t VALUES ('x')", [])
+        .unwrap_err();
+    assert!(!duplicate(&error), "{error}");
+}
+
+#[tokio::test]
+async fn explain_and_range_reject_composite_filter_values() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("filters").unwrap();
+    let bad = Filter {
+        path: "a".into(),
+        operator: Operator::Eq,
+        value: json!([1]),
+    };
+    let error = log.explain(std::slice::from_ref(&bad)).await.unwrap_err();
+    assert!(matches!(error, Error::Invalid(_)), "{error}");
+    let error = log
+        .range(LogRange::new().filter(bad))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Invalid(_)), "{error}");
+}
+
+#[tokio::test]
+async fn reindex_propagates_payload_read_authorization_error() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.indexed_log("audit", vec!["a".into()]).unwrap();
+    log.append_at(json!({"a": 1}), Some(1.0)).await.unwrap();
+    db.connection
+        .lock()
+        .await
+        .authorizer(Some(|context: AuthContext<'_>| match context.action {
+            AuthAction::Read {
+                table_name: "__beaver_logs__",
+                column_name,
+            } if column_name == "timestamp" || column_name == "data" => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    let error = log.reindex(None).await.unwrap_err();
+    assert!(matches!(error, Error::Sql(_)), "{error}");
+}
+
+#[tokio::test]
+async fn json_dump_propagates_metadata_serialization_error() {
+    #[derive(Debug)]
+    struct FailsAfter(usize);
+    impl std::io::Write for FailsAfter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.0 == 0 {
+                return Err(std::io::Error::other("sink closed"));
+            }
+            let taken = bytes.len().min(self.0);
+            self.0 -= taken;
+            Ok(taken)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("sink").unwrap();
+    log.append_at(json!(1), Some(1.0)).await.unwrap();
+    let budget = b"{\"metadata\":".len();
+    let error = log
+        .dump(Format::Json, FailsAfter(budget))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Json(_)), "{error}");
+}
+
+#[tokio::test]
+async fn json_lines_dump_propagates_read_authorization_error() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("dump").unwrap();
+    log.append_at(json!(1), Some(1.0)).await.unwrap();
+    db.connection
+        .lock()
+        .await
+        .authorizer(Some(|context: AuthContext<'_>| match context.action {
+            AuthAction::Read {
+                table_name: "__beaver_logs__",
+                ..
+            } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    let error = log.dump(Format::JsonLines, Vec::new()).await.unwrap_err();
+    assert!(matches!(error, Error::Sql(_)), "{error}");
+}
+
+#[tokio::test]
+async fn live_since_propagates_read_authorization_error() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("live").unwrap();
+    db.connection
+        .lock()
+        .await
+        .authorizer(Some(|context: AuthContext<'_>| match context.action {
+            AuthAction::Read {
+                table_name: "__beaver_logs__",
+                ..
+            } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    let stop = CancelToken::new();
+    let error = log
+        .next_live(Some(0.0), Duration::ZERO, &stop)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Sql(_)), "{error}");
+}
+
+#[tokio::test]
+async fn append_propagates_insert_prepare_authorization_error() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("insert").unwrap();
+    db.connection
+        .lock()
+        .await
+        .authorizer(Some(|context: AuthContext<'_>| match context.action {
+            AuthAction::Insert {
+                table_name: "__beaver_logs__",
+            } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    let error = log.append_at(json!(1), Some(1.0)).await.unwrap_err();
+    assert!(matches!(error, Error::Sql(_)), "{error}");
+}
+
+#[tokio::test]
+async fn batch_append_propagates_max_timestamp_authorization_error() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("batch").unwrap();
+    db.connection
+        .lock()
+        .await
+        .authorizer(Some(|context: AuthContext<'_>| match context.action {
+            AuthAction::Read {
+                table_name: "__beaver_logs__",
+                ..
+            } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    let error = log
+        .append_batch_raw(vec![(Some(1.0), "1".into())])
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Sql(_)), "{error}");
+}
+
+#[tokio::test]
+async fn append_propagates_free_slot_probe_authorization_error() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("probe").unwrap();
+    db.connection
+        .lock()
+        .await
+        .authorizer(Some(|context: AuthContext<'_>| match context.action {
+            AuthAction::Read {
+                table_name: "__beaver_logs__",
+                column_name: "timestamp",
+            } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    let error = log.append_at(json!(1), Some(1.0)).await.unwrap_err();
+    assert!(matches!(error, Error::Sql(_)), "{error}");
+}
+
+#[tokio::test]
+async fn append_propagates_untouched_probe_authorization_error() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("probe").unwrap();
+    db.connection
+        .lock()
+        .await
+        .authorizer(Some(|context: AuthContext<'_>| match context.action {
+            AuthAction::Read {
+                table_name: "__beaver_logs__",
+                column_name: "log_name",
+            } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    let error = log.append_at(json!(1), Some(1.0)).await.unwrap_err();
+    assert!(matches!(error, Error::Sql(_)), "{error}");
+}
+
+#[tokio::test]
+async fn count_propagates_select_authorization_error() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("count").unwrap();
+    db.connection
+        .lock()
+        .await
+        .authorizer(Some(|context: AuthContext<'_>| match context.action {
+            AuthAction::Select => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    let error = log.count().await.unwrap_err();
+    assert!(matches!(error, Error::Sql(_)), "{error}");
+}
+
+#[tokio::test]
+async fn unrelated_unique_violation_is_returned_without_a_bump() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("audit").unwrap();
+    db.connection
+        .lock()
+        .await
+        .execute_batch("CREATE UNIQUE INDEX uniq_payload ON __beaver_logs__ (data)")
+        .unwrap();
+    log.append_at(json!("same"), Some(1.0)).await.unwrap();
+    let error = log.append_at(json!("same"), Some(2.0)).await.unwrap_err();
+    assert!(matches!(error, Error::Sql(_)), "{error}");
+    assert_eq!(log.count().await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn occupied_timestamp_bumps_past_a_trigger_written_row() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("audit").unwrap();
+    db.connection
+        .lock()
+        .await
+        .execute_batch(
+            "CREATE TABLE __race__ (armed INTEGER NOT NULL);
+             INSERT INTO __race__ VALUES (1);
+             CREATE TRIGGER race_decoy BEFORE INSERT ON __beaver_logs__
+             WHEN NEW.data='race' AND EXISTS(SELECT 1 FROM __race__)
+             BEGIN
+                 DELETE FROM __race__;
+                 INSERT INTO __beaver_logs__ (log_name, timestamp, data)
+                 VALUES (NEW.log_name, NEW.timestamp, 'decoy');
+             END;",
+        )
+        .unwrap();
+    log.append_at(json!("race"), Some(5.0)).await.unwrap();
+    let items = log.range(LogRange::new()).await.unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].data, "\"decoy\"");
+    assert_eq!(items[1].data, "\"race\"");
+    assert!(items[1].timestamp > items[0].timestamp);
+}
+
+#[tokio::test]
+async fn trigger_abort_is_propagated_without_a_retry() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("audit").unwrap();
+    db.connection
+        .lock()
+        .await
+        .execute_batch(
+            "CREATE TRIGGER block BEFORE INSERT ON __beaver_logs__
+             BEGIN SELECT RAISE(ABORT, 'blocked'); END;",
+        )
+        .unwrap();
+    let error = log.append_at(json!(1), Some(1.0)).await.unwrap_err();
+    assert!(matches!(error, Error::Sql(_)), "{error}");
+    assert!(error.to_string().contains("blocked"), "{error}");
+    assert_eq!(log.count().await.unwrap(), 0);
 }
