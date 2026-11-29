@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser document client</title>
+<style>
+body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}pre{background:#f4f6f7;padding:.75rem 1rem;overflow-x:auto}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.45rem 0}
+</style>
+<h1>Browser document client</h1>
+<p><code>web/beaver.js</code> wraps the WASM engine. Run it in a dedicated module worker on a secure origin or localhost; the worker owns the OPFS file.</p>
+<h2>Index and read</h2>
+<pre><code>import {AsyncBeaverDB} from "./web/beaver.js";
+
+const db = await new AsyncBeaverDB("/app.db").connect();
+const docs = db.docs("notes");
+
+const note = await docs.index(
+    {title: "alpha beta", meta: {n: 1}},
+    {fuzzy: true},                       // id is generated
+);
+const same = await docs.index({title: "beta"}, {id: "b"});
+const fetched = await docs.get(note.id);   // {id, body}
+const many = await docs.getMany([note.id, "b", "missing"]);
+await docs.drop("b");
+for await (const document of docs) console.log(document.id, document.body);
+</code></pre>
+<ul>
+<li><code>index(body, {id, fts = true, fuzzy = false})</code> stores or replaces one document and resolves to <code>{id, body}</code>. Without an id it generates 32 lowercase hex characters.</li>
+<li><code>get(id)</code> rejects with <code>MISSING_KEY</code> when the id is absent. <code>getMany(ids)</code> resolves to the documents that exist, in id order. <code>drop</code> of a missing id is silent.</li>
+<li><code>count()</code>, <code>clear()</code> and <code>snapshot()</code> read or reset the collection; iteration walks one snapshot in id order.</li>
+</ul>
+<h2>Search</h2>
+<pre><code>const hits = await docs.search({query: "alpha"});
+const title = await docs.search({query: "alpha", on: ["title"]});
+const fuzzy = await docs.search({query: "alph", fuzzy: true});
+const page = await docs.search({
+    where: [{path: "meta.n", operator: "&gt;=", value: 2}],
+    sort: {"meta.n": "DESC"},
+    limit: 10,
+});
+for (const hit of hits) console.log(hit.document.id, hit.score);
+</code></pre>
+<p>Each hit is <code>{document: {id, body}, score}</code>. The score is the best FTS rank for a full-text query, the matching trigram count for a fuzzy one and <code>null</code> for a plain filter. Full text is stemmed with the porter tokenizer; field paths are dotted.</p>
+<ul>
+<li><code>sort</code> is an object of dotted paths to <code>"ASC"</code> or <code>"DESC"</code> and is ignored while a search clause is present, as in 2.5.0.</li>
+<li><code>where</code> takes <code>{path, operator, value}</code> records with <code>==</code>, <code>!=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code> or <code>&lt;=</code>. It is a full scan.</li>
+<li>A malformed full-text query rejects with <code>INVALID_DATA</code> carrying the FTS5 message; tokenize user input first.</li>
+<li><code>limit</code> and <code>offset</code> must be nonnegative safe integers.</li>
+</ul>
+<h2>Transactions</h2>
+<pre><code>await db.transaction(async tx =&gt; {
+    await tx.docs("notes").index({title: "alpha"}, {id: "a"});
+});
+</code></pre>
+<p>Inside the callback every operation joins the transaction; a thrown error rolls the whole scope back. All calls accept an <code>{signal}</code> option and reject with <code>CANCELLED</code> when it aborts.</p>
+<h2>Dump and load</h2>
+<pre><code>const json = await docs.dump();                       // string
+await docs.dump({format: "json", sink: writable});    // stream to a file
+await docs.dump({format: "jsonl", sink: writable});
+await copy.load(text);                                // string, Blob or stream
+await copy.load(other, {format: "jsonl", strategy: "append"});
+</code></pre>
+<p>The envelope is <code>{"metadata": {"type": "Documents", "name", "count"}, "items": [{"id", "body"}]}</code>. Loading parses the whole input first and applies it atomically; a malformed record leaves the collection untouched. Load reindexes full text only, so trigram rows are not restored from a dump.</p>
+<h2>Compatibility notes</h2>
+<ul>
+<li>A browser-written OPFS file and a native file are the same three tables; the exchange matrix moves both dump formats and the SQLite bytes in both directions.</li>
+<li>The browser commits with FULL because OPFS uses a rollback journal, so its writes trade speed for crash safety.</li>
+<li>Bodies and filter values are checked against the portable JavaScript JSON domain before they reach the engine; numbers outside the safe range reject with <code>INVALID_DATA</code>.</li>
+</ul>
+</html>

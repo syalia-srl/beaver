@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Document validation</title>
+<style>
+body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}pre{background:#f4f6f7;padding:.75rem 1rem;overflow-x:auto}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.45rem 0}td,th{padding:.25rem .6rem;border-bottom:1px solid #d8dde0;text-align:left}
+</style>
+<h1>Document validation</h1>
+<p>Every command ran from <code>spike/dict</code> on Linux x86-64, CPython 3.12.3, system SQLite 3.45.1, Rust 1.96.0 and Chromium from Playwright. The release build shares the host SQLite library; the browser build embeds its own, with FTS5 compiled in.</p>
+<h2>Commands</h2>
+<pre><code>export SQLITE3_LIB_DIR=/path/to/sqlite-link
+cargo test --test docs --test docs_process
+maturin build --locked -i python &amp;&amp; pip install target/wheels/*.whl
+python -m pytest -q -o asyncio_mode=auto tests/test_python_docs.py
+cargo build --example docs_exchange
+python tests/list_matrix.py target/debug/examples/docs_exchange --modality docs
+BEAVER_REFERENCE=1 "$REFERENCE_PYTHON" tests/list_matrix.py \
+    target/debug/examples/docs_exchange --modality docs --clients rust python
+cargo build --target wasm32-unknown-unknown
+wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/debug/beaver_dict.wasm
+python tests/docs_browser.py
+LIST_COVERAGE_DIR=/path/to/fresh bash coverage/log_core.sh
+</code></pre>
+<h2>Cross-client exchange</h2>
+<p><code>tests/list_matrix.py --modality docs</code> seeds nine documents: nested objects, a list of strings that shares its parent path, non-ASCII text, an empty body, a top-level string body, a blank field, non-string array members and a document indexed without fuzzy rows; every producer adds one more. It then dumps JSON, dumps JSONL and copies the SQLite file itself. Each transport is loaded by each client, and the read-back compares the documents, the full-text hits with their ranks and the fuzzy hits with their trigram counts.</p>
+<table>
+<tr><th>Clients</th><th>Ordered cases</th><th>Result</th></tr>
+<tr><td>Rust core, wheel, browser worker</td><td>3 × 3 × 3 = 27</td><td>all passed</td></tr>
+<tr><td>Rust core and released 2.5.0</td><td>2 × 2 × 3 = 12</td><td>all passed</td></tr>
+</table>
+<p>The 2.5 run puts the released package in the client slot, so it witnesses both directions of the file format, both dump formats and the exact FTS ranks and trigram scores. A JSON or JSONL load rebuilds full text only, so the fuzzy hits are compared after the SQLite copy and not after a load, which is the released behaviour.</p>
+<h2>Semantic parity with 2.5.0</h2>
+<p>Before the matrix existed, the same nine bodies were written by both implementations and the three tables were compared row by row: 9 documents, 14 FTS rows and 130 trigram rows, identical, including the trigrams that cross field boundaries. Eight query shapes (full text, field-restricted full text, two fuzzy queries, sort, limit, offset page and a numeric filter) returned the same ids and the same scores on both, and each implementation answered those queries on the file the other had written.</p>
+<h2>Native processes and recovery</h2>
+<ul>
+<li>Four writer processes index 25 distinct documents each into one file; all 100 documents read back with their exact bodies, 400 FTS rows are present, the full-text query returns all 100 and <code>PRAGMA integrity_check</code> returns <code>ok</code>.</li>
+<li>A writer holding an uncommitted document is killed with <code>SIGKILL</code>. A newly opened connection sees no document, no FTS row and no trigram row for it, and an intact file.</li>
+<li>A writer holding the file makes a second process with a 100 ms deadline fail with <code>LockTimeout</code>; after the holder commits, the same write succeeds.</li>
+</ul>
+<h2>Browser worker</h2>
+<ul>
+<li>One worker indexes 21 documents (20 of them through concurrent <code>Promise.all</code> promises, each with its own fuzzy flag), then reads documents, full-text hits, fuzzy hits, a filtered and sorted page, dump envelopes and a loaded copy.</li>
+<li>The worker is terminated. A second worker opens the same OPFS path and reads the committed documents, the full-text hits and the missing-id error.</li>
+</ul>
+<h2>Python client</h2>
+<p>Seven pytest cases cover the factory and model shapes, generated ids, typed Pydantic collections, get/get_many/drop, the full-text and fuzzy searches, filters, sort and paging, FTS syntax errors, both dump formats, both load strategies, four malformed imports that leave the collection untouched, batches, transaction rollback, and a file written by 2.5.0 read, searched and extended through the wheel. The whole Python suite, including the four earlier modalities, runs 82 cases.</p>
+<h2>Coverage</h2>
+<p><code>coverage/log_core.sh</code> builds the instrumented native and Node WASM lanes, unions the executable rows of all shared modules and enforces an exact count. The document slice is counted in the same union:</p>
+<table>
+<tr><th>Module</th><th>Lines</th><th>Branches</th></tr>
+<tr><td><code>docs.rs</code></td><td>530/530</td><td>84/84</td></tr>
+<tr><td><code>docs_schema.rs</code></td><td>189/189</td><td>30/30</td></tr>
+<tr><td>Whole port (15 modules)</td><td>4527/4527</td><td>688/688</td></tr>
+</table>
+<p>The Python and browser bindings and the test-only modules are outside the shared-core denominator; their behavior is covered by the client suites above. No row is suppressed to reach the figure: the fault-injection tests in <code>src/docs_coverage_tests.rs</code> execute the error paths that public calls cannot reach (ignored inserts and deletes, denied reads and writes, a failing sink, malformed entries, numbers outside the f64 range, and every schema mismatch, including a plain table where the FTS index belongs).</p>
+<h2>Speed</h2>
+<p><code>benchmarks/clients.py --modality docs</code> measures an index call and a get on four backends; the table and raw trials are in <code>benchmarks/results</code>. At NORMAL durability the core indexes 2.4 times faster than released 2.5.0 and reads a document 25% slower.</p>
+</html>

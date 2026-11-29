@@ -128,6 +128,31 @@ payload is materialized in memory on every path, so measure a representative
 size before relying on this for large files. The browser always commits with
 FULL because OPFS uses a rollback journal, as the JavaScript guide explains.
 
+## Documents with full text and fuzzy search
+
+`Database::docs(name)` stores JSON documents under string ids in the released
+`__beaver_documents__` table and maintains its FTS5 index and trigram side table.
+The [document binding contract](DOCS-BINDING-CONTRACT.html) fixes the flattening
+rules, the query SQL, the error mapping and both interchange formats. The
+[Python](DOCS-PYTHON-GUIDE.html) and [browser](DOCS-JS-GUIDE.html) guides show
+the client API.
+
+```rust
+let docs = db.docs("notes")?;
+docs.index_raw("a".into(), r#"{"title":"alpha beta"}"#.into(), true, true).await?;
+let hits = docs.query_raw(beaver_dict::DocQuery {
+    fts: Some("alpha".into()),
+    ..Default::default()
+}).await?;
+assert_eq!(hits[0].id, "a");
+```
+
+Full text uses the porter tokenizer and the released `MIN(f.rank)` scoring;
+fuzzy search counts matching trigrams. Filters compile to `json_extract` and are
+a full scan, as in 2.5. Load rebuilds the full-text index only, because a dump
+carries documents and not their trigrams. The browser compiles FTS5 into its
+WASM SQLite, so both indexes work offline.
+
 ## Dictionary contract and verification
 
 The [Rust contract](BINDING-CONTRACT.md) defines transactions, physical TTL

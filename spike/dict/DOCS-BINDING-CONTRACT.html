@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Document binding contract</title>
+<style>
+body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.45rem 0}
+</style>
+<h1>Document binding contract</h1>
+<p>Slice 6 exposes document collections with full-text and fuzzy search through the async Rust engine, the installed Python client and the browser worker.</p>
+<h2>Names, rows, and values</h2>
+<ul>
+<li><code>Database::docs(name)</code> and <code>Session::docs(name)</code> require a nonempty string. Python raises <code>ValueError</code> for an empty name and <code>TypeError</code> for a non-string; the browser throws <code>INVALID_DATA</code>.</li>
+<li>Rows live in <code>__beaver_documents__(collection TEXT NOT NULL, item_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (collection, item_id))</code>. <code>__beaver_fts_index__</code> is an FTS5 virtual table over <code>(collection, item_id, field_path, field_content)</code> with <code>tokenize='porter'</code>. <code>__beaver_trigrams__(collection, item_id, trigram)</code> carries a composite primary key and the non-unique <code>idx_trigram_lookup(collection, trigram)</code>. That is 2.5.0's shape; <code>PRAGMA user_version</code> stays 1.</li>
+<li>The schema check verifies every column, type, NOT NULL flag, primary-key order, the primary-key indexes, the trigram lookup index, the absence of document triggers and the FTS definition, including the porter tokenizer. A foreign shape raises <code>BeaverIncompatibleSchemaError</code> instead of being used. Missing tables are created on the next writable open, so the slice is additive to an older file.</li>
+<li>A body is one JSON value. <code>index</code> stores the host's text verbatim after parsing it, so a body written by 2.5.0 keeps its bytes when the core rewrites it. A hand-written row whose <code>data</code> is not JSON fails when a client reads or dumps it, rather than silently disappearing.</li>
+<li>Ids are arbitrary strings compared with SQLite's BINARY collation. Python generates <code>uuid4().hex</code> when none is given, matching 2.5.0; the browser generates 32 lowercase hex characters. Iteration, snapshots and dumps return ids in ascending BINARY order, which is the order 2.5.0's primary-key scan yields.</li>
+<li>The body is flattened into dotted string paths: objects nest, an array keeps its parent path, only string leaves are indexed, and every other scalar is ignored. A top-level string body indexes the empty path. <code>fts=False</code> skips the full-text rows while still allowing <code>fuzzy=True</code> to index trigrams from the same text.</li>
+<li>The fuzzy index is built from the non-blank string leaves joined with one space, lowercased, and cut into unique three-character windows. A text shorter than three characters writes no trigram rows.</li>
+</ul>
+<h2>Queries</h2>
+<ul>
+<li>Full text uses the released SQL: <code>MIN(f.rank)</code> per id, grouped by id, ordered by that score. <code>on</code> restricts the match to those dotted field paths. A fuzzy query scores by the number of matching trigrams and sorts descending. When both clauses are set the full-text score wins, as in 2.5.0, and both joins apply.</li>
+<li><code>where</code> compiles to <code>json_extract(data, '$.path') operator ?</code> with <code>==</code>, <code>!=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code> or <code>&lt;=</code>, and is a full scan; 2.5.0 has no document field index. Sort accepts dotted paths with <code>ASC</code> or <code>DESC</code> and is ignored while a search clause is present, matching the released builder. <code>limit</code> without <code>offset</code> is valid; <code>offset</code> without <code>limit</code> is ignored.</li>
+<li>An empty search string means no clause at all; a fuzzy query shorter than one trigram returns no rows without touching SQL. Ids without letters or digits still get their index rows deleted through a collection scan, because FTS5 cannot find them by <code>MATCH</code>.</li>
+<li>Full-text parse failures are invalid input: Python raises <code>ValueError</code> and the browser <code>INVALID_DATA</code> with the FTS5 message. 2.5.0 lets the same <code>sqlite3.OperationalError</code> through, so callers that catch that class must also catch the mapped error.</li>
+</ul>
+<h2>Errors, transactions, and scope</h2>
+<ul>
+<li>A missing id on <code>get</code> maps to Python <code>KeyError</code> and to <code>MISSING_KEY</code>. <code>drop</code> of a missing id succeeds silently, as in 2.5.0. Invalid JSON, filter values that are not scalars, bad sort orders and limits that do not fit <code>i64</code> map to <code>ValueError</code> and <code>INVALID_DATA</code>.</li>
+<li><code>index</code> writes the row and rebuilds both index entries in one transaction. A batch applies every document in one transaction with its own <code>fts</code> and <code>fuzzy</code> flags. Writes inside <code>Session</code> join the caller's transaction, and a rollback removes them.</li>
+<li>A failed statement rolls the transaction back in the blocking worker before the connection is released, so the next call finds an idle connection.</li>
+<li>The browser keeps one OPFS worker per origin; competing calls in that worker serialise behind the database handle, and a second worker cannot open the same path concurrently.</li>
+</ul>
+<h2>Interchange</h2>
+<ul>
+<li>JSON dump is <code>{"metadata": {"type": "Documents", "name", "count"}, "items": [{"id", "body"}]}</code>. 2.5.0's envelope has no <code>dump_date</code> and this slice keeps it that way. JSONL writes one <code>{"id", "body"}</code> per line with a trailing newline.</li>
+<li>Load parses the whole document before opening a writer and applies it in one transaction: <code>overwrite</code> clears first, <code>append</code> keeps existing ids. A record without an id or a body, a document that is not an object, an <code>items</code> member that is not an array, or a read error leaves the collection exactly as it was. A document without <code>items</code> imports nothing, matching 2.5.0's <code>.get("items", [])</code>.</li>
+<li>Load reindexes full text only, as 2.5.0's <code>_load_item</code> does. A document that was indexed with <code>fts=False</code> becomes searchable after a load, and trigram rows are never part of a dump, so a fuzzy query on a freshly loaded collection finds nothing until the documents are re-indexed with <code>fuzzy=True</code>. The SQLite file itself carries all three tables, so copying the file preserves fuzzy search.</li>
+<li>Python writes <code>json.dumps(body)</code> or Pydantic's JSON and the browser writes its portable encoder, so reloaded bodies may use compact separators; the stored value is the same JSON.</li>
+</ul>
+<h2>Evidence</h2>
+<ul>
+<li><a href="DOCS-VALIDATION.html">Validation</a> lists the commands, the cross-client matrix and the coverage figures. The shared union gate includes <code>docs.rs</code> and <code>docs_schema.rs</code>.</li>
+</ul>
+</html>
