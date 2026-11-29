@@ -118,6 +118,10 @@ impl Db {
         self.0.queue(name).map(WebQueue).map_err(error)
     }
 
+    pub fn blob(&self, name: &str) -> WebResult<WebBlob> {
+        self.0.blob(name).map(WebBlob).map_err(error)
+    }
+
     pub fn log(&self, name: &str, indexed: Vec<String>) -> WebResult<WebLog> {
         let log = if indexed.is_empty() {
             self.0.log(name)
@@ -159,6 +163,10 @@ impl Tx {
 
     pub fn queue(&self, name: &str) -> WebResult<WebQueue> {
         self.0.queue(name).map(WebQueue).map_err(error)
+    }
+
+    pub fn blob(&self, name: &str) -> WebResult<WebBlob> {
+        self.0.blob(name).map(WebBlob).map_err(error)
     }
 
     pub async fn encrypted_dict(
@@ -527,6 +535,150 @@ impl WebQueue {
 }
 
 #[wasm_bindgen]
+pub struct WebBlob(Blob);
+
+#[wasm_bindgen]
+impl WebBlob {
+    pub async fn put(
+        &self,
+        key: String,
+        data: Vec<u8>,
+        metadata: Option<String>,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        cancellable(cancel, signal, async {
+            let metadata = metadata.map(|text| blob_metadata(&text)).transpose()?;
+            self.0.put_raw(key, data, metadata).await
+        })
+        .await
+    }
+
+    pub async fn get(
+        &self,
+        key: String,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<Vec<u8>> {
+        cancellable(cancel, signal, async { self.0.get(&key).await }).await
+    }
+
+    pub async fn fetch(
+        &self,
+        key: String,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<JsValue> {
+        let item = cancellable(cancel, signal, async { self.0.fetch_raw(&key).await }).await?;
+        blob_record(item)
+    }
+
+    pub async fn set(
+        &self,
+        key: String,
+        data: Vec<u8>,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        cancellable(cancel, signal, async {
+            self.0.set_raw(key, data).await
+        })
+        .await
+    }
+
+    pub async fn delete(
+        &self,
+        key: String,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        cancellable(cancel, signal, async { self.0.delete(&key).await }).await
+    }
+
+    pub async fn count(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<f64> {
+        cancellable(cancel, signal, async { Ok(self.0.count().await? as f64) }).await
+    }
+
+    pub async fn contains(
+        &self,
+        key: String,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<bool> {
+        cancellable(cancel, signal, async {
+            self.0.contains(&key).await
+        })
+        .await
+    }
+
+    pub async fn clear(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<()> {
+        cancellable(cancel, signal, self.0.clear()).await
+    }
+
+    pub async fn keys(
+        &self,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<Vec<String>> {
+        cancellable(cancel, signal, async { self.0.keys().await }).await
+    }
+
+    pub async fn items(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<JsValue> {
+        cancellable(cancel, signal, async {
+            let array = js_sys::Array::new();
+            for (key, data) in self.0.items().await? {
+                let pair = js_sys::Array::new();
+                pair.push(&JsValue::from_str(&key));
+                pair.push(&js_sys::Uint8Array::from(data.as_slice()));
+                array.push(&pair);
+            }
+            Ok(array.into())
+        })
+        .await
+    }
+
+    pub async fn dump(
+        &self,
+        jsonl: bool,
+        payload: bool,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<Vec<u8>> {
+        cancellable(cancel, signal, async {
+            let output = self
+                .0
+                .dump(format(jsonl), payload, BufferOutput::default())
+                .await?;
+            crate::format::publish(output).await
+        })
+        .await
+    }
+
+    pub async fn load(
+        &self,
+        input: Vec<u8>,
+        jsonl: bool,
+        overwrite: bool,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        cancellable(cancel, signal, async {
+            std::str::from_utf8(&input)
+                .map_err(|_| Error::Invalid("input must be UTF-8".into()))?;
+            let strategy = if overwrite {
+                LoadStrategy::Overwrite
+            } else {
+                LoadStrategy::Append
+            };
+            self.0
+                .load(format(jsonl), strategy, Cursor::new(input))
+                .await
+        })
+        .await
+    }
+}
+
+#[wasm_bindgen]
 pub struct WebLog(Log);
 
 #[wasm_bindgen]
@@ -799,6 +951,32 @@ fn log_item(item: LogItem<String>) -> Result<String> {
     ))
 }
 
+// Store the host's metadata text verbatim after checking it is one portable
+// JSON value. The engine keeps the text; every reader parses it.
+fn blob_metadata(text: &str) -> Result<String> {
+    validate_portable_json(text.as_bytes())?;
+    crate::parse_json(text)?;
+    Ok(text.to_owned())
+}
+
+// Render one blob for JavaScript: the key, the bytes as a Uint8Array, and the
+// metadata as its JSON text, which the client parses.
+fn blob_record(item: BlobItem) -> WebResult<JsValue> {
+    let object = js_sys::Object::new();
+    js_sys::Reflect::set(&object, &"key".into(), &item.key.into())?;
+    js_sys::Reflect::set(
+        &object,
+        &"data".into(),
+        &js_sys::Uint8Array::from(item.data.as_slice()).into(),
+    )?;
+    let metadata = match item.metadata {
+        Some(text) => JsValue::from_str(&text),
+        None => JsValue::NULL,
+    };
+    js_sys::Reflect::set(&object, &"metadata".into(), &metadata)?;
+    Ok(object.into())
+}
+
 // Store the host's text verbatim after checking it is one portable value.
 fn queue_data(text: &str) -> Result<String> {
     validate_portable_json(text.as_bytes())?;
@@ -819,8 +997,7 @@ fn queue_json(item: QueueItem<String>) -> Result<String> {
     ))
 }
 
-fn queue_timeout(timeout_ms: Option<f64>) -> Result<Option<Duration>> {
-    let Some(millis) = timeout_ms else {
+fn queue_timeout(timeout_ms: Option<f64>) -> Result<Option<Duration>> {    let Some(millis) = timeout_ms else {
         return Ok(None);
     };
     if !millis.is_finite() || !(0.0..=4_294_967_295.0).contains(&millis) {

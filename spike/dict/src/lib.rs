@@ -1,5 +1,7 @@
-//! Async dictionary, list, priority queue and time-log storage sharing Beaver
-//! 2.5's SQLite format.
+//! Async dictionary, list, priority queue, time-log and blob storage sharing
+//! Beaver 2.5's SQLite format.
+mod blob;
+mod blob_schema;
 mod dictionary;
 mod field_index;
 mod format;
@@ -14,6 +16,7 @@ mod queue;
 mod queue_schema;
 mod security;
 
+pub use blob::{Blob, BlobItem};
 pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry};
 pub use format::{Format, LoadStrategy, StagedOutput};
 pub use json::{deserialize_json_value, parse_json, parse_json_slice, parse_list_json};
@@ -572,6 +575,7 @@ fn initialize(connection: &Connection, write: bool) -> Result<bool> {
     if !list_schema::initialize(&transaction, write)?
         || !queue_schema::initialize(&transaction, write)?
         || !log_schema::initialize(&transaction, write)?
+        || !blob_schema::initialize(&transaction, write)?
     {
         return Ok(false);
     }
