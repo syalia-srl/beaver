@@ -31,16 +31,30 @@ body{max-width:60rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,
 cargo test --locked --test log -- --include-ignored
 cargo test --locked --test log_process
 cargo build --locked --example log_exchange
-BEAVER_REFERENCE=1 "$REFERENCE_PYTHON" tests/list_matrix.py target/debug/examples/log_exchange --modality log --clients rust python
-"$REFERENCE_PYTHON" tests/log_oracle.py --reference</code></pre>
+BEAVER_REFERENCE=1 "$REFERENCE_PYTHON" tests/list_matrix.py target/debug/examples/log_exchange --modality log --clients rust python js
+CHROMIUM=chromium "$REFERENCE_PYTHON" tests/log_browser.py
+"$REFERENCE_PYTHON" tests/log_oracle.py --reference
+CARGO_TARGET_DIR=... LIST_COVERAGE_DIR=... BEAVER_REFERENCE_PYTHON=... bash coverage/log_core.sh</code></pre>
 <h2>Client verification</h2>
 <p>The CPython 3.12 wheel built from the integrated core passed the 12 focused adapter tests and all 288 oracle steps across two named logs and nine reopens. In Chromium the browser client passed a test of batched appends, declared field indexes, the plan, selective reads and the live cursor. The 27 ordered exchanges among the Rust, Python and browser clients passed over JSON, JSONL and the SQLite image, with backdated entries, fractional seconds and a collision inside the next microsecond.</p>
 <h2>Outstanding verification</h2>
 <p>The shared-core coverage gate still rejects the three log modules after the native and worker profiles are combined. The browser lane of that gate must be re-run against the new binding before the numbers are final.</p>
 <h2>Combined native and WASM coverage</h2>
-<p>All native tests and installed-release witnesses passed. The profiles from eight native binaries were combined with the Node worker on matching shared source. Across the fourteen modules, 3,488 of 3,544 executable lines and 530 of 548 branch outcomes were hit. The exact coverage gate rejected both shortfalls. All remaining misses were in the three log modules.</p>
-<table><tr><th>Module</th><th>Unique executable lines</th><th>Branch outcomes</th></tr>
-<tr><td><code>field_index.rs</code></td><td>469 / 485</td><td>45 / 52</td></tr>
-<tr><td><code>log.rs</code></td><td>723 / 746</td><td>124 / 128</td></tr>
-<tr><td><code>log_schema.rs</code></td><td>149 / 166</td><td>27 / 34</td></tr></table>
+<p>All native tests and installed-release witnesses passed. The profiles from eight native binaries were combined with the Node probe on matching shared source. Across the fourteen modules, 3,497 of 3,497 executable lines and 530 of 530 branch outcomes were hit, and the exact gate accepted both totals.</p>
+<table><tr><th>Module</th><th>Executable lines</th><th>Branch outcomes</th></tr>
+<tr><td><code>dictionary.rs</code></td><td>363 / 363</td><td>36 / 36</td></tr>
+<tr><td><code>field_index.rs</code></td><td>453 / 453</td><td>40 / 40</td></tr>
+<tr><td><code>format.rs</code></td><td>198 / 198</td><td>32 / 32</td></tr>
+<tr><td><code>fracdex.rs</code></td><td>38 / 38</td><td>12 / 12</td></tr>
+<tr><td><code>json.rs</code></td><td>111 / 111</td><td>10 / 10</td></tr>
+<tr><td><code>lib.rs</code></td><td>471 / 471</td><td>108 / 108</td></tr>
+<tr><td><code>list.rs</code></td><td>321 / 321</td><td>36 / 36</td></tr>
+<tr><td><code>list_schema.rs</code></td><td>81 / 81</td><td>18 / 18</td></tr>
+<tr><td><code>log.rs</code></td><td>755 / 755</td><td>128 / 128</td></tr>
+<tr><td><code>log_schema.rs</code></td><td>142 / 142</td><td>28 / 28</td></tr>
+<tr><td><code>operation.rs</code></td><td>64 / 64</td><td>18 / 18</td></tr>
+<tr><td><code>queue.rs</code></td><td>338 / 338</td><td>42 / 42</td></tr>
+<tr><td><code>queue_schema.rs</code></td><td>63 / 63</td><td>10 / 10</td></tr>
+<tr><td><code>security.rs</code></td><td>99 / 99</td><td>12 / 12</td></tr></table>
+<p>Four checks that no input could reach were removed instead of suppressed: the primary-key comparisons duplicated the column probes that run before them, the two finite-number guards sat behind an <code>as_f64</code> that never returns a non-finite value, and one match arm named a type the enclosing arm had already excluded. The duplicate-retry decision is now one function, tested for the three outcomes it can take.</p>
 </html>
