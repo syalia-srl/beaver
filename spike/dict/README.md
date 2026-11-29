@@ -1,11 +1,11 @@
-# Async transactional dictionaries
+# Async transactional dictionaries, lists, queues and time logs
 
 Migration work lives on the long-lived `rust-core` branch. Hold code changes to
 `main` until the migration decision. This directory is an independent package
 so the reference implementation and its released Python import can run beside it.
 
 One Rust crate owns SQLite operations, key identity, JSON values, TTL, batch
-savepoints and transaction leases. Native calls use Tokio's blocking pool for
+savepoints, time-ordered logs and transaction leases. Native calls use Tokio's blocking pool for
 SQLite. PyO3 bridges Rust futures to asyncio. The browser compiles rusqlite
 and SQLite into WASM and runs the module in a dedicated worker. An OPFS
 sync-access-handle pool persists the database across worker lifetimes.
@@ -83,6 +83,29 @@ Run the following with REFERENCE_PYTHON set to that environment's interpreter.
 ```bash
 BEAVER_REFERENCE=1 "$REFERENCE_PYTHON" tests/python_contract.py
 python tests/exchange.py "$REFERENCE_PYTHON"
+```
+
+## Time log
+
+`Database::log(name)` and `indexed_log(name, fields)` append timestamped JSON
+entries, query an inclusive range with dotted-field filters, maintain the
+released `__beaver_field_index__` side tables, and expose a cancellable
+timestamp-cursor live stream. The [log binding contract](LOG-BINDING-CONTRACT.html)
+defines value, error, raw codec and feature mappings for the Python and
+JavaScript adapters.
+
+```rust
+let log = db.indexed_log("audit", vec!["actor".into()])?;
+log.append_at(serde_json::json!({"actor": "alex"}), Some(1.0)).await?;
+let page = log.range(beaver_dict::LogRange::new().limit(10)).await?;
+```
+
+The log slice has no gate script yet; measure its three modules by hand as
+[LOG-VALIDATION.html](LOG-VALIDATION.html) documents:
+
+```bash
+# instrumented `cargo test --test log --test log_process -- --include-ignored`,
+# then llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
 ## Dictionary contract and verification

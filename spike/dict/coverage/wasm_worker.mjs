@@ -14,6 +14,7 @@ if (parentPort === null) {
     const exports = await glue.default({ module_or_path: readFileSync(wasmPath) });
     await glue.exercise_list();
     await glue.exercise_queue();
+    await glue.exercise_log();
     const memory = new DataView(exports.memory.buffer);
     const layout = JSON.parse(readFileSync(layoutPath, "utf8"));
     const snapshot = layout.map(([, , address, length]) =>

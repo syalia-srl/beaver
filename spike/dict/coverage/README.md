@@ -30,15 +30,22 @@ python3 coverage/list_rows.py "$output/linux/native.lcov" "$output/wasm/wasm.lco
   --rows "$output/rows.tsv"
 ```
 
-The queue slice uses the checked-in gate directly:
+The queue slice uses the checked-in gate directly. The log slice has no gate
+script yet: `coverage/log_core.sh` was referenced by earlier drafts and never
+existed. Measure it by passing the three sources to the same collector, or run
+the native lane by hand as `LOG-VALIDATION.html` documents:
 
 ```bash
 LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
+# log slice, native lane only (no gate):
+#   instrumented `cargo test --test log --test log_process`, then
+#   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-It writes `native-lane/`, `wasm-lane/`, `manifest.json` and `check/` under the
-output directory and fails unless the eleven-module union is exactly
-2,146/2,146 executable lines and 332/332 branch outcomes. `core_manifest.py`
+The eleven-module union gate still pins 2,146/2,146 executable lines and
+332/332 branch outcomes for the queue slice; the log wiring adds a call site
+and a short-circuit outcome in `lib.rs`, so that pin must be re-rolled before
+the union gate is trusted again.
 also accepts `--python312 PROFILE OBJECT`, `--python314 PROFILE OBJECT` and
 `--browser PROFILE OBJECT` for the five-lane integration; pass the matching
 `--lanes` list to `whole_core.py`. If a lane was built in another worktree, add
