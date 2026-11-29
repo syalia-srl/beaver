@@ -60,7 +60,7 @@ def check_rust():
     unit_lines = rust_lines("rust-unit")
     assert set(wheel_lines) == set(wheel)
     assert {Path(path).name for path in wheel_lines} == {
-        "python.rs", "lists.rs", "queues.rs", "sqlite.rs", "python_runtime.rs"
+        "python.rs", "lists.rs", "queues.rs", "logs.rs", "sqlite.rs", "python_runtime.rs"
     }
     unique_total = raw_total = raw_hit = generated = generated_hit = missed = outcomes = branch_hits = 0
     for path, lines in sorted(wheel_lines.items()):

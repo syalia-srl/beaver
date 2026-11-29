@@ -15,7 +15,7 @@ uv venv --python "$standalone_tools/bin/python" "$run/venv314"
 export CARGO_HOME=${CARGO_HOME:-/mnt/data/beaver-build/cargo}
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/data/beaver-build/python-client-target}
 unset SQLITE3_INCLUDE_DIR SQLITE3_STATIC LIBSQLITE3_SYS_USE_PKG_CONFIG LD_LIBRARY_PATH PYTHONPATH
-export RUSTC_BOOTSTRAP=1 RUSTFLAGS='-C instrument-coverage -Z coverage-options=branch' CARGO_BUILD_JOBS=4
+export RUSTC_BOOTSTRAP=1 RUSTFLAGS='-C instrument-coverage -Z coverage-options=branch' CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-1}
 export TMPDIR="$run"
 cd "$repo/spike/dict"
 stdlib_so=$("$run/venv312/bin/python" -c 'import _sqlite3; print(_sqlite3.__file__)')
@@ -38,7 +38,7 @@ LLVM_PROFILE_FILE="$run/build-unit-%m-%p.profraw" PYO3_PYTHON=/usr/bin/python3.1
     cargo rustc --locked --lib --profile test --features python \
     --message-format=json -- -C link-arg=-lpython3.12 > "$run/native-unit-build.json"
 unit=$(jq -er 'select(.profile.test and .executable) | .executable' "$run/native-unit-build.json")
-cp "$repo/tests/unit/"test_{lists,dicts,queues}.py "$run/published/"
+cp "$repo/tests/unit/"test_{lists,dicts,queues,logs}.py "$run/published/"
 cat > "$run/published/conftest.py" <<'PYTEST'
 import sys
 
@@ -70,12 +70,14 @@ coverage() {
 "$python" -c 'from beaver_spike import _native; print(_native.__file__)'
 pytest_args=(-q -c /dev/null -o asyncio_default_fixture_loop_scope=function)
 coverage -m pytest "${pytest_args[@]}" \
-    "$tests/test_python_list.py" "$tests/test_python_queue.py" "$tests/test_python_slice.py" \
+    "$tests/test_python_list.py" "$tests/test_python_queue.py" "$tests/test_python_log.py" "$tests/test_python_slice.py" \
     "$tests/test_native_runtime.py" "$tests/test_python_adapter.py" "$run/published"
 coverage list_oracle.py
 coverage "$tests/queue_oracle.py"
+coverage "$tests/log_oracle.py"
 coverage "$tests/python_contract.py"
 "$python" "$tests/list_python_exchange.py" "$reference"
+"$python" "$tests/log_python_exchange.py" "$reference"
 
 # Repoint the stdlib extension at a second copy of the exact same DSO.
 cp "$system_sqlite" "$run/split/libsqlite3-copy.so"
@@ -102,7 +104,7 @@ coverage -m pytest "${pytest_args[@]}" "$tests/incompatible_sqlite.py" \
 # line and branch denominators are not doubled by site-packages paths.
 host=$(rustc -vV | awk '/^host:/ {print $2}')
 llvm="$(rustc --print sysroot)/lib/rustlib/$host/bin"
-sources=("$repo/spike/dict/src/python.rs" "$repo/spike/dict/src/python/"{lists,queues,sqlite}.rs
+sources=("$repo/spike/dict/src/python.rs" "$repo/spike/dict/src/python/"{lists,queues,logs,sqlite}.rs
          "$repo/spike/dict/src/python_runtime.rs")
 for version in 312 314; do
     export COVERAGE_FILE="$run/.coverage$version"
@@ -112,15 +114,15 @@ for version in 312 314; do
     "$python" -m coverage report -m
     so=$("$python" -c 'from beaver_spike import _native; print(_native.__file__)')
     "$llvm/llvm-profdata" merge -sparse "profiles$version/" -o "rust$version.profdata"
-    "$llvm/llvm-cov" export --instr-profile="rust$version.profdata" "$so" "${sources[@]}" > "rust$version.json"
-    "$llvm/llvm-cov" export --format=lcov --instr-profile="rust$version.profdata" \
+    "$llvm/llvm-cov" export -num-threads=1 -skip-functions --instr-profile="rust$version.profdata" "$so" "${sources[@]}" > "rust$version.json"
+    "$llvm/llvm-cov" export -num-threads=1 --format=lcov --instr-profile="rust$version.profdata" \
         "$so" "${sources[@]}" > "rust$version.lcov"
     "$llvm/llvm-cov" report --instr-profile="rust$version.profdata" "$so" "${sources[@]}"
     "$llvm/llvm-cov" show --show-branches=count --instr-profile="rust$version.profdata" \
         "$so" "${sources[@]}" > "rust-lines$version.txt"
 done
 "$llvm/llvm-profdata" merge -sparse native-unit-*.profraw -o rust-unit.profdata
-"$llvm/llvm-cov" export --instr-profile=rust-unit.profdata "$unit" "${sources[@]}" > rust-unit.json
-"$llvm/llvm-cov" export --format=lcov --instr-profile=rust-unit.profdata \
+"$llvm/llvm-cov" export -num-threads=1 -skip-functions --instr-profile=rust-unit.profdata "$unit" "${sources[@]}" > rust-unit.json
+"$llvm/llvm-cov" export -num-threads=1 --format=lcov --instr-profile=rust-unit.profdata \
     "$unit" "${sources[@]}" > rust-unit.lcov
 "$run/venv312/bin/python" "$tests/coverage_python_client.py"

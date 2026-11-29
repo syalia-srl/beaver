@@ -39,7 +39,10 @@ def test_memory_still_supports_both_collections():
             async with db.transaction():
                 await db.dict("d").set("k", 42)
                 await db.list("l").push(17)
+                await db.log("events").log({"id": 1}, timestamp=1.25)
             assert await db.dict("d").get("k") == 42
             assert await db.list("l").get(0) == 17
+            entry, = await db.log("events").range()
+            assert (entry.timestamp, entry.data) == (1.25, {"id": 1})
 
     asyncio.run(exercise())
