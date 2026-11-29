@@ -69,3 +69,28 @@ operation. It performs JSON conversion, but omits Beaver's TTL and credential
 validation.
 
 See [measured results and raw trials](results/README.md).
+
+## Client comparison
+
+`clients.py` measures the Rust-core wheel against released Beaver 2.5 on the
+same four modalities, one workload per modality: a point write and a point
+read for dicts, lists, queues and logs. Every trial owns its process and its
+database file; the driver alternates backend order between rounds, starts the
+timer after the database is open and prefills read collections outside the
+measurement. No call is retried, and each trial verifies the stored state
+before reporting.
+
+```bash
+python benchmarks/clients.py /path/to/data-volume --operations 200 --rounds 3 \
+    --out benchmarks/results/clients.jsonl
+```
+
+The three backend names name a durability policy as well as a library:
+
+- `spike` is the Rust-core wheel, which commits with `synchronous=FULL`.
+- `release-full` is Beaver 2.5 with `pragma_synchronous=True`, the same
+  durability.
+- `release-normal` is Beaver 2.5 with its default `synchronous=NORMAL`.
+
+Compare `spike` with `release-full` for library overhead and with
+`release-normal` for the behaviour a user gets without opting into FULL.
