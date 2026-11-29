@@ -75,8 +75,10 @@ pub async fn install_opfs() -> WebResult<()> {
 pub struct Db(Database);
 
 #[wasm_bindgen]
-pub async fn open_db(path: String, timeout_ms: u32) -> WebResult<Db> {
-    Ok(Db(storage::open(path, duration(timeout_ms)).await?))
+pub async fn open_db(path: String, timeout_ms: u32, synchronous: bool) -> WebResult<Db> {
+    Ok(Db(
+        storage::open(path, duration(timeout_ms), synchronous).await?
+    ))
 }
 
 fn duration(ms: u32) -> Duration {

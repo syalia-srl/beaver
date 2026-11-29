@@ -29,7 +29,9 @@ for await (const [key, value] of preferences.items({pageSize: 16})) {
 await db.close();
 ```
 
-Reuse a single open database instance per path in one worker. Use one
+Reuse a single open database instance per path in one worker. Pass
+`{synchronous: true}` to force FULL synchronous commits; the browser keeps
+SQLite's own level otherwise. Use one
 active worker per origin/storage partition for a persistent database pool.
 The pool uses exclusive browser access handles. Simultaneous workers or tabs
 sharing the pool are unsupported. Close the database before terminating its
