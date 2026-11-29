@@ -416,15 +416,17 @@ async fn stale_index_from_a_foreign_writer_never_hides_rows() {
             .unwrap();
     }
 
-    let query = || {
-        LogRange::new()
-            .filter(filter("kind", Operator::Eq, json!("match")))
-    };
+    let query = || LogRange::new().filter(filter("kind", Operator::Eq, json!("match")));
     let ids = |rows: Vec<beaver_dict::LogItem>| {
-        rows.iter().map(|row| row.data["id"].as_i64().unwrap()).collect::<Vec<_>>()
+        rows.iter()
+            .map(|row| row.data["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
     };
     assert_eq!(ids(log.range(query()).await.unwrap()), [1, 2]);
-    let plan = log.explain(&[filter("kind", Operator::Eq, json!("match"))]).await.unwrap();
+    let plan = log
+        .explain(&[filter("kind", Operator::Eq, json!("match"))])
+        .await
+        .unwrap();
     assert!(
         plan.indexed.is_empty() && plan.scanned == ["kind"],
         "a stale index must be reported as a scan: {plan:?}"
@@ -459,10 +461,7 @@ async fn an_already_stale_released_index_is_not_trusted() {
 
     let db = open(&path).await;
     let log = db.indexed_log("events", vec!["kind".into()]).unwrap();
-    let query = || {
-        LogRange::new()
-            .filter(filter("kind", Operator::Eq, json!("match")))
-    };
+    let query = || LogRange::new().filter(filter("kind", Operator::Eq, json!("match")));
     let ids = |rows: Vec<beaver_dict::LogItem>| {
         rows.iter()
             .map(|row| row.data["id"].as_i64().unwrap())
@@ -925,17 +924,17 @@ async fn installed_25_writer_cannot_hide_rows_from_a_rust_index() {
 
     let status = Command::new(&python)
         .arg("-I")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/log_legacy_writer.py"))
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/log_legacy_writer.py"
+        ))
         .arg("--append")
         .arg(&path)
         .status()
         .unwrap();
     assert!(status.success(), "the 2.5 writer failed");
 
-    let query = || {
-        LogRange::new()
-            .filter(filter("kind", Operator::Eq, json!("match")))
-    };
+    let query = || LogRange::new().filter(filter("kind", Operator::Eq, json!("match")));
     let ids = |rows: Vec<beaver_dict::LogItem>| {
         rows.iter()
             .map(|row| row.data["id"].as_i64().unwrap())
@@ -1035,4 +1034,25 @@ async fn missing_log_tables_are_repaired_on_open() {
         .unwrap();
     assert_eq!(log.count().await.unwrap(), 1);
     assert_eq!(log.indexes().await.unwrap()[0].rows, 1);
+}
+
+#[tokio::test]
+async fn reindexing_one_field_preserves_queries_on_the_other_field() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("events.db")).await;
+    let log = db
+        .indexed_log("events", vec!["kind".into(), "state".into()])
+        .unwrap();
+    log.append_at(json!({"kind": "test", "state": "ready"}), Some(1.25))
+        .await
+        .unwrap();
+    log.reindex(None).await.unwrap();
+    let ready = LogRange::default().filter(filter("state", Operator::Eq, json!("ready")));
+    assert_eq!(log.range(ready.clone()).await.unwrap().len(), 1);
+    log.reindex(Some(vec!["kind".into()])).await.unwrap();
+    assert_eq!(
+        log.range(ready).await.unwrap().len(),
+        1,
+        "selective reindex hid a committed log row"
+    );
 }
