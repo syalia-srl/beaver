@@ -5,6 +5,11 @@ backend order between rounds and starts the timer after the database is open,
 so only library calls are timed. Reads run against a prefilled collection; the
 prefill is not part of the measurement. Each trial verifies the stored state
 before it reports, and no call is retried.
+
+The four backends separate the engine from the commit durability. ``spike`` and
+``release-normal`` commit at WAL's NORMAL level, which is the default on both
+sides; ``spike-full`` and ``release-full`` opt in to FULL synchronous commits.
+All four run in WAL.
 """
 
 from __future__ import annotations
@@ -19,7 +24,7 @@ import time
 from pathlib import Path
 
 MODALITIES = ("dict", "list", "queue", "log")
-BACKENDS = ("spike", "release-full", "release-normal")
+BACKENDS = ("spike", "spike-full", "release-full", "release-normal")
 READ_LIMIT = 100
 
 
@@ -28,10 +33,10 @@ def value(index: int) -> dict:
 
 
 def open_database(backend: str, path: Path):
-    if backend == "spike":
+    if backend.startswith("spike"):
         from beaver_spike import AsyncBeaverDB
 
-        return AsyncBeaverDB(str(path))
+        return AsyncBeaverDB(str(path), pragma_synchronous=backend == "spike-full")
     from beaver import AsyncBeaverDB
 
     return AsyncBeaverDB(str(path), pragma_synchronous=backend == "release-full")

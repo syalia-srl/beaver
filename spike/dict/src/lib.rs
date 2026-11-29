@@ -128,24 +128,41 @@ pub struct Database {
 impl Database {
     pub async fn open(path: String) -> Result<Self> {
         #[cfg(not(target_arch = "wasm32"))]
-        return Self::open_inner(path, None).await;
+        return Self::open_inner(path, None, false).await;
         #[cfg(target_arch = "wasm32")]
         Self::open_with_timeout(path, Duration::from_secs(5)).await
     }
 
     pub async fn open_with_timeout(path: String, timeout: Duration) -> Result<Self> {
-        Self::open_inner(path, Some(timeout)).await
+        Self::open_inner(path, Some(timeout), false).await
     }
 
-    async fn open_inner(path: String, timeout: Option<Duration>) -> Result<Self> {
+    /// `synchronous` selects FULL commits on a disk file. The default is NORMAL,
+    /// the durability level WAL already gives a committed transaction. A
+    /// connection without WAL, or without a file behind it, keeps its current
+    /// level and applies only the FULL opt-in.
+    pub async fn open_with_synchronous(
+        path: String,
+        timeout: Option<Duration>,
+        synchronous: bool,
+    ) -> Result<Self> {
+        Self::open_inner(path, timeout, synchronous).await
+    }
+
+    async fn open_inner(
+        path: String,
+        timeout: Option<Duration>,
+        synchronous: bool,
+    ) -> Result<Self> {
         #[cfg(not(target_arch = "wasm32"))]
-        let connection = open_native(path, timeout).await?;
+        let connection = open_native(path, timeout, synchronous).await?;
         #[cfg(target_arch = "wasm32")]
         let connection = work(move || {
             let connection = Connection::open(path)?;
             connection
                 .busy_timeout(timeout.unwrap().min(Duration::from_millis(i32::MAX as u64)))?;
             initialize(&connection, true)?;
+            set_synchronous(&connection, synchronous, false)?;
             connection.busy_timeout(Duration::ZERO)?;
             Ok(connection)
         })
@@ -154,6 +171,12 @@ impl Database {
             connection: Arc::new(AsyncMutex::new(connection)),
             timeout,
         })
+    }
+
+    /// The SQLite `synchronous` level in force: 1 for NORMAL, 2 for FULL.
+    pub async fn synchronous(&self) -> Result<i64> {
+        let connection = self.connection.lock().await;
+        Ok(connection.pragma_query_value(None, "synchronous", |row| row.get(0))?)
     }
 
     /// None reserves the connection without opening a long-lived transaction.
@@ -346,7 +369,11 @@ fn sqlite_busy(attempt: i32) -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-async fn open_native(path: String, timeout: Option<Duration>) -> Result<Connection> {
+async fn open_native(
+    path: String,
+    timeout: Option<Duration>,
+    synchronous: bool,
+) -> Result<Connection> {
     let cancellation = Cancellation::new();
     let wait = LockWait::new(timeout, &cancellation);
     work(move || {
@@ -360,7 +387,7 @@ async fn open_native(path: String, timeout: Option<Duration>) -> Result<Connecti
             let result = wait.run(|| {
                 let disk = connection.path().is_some_and(|path| !path.is_empty());
                 if disk {
-                    connection.pragma_update(None, "synchronous", "FULL")?;
+                    set_synchronous(&connection, synchronous, true)?;
                 }
                 if !initialize(&connection, false)? {
                     initialize(&connection, true)?;
@@ -396,6 +423,24 @@ async fn open_native(path: String, timeout: Option<Duration>) -> Result<Connecti
 #[cfg(not(target_arch = "wasm32"))]
 fn sqlite_busy_with_wait(wait: &LockWait, attempt: i32) -> bool {
     wait.run(|| Ok(sqlite_busy(attempt))).unwrap_or(false)
+}
+
+/// A committed WAL transaction is already durable at NORMAL; FULL adds a
+/// filesystem sync per commit. Without WAL, as in OPFS's rollback journal,
+/// NORMAL can leave a commit half written after a crash, so only the FULL
+/// opt-in applies there. A connection with no file behind it keeps SQLite's own
+/// default either way.
+fn set_synchronous(connection: &Connection, synchronous: bool, wal: bool) -> Result<()> {
+    if connection.path().is_none_or(|path| path.is_empty()) {
+        return Ok(());
+    }
+    let level = match (synchronous, wal) {
+        (true, _) => "FULL",
+        (false, true) => "NORMAL",
+        (false, false) => return Ok(()),
+    };
+    connection.pragma_update(None, "synchronous", level)?;
+    Ok(())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -732,5 +777,7 @@ mod python_runtime;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod durability_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod list_coverage_tests;

@@ -54,9 +54,40 @@ rows across the trial interval. In native-before.jsonl and native-after.jsonl,
 latencies are in microseconds. Reproduction commands and the release criteria
 are in the parent directory's README.
 
-## Client comparison, 2026-11-29
+## Client durability, 2026-11-29
 
-Rust-core wheel `b2aa4ce` against released Beaver 2.5.0. CPython 3.12.3, system
+Raw trials are in `clients-durability-2026-11-29.jsonl`, written by
+`python benchmarks/clients.py /mnt/data/bench-data --operations 200 --rounds 3`
+in the environment holding the release wheel and Beaver 2.5. Four backends ran
+the same eight workloads: the Rust core at its new NORMAL default, the same core
+with FULL opted in, and released 2.5 at both levels. Values are the median of
+three rounds of 200 operations per backend and workload. All 96 trials reported
+zero failed calls and a verified final state, and both wheels stay in WAL.
+
+| workload | spike | spike-full | release-full | release-normal |
+|---|---:|---:|---:|---:|
+| dict write | 2046 | 100 | 44 | 311 |
+| dict read | 3107 | 2592 | 2017 | 1658 |
+| list write | 1734 | 101 | 39 | 284 |
+| list read | 2239 | 2044 | 1156 | 1157 |
+| queue write | 1970 | 100 | 44 | 293 |
+| queue read | 1487 | 62 | 67 | 257 |
+| log write | 1493 | 85 | 47 | 347 |
+| log read | 863 | 1072 | 932 | 952 |
+
+FULL costs what an fsync costs. Dictionary writes fall from 2,046 to 100
+operations per second between the core's default and the opt-in, and p95 latency
+rises from 0.58 ms to 16.82 ms; released 2.5 moves the same way between its two
+levels, from 311 to 44. On this disk both wheels therefore commit at the fsync
+rate when FULL is asked for and at WAL's NORMAL rate otherwise, which is the
+level the released constructor has always used. Reads are unaffected by the
+level in dict, list and log; the queue's empty read claims and commits, so it
+follows the write path in every backend.
+
+
+## Client comparison before the durability change, 2026-11-29
+
+Taken at `b2aa4ce`, when the core still fixed `synchronous=FULL`. Rust-core wheel `b2aa4ce` against released Beaver 2.5.0. CPython 3.12.3, system
 SQLite 3.45.1, x86-64 Linux, four visible CPUs, ext4 on a separate mounted data
 volume. One process per trial, one connection, no contention, 200 operations
 per trial, three rounds with the backend order alternating, no retries. Every

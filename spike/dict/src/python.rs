@@ -77,23 +77,36 @@ fn data_format(format: &str) -> PyResult<Format> {
 struct Db(Database);
 
 #[pyfunction]
-fn open_db(py: Python<'_>, path: String, timeout: Option<f64>) -> PyResult<Bound<'_, PyAny>> {
+#[pyo3(signature = (path, timeout=None, synchronous=false))]
+fn open_db(
+    py: Python<'_>,
+    path: String,
+    timeout: Option<f64>,
+    synchronous: bool,
+) -> PyResult<Bound<'_, PyAny>> {
     let timeout = timeout.map(duration).transpose()?;
     if path != ":memory:" {
         sqlite::require_shared_image(py)?;
     }
     future_into_py(py, async move {
-        match timeout {
-            Some(timeout) => Database::open_with_timeout(path, timeout).await,
-            None => Database::open(path).await,
-        }
-        .map(Db)
-        .map_err(error)
+        Database::open_with_synchronous(path, timeout, synchronous)
+            .await
+            .map(Db)
+            .map_err(error)
     })
 }
 
 #[pymethods]
 impl Db {
+    /// The SQLite synchronous level: 1 for NORMAL, 2 for FULL.
+    fn synchronous<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let database = self.0.clone();
+        future_into_py(
+            py,
+            async move { database.synchronous().await.map_err(error) },
+        )
+    }
+
     fn list(&self, name: &str) -> PyList {
         PyList(self.0.list(name))
     }
