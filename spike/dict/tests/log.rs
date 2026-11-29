@@ -838,6 +838,54 @@ async fn installed_25_log_files_and_dumps_both_directions() {
 }
 
 #[tokio::test]
+#[ignore = "requires REFERENCE_PYTHON with beaver-db==2.5.0"]
+async fn installed_25_writer_cannot_hide_rows_from_a_rust_index() {
+    // The coordinator's compatibility case: a Rust process indexes a log, then
+    // a released 2.5 process appends through a handle that declares no index.
+    let python = std::env::var_os("REFERENCE_PYTHON").expect("set REFERENCE_PYTHON");
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("legacy.db");
+    let db = open(&path).await;
+    let log = db.indexed_log("events", vec!["kind".into()]).unwrap();
+    log.append_at(json!({"kind": "match", "id": 1}), Some(1.25))
+        .await
+        .unwrap();
+    assert_eq!(log.reindex(None).await.unwrap(), 1);
+    assert_eq!(
+        log.explain(&[filter("kind", Operator::Eq, json!("match"))])
+            .await
+            .unwrap()
+            .indexed,
+        ["kind"]
+    );
+
+    let status = Command::new(&python)
+        .arg("-I")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/log_legacy_writer.py"))
+        .arg("--append")
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "the 2.5 writer failed");
+
+    let query = || {
+        LogRange::new()
+            .filter(filter("kind", Operator::Eq, json!("match")))
+    };
+    let ids = |rows: Vec<beaver_dict::LogItem>| {
+        rows.iter()
+            .map(|row| row.data["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(log.range(query()).await.unwrap()), [1, 2]);
+    drop(db);
+
+    let reopened = open(&path).await;
+    let cold = reopened.indexed_log("events", vec!["kind".into()]).unwrap();
+    assert_eq!(ids(cold.range(query()).await.unwrap()), [1, 2]);
+}
+
+#[tokio::test]
 async fn unrelated_sql_failure_does_not_spin() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("failure.db");
