@@ -314,7 +314,11 @@ async fn reindex_accepts_an_explicit_subset() {
 async fn first_append_does_not_trust_a_residual_payload_row() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("residual-row.db");
-    drop(Database::open(path.to_string_lossy().into_owned()).await.unwrap());
+    drop(
+        Database::open(path.to_string_lossy().into_owned())
+            .await
+            .unwrap(),
+    );
     Connection::open(&path)
         .unwrap()
         .execute_batch(
@@ -347,7 +351,11 @@ async fn first_append_does_not_trust_a_residual_payload_row() {
 async fn first_append_does_not_trust_a_stray_projection() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("stray-projection.db");
-    drop(Database::open(path.to_string_lossy().into_owned()).await.unwrap());
+    drop(
+        Database::open(path.to_string_lossy().into_owned())
+            .await
+            .unwrap(),
+    );
     Connection::open(&path)
         .unwrap()
         .execute_batch(
@@ -420,10 +428,7 @@ async fn explain_and_range_reject_composite_filter_values() {
     };
     let error = log.explain(std::slice::from_ref(&bad)).await.unwrap_err();
     assert!(matches!(error, Error::Invalid(_)), "{error}");
-    let error = log
-        .range(LogRange::new().filter(bad))
-        .await
-        .unwrap_err();
+    let error = log.range(LogRange::new().filter(bad)).await.unwrap_err();
     assert!(matches!(error, Error::Invalid(_)), "{error}");
 }
 
@@ -629,30 +634,38 @@ async fn unrelated_unique_violation_is_returned_without_a_bump() {
 }
 
 #[tokio::test]
-async fn occupied_timestamp_bumps_past_a_trigger_written_row() {
+async fn trigger_written_row_rolls_back_with_the_failing_statement() {
     let db = Database::open(":memory:".into()).await.unwrap();
     let log = db.log("audit").unwrap();
     db.connection
         .lock()
         .await
         .execute_batch(
-            "CREATE TABLE __race__ (armed INTEGER NOT NULL);
-             INSERT INTO __race__ VALUES (1);
-             CREATE TRIGGER race_decoy BEFORE INSERT ON __beaver_logs__
-             WHEN NEW.data='race' AND EXISTS(SELECT 1 FROM __race__)
+            "CREATE TRIGGER race_decoy BEFORE INSERT ON __beaver_logs__
+             WHEN NEW.data='\"race\"'
              BEGIN
-                 DELETE FROM __race__;
                  INSERT INTO __beaver_logs__ (log_name, timestamp, data)
                  VALUES (NEW.log_name, NEW.timestamp, 'decoy');
              END;",
         )
         .unwrap();
-    log.append_at(json!("race"), Some(5.0)).await.unwrap();
-    let items = log.range(LogRange::new()).await.unwrap();
-    assert_eq!(items.len(), 2);
-    assert_eq!(items[0].data, "\"decoy\"");
-    assert_eq!(items[1].data, "\"race\"");
-    assert!(items[1].timestamp > items[0].timestamp);
+    let error = log.append_at(json!("race"), Some(5.0)).await.unwrap_err();
+    assert!(matches!(error, Error::Sql(_)), "{error}");
+    assert!(
+        error.to_string().contains("UNIQUE constraint failed"),
+        "{error}"
+    );
+    assert_eq!(log.count().await.unwrap(), 0);
+    let leftovers: i64 = db
+        .connection
+        .lock()
+        .await
+        .query_row("SELECT count(*) FROM __beaver_logs__", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        leftovers, 0,
+        "the trigger row rolled back with the statement"
+    );
 }
 
 #[tokio::test]
