@@ -1,7 +1,12 @@
 use super::*;
 use rusqlite::Connection;
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 fn database() -> Connection {
     let connection = Connection::open_in_memory().unwrap();
@@ -473,6 +478,94 @@ fn a_table_where_an_index_belongs_is_rejected() {
         initialize(&connection, true),
         Err(Error::UnsupportedSchema(_))
     ));
+}
+
+#[test]
+fn downgrade_fields_clears_only_the_named_fields() {
+    let connection = database();
+    declare(&connection, "log", "audit", &["a".into(), "b".into()]).unwrap();
+    mark_complete(&connection, "log", "audit", &["a".into(), "b".into()]).unwrap();
+    downgrade_fields(&connection, "log", "audit", &["a".into()]).unwrap();
+    assert_eq!(
+        manifest(&connection, "log", "audit").unwrap(),
+        BTreeMap::from([("a".into(), false), ("b".into(), true)])
+    );
+}
+
+#[test]
+fn normalize_keeps_unsigned_integers_beyond_i64() {
+    let value: Value = serde_json::from_str("18446744073709551615").unwrap();
+    assert_eq!(
+        normalize(&value).unwrap(),
+        (
+            Some("18446744073709551615".into()),
+            Some(u64::MAX as f64)
+        )
+    );
+}
+
+#[test]
+fn filter_numbers_outside_the_f64_range_are_rejected() {
+    let huge: Value = serde_json::from_str("1e400").unwrap();
+    let error = sql_value(&huge).unwrap_err();
+    assert!(matches!(error, Error::Invalid(_)));
+    assert!(error.to_string().contains("outside the f64 range"));
+    let error = numeric(&huge).unwrap_err();
+    assert!(error.to_string().contains("outside the f64 range"));
+}
+
+#[test]
+fn column_probe_propagates_pragma_authorization_error() {
+    let mut connection = database();
+    connection
+        .authorizer(Some(|context: AuthContext<'_>| match context.action {
+            AuthAction::Pragma {
+                pragma_name: "table_xinfo",
+                ..
+            } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    let error = initialize(&connection, true).unwrap_err();
+    assert!(matches!(error, Error::Sql(_)), "{error}");
+}
+
+#[test]
+fn manifest_column_probe_propagates_pragma_authorization_error() {
+    let mut connection = database();
+    let seen = Arc::new(AtomicUsize::new(0));
+    let calls = seen.clone();
+    connection
+        .authorizer(Some(move |context: AuthContext<'_>| match context.action {
+            AuthAction::Pragma {
+                pragma_name: "table_xinfo",
+                ..
+            } => {
+                if calls.fetch_add(1, Ordering::Relaxed) == 0 {
+                    Authorization::Allow
+                } else {
+                    Authorization::Deny
+                }
+            }
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    let error = initialize(&connection, true).unwrap_err();
+    assert!(matches!(error, Error::Sql(_)), "{error}");
+    assert!(seen.load(Ordering::Relaxed) >= 2);
+}
+
+#[test]
+fn indexed_items_propagates_authorization_error() {
+    let mut connection = database();
+    connection
+        .authorizer(Some(|context: AuthContext<'_>| match context.action {
+            AuthAction::Select => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    let error = indexed_items(&connection, "log", "audit").unwrap_err();
+    assert!(matches!(error, Error::Sql(_)), "{error}");
 }
 
 #[test]
