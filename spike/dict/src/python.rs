@@ -1,10 +1,12 @@
 use super::*;
 
 mod lists;
+mod logs;
 mod queues;
 mod sqlite;
 use crate::python_runtime::{future_into_py, shutdown};
 use lists::{PyList, validate_list_json};
+use logs::PyLog;
 use pyo3::{
     create_exception,
     exceptions::{
@@ -100,6 +102,16 @@ impl Db {
         self.0.queue(name).map(PyQueue).map_err(error)
     }
 
+    #[pyo3(signature = (name, indexed=None))]
+    fn log(&self, name: &str, indexed: Option<Vec<String>>) -> PyResult<PyLog> {
+        match indexed {
+            Some(fields) => self.0.indexed_log(name, fields),
+            None => self.0.log(name),
+        }
+        .map(PyLog)
+        .map_err(error)
+    }
+
     #[pyo3(signature = (write, timeout=None))]
     fn transaction<'py>(
         &self,
@@ -150,6 +162,16 @@ impl Tx {
 
     fn queue(&self, name: &str) -> PyResult<PyQueue> {
         self.0.queue(name).map(PyQueue).map_err(error)
+    }
+
+    #[pyo3(signature = (name, indexed=None))]
+    fn log(&self, name: &str, indexed: Option<Vec<String>>) -> PyResult<PyLog> {
+        match indexed {
+            Some(fields) => self.0.indexed_log(name, fields),
+            None => self.0.log(name),
+        }
+        .map(PyLog)
+        .map_err(error)
     }
 
     fn nested<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
