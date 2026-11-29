@@ -100,10 +100,12 @@ log.append_at(serde_json::json!({"actor": "alex"}), Some(1.0)).await?;
 let page = log.range(beaver_dict::LogRange::new().limit(10)).await?;
 ```
 
-The log slice has its own pinned coverage gate:
+The log slice has no gate script yet; measure its three modules by hand as
+[LOG-VALIDATION.html](LOG-VALIDATION.html) documents:
 
 ```bash
-LIST_COVERAGE_DIR=/path/to/new/log-core bash coverage/log_core.sh
+# instrumented `cargo test --test log --test log_process -- --include-ignored`,
+# then llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
 ## Dictionary contract and verification
