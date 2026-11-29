@@ -1539,3 +1539,52 @@ async fn a_colliding_backdated_append_stays_before_later_entries() {
         ]
     );
 }
+
+#[tokio::test]
+async fn collision_seek_returns_the_first_free_step_in_a_dense_log() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("dense").unwrap();
+    let start: f64 = 1.25;
+    let mut candidate = start;
+    for i in 0..200 {
+        log.append_at(json!(i), Some(candidate)).await.unwrap();
+        candidate += 1e-6;
+    }
+    let off_grid = candidate - 0.5e-6;
+    log.append_at(json!("between"), Some(off_grid))
+        .await
+        .unwrap();
+    log.append_at(json!("collision"), Some(start))
+        .await
+        .unwrap();
+    let rows = log.range(LogRange::new().start(off_grid)).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].timestamp, off_grid);
+    assert_eq!(rows[1].data, json!("collision"));
+    assert_eq!(rows[1].timestamp, candidate);
+}
+
+#[tokio::test]
+async fn raw_sql_update_preserves_filtered_visibility_for_open_and_reopened_readers() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("events.db");
+    let db = open(&path).await;
+    let log = db.indexed_log("events", vec!["kind".into()]).unwrap();
+    log.append_at(json!({"kind": "old"}), Some(1.25))
+        .await
+        .unwrap();
+    log.reindex(None).await.unwrap();
+    raw(&path)
+        .execute(
+            "UPDATE __beaver_logs__ SET data=? WHERE log_name=? AND timestamp=?",
+            rusqlite::params![r#"{"kind":"new"}"#, "events", 1.25],
+        )
+        .unwrap();
+    let query = LogRange::new().filter(filter("kind", Operator::Eq, json!("new")));
+    let reopened = open(&path).await;
+    for reader in [log, reopened.log("events").unwrap()] {
+        let entries = reader.range(query.clone()).await.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].data, json!({"kind":"new"}));
+    }
+}
