@@ -59,6 +59,23 @@ impl PyLog {
         })
     }
 
+    fn load_raw<'py>(
+        &self,
+        py: Python<'py>,
+        strategy: &str,
+        entries: Vec<(String, Option<f64>)>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let log = self.0.clone();
+        let strategy = load_strategy(strategy)?;
+        let entries = entries
+            .into_iter()
+            .map(|(raw, timestamp)| (timestamp, raw))
+            .collect();
+        future_into_py(py, async move {
+            log.load_raw(strategy, entries).await.map_err(error)
+        })
+    }
+
     #[pyo3(signature = (start, end, limit, offset, order, filters))]
     fn range_raw<'py>(
         &self,
