@@ -127,27 +127,43 @@ async fn schema_preserves_released_rows_and_shared_side_tables() {
         .execute_batch(
             "INSERT INTO __beaver_logs__ VALUES ('outside', 42.5, '{\"actor\":\"raw\"}');
              INSERT INTO __beaver_field_index_manifest__ VALUES ('log','outside','actor',1);
-             INSERT INTO __beaver_field_index__ VALUES ('log','outside','42.5','actor','raw',NULL);
+             INSERT INTO __beaver_field_index__ VALUES ('log','outside','42.5','actor','stale',NULL);
              INSERT INTO __beaver_field_index__ VALUES ('log','outside','42.5',char(0)||'row',NULL,NULL);",
         )
         .unwrap();
     drop(sqlite);
 
     let db = open(&path).await;
-    let outside = db.log("outside").unwrap();
+    let outside = db.indexed_log("outside", vec!["actor".into()]).unwrap();
     let rows = outside.range(LogRange::new()).await.unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].data, json!({"actor": "raw"}));
     let indexes = outside.indexes().await.unwrap();
     assert_eq!(indexes.len(), 1);
     assert_eq!(indexes[0].field, "actor");
-    assert!(indexes[0].complete);
+    // A legacy writer can leave the marker count unchanged while editing the payload.
+    assert!(!indexes[0].complete);
+    let predicate = filter("actor", Operator::Eq, json!("raw"));
+    assert_eq!(
+        outside
+            .explain(std::slice::from_ref(&predicate))
+            .await
+            .unwrap()
+            .scanned,
+        ["actor"]
+    );
     assert_eq!(indexes[0].rows, 1);
     let filtered = outside
         .range(LogRange::new().filter(filter("actor", Operator::Eq, json!("raw"))))
         .await
         .unwrap();
     assert_eq!(filtered.len(), 1);
+    assert_eq!(outside.reindex(None).await.unwrap(), 1);
+    assert!(outside.indexes().await.unwrap()[0].complete);
+    assert_eq!(
+        outside.explain(&[predicate]).await.unwrap().indexed,
+        ["actor"]
+    );
     outside
         .append_at(json!({"actor": "new"}), Some(43.0))
         .await
