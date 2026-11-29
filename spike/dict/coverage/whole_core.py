@@ -10,12 +10,12 @@ from pathlib import Path
 
 CRATE = Path(__file__).resolve().parents[1]
 LANES = ("native", "python312", "python314", "wasm-browser", "wasm-probe")
-SOURCES = {
+QUEUE_SOURCES = {
     "dictionary.rs", "format.rs", "fracdex.rs", "json.rs", "lib.rs", "list.rs",
     "list_schema.rs", "operation.rs", "queue.rs", "queue_schema.rs", "security.rs",
 }
 LOG_SOURCES = {"field_index.rs", "log.rs", "log_schema.rs"}
-ALL_SOURCES = SOURCES | LOG_SOURCES
+ALL_SOURCES = QUEUE_SOURCES | LOG_SOURCES
 EXCLUDED = {
     "python.rs",
     "python_runtime.rs",
@@ -29,12 +29,14 @@ EXCLUDED = {
 
 
 def production_sources(root, names=None):
-    names = set(SOURCES if names is None else names)
+    names = set(ALL_SOURCES if names is None else names)
     sources = {}
     for path in sorted((root / "src").rglob("*.rs")):
         name = path.relative_to(root / "src").as_posix()
         if name in EXCLUDED or name.startswith(("python/", "web/")):
             continue
+        if name not in ALL_SOURCES:
+            raise ValueError(f"unclassified shared source: {name}")
         if name not in names:
             continue
         lines = path.read_text().splitlines()

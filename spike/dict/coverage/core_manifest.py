@@ -12,7 +12,7 @@ import whole_core
 def digest_sources(crate, sources=None):
     return {
         name: hashlib.sha256((crate / "src" / name).read_bytes()).hexdigest()
-        for name in sorted(sources or whole_core.SOURCES)
+        for name in sorted(sources or whole_core.ALL_SOURCES)
     }
 
 
