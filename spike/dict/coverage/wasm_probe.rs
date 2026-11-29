@@ -194,9 +194,35 @@ pub async fn exercise_log() {
         .await
         .unwrap();
     assert_eq!(indexed.len(), 2);
-    let plan = log.explain(&[filter]).await.unwrap();
+    let plan = log.explain(&[filter.clone()]).await.unwrap();
     assert_eq!(plan.indexed, ["actor"]);
     assert_eq!(plan.estimated_rows, 3);
+
+    // Rebuilding one field must keep the other field's exact answers.
+    let duration = Filter {
+        path: "duration".into(),
+        operator: Operator::Ge,
+        value: json!(900),
+    };
+    assert_eq!(
+        log.range(LogRange::new().filter(duration.clone()))
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(log.reindex(Some(vec!["actor".into()])).await.unwrap(), 3);
+    assert_eq!(
+        log.range(LogRange::new().filter(duration.clone()))
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        log.explain(&[duration]).await.unwrap().indexed,
+        ["duration"]
+    );
 
     log.append_batch(vec![
         (None, json!({"actor":"batch","duration":1})),

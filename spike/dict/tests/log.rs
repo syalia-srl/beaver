@@ -1051,8 +1051,447 @@ async fn reindexing_one_field_preserves_queries_on_the_other_field() {
     assert_eq!(log.range(ready.clone()).await.unwrap().len(), 1);
     log.reindex(Some(vec!["kind".into()])).await.unwrap();
     assert_eq!(
-        log.range(ready).await.unwrap().len(),
+        log.range(ready.clone()).await.unwrap().len(),
         1,
         "selective reindex hid a committed log row"
+    );
+    assert_eq!(
+        log.explain(&[filter("state", Operator::Eq, json!("ready"))])
+            .await
+            .unwrap()
+            .indexed,
+        ["state"],
+        "the untouched field keeps its complete projection"
+    );
+    let indexes = log.indexes().await.unwrap();
+    assert_eq!(
+        indexes
+            .iter()
+            .find(|index| index.field == "state")
+            .unwrap()
+            .rows,
+        1,
+        "selective reindex must not delete the other field's rows"
+    );
+}
+
+/// The harder case for a partial repair: a released 2.5 file that was already
+/// stale before this engine opened it, with several declared fields. Rebuilding
+/// one field must answer correctly, must not mint per-row coverage the file
+/// never had, and must still scan the fields it did not touch.
+#[tokio::test]
+async fn selective_reindex_of_a_stale_released_file_keeps_scanning_until_a_full_rebuild() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("stale-multi.db");
+    drop(open(&path).await);
+    {
+        let sqlite = raw(&path);
+        sqlite
+            .execute_batch(
+                "INSERT INTO __beaver_logs__ VALUES
+                   ('events', 1.25, '{\"kind\":\"match\",\"state\":\"ready\",\"id\":1}'),
+                   ('events', 2.25, '{\"kind\":\"other\",\"id\":2}');
+                 INSERT INTO __beaver_field_index_manifest__ VALUES
+                   ('log','events','kind',1), ('log','events','state',1);
+                 INSERT INTO __beaver_field_index__ VALUES
+                   ('log','events','1.25','kind','match',NULL),
+                   ('log','events','1.25','state','ready',NULL),
+                   ('log','events','2.25','kind','other',NULL);",
+            )
+            .unwrap();
+    }
+    let db = open(&path).await;
+    let log = db
+        .indexed_log("events", vec!["kind".into(), "state".into()])
+        .unwrap();
+    let timestamps = |rows: Vec<beaver_dict::LogItem>| {
+        rows.into_iter()
+            .map(|row| row.timestamp)
+            .collect::<Vec<_>>()
+    };
+    let query = |field: &str, value: Value| {
+        LogRange::new().filter(filter(field, Operator::Eq, value))
+    };
+
+    // While stale, both fields answer from the stored rows.
+    assert_eq!(
+        timestamps(log.range(query("state", json!("ready"))).await.unwrap()),
+        [1.25]
+    );
+    assert_eq!(
+        timestamps(log.range(query("kind", json!("other"))).await.unwrap()),
+        [2.25]
+    );
+
+    assert_eq!(
+        log.reindex(Some(vec!["state".into()])).await.unwrap(),
+        2,
+        "a selective repair still visits every row"
+    );
+    let plan = log
+        .explain(&[filter("state", Operator::Eq, json!("ready"))])
+        .await
+        .unwrap();
+    assert!(
+        plan.indexed.is_empty() && plan.scanned == ["state"],
+        "a partial repair must not mint coverage for legacy rows: {plan:?}"
+    );
+    assert!(
+        log.indexes()
+            .await
+            .unwrap()
+            .iter()
+            .all(|index| !index.complete),
+        "2.5 rows stay unproven after a partial repair"
+    );
+    assert_eq!(
+        timestamps(log.range(query("state", json!("ready"))).await.unwrap()),
+        [1.25]
+    );
+    assert_eq!(
+        timestamps(log.range(query("kind", json!("other"))).await.unwrap()),
+        [2.25]
+    );
+    assert_eq!(
+        timestamps(log.range(query("state", json!("missing"))).await.unwrap()),
+        Vec::<f64>::new(),
+        "a field absent from a stored row never matches"
+    );
+    drop(log);
+    drop(db);
+
+    // A reopen sees the same conservative state and the same answers.
+    let db = open(&path).await;
+    let log = db
+        .indexed_log("events", vec!["kind".into(), "state".into()])
+        .unwrap();
+    assert_eq!(
+        timestamps(log.range(query("state", json!("ready"))).await.unwrap()),
+        [1.25]
+    );
+    assert_eq!(
+        timestamps(log.range(query("kind", json!("other"))).await.unwrap()),
+        [2.25]
+    );
+    assert!(
+        log.explain(&[filter("state", Operator::Eq, json!("ready"))])
+            .await
+            .unwrap()
+            .indexed
+            .is_empty()
+    );
+
+    // Only the full rebuild proves coverage, and then every field agrees with
+    // the full scan, including the absent one.
+    assert_eq!(log.reindex(None).await.unwrap(), 2);
+    assert_eq!(
+        log.explain(&[
+            filter("state", Operator::Eq, json!("ready")),
+            filter("kind", Operator::Eq, json!("other")),
+        ])
+        .await
+        .unwrap()
+        .indexed,
+        ["state", "kind"]
+    );
+    assert_eq!(
+        timestamps(log.range(query("state", json!("ready"))).await.unwrap()),
+        [1.25]
+    );
+    assert_eq!(
+        timestamps(log.range(query("kind", json!("other"))).await.unwrap()),
+        [2.25]
+    );
+    assert_eq!(
+        timestamps(log.range(query("state", json!("missing"))).await.unwrap()),
+        Vec::<f64>::new()
+    );
+    assert!(
+        log.indexes()
+            .await
+            .unwrap()
+            .iter()
+            .all(|index| index.complete && index.rows == 1),
+        "one projected row per field, and the absent field has none"
+    );
+}
+
+/// The released writer keys index rows with Python's float repr, so timestamp
+/// 1.0 is stored as "1.0", while this engine writes "1". A repair of that row
+/// must remove both spellings: leaving the old projection behind would make the
+/// stale value answer a filtered read once coverage markers make the index look
+/// fresh.
+#[tokio::test]
+async fn repairing_a_python_keyed_row_drops_the_conflicting_float_alias() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("alias.db");
+    drop(open(&path).await);
+    {
+        let sqlite = raw(&path);
+        sqlite
+            .execute_batch(
+                "INSERT INTO __beaver_logs__ VALUES
+                   ('events', 1.0, '{\"kind\":\"match\",\"state\":\"ready\",\"id\":1}');
+                 INSERT INTO __beaver_field_index_manifest__ VALUES
+                   ('log','events','kind',1), ('log','events','state',1);
+                 INSERT INTO __beaver_field_index__ VALUES
+                   ('log','events','1.0','kind','legacy',NULL),
+                   ('log','events','1.0','state','stale',NULL);",
+            )
+            .unwrap();
+    }
+    let db = open(&path).await;
+    let log = db
+        .indexed_log("events", vec!["kind".into(), "state".into()])
+        .unwrap();
+    let query = |field: &str, value: Value| {
+        LogRange::new().filter(filter(field, Operator::Eq, value))
+    };
+    let count = |rows: Vec<beaver_dict::LogItem>| rows.len();
+    let keys = |sqlite: &Connection, field: &str| {
+        let mut statement = sqlite
+            .prepare("SELECT item_key FROM __beaver_field_index__ WHERE field=? ORDER BY item_key")
+            .unwrap();
+        statement
+            .query_map([field], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+
+    // While stale, the stored row wins over both released projections.
+    assert_eq!(
+        count(log.range(query("kind", json!("legacy"))).await.unwrap()),
+        0
+    );
+    assert_eq!(
+        count(log.range(query("kind", json!("match"))).await.unwrap()),
+        1
+    );
+
+    assert_eq!(
+        log.reindex(Some(vec!["state".into()])).await.unwrap(),
+        1
+    );
+    {
+        let sqlite = raw(&path);
+        assert_eq!(keys(&sqlite, "state"), ["1"], "the repair replaces the alias");
+        assert_eq!(
+            keys(&sqlite, "kind"),
+            ["1.0"],
+            "the untouched field keeps its released projection"
+        );
+    }
+    assert_eq!(
+        count(log.range(query("state", json!("ready"))).await.unwrap()),
+        1
+    );
+    assert_eq!(
+        count(log.range(query("state", json!("stale"))).await.unwrap()),
+        0
+    );
+
+    assert_eq!(log.reindex(None).await.unwrap(), 1);
+    // Coverage is now provable, so a surviving alias would answer with the old
+    // value and hide the row's real value. Neither filter may do that.
+    assert_eq!(
+        count(log.range(query("kind", json!("match"))).await.unwrap()),
+        1
+    );
+    assert_eq!(
+        count(log.range(query("kind", json!("legacy"))).await.unwrap()),
+        0
+    );
+    assert_eq!(
+        count(log.range(query("state", json!("ready"))).await.unwrap()),
+        1
+    );
+    assert_eq!(
+        count(log.range(query("state", json!("stale"))).await.unwrap()),
+        0
+    );
+    {
+        let sqlite = raw(&path);
+        let aliases: i64 = sqlite
+            .query_row(
+                "SELECT count(*) FROM __beaver_field_index__ WHERE item_key <> '1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(aliases, 0, "no Python-keyed projection survives the repair");
+    }
+    let indexes = log.indexes().await.unwrap();
+    assert!(
+        indexes.iter().all(|index| index.complete && index.rows == 1),
+        "{indexes:?}"
+    );
+
+    drop(log);
+    drop(db);
+    let db = open(&path).await;
+    let log = db
+        .indexed_log("events", vec!["kind".into(), "state".into()])
+        .unwrap();
+    assert_eq!(
+        count(log.range(query("kind", json!("legacy"))).await.unwrap()),
+        0
+    );
+    assert_eq!(
+        count(log.range(query("kind", json!("match"))).await.unwrap()),
+        1
+    );
+}
+
+/// A failed selective reindex must leave the projections it did not target and
+/// the completeness flags exactly as they were.
+#[tokio::test]
+async fn selective_reindex_failure_keeps_the_other_projection_and_flags() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("selective-rollback.db");
+    let db = open(&path).await;
+    let log = db
+        .indexed_log("events", vec!["kind".into(), "state".into()])
+        .unwrap();
+    log.append_at(json!({"kind": "match", "state": "ready"}), Some(1.0))
+        .await
+        .unwrap();
+    log.append_at(json!({"kind": "other", "state": "done"}), Some(2.0))
+        .await
+        .unwrap();
+    assert_eq!(log.reindex(None).await.unwrap(), 2);
+    let snapshot = || {
+        let sqlite = raw(&path);
+        let rows: Vec<(String, String, String)> = sqlite
+            .prepare(
+                "SELECT item_key, field, coalesce(value, '<null>')
+                   FROM __beaver_field_index__ ORDER BY item_key, field",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let flags: Vec<(String, i64)> = sqlite
+            .prepare("SELECT field, complete FROM __beaver_field_index_manifest__ ORDER BY field")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        (rows, flags)
+    };
+    let before = snapshot();
+    {
+        let sqlite = raw(&path);
+        sqlite
+            .execute(
+                "INSERT INTO __beaver_logs__ VALUES
+                 ('events', 3.0, '{\"kind\":\"broken\",\"state\":[1,2]}')",
+                [],
+            )
+            .unwrap();
+    }
+    assert!(matches!(
+        log.reindex(Some(vec!["state".into()])).await,
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(
+        snapshot(),
+        before,
+        "a failed selective reindex rolls back rows and flags"
+    );
+    assert_eq!(
+        log.range(LogRange::new().filter(filter("kind", Operator::Eq, json!("match"))))
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.timestamp)
+            .collect::<Vec<_>>(),
+        [1.0],
+        "the committed rows still answer correctly"
+    );
+}
+
+/// A field declared after another handle already covered every row needs only
+/// its own repair: the existing per-row markers still prove that repair.
+#[tokio::test]
+async fn selective_reindex_completes_a_new_field_on_a_covered_index() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("covered.db")).await;
+    let log = db.indexed_log("events", vec!["kind".into()]).unwrap();
+    log.append_at(json!({"kind": "match", "state": "ready"}), Some(1.0))
+        .await
+        .unwrap();
+    log.append_at(json!({"kind": "other"}), Some(2.0))
+        .await
+        .unwrap();
+    assert_eq!(log.reindex(None).await.unwrap(), 2);
+
+    let wider = db
+        .indexed_log("events", vec!["kind".into(), "state".into()])
+        .unwrap();
+    let query = |field: &str, value: Value| {
+        LogRange::new().filter(filter(field, Operator::Eq, value))
+    };
+    let timestamps = |rows: Vec<beaver_dict::LogItem>| {
+        rows.into_iter()
+            .map(|row| row.timestamp)
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        !wider
+            .indexes()
+            .await
+            .unwrap()
+            .iter()
+            .find(|index| index.field == "state")
+            .unwrap()
+            .complete
+    );
+    assert_eq!(
+        wider
+            .explain(&[filter("state", Operator::Eq, json!("ready"))])
+            .await
+            .unwrap()
+            .scanned,
+        ["state"]
+    );
+
+    assert_eq!(
+        wider.reindex(Some(vec!["state".into()])).await.unwrap(),
+        2
+    );
+    assert_eq!(
+        wider
+            .explain(&[filter("state", Operator::Eq, json!("ready"))])
+            .await
+            .unwrap()
+            .indexed,
+        ["state"]
+    );
+    assert_eq!(
+        timestamps(wider.range(query("state", json!("ready"))).await.unwrap()),
+        [1.0]
+    );
+    assert_eq!(
+        timestamps(wider.range(query("kind", json!("other"))).await.unwrap()),
+        [2.0]
+    );
+    assert_eq!(
+        timestamps(wider.range(query("state", json!("missing"))).await.unwrap()),
+        Vec::<f64>::new()
+    );
+    let indexes = wider.indexes().await.unwrap();
+    assert!(indexes.iter().all(|index| index.complete), "{indexes:?}");
+    assert_eq!(
+        indexes
+            .iter()
+            .find(|index| index.field == "state")
+            .unwrap()
+            .rows,
+        1
     );
 }
