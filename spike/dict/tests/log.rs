@@ -1109,9 +1109,8 @@ async fn selective_reindex_of_a_stale_released_file_keeps_scanning_until_a_full_
             .map(|row| row.timestamp)
             .collect::<Vec<_>>()
     };
-    let query = |field: &str, value: Value| {
-        LogRange::new().filter(filter(field, Operator::Eq, value))
-    };
+    let query =
+        |field: &str, value: Value| LogRange::new().filter(filter(field, Operator::Eq, value));
 
     // While stale, both fields answer from the stored rows.
     assert_eq!(
@@ -1206,14 +1205,10 @@ async fn selective_reindex_of_a_stale_released_file_keeps_scanning_until_a_full_
         timestamps(log.range(query("state", json!("missing"))).await.unwrap()),
         Vec::<f64>::new()
     );
-    assert!(
-        log.indexes()
-            .await
-            .unwrap()
-            .iter()
-            .all(|index| index.complete && index.rows == 1),
-        "one projected row per field, and the absent field has none"
-    );
+    let indexes = log.indexes().await.unwrap();
+    assert!(indexes.iter().all(|index| index.complete));
+    let counts: Vec<_> = indexes.iter().map(|i| (i.field.as_str(), i.rows)).collect();
+    assert_eq!(counts, [("kind", 2), ("state", 1)]);
 }
 
 /// The released writer keys index rows with Python's float repr, so timestamp
@@ -1244,9 +1239,8 @@ async fn repairing_a_python_keyed_row_drops_the_conflicting_float_alias() {
     let log = db
         .indexed_log("events", vec!["kind".into(), "state".into()])
         .unwrap();
-    let query = |field: &str, value: Value| {
-        LogRange::new().filter(filter(field, Operator::Eq, value))
-    };
+    let query =
+        |field: &str, value: Value| LogRange::new().filter(filter(field, Operator::Eq, value));
     let count = |rows: Vec<beaver_dict::LogItem>| rows.len();
     let keys = |sqlite: &Connection, field: &str| {
         let mut statement = sqlite
@@ -1269,13 +1263,14 @@ async fn repairing_a_python_keyed_row_drops_the_conflicting_float_alias() {
         1
     );
 
-    assert_eq!(
-        log.reindex(Some(vec!["state".into()])).await.unwrap(),
-        1
-    );
+    assert_eq!(log.reindex(Some(vec!["state".into()])).await.unwrap(), 1);
     {
         let sqlite = raw(&path);
-        assert_eq!(keys(&sqlite, "state"), ["1"], "the repair replaces the alias");
+        assert_eq!(
+            keys(&sqlite, "state"),
+            ["1"],
+            "the repair replaces the alias"
+        );
         assert_eq!(
             keys(&sqlite, "kind"),
             ["1.0"],
@@ -1323,7 +1318,9 @@ async fn repairing_a_python_keyed_row_drops_the_conflicting_float_alias() {
     }
     let indexes = log.indexes().await.unwrap();
     assert!(
-        indexes.iter().all(|index| index.complete && index.rows == 1),
+        indexes
+            .iter()
+            .all(|index| index.complete && index.rows == 1),
         "{indexes:?}"
     );
 
@@ -1368,9 +1365,7 @@ async fn selective_reindex_failure_keeps_the_other_projection_and_flags() {
                    FROM __beaver_field_index__ ORDER BY item_key, field",
             )
             .unwrap()
-            .query_map([], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
@@ -1433,9 +1428,8 @@ async fn selective_reindex_completes_a_new_field_on_a_covered_index() {
     let wider = db
         .indexed_log("events", vec!["kind".into(), "state".into()])
         .unwrap();
-    let query = |field: &str, value: Value| {
-        LogRange::new().filter(filter(field, Operator::Eq, value))
-    };
+    let query =
+        |field: &str, value: Value| LogRange::new().filter(filter(field, Operator::Eq, value));
     let timestamps = |rows: Vec<beaver_dict::LogItem>| {
         rows.into_iter()
             .map(|row| row.timestamp)
@@ -1460,10 +1454,7 @@ async fn selective_reindex_completes_a_new_field_on_a_covered_index() {
         ["state"]
     );
 
-    assert_eq!(
-        wider.reindex(Some(vec!["state".into()])).await.unwrap(),
-        2
-    );
+    assert_eq!(wider.reindex(Some(vec!["state".into()])).await.unwrap(), 2);
     assert_eq!(
         wider
             .explain(&[filter("state", Operator::Eq, json!("ready"))])
@@ -1493,5 +1484,58 @@ async fn selective_reindex_completes_a_new_field_on_a_covered_index() {
             .unwrap()
             .rows,
         1
+    );
+}
+
+#[tokio::test]
+async fn default_reindex_on_a_narrow_handle_preserves_other_declared_fields() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("logs.db");
+    let db = open(&path).await;
+    let both = db
+        .indexed_log("events", vec!["kind".into(), "state".into()])
+        .unwrap();
+    both.append_at(json!({"kind": "event", "state": "ready"}), Some(1.25))
+        .await
+        .unwrap();
+    assert_eq!(both.reindex(None).await.unwrap(), 1);
+    let other = open(&path).await;
+    let narrow = other.indexed_log("events", vec!["kind".into()]).unwrap();
+    assert_eq!(narrow.reindex(None).await.unwrap(), 1);
+    let query = LogRange::new().filter(filter("state", Operator::Eq, json!("ready")));
+    assert_eq!(both.range(query.clone()).await.unwrap().len(), 1);
+    let reopened = open(&path).await;
+    assert_eq!(
+        reopened
+            .log("events")
+            .unwrap()
+            .range(query)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_colliding_backdated_append_stays_before_later_entries() {
+    let dir = tempdir().unwrap();
+    let db = open(&dir.path().join("collisions.db")).await;
+    let log = db.log("events").unwrap();
+    for (timestamp, value) in [(1.25, "first"), (3.25, "later"), (1.25, "collision")] {
+        log.append_at(json!(value), Some(timestamp)).await.unwrap();
+    }
+    let rows = log.range(LogRange::default()).await.unwrap();
+    let actual: Vec<_> = rows
+        .into_iter()
+        .map(|row| (row.timestamp, row.data))
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            (1.25, json!("first")),
+            (1.25 + 1e-6, json!("collision")),
+            (3.25, json!("later"))
+        ]
     );
 }
