@@ -19,4 +19,4 @@ python3 coverage/core_manifest.py "$output" \
     --native "$output/native-lane" --wasm "$output/wasm-lane" > "$output/manifest.json"
 python3 coverage/whole_core.py "$output/manifest.json" "$output/check" \
     --llvm-cov "$llvm/llvm-cov" --lanes native wasm-probe \
-    --expect-lines 3931 --expect-branches 576
+    --expect-lines 4518 --expect-branches 688
