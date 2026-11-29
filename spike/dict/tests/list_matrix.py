@@ -45,6 +45,25 @@ BLOBS = [
 ]
 
 
+DOCS = [
+    {"id": "d0", "body": {"title": "alpha beta", "body": {"text": "gamma delta",
+     "tags": ["alpha", "epsilon"]}, "n": 1}, "fts": True, "fuzzy": True},
+    {"id": "d1", "body": {"title": "beta gamma", "body": {"text": "alpha here"},
+     "n": 2}, "fts": True, "fuzzy": True},
+    {"id": "d2", "body": {"title": "café ☃", "body": {"text": "montaña"}, "n": 3},
+     "fts": True, "fuzzy": True},
+    {"id": "d3", "body": {"title": "ALPHA upper", "n": 4}, "fts": True, "fuzzy": True},
+    {"id": "d4", "body": {}, "fts": True, "fuzzy": True},
+    {"id": "d5", "body": "top level alpha string", "fts": True, "fuzzy": True},
+    {"id": "d6", "body": {"title": "   ", "body": {"text": "alpha   spaced"}},
+     "fts": True, "fuzzy": True},
+    {"id": "d7", "body": {"title": "nothing", "tags": [1, True, None, "alpha"]},
+     "fts": True, "fuzzy": True},
+    {"id": "d8", "body": {"title": "alphabet soup", "n": 9.5}, "fts": True,
+     "fuzzy": False},
+]
+
+
 def blob_dump_items(items):
     return [
         {"key": item["key"], "metadata": item["metadata"], "data": item["payload"]}
@@ -145,6 +164,13 @@ async def matrix(clients, native, tmp, modality="list"):
                                     b64decode(value["data"]),
                                     value["metadata"],
                                 )
+                            elif modality == "docs":
+                                await collection.index(
+                                    id=value["id"],
+                                    body=value["body"],
+                                    fts=value["fts"],
+                                    fuzzy=value["fuzzy"],
+                                )
                             else:
                                 await collection.push(value)
                 elif action == "load":
@@ -177,6 +203,23 @@ async def matrix(clients, native, tmp, modality="list"):
                                 for v in await collection.range()
                             ]
                         )
+                    if modality == "docs":
+                        fts = await collection.search("alpha")
+                        fuzzy = await collection.search("alphi", fuzzy=True)
+                        return json.dumps(
+                            {
+                                "documents": [
+                                    {"id": doc.id, "body": doc.body}
+                                    async for doc in collection
+                                ],
+                                "fts": [
+                                    [hit.document.id, hit.score] for hit in fts
+                                ],
+                                "fuzzy": [
+                                    [hit.document.id, hit.score] for hit in fuzzy
+                                ],
+                            }
+                        )
                     if modality == "blob":
                         records = []
                         async for key in collection.keys():
@@ -194,6 +237,18 @@ async def matrix(clients, native, tmp, modality="list"):
                     raise ValueError(action)
             finally:
                 await db.close()
+
+        def normalise_hits(hits):
+            return sorted(
+                [[row[0], round(row[1], 9) if row[1] is not None else None]
+                 for row in hits]
+            )
+
+        def verify_docs(actual, expected):
+            documents = {row["id"]: row["body"] for row in actual}
+            wanted = {row["id"]: row["body"] for row in expected}
+            assert documents == wanted, (documents, wanted)
+            assert [row["id"] for row in actual] == sorted(wanted)
 
         def verify(actual, expected, timestamps=None):
             if modality == "blob":
@@ -219,6 +274,77 @@ async def matrix(clients, native, tmp, modality="list"):
             ), actual
 
         passed = 0
+        if modality == "docs":
+            for source in clients:
+                name = f"source-{source}.db"
+                seeds = [dict(item) for item in DOCS]
+                seeds.append(
+                    {
+                        "id": f"producer-{source}",
+                        "body": {"title": f"alpha from {source}", "n": 10},
+                        "fts": True,
+                        "fuzzy": True,
+                    }
+                )
+                control = [
+                    {"id": "control", "body": {"title": "alpha control"},
+                     "fts": True, "fuzzy": True}
+                ]
+                await invoke(source, "seed", name, "json", json.dumps(seeds))
+                rows = json.loads(await invoke(source, "read", name, "json"))
+                verify_docs(rows["documents"], seeds)
+                expected_fts = normalise_hits(rows["fts"])
+                expected_fuzzy = normalise_hits(rows["fuzzy"])
+                assert expected_fts, "the seed must match the full-text query"
+                assert expected_fuzzy, "the seed must match the fuzzy query"
+                for fmt in ("json", "jsonl"):
+                    payload = await invoke(source, "dump", name, fmt)
+                    if fmt == "json":
+                        envelope = json.loads(payload)
+                        assert envelope["metadata"]["count"] == len(seeds)
+                        assert [item["id"] for item in envelope["items"]] == sorted(
+                            item["id"] for item in seeds
+                        )
+                    for dest in clients:
+                        target = f"target-{source}-{dest}-{fmt}.db"
+                        if dest == "js":
+                            target = "browser-target.db"
+                        await invoke(dest, "seed", target, fmt, json.dumps(control))
+                        await invoke(dest, "load", target, fmt, payload)
+                        read = json.loads(await invoke(dest, "read", target, fmt))
+                        verify_docs(read["documents"], seeds)
+                        # Load rebuilds full text only; trigram rows are not
+                        # part of a dump, as in 2.5.
+                        assert normalise_hits(read["fts"]) == expected_fts, read["fts"]
+                        assert read["fuzzy"] == [], read["fuzzy"]
+                        passed += 1
+                        print(f"{source} -> {dest} ({fmt}): passed", flush=True)
+                if source == "js":
+                    contents = bytes(await transfer_sqlite(page, path="/" + name))
+                else:
+                    path = Path(tmp) / name
+                    with closing(sqlite3.connect(path)) as sql:
+                        assert sql.execute("PRAGMA journal_mode=DELETE").fetchone() == (
+                            "delete",
+                        )
+                    contents = path.read_bytes()
+                for dest in clients:
+                    target = "file-target.db"
+                    if dest == "js":
+                        await invoke(dest, "seed", target, "json", json.dumps(control))
+                        await transfer_sqlite(page, list(contents), "/" + target)
+                    else:
+                        (Path(tmp) / target).write_bytes(contents)
+                    read = json.loads(await invoke(dest, "read", target, "json"))
+                    verify_docs(read["documents"], seeds)
+                    assert normalise_hits(read["fts"]) == expected_fts, read["fts"]
+                    assert normalise_hits(read["fuzzy"]) == expected_fuzzy, read["fuzzy"]
+                    passed += 1
+                    print(f"{source} -> {dest} (SQLite): passed", flush=True)
+            assert passed == len(clients) ** 2 * 3
+            print(f"{passed} ordered exchange cases passed")
+            return
+
         for source in clients:
             name = f"source-{source}.db"
             expected = [*VALUES, {"producer": source}]
@@ -323,7 +449,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rust_binary", type=Path)
     parser.add_argument(
-        "--modality", choices=("list", "queue", "log", "blob"), default="list"
+        "--modality",
+        choices=("list", "queue", "log", "blob", "docs"),
+        default="list",
     )
     parser.add_argument(
         "--clients",

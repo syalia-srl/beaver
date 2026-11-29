@@ -1,0 +1,73 @@
+import {AsyncBeaverDB} from "../web/beaver.js";
+
+const PATH = "/docs-browser.db";
+
+async function write() {
+    const db = await new AsyncBeaverDB(PATH).connect();
+    try {
+        const docs = db.docs("notes");
+        await docs.clear();
+        const first = await docs.index(
+            {title: "alpha beta", meta: {n: 1}},
+            {fuzzy: true},
+        );
+        await docs.index({title: "beta gamma", meta: {n: 2}}, {id: "b"});
+        await Promise.all(Array.from({length: 20}, (_, i) =>
+            docs.index({title: `alpha ${i}`, meta: {n: i + 3}}, {id: `c${i}`, fuzzy: true})));
+        const fetched = await docs.get(first.id);
+        const many = await docs.getMany(["b", "missing", first.id]);
+        const hits = await docs.search({query: "alpha"});
+        const fuzzy = await docs.search({query: "alphi", fuzzy: true});
+        const filtered = await docs.search({
+            where: [{path: "meta.n", operator: ">=", value: 21}],
+            sort: {"meta.n": "DESC"},
+            limit: 2,
+        });
+        const missing = await docs.drop("missing").then(() => "DROPPED").catch(error => error.code);
+        await docs.drop("b");
+        const json = JSON.parse(await docs.dump({format: "json"}));
+        const jsonl = await docs.dump({format: "jsonl"});
+        const copy = db.docs("copy");
+        await copy.load(jsonl, {format: "jsonl"});
+        return {
+            id: first.id,
+            fetched: fetched.body,
+            many: many.map(doc => doc.id),
+            count: await docs.count(),
+            hits: hits.map(hit => hit.document.id).sort(),
+            fuzzy: fuzzy.map(hit => hit.document.id).sort(),
+            scores: fuzzy.every(hit => hit.score > 0),
+            filtered: filtered.map(hit => hit.document.id),
+            missing,
+            envelope: json.metadata,
+            copy: await copy.count(),
+            copyHit: (await copy.search({query: "alpha"})).length,
+        };
+    } finally {
+        await db.close();
+    }
+}
+
+async function read() {
+    const db = await new AsyncBeaverDB(PATH).connect();
+    try {
+        const docs = db.docs("notes");
+        return {
+            count: await docs.count(),
+            hits: (await docs.search({query: "alpha"})).length,
+            missing: await docs.get("b").then(() => "PRESENT").catch(error => error.code),
+            ids: (await docs.snapshot()).map(doc => doc.id).length,
+        };
+    } finally {
+        await db.close();
+    }
+}
+
+self.onmessage = async ({data: {phase}}) => {
+    try {
+        const output = phase === "write" ? await write() : await read();
+        postMessage({output});
+    } catch (error) {
+        postMessage({error: String(error.stack ?? error)});
+    }
+};
