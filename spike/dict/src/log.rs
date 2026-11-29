@@ -793,17 +793,26 @@ fn insert_exact(
         match insert_row(c, name, timestamp, data) {
             Ok(()) => return Ok(timestamp),
             Err(Error::Sql(error)) if duplicate(&error) => {
-                // Only a row that actually holds this timestamp is ours to step
-                // over; any other unique violation is a real error.
-                if !occupied(c, name, timestamp)? {
-                    return Err(Error::Sql(error));
-                }
-                timestamp = bump(timestamp)
-                    .ok_or_else(|| Error::Invalid("log timestamp space is exhausted".into()))?;
+                timestamp = retry_after_duplicate(c, name, timestamp, Error::Sql(error))?;
             }
             Err(error) => return Err(error),
         }
     }
+}
+
+/// Decide what a duplicate insert means. A row that now holds our timestamp
+/// means a writer slipped in after the free-slot probe, so the append steps
+/// over it; any other unique violation is a real error and stays as it is.
+fn retry_after_duplicate(
+    c: &Connection,
+    name: &str,
+    timestamp: f64,
+    error: Error,
+) -> Result<f64> {
+    if !occupied(c, name, timestamp)? {
+        return Err(error);
+    }
+    bump(timestamp).ok_or_else(|| Error::Invalid("log timestamp space is exhausted".into()))
 }
 
 /// The first timestamp at or after `timestamp` that no row of this log holds.
@@ -835,11 +844,13 @@ fn first_free(c: &Connection, name: &str, timestamp: f64, flag: &AtomicBool) -> 
 }
 
 fn occupied(c: &Connection, name: &str, timestamp: f64) -> Result<bool> {
-    Ok(c.prepare_cached(
+    let mut statement = c.prepare_cached(
         "SELECT EXISTS(SELECT 1 FROM __beaver_logs__
          WHERE log_name COLLATE BINARY=? AND timestamp=?)",
-    )?
-    .query_row(params![name, timestamp], |row| row.get(0))?)
+    )?;
+    statement
+        .query_row(params![name, timestamp], |row| row.get(0))
+        .map_err(Error::from)
 }
 
 /// No payload writer and no index writer has touched this log: it holds no

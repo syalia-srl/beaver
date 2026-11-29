@@ -685,3 +685,47 @@ async fn trigger_abort_is_propagated_without_a_retry() {
     assert!(error.to_string().contains("blocked"), "{error}");
     assert_eq!(log.count().await.unwrap(), 0);
 }
+
+#[tokio::test]
+async fn duplicate_retry_steps_over_our_row_and_keeps_foreign_errors() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("audit").unwrap();
+    log.append_at(json!("first"), Some(1.0)).await.unwrap();
+    let connection = db.connection.lock().await;
+    assert_eq!(
+        retry_after_duplicate(&connection, "audit", 1.0, Error::Invalid("probe".into())).unwrap(),
+        1.000001
+    );
+    assert!(matches!(
+        retry_after_duplicate(&connection, "audit", 2.0, Error::Invalid("foreign".into())),
+        Err(Error::Invalid(message)) if message == "foreign"
+    ));
+    connection
+        .execute(
+            "INSERT INTO __beaver_logs__ (log_name, timestamp, data) VALUES ('audit', ?, '\"top\"')",
+            rusqlite::params![f64::MAX],
+        )
+        .unwrap();
+    assert!(matches!(
+        retry_after_duplicate(&connection, "audit", f64::MAX, Error::Invalid("probe".into())),
+        Err(Error::Invalid(message)) if message.contains("exhausted")
+    ));
+}
+
+#[tokio::test]
+async fn occupied_propagates_a_denied_prepare() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("audit").unwrap();
+    log.append_at(json!("first"), Some(1.0)).await.unwrap();
+    let mut connection = db.connection.lock().await;
+    connection
+        .authorizer(Some(|context: AuthContext<'_>| match context.action {
+            AuthAction::Select => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    assert!(matches!(
+        occupied(&connection, "audit", 1.0),
+        Err(Error::Sql(_))
+    ));
+}

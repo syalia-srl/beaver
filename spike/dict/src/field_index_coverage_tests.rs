@@ -580,3 +580,22 @@ fn numeric_bool_false_and_float_text() {
         (Some("9007199254740993".into()), Some(9007199254740992.0))
     );
 }
+
+#[test]
+fn numbers_beyond_the_finite_f64_range_are_rejected() {
+    // serde_json keeps the source text, so a huge exponent parses and then
+    // fails to become an f64; no non-finite value can reach the projections.
+    let value = crate::parse_json("1e999").unwrap();
+    assert!(matches!(
+        normalize(&value),
+        Err(Error::Invalid(message)) if message.contains("outside the f64 range")
+    ));
+    assert!(matches!(
+        sql_value(&value),
+        Err(Error::Invalid(message)) if message.contains("outside the f64 range")
+    ));
+    assert!(matches!(
+        numeric(&value),
+        Err(Error::Invalid(message)) if message.contains("outside the f64 range")
+    ));
+}

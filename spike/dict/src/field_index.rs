@@ -115,10 +115,6 @@ pub(crate) fn initialize(c: &Connection, write: bool) -> Result<bool> {
             return Ok(false);
         }
     }
-    let primary = key_index(c, TABLE, true)?;
-    if !same_columns(&primary, &["kind", "name", "item_key", "field"]) {
-        return Err(incompatible("field index primary key changed"));
-    }
     if !same_columns(
         &key_columns(c, "idx_field_lookup")?,
         &["kind", "name", "field", "value"],
@@ -158,10 +154,6 @@ pub(crate) fn initialize(c: &Connection, write: bool) -> Result<bool> {
     )?;
     if !columns {
         return Err(incompatible("field index manifest has unexpected columns"));
-    }
-    let primary = key_index(c, MANIFEST, true)?;
-    if !same_columns(&primary, &["kind", "name", "field"]) {
-        return Err(incompatible("field index manifest primary key changed"));
     }
     Ok(true)
 }
@@ -205,22 +197,6 @@ fn index(c: &Connection, name: &str, write: bool, create: &str) -> Result<bool> 
             c.execute_batch(create)?;
             Ok(true)
         }
-    }
-}
-
-fn key_index(c: &Connection, table: &str, primary: bool) -> Result<Vec<String>> {
-    let mut statement = c.prepare(
-        "SELECT name FROM pragma_index_list(?)
-         WHERE origin=? AND partial=0 AND \"unique\"=1 ORDER BY seq",
-    )?;
-    let origin = if primary { "pk" } else { "c" };
-    let names: Vec<String> = statement
-        .query_map(params![table, origin], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    match names.as_slice() {
-        [name] => key_columns(c, name),
-        [] => Ok(Vec::new()),
-        _ => Err(incompatible(&format!("{table} has several key indexes"))),
     }
 }
 
@@ -330,9 +306,6 @@ fn normalize(value: &Value) -> Result<(Option<String>, Option<f64>)> {
             let numeric = number
                 .as_f64()
                 .ok_or_else(|| Error::Invalid("indexed number is outside the f64 range".into()))?;
-            if !numeric.is_finite() {
-                return Err(Error::Invalid("indexed number must be finite".into()));
-            }
             let text = if let Some(value) = number.as_i64() {
                 value.to_string()
             } else if let Some(value) = number.as_u64() {
@@ -343,14 +316,12 @@ fn normalize(value: &Value) -> Result<(Option<String>, Option<f64>)> {
             Ok((Some(text), Some(numeric)))
         }
         Value::String(value) => Ok((Some(value.clone()), None)),
-        Value::Array(_) | Value::Object(_) => Err(Error::Invalid(format!(
-            "cannot index a value of type {}; only str, int, float, bool and None are indexable",
-            match value {
-                Value::Array(_) => "array",
-                Value::Object(_) => "object",
-                _ => "unknown",
-            }
-        ))),
+        Value::Array(_) | Value::Object(_) => {
+            let kind = if matches!(value, Value::Array(_)) { "array" } else { "object" };
+            Err(Error::Invalid(format!(
+                "cannot index a value of type {kind}; only str, int, float, bool and None are indexable"
+            )))
+        }
     }
 }
 
@@ -508,9 +479,6 @@ fn sql_value(value: &Value) -> Result<SqlValue> {
                 let value = number.as_f64().ok_or_else(|| {
                     Error::Invalid("filter number is outside the f64 range".into())
                 })?;
-                if !value.is_finite() {
-                    return Err(Error::Invalid("filter number must be finite".into()));
-                }
                 Ok(SqlValue::Real(value))
             }
         }
@@ -528,9 +496,6 @@ fn numeric(value: &Value) -> Result<f64> {
             let value = number
                 .as_f64()
                 .ok_or_else(|| Error::Invalid("filter number is outside the f64 range".into()))?;
-            if !value.is_finite() {
-                return Err(Error::Invalid("filter number must be finite".into()));
-            }
             Ok(value)
         }
         _ => Err(Error::Invalid(

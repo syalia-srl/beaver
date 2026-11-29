@@ -83,9 +83,6 @@ pub(crate) fn initialize(c: &Connection, write: bool) -> Result<bool> {
     if !columns {
         return Err(incompatible("unexpected columns"));
     }
-    if !same_columns(&key_index(c, TABLE, true)?, &["log_name", "timestamp"]) {
-        return Err(incompatible("primary key changed"));
-    }
 
     let exists: bool = c.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name=? COLLATE NOCASE)",
@@ -151,9 +148,6 @@ fn coverable(c: &Connection, write: bool) -> Result<bool> {
     if !columns {
         return Err(incompatible("coverage stamp has unexpected columns"));
     }
-    if !same_columns(&key_index(c, COVERAGE, true)?, &["log_name"]) {
-        return Err(incompatible("coverage stamp primary key changed"));
-    }
     for (name, event, body) in TRIGGERS {
         match object_kind(c, name)?.as_deref() {
             Some("trigger") => {
@@ -207,26 +201,6 @@ fn incompatible(reason: &str) -> Error {
     Error::UnsupportedSchema(format!("log: {reason}"))
 }
 
-fn key_index(c: &Connection, table: &str, primary: bool) -> Result<Vec<String>> {
-    let origin = if primary { "pk" } else { "c" };
-    let mut statement = c.prepare(
-        "SELECT name FROM pragma_index_list(?) WHERE origin=? AND partial=0 AND \"unique\"=1 ORDER BY seq",
-    )?;
-    let names: Vec<String> = statement
-        .query_map(params![table, origin], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    match names.as_slice() {
-        [name] => {
-            let mut statement =
-                c.prepare("SELECT name FROM pragma_index_info(?) ORDER BY seqno")?;
-            Ok(statement
-                .query_map([name], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?)
-        }
-        [] => Ok(Vec::new()),
-        _ => Err(incompatible("several key indexes")),
-    }
-}
 
 fn same_columns(actual: &[String], expected: &[&str]) -> bool {
     actual.len() == expected.len()
