@@ -23,7 +23,7 @@ import sys
 import time
 from pathlib import Path
 
-MODALITIES = ("dict", "list", "queue", "log", "blob")
+MODALITIES = ("dict", "list", "queue", "log", "blob", "docs")
 BACKENDS = ("spike", "spike-full", "release-full", "release-normal")
 READ_LIMIT = 100
 
@@ -35,6 +35,15 @@ def value(index: int) -> dict:
 def payload(index: int) -> bytes:
     """One kilobyte of binary data, distinct per key."""
     return f"blob-{index}-".encode() + bytes(range(64)) * 16
+
+
+def document(index: int) -> dict:
+    """A small document with enough text for the full-text index."""
+    return {
+        "title": f"document {index}",
+        "text": "alpha beta gamma delta epsilon",
+        "meta": {"n": index, "tag": "bench"},
+    }
 
 
 def open_database(backend: str, path: Path):
@@ -57,6 +66,8 @@ async def prefill(manager, modality: str, count: int) -> None:
             await manager.put(value(index), float(index % 5))
         elif modality == "blob":
             await manager.put(f"k{index}", payload(index), {"i": index})
+        elif modality == "docs":
+            await manager.index(id=f"k{index}", body=document(index))
         else:
             await manager.log(value(index))
 
@@ -67,6 +78,8 @@ async def verify(manager, modality: str, op: str, count: int) -> bool:
             return await manager.get("w0") == value(0)
         if modality == "blob":
             return await manager.get("w0") == payload(0)
+        if modality == "docs":
+            return (await manager.get("w0")).body == document(0)
         if modality == "queue":
             return await manager.count() == count
         return await manager.count() == count
@@ -74,6 +87,8 @@ async def verify(manager, modality: str, op: str, count: int) -> bool:
         return await manager.get("k0") == value(0)
     if modality == "blob":
         return await manager.count() == count
+    if modality == "docs":
+        return await manager.count() == count and (await manager.get("k0")).body == document(0)
     if modality == "queue":
         return await manager.count() == 0
     return await manager.count() == count
@@ -113,6 +128,11 @@ async def trial(
                     elif modality == "blob":
                         if op == "write":
                             await manager.put(f"w{index}", payload(index), {"i": index})
+                        else:
+                            await manager.get(f"k{index % count}")
+                    elif modality == "docs":
+                        if op == "write":
+                            await manager.index(id=f"w{index}", body=document(index))
                         else:
                             await manager.get(f"k{index % count}")
                     else:
