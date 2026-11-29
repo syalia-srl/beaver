@@ -22,7 +22,12 @@ python3 coverage/wasm_profile.py prepare "$output/coverage.wasm" "$output/layout
     --objdump "$llvm/llvm-objdump"
 "$WASM_BINDGEN" --target web --out-name probe --out-dir "$output" "$output/coverage.wasm"
 mv "$output/probe.js" "$output/probe.mjs"
-node coverage/wasm_worker.mjs "$output/probe.mjs" "$output/probe_bg.wasm" "$output/layout.json" \
+node_args=()
+if [[ ${BEAVER_WASM_LOW_MEMORY:-0} == 1 ]]; then
+    # Use V8's baseline WASM compiler on memory-constrained coverage workers.
+    node_args=(--v8-pool-size=1 --max-old-space-size=64 --wasm-num-compilation-tasks=1 --liftoff-only)
+fi
+node "${node_args[@]}" coverage/wasm_worker.mjs "$output/probe.mjs" "$output/probe_bg.wasm" "$output/layout.json" \
     > "$output/counters.json"
 python3 coverage/wasm_profile.py report "$output/layout.json" "$output/counters.json" "$output/worker.txt"
 "$llvm/llvm-profdata" merge "$output/worker.txt" -o "$output/wasm.profdata"
