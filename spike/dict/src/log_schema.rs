@@ -183,7 +183,8 @@ pub(crate) fn covered(c: &Connection, name: &str) -> Result<bool> {
 }
 
 /// Restore the stamp a payload write removed, after the index writer projected
-/// the row it wrote. Callers only do this while the log was already covered, so
+/// the row it wrote. Callers do this while the log was already covered, or when
+/// the log was empty and unindexed and this append projected its only row, so
 /// an external writer's earlier change keeps its log untrusted.
 pub(crate) fn mark_covered(c: &Connection, name: &str) -> Result<()> {
     c.prepare_cached(&format!(

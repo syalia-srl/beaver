@@ -842,6 +842,25 @@ fn occupied(c: &Connection, name: &str, timestamp: f64) -> Result<bool> {
     .query_row(params![name, timestamp], |row| row.get(0))?)
 }
 
+/// No payload writer and no index writer has touched this log: it holds no
+/// rows and its field index holds nothing, not even a stale projection or a
+/// marker whose payload was removed. Only such a log can earn coverage from
+/// the first append, because every index row afterwards comes from that same
+/// transaction. A log with even one residual row stays untrusted until a full
+/// rebuild proves it.
+fn untouched(c: &Connection, name: &str) -> Result<bool> {
+    Ok(c.query_row(
+        &format!(
+            "SELECT NOT EXISTS(SELECT 1 FROM {} WHERE log_name COLLATE BINARY=?)
+                AND NOT EXISTS(SELECT 1 FROM {} WHERE kind=? AND name=?)",
+            log_schema::TABLE,
+            field_index::TABLE
+        ),
+        params![name, KIND, name],
+        |row| row.get(0),
+    )?)
+}
+
 fn append_one(
     c: &Connection,
     name: &str,
@@ -873,16 +892,19 @@ fn append_one_at(
     };
     let degraded = !fields.is_empty() && parsed.is_none();
     // A raw writer may have left this log unproven; only a stamp that was
-    // already there can be restored by the projection this append performs.
+    // already there, or a log no writer ever touched, can be certified by the
+    // projection this append performs.
     let covered = log_schema::covered(c, name)?;
+    let initial = !covered && untouched(c, name)?;
     let timestamp = insert_exact(c, name, timestamp, data, flag)?;
     check_cancel(flag)?;
     if let Some(item) = parsed {
         field_index::index_item(c, KIND, name, &timestamp.to_string(), &item, fields)?;
-        if covered {
+        if covered || initial {
             // The insert trigger cleared the stamp for this log. Every declared
-            // field now has a row and a marker for this item, so the previous
-            // coverage still holds.
+            // field now has a row and a marker for this item, and for a log
+            // that was empty and unindexed those are all its index rows, so
+            // coverage holds from here on.
             log_schema::mark_covered(c, name)?;
         }
     } else if degraded {
