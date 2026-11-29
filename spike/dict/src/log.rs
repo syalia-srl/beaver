@@ -814,13 +814,12 @@ fn count_rows(c: &Connection, name: &str) -> Result<u64> {
 /// the log holds. Anything else may have arrived through a writer that does not
 /// maintain this index, so no filter may trust the flags.
 ///
-/// A released 2.5 file carries no markers at all, and 2.5's own index is the
-/// only proof its rows were projected: trust the manifest there, exactly as the
-/// released reader does. Once the Rust engine has projected anything, the
-/// markers must account for every row.
+/// Only marker rows prove coverage, because the released 2.5 writer stores no
+/// per-row proof: a file it indexed may already have been broken by another
+/// 2.5 handle before this engine ever opened it. A marker-less index therefore
+/// scans until `reindex` rebuilds it, which trades speed for never hiding a row.
 fn fresh(c: &Connection, name: &str) -> Result<bool> {
-    let marked = field_index::indexed_items(c, KIND, name)?;
-    Ok(marked == 0 || marked == count_rows(c, name)?)
+    Ok(field_index::indexed_items(c, KIND, name)? == count_rows(c, name)?)
 }
 
 /// Completeness flags, but only for a log whose index is provably current.

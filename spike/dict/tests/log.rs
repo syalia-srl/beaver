@@ -435,6 +435,60 @@ async fn stale_index_from_a_foreign_writer_never_hides_rows() {
     assert_eq!(ids(cold.range(query()).await.unwrap()), [1, 2]);
 }
 
+/// The harder case: the index was already stale before this engine opened the
+/// file, so no marker of ours exists and the manifest says complete. A released
+/// 2.5 file stores no per-row proof, so the read must scan rather than trust it.
+#[tokio::test]
+async fn an_already_stale_released_index_is_not_trusted() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("preexisting.db");
+    drop(open(&path).await);
+    {
+        let sqlite = raw(&path);
+        sqlite
+            .execute_batch(
+                "INSERT INTO __beaver_logs__ VALUES
+                   ('events', 1.25, '{\"kind\":\"match\",\"id\":1}'),
+                   ('events', 2.25, '{\"kind\":\"match\",\"id\":2}');
+                 INSERT INTO __beaver_field_index_manifest__ VALUES ('log','events','kind',1);
+                 INSERT INTO __beaver_field_index__ VALUES
+                   ('log','events','1.25','kind','match',NULL);",
+            )
+            .unwrap();
+    }
+
+    let db = open(&path).await;
+    let log = db.indexed_log("events", vec!["kind".into()]).unwrap();
+    let query = || {
+        LogRange::new()
+            .filter(filter("kind", Operator::Eq, json!("match")))
+    };
+    let ids = |rows: Vec<beaver_dict::LogItem>| {
+        rows.iter()
+            .map(|row| row.data["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(log.range(query()).await.unwrap()), [1, 2]);
+    let plan = log
+        .explain(&[filter("kind", Operator::Eq, json!("match"))])
+        .await
+        .unwrap();
+    assert!(plan.indexed.is_empty(), "{plan:?}");
+    assert_eq!(plan.scanned, ["kind"]);
+    assert!(!log.indexes().await.unwrap()[0].complete);
+
+    assert_eq!(log.reindex(None).await.unwrap(), 2);
+    assert_eq!(ids(log.range(query()).await.unwrap()), [1, 2]);
+    assert_eq!(
+        log.explain(&[filter("kind", Operator::Eq, json!("match"))])
+            .await
+            .unwrap()
+            .indexed,
+        ["kind"],
+        "reindex rebuilds the released index with coverage markers"
+    );
+}
+
 #[tokio::test]
 async fn reindex_failure_and_clear_keep_flags_honest() {
     let dir = tempdir().unwrap();
@@ -814,10 +868,11 @@ async fn installed_25_log_files_and_dumps_both_directions() {
         .await
         .unwrap();
     assert_eq!(
-        plan.indexed,
+        plan.scanned,
         ["actor"],
-        "Python's complete manifest is trusted"
+        "a released index carries no per-row proof, so it scans"
     );
+    assert!(plan.indexed.is_empty());
     assert_eq!(plan.estimated_rows, 3);
 
     log.append_at(
@@ -827,6 +882,15 @@ async fn installed_25_log_files_and_dumps_both_directions() {
     .await
     .unwrap();
     log.reindex(None).await.unwrap();
+    let plan = log
+        .explain(&[filter("actor", Operator::Eq, json!("alex"))])
+        .await
+        .unwrap();
+    assert_eq!(
+        plan.indexed,
+        ["actor"],
+        "reindex rebuilds the released index with coverage markers"
+    );
     let json_bytes = log.dump(Format::Json, Vec::new()).await.unwrap();
     let jsonl_bytes = log.dump(Format::JsonLines, Vec::new()).await.unwrap();
     std::fs::write(dump.with_extension("rust.json"), &json_bytes).unwrap();
