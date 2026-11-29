@@ -3,8 +3,41 @@
 import argparse
 import asyncio
 import random
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+
+async def verify_call_contract(factory, q):
+    database = factory(":memory:")
+    await database.connect()
+    try:
+        log = database.log("source", None, ["kind"])
+        await log.log({"kind": "a"}, 1.25)
+        async with log.batched() as batch:
+            batch.log(data={"kind": "b"}, timestamp=2.25)
+        assert await log.reindex(fields=None) == 2
+        index, = await log.indexes()
+        assert (index.field, index.declared, index.complete, index.rows) == ("kind", True, True, 2)
+        where = [q("kind") == "a"]
+        plan = await log.explain(where=where)
+        assert plan.indexed == ["kind"] and plan.scanned == []
+        assert isinstance(plan.estimated_rows, int)
+        row, = await log.range(None, None, None, where, "DESC", None)
+        timestamp, data = row
+        assert (row.timestamp, row.data) == (timestamp, data) == (1.25, {"kind": "a"})
+        envelope = await log.dump()
+        assert envelope["metadata"]["count"] == 2
+        stream = StringIO()
+        await log.dump(stream, "jsonl", 2)
+        stream.seek(0)
+        replica = database.log(name="target", model=None, indexed=None)
+        await replica.load(stream, "jsonl", "overwrite")
+        assert await replica.range() == await log.range()
+        await replica.clear()
+        assert await replica.count() == 0
+    finally:
+        await database.close()
 
 
 async def verify(factory, q, path, seed):
@@ -76,6 +109,7 @@ if __name__ == "__main__":
         from beaver import AsyncBeaverDB, q
     else:
         from beaver_spike import AsyncBeaverDB, q
+    asyncio.run(verify_call_contract(AsyncBeaverDB, q))
     with TemporaryDirectory() as tmp:
         for seed in (7, 31, 2026):
             asyncio.run(verify(AsyncBeaverDB, q, Path(tmp) / f"{seed}.db", seed))
