@@ -455,6 +455,7 @@ async def test_live_boundary_backdating_future_and_cancellation():
         cursor.cancel()
         assert cursor.is_cancelled() is True
         assert await cursor.next_raw() is None
+        assert await cursor.next_decoded(Event.model_validate_json) is None
         with pytest.raises(ValueError):
             typed._handle().live(-1)
         with pytest.raises(ValueError):
