@@ -1588,3 +1588,76 @@ async fn raw_sql_update_preserves_filtered_visibility_for_open_and_reopened_read
         assert_eq!(entries[0].data, json!({"kind":"new"}));
     }
 }
+
+#[tokio::test]
+async fn external_replacement_invalidates_only_the_committed_log() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("replacement.db");
+    let db = open(&path).await;
+    for name in ["events", "control"] {
+        let handle = db.indexed_log(name, vec!["kind".into()]).unwrap();
+        handle
+            .append_at(json!({"kind":"old"}), Some(1.5))
+            .await
+            .unwrap();
+        handle.reindex(None).await.unwrap();
+    }
+    let status = Command::new("python3")
+        .arg("-I")
+        .arg("-c")
+        .arg(
+            r#"
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as c:
+    c.execute("BEGIN IMMEDIATE")
+    c.execute("DELETE FROM __beaver_logs__ WHERE log_name='control'")
+    c.rollback()
+    c.execute("DELETE FROM __beaver_logs__ WHERE log_name='events'")
+    c.execute("INSERT INTO __beaver_logs__ (log_name, timestamp, data) VALUES (?, ?, ?)",
+              ('events', 1.5, '{"kind":"new"}'))
+"#,
+        )
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let cold = open(&path).await;
+    let events = cold.indexed_log("events", vec!["kind".into()]).unwrap();
+    let control = cold.log("control").unwrap();
+    let old = filter("kind", Operator::Eq, json!("old"));
+    let new = filter("kind", Operator::Eq, json!("new"));
+    assert_eq!(
+        control
+            .explain(std::slice::from_ref(&old))
+            .await
+            .unwrap()
+            .indexed,
+        ["kind"]
+    );
+    assert_eq!(
+        control
+            .range(LogRange::new().filter(old.clone()))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        events
+            .range(LogRange::new().filter(old))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let rows = events
+        .range(LogRange::new().filter(new.clone()))
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].timestamp, &rows[0].data),
+        (1.5, &json!({"kind":"new"}))
+    );
+    assert_eq!(events.reindex(None).await.unwrap(), 1);
+    assert_eq!(events.explain(&[new]).await.unwrap().indexed, ["kind"]);
+}
