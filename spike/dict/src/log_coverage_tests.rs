@@ -99,7 +99,7 @@ fn duplicate_helper_rejects_non_sqlite_errors() {
 async fn raw_invalid_payload_degrades_complete_instead_of_failing() {
     let db = Database::open(":memory:".into()).await.unwrap();
     let log = db.indexed_log("audit", vec!["actor".into()]).unwrap();
-    log.append_at(json!({"actor": "alex"}), Some(1.0))
+    log.append_at(json!({"actor": "reader"}), Some(1.0))
         .await
         .unwrap();
     log.reindex(None).await.unwrap();

@@ -271,12 +271,12 @@ async fn filters_agree_between_scan_index_and_mixed_types() {
     for (timestamp, data) in [
         (
             1.0,
-            json!({"actor":"alex","duration":900,"ok":true,"inner":{"name":"deep"}}),
+            json!({"actor":"reader","duration":900,"ok":true,"inner":{"name":"deep"}}),
         ),
-        (2.0, json!({"actor":"alex","duration":2000,"ok":false})),
+        (2.0, json!({"actor":"reader","duration":2000,"ok":false})),
         (
             3.0,
-            json!({"actor":"yudi","duration":50,"ok":true,"inner":null}),
+            json!({"actor":"writer","duration":50,"ok":true,"inner":null}),
         ),
         (4.0, json!({"actor":null,"duration":10,"ok":true})),
         (5.0, json!({"duration":"900","ok":true})),
@@ -285,8 +285,8 @@ async fn filters_agree_between_scan_index_and_mixed_types() {
     }
 
     let queries = vec![
-        vec![filter("actor", Operator::Eq, json!("alex"))],
-        vec![filter("actor", Operator::Ne, json!("alex"))],
+        vec![filter("actor", Operator::Eq, json!("reader"))],
+        vec![filter("actor", Operator::Ne, json!("reader"))],
         vec![filter("duration", Operator::Gt, json!(1000))],
         vec![filter("duration", Operator::Le, json!(900))],
         vec![filter("duration", Operator::Gt, json!("100"))],
@@ -297,7 +297,7 @@ async fn filters_agree_between_scan_index_and_mixed_types() {
         vec![filter("actor", Operator::Eq, Value::Null)],
         vec![filter("missing", Operator::Eq, json!(1))],
         vec![
-            filter("actor", Operator::Eq, json!("alex")),
+            filter("actor", Operator::Eq, json!("reader")),
             filter("duration", Operator::Gt, json!(1000)),
         ],
     ];
@@ -339,7 +339,7 @@ async fn filters_agree_between_scan_index_and_mixed_types() {
 
     let plan = log
         .explain(&[
-            filter("actor", Operator::Eq, json!("alex")),
+            filter("actor", Operator::Eq, json!("reader")),
             filter("missing", Operator::Gt, json!(1)),
         ])
         .await
@@ -378,7 +378,7 @@ async fn writes_by_another_handle_keep_a_complete_index_fresh() {
     let db = Database::open(":memory:".into()).await.unwrap();
     let indexed = db.indexed_log("audit", vec!["actor".into()]).unwrap();
     indexed
-        .append_at(json!({"actor": "alex"}), Some(1.0))
+        .append_at(json!({"actor": "reader"}), Some(1.0))
         .await
         .unwrap();
     indexed.reindex(None).await.unwrap();
@@ -386,11 +386,11 @@ async fn writes_by_another_handle_keep_a_complete_index_fresh() {
 
     let plain = db.log("audit").unwrap();
     plain
-        .append_at(json!({"actor": "yudi"}), Some(2.0))
+        .append_at(json!({"actor": "writer"}), Some(2.0))
         .await
         .unwrap();
     let rows = indexed
-        .range(LogRange::new().filter(filter("actor", Operator::Eq, json!("yudi"))))
+        .range(LogRange::new().filter(filter("actor", Operator::Eq, json!("writer"))))
         .await
         .unwrap();
     assert_eq!(rows.len(), 1);
@@ -874,12 +874,12 @@ async fn installed_25_log_files_and_dumps_both_directions() {
         .unwrap();
     assert_eq!(log.count().await.unwrap(), 3);
     let rows = log
-        .range(LogRange::new().filter(filter("actor", Operator::Eq, json!("alex"))))
+        .range(LogRange::new().filter(filter("actor", Operator::Eq, json!("reader"))))
         .await
         .unwrap();
     assert_eq!(rows.len(), 2);
     let plan = log
-        .explain(&[filter("actor", Operator::Eq, json!("alex"))])
+        .explain(&[filter("actor", Operator::Eq, json!("reader"))])
         .await
         .unwrap();
     assert_eq!(
@@ -898,7 +898,7 @@ async fn installed_25_log_files_and_dumps_both_directions() {
     .unwrap();
     log.reindex(None).await.unwrap();
     let plan = log
-        .explain(&[filter("actor", Operator::Eq, json!("alex"))])
+        .explain(&[filter("actor", Operator::Eq, json!("reader"))])
         .await
         .unwrap();
     assert_eq!(

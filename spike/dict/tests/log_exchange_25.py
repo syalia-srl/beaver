@@ -14,9 +14,9 @@ from beaver.queries import q
 async def write(path, dump):
     async with AsyncBeaverDB(path) as db:
         log = db.log("audit", indexed=["actor", "duration"])
-        await log.log({"actor": "alex", "duration": 900}, timestamp=1000.0)
-        await log.log({"actor": "alex", "duration": 2000}, timestamp=1000.5)
-        await log.log({"actor": "yudi", "duration": 50}, timestamp=1000.5)
+        await log.log({"actor": "reader", "duration": 900}, timestamp=1000.0)
+        await log.log({"actor": "reader", "duration": 2000}, timestamp=1000.5)
+        await log.log({"actor": "writer", "duration": 50}, timestamp=1000.5)
         await log.reindex()
         assert await log.count() == 3
         with open(dump, "w", encoding="utf-8") as fp:

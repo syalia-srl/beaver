@@ -6,88 +6,27 @@
 <style>
 body{max-width:60rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.4rem 0}table{border-collapse:collapse;width:100%;margin:.8rem 0}th,td{border:1px solid #ccd3d8;padding:.4rem .55rem;text-align:left;vertical-align:top}th{background:#f2f5f7}.ok{color:#146c43;font-weight:600}.gap{color:#8a4b00}
 </style>
-<h1>Time-log core validation</h1>
-<p>Slice 4 was recovered and re-verified on branch <code>slice4-log-core-recovery</code> at <code>34673a1</code> on 2026-11-28. The reference distribution was <code>beaver-db==2.5.0</code> from <code>/mnt/data/beaver-build/slice1-reference/bin/python</code>. Native tests use the configured SQLite shared library. No Python or JavaScript adapter was edited: <code>src/python.rs</code> and <code>src/python/logs.rs</code> remain an uncommitted adapter draft for a later slice.</p>
-
-<h2>Functional result</h2>
-<ul>
-<li class="ok">Direct Rust log suite: 16 passed, 2 ignored (the two release tests) without the 2.5 interpreter; 18 passed with <code>--include-ignored</code>, 0 failed.</li>
-<li class="ok">Released 2.5 witness: passed both SQLite-file directions and both JSON/JSONL dump directions, including Python-written field-index rows and a Rust-written field index read by Python.</li>
-<li class="ok">Released 2.5 unindexed writer: <code>tests/log_legacy_writer.py</code> runs against an index the Rust engine built and reindexed; the warm and reopened filtered readers return both records instead of only the indexed one, and <code>explain</code> reports the scan while the index is stale. A second test covers the harder order: a file whose complete manifest was already stale before the engine opened it also scans and returns both records, and <code>reindex</code> then makes the index usable again.</li>
-<li class="ok">Multiprocess suite: equal-timestamp Rust, batch and raw-SQLite producers; kill with an open writer; transaction timeout and dropped append. All passed, with WAL integrity <code>ok</code> after recovery.</li>
-<li class="ok">Unit suite: 81 passed, including the new helper, schema, index-plan and index-freshness tests.</li>
-<li class="gap">Node WASM lane was not re-run after the fix. Three attempts were killed by the shared cgroup memory ceiling (<code>js-sys</code> and the bundled <code>sqlite3.c</code> compile received SIGKILL while the <code>aegis-web</code> cgroup sat at 5.7&ndash;5.9 GB of 6.98 GB). The earlier passing worker run, 1513 counter arrays and 4551 counters over the same log source before this fix, is the last WASM evidence.</li>
-<li class="gap">PyO3 wheel was not rebuilt after the fix, because the wheel compiles the untested adapter draft. The core change does not touch binding code and the crate compiles for the native target with the <code>python</code> feature off.</li>
-</ul>
-
-<h2>Measured coverage</h2>
-<p>The numbers below are native-only: the <code>log</code> and <code>log_process</code> test binaries, instrumented with <code>-C instrument-coverage -Z coverage-options=branch</code>, both release tests run with <code>--include-ignored</code>, records unioned per source line and per branch outcome. They replace the earlier whole-lane placeholders; the native plus Node-WASM union gate is still pending, and <code>coverage/log_core.sh</code> does not exist yet.</p>
-<table>
-<tr><th>Source</th><th>Lines hit</th><th>Branch outcomes hit</th></tr>
-<tr><td><code>field_index.rs</code></td><td>377/446 (84.5%)</td><td>28/52 (53.8%)</td></tr>
-<tr><td><code>log.rs</code></td><td>580/674 (86.1%)</td><td>84/100 (84.0%)</td></tr>
-<tr><td><code>log_schema.rs</code></td><td>81/98 (82.7%)</td><td>13/22 (59.1%)</td></tr>
-<tr><td><b>Union</b></td><td><b>1038/1218 (85.2%)</b></td><td><b>125/174 (71.8%)</b></td></tr>
-</table>
-<p>The shared eleven-module totals and the <code>queue_core.sh</code> pins were not re-measured in this pass, so the earlier 2,146/2,146 and 332/332 figures no longer describe this source: the log wiring adds one <code>log_schema::initialize</code> call site and its short-circuit outcome in <code>lib.rs</code>, plus the new freshness helper. Roll the union gate before publishing a percentage for the whole core.</p>
-<p>These counts are a lower bound for the module, not for the crate: the <code>dict</code>, <code>list</code>, <code>queue</code> and <code>engine</code> binaries also execute shared <code>log_schema</code> and <code>field_index</code> paths, and the WASM lane adds more. Uncovered rows are listed under Gaps with their line ranges.</p>
-
-<h2>Reproduce</h2>
-<pre><code>cd spike/dict
-export CARGO_HOME=/mnt/data/beaver-build/cargo
-export CARGO_TARGET_DIR=/path/to/warm/target
-export SQLITE3_LIB_DIR=/path/to/sqlite-link-dir
-export LD_LIBRARY_PATH=$SQLITE3_LIB_DIR
-export REFERENCE_PYTHON=/path/to/beaver-2.5/bin/python
-
-cargo test --locked
+<h1>Time log verification</h1>
+<p>This checkpoint covers the shared Rust time log at engine revision <code>ee2ea9e</code> and its exchange fixtures on the integration branch. The Python reference is the installed <code>beaver-db==2.5.0</code> distribution.</p>
+<table><tr><th>Check</th><th>Result</th><th>What was exercised</th></tr>
+<tr><td>Native library</td><td>83 passed</td><td>Includes first-row selective reindex, a pre-existing payload row and a stray field projection.</td></tr>
+<tr><td>Native time logs</td><td>28 passed</td><td>Includes live and reopened filtered reads, rollback, atomic imports, collisions, selective reindex and both installed-release witnesses.</td></tr>
+<tr><td>Separate processes</td><td>3 passed</td><td>Eight producers wrote 290 records using Rust appends, batches and direct SQLite. The other cases covered killing an uncommitted writer, lock timeout and cancellation.</td></tr>
+<tr><td>Rust and Python 2.5 exchange</td><td>12/12</td><td>The two writers and two readers exchanged JSON, JSONL and closed SQLite files. Each destination checked exact timestamps and payloads, including a duplicate timestamp with a neighbor half a microsecond away.</td></tr>
+<tr><td>Python 2.5 oracle</td><td>288 steps</td><td>Two log names and nine reopens. The call contract also exercises positional and keyword arguments, unpacking entries, index reports, query plans and file-like streams.</td></tr></table>
+<h2>Regression witnesses</h2>
+<ul><li>A narrow handle can rebuild its fields without removing projections another handle uses. If an external writer updates an indexed payload or deletes and replaces a row at the same timestamp, a reader finds the committed contents. The test checks both a retained connection and a fresh connection. A rolled-back change in another log preserves its index.</li>
+<li>In a dense run of 200 occupied timestamps, a row between microsecond steps previously pushed a duplicate past the first free step. The native test compares its stored timestamp against repeated addition of one microsecond. The transport fixture also failed against the earlier native binary and passed on the released Python implementation.</li>
+<li>A fully projected first append permits a selective rebuild to mark the field complete. A stale payload or stray projection keeps the log on the scan path until a full rebuild.</li></ul>
+<h2>Reproduction</h2>
+<p>From the crate directory, set <code>REFERENCE_PYTHON</code> to a Python interpreter with Beaver 2.5.0 installed. For a non-default Cargo target directory, substitute its path for <code>target</code> below.</p>
+<pre><code>cargo test --locked --lib
 cargo test --locked --test log -- --include-ignored
 cargo test --locked --test log_process
-cargo test --locked --lib
-
-# Native coverage for the three log modules, no gate script yet:
-export CARGO_TARGET_DIR=/mnt/data/beaver-build/slice2-coverage-target
-export RUSTC_BOOTSTRAP=1 RUSTFLAGS="-C instrument-coverage -Z coverage-options=branch"
-export LLVM_PROFILE_FILE=/path/to/out/prof/%m-%p.profraw
-cargo test --locked --offline --test log --test log_process --no-run --message-format=json \
-  | jq -r 'select(.reason=="compiler-artifact" and .profile.test and .executable!=null)|.executable' \
-  > /path/to/out/binaries.txt
-cargo test --locked --test log -- --include-ignored
-cargo test --locked --test log_process
-mapfile -t bins < /path/to/out/binaries.txt
-llvm-profdata merge -sparse /path/to/out/prof/*.profraw -o /path/to/out/native.profdata
-llvm-cov export -format=lcov "${bins[0]}" -object "${bins[1]}" \
-  -instr-profile=/path/to/out/native.profdata \
-  src/log.rs src/field_index.rs src/log_schema.rs > /path/to/out/log.lcov
-</code></pre>
-<p>The native lane uses the existing Cargo cache and target directory; a fresh target rebuilds every dependency. The WASM lane needs Rust 1.96 with <code>llvm-tools-preview</code>, the <code>wasm32-unknown-unknown</code> target, clang with WASM support, wasm-bindgen matching <code>Cargo.lock</code> and Node 22 (<code>coverage/wasm_core.sh</code>). It also needs about 2 GB of memory for the <code>js-sys</code> and <code>sqlite3.c</code> compiles, which the shared cgroup did not grant on 2026-11-28.</p>
-
-<h2>What the tests exercise</h2>
-<ul>
-<li><strong>Append and range.</strong> Optional timestamps, zero as "now", collisions, backdated entries, inclusive bounds, ascending/descending order, limit/offset, raw payload preservation, nonfinite rejection, and a large finite collision that has to advance to the next f64.</li>
-<li><strong>Batches.</strong> 500 buffered entries, seed-from-max monotonicity, duplicate supplied timestamps, trigger-induced failure that rolls back both rows and index rows, and a 1000-entry failure.</li>
-<li><strong>Field index.</strong> Scan/index agreement for equality, inequality, ordering, boolean, string, numeric and null filters; nested paths; absent fields; mixed text/number fields; <code>explain</code>; incomplete-index fallback; a write through a non-indexed handle that keeps a complete index fresh; a foreign writer that adds a row behind a complete index, which makes the reader scan instead of hiding the row, warm and after reopening; reindex rollback; clear.</li>
-<li><strong>Schema.</strong> Released columns and indexes, repair only in write mode, malformed views/columns/primary keys/indexes, shared field-index and manifest rows, user_version 1, integrity check.</li>
-<li><strong>Transactions.</strong> Dict, list, queue and log in one root; nested commit; root rollback removes rows and index rows; a failed indexed append leaves the surrounding transaction usable; cross-modality commit.</li>
-<li><strong>Interchange.</strong> JSON metadata shape, JSONL line count, append/overwrite, timestamp preservation and collision, malformed input keeping existing state, atomic overwrite, staged file export on failure, raw load/range.</li>
-<li><strong>Live.</strong> Boundary on first poll, strict greater-than, skipped backdated entry, delivered future entry and cursor advance, cancellation token, dropped future, and a write from another connection while the cursor waits.</li>
-<li><strong>Processes.</strong> Eight children behind one barrier on one file: four Rust writers, two batch writers and two raw SQLite producers, all reusing the same timestamps; 290 unique rows, no duplicates, WAL integrity. A holder with an open log/index write is killed; the uncommitted row and index row are gone and the file reopens. A 150 ms timeout returns <code>LockTimeout</code>; a dropped append releases before the writer is killed.</li>
-</ul>
-
-<h2>Gaps and limits</h2>
-<ul>
-<li class="gap">No JavaScript adapter exists in this slice, so the WASM check is a Node worker against the bundled SQLite runtime, not a Chromium OPFS worker. The queue slice's Chromium harness remains the place to test an adapter lifecycle.</li>
-<li class="gap">A released Python 2.5 handle opened without <code>indexed</code> does not maintain declarations made by another handle. A raw SQLite writer cannot maintain them either. Because 2.5 stores no per-row proof of coverage, a marker-less 2.5 index is never trusted: filtered reads scan it, and <code>explain</code> reports <code>scanned</code>, until <code>reindex</code> rebuilds it with markers. This can report a scan on a healthy 2.5 index whose rows all carry the declared fields, but it never hides a record, including on a file that was already stale before this engine opened it.</li>
-<li class="gap">Portable dump rejects nonportable stored JSON, such as Python's <code>NaN</code>. Raw append/range and <code>load_raw</code> preserve those payloads. A log containing one cannot be reindexed by the Rust core; Python 2.5 can still index its object form.</li>
-<li class="gap">Uncovered executable lines after the fix, by module (these are the exact ranges the native lane left unhit): <code>log.rs</code> 42, 44, 177&ndash;183, 221&ndash;232, 255&ndash;267, 273, 280&ndash;282, 320&ndash;336, 382, 396, 400, 409, 443, 450, 457&ndash;459, 526, 569, 580, 593, 617&ndash;619, 631, 647, 651&ndash;671, 709, 727, 737, 748&ndash;750, 800, 810, 879 (94 lines, mostly typed-codec wrappers, <code>load</code>, JSONL dump, the live cursor's typed helpers and error branches); <code>field_index.rs</code> 39&ndash;58, 86, 100&ndash;102, 115, 120, 126, 132, 146, 158&ndash;171, 190&ndash;191, 202&ndash;203, 215, 222&ndash;223, 287&ndash;293, 318, 322&ndash;335, 402, 447&ndash;463, 476, 480&ndash;482, 514&ndash;516, 528&ndash;535 (69 lines, mostly schema-rejection branches and non-scalar filter errors); <code>log_schema.rs</code> 17, 26, 38&ndash;57, 74&ndash;79, 84&ndash;86, 92, 104&ndash;105 (17 lines, malformed-schema rejections).</li>
-<li class="gap">The log slice has no gate script. <code>coverage/log_core.sh</code> was referenced by earlier drafts but never existed, and the native plus Node-WASM union totals for these three modules have not been pinned.</li>
-<li>The full-suite run can expose a pre-existing queue flake under parallel test load: a zero-timeout queue get can map a rollback lease to <code>QueueTimeout</code> instead of the decode error. The queue binary passes serially and alone; the log changes only add schema work. The serial full run is the recorded gate.</li>
-</ul>
-
-<h2>Integration notes</h2>
-<ul>
-<li>Both binding workers can rely on <code>LOG-BINDING-CONTRACT.html</code> for value, error, raw codec, lazy declaration, filter typing and cursor semantics.</li>
-<li><code>coverage/whole_core.py</code> and <code>coverage/core_manifest.py</code> accept <code>--sources</code>; the default remains the original eleven modules, so the queue gate is unchanged in scope. No log gate script exists yet: the three log modules are selected by passing their sources to <code>whole_core.py</code>.</li>
-<li>The log modules are omitted from the queue gate's source list; that gate does not measure them. The shared <code>lib.rs</code> wiring is measured by both because it belongs to the shared core.</li>
-</ul>
+cargo build --locked --example log_exchange
+BEAVER_REFERENCE=1 "$REFERENCE_PYTHON" tests/list_matrix.py target/debug/examples/log_exchange --modality log --clients rust python
+"$REFERENCE_PYTHON" tests/log_oracle.py --reference</code></pre>
+<h2>Outstanding verification</h2>
+<p>The native exchange above uses the released Python library. Acceptance of the new clients requires the installed spike wheel and the browser client in Chromium, including the 27 ordered exchanges among the three clients. Raw Python extended JSON and portable browser JSON also need separate compatibility tests.</p>
+<p>The earlier native-only log coverage at revision <code>35064ca</code> recorded 1,038/1,218 executable lines and 125/174 branch outcomes in the three log modules. Changes to timestamps and index invalidation require fresh profiles. The verifier now checks fourteen shared Rust modules by default. The final combined line and branch counts and both adapter measurements are pending.</p>
 </html>

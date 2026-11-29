@@ -96,7 +96,7 @@ JavaScript adapters.
 
 ```rust
 let log = db.indexed_log("audit", vec!["actor".into()])?;
-log.append_at(serde_json::json!({"actor": "alex"}), Some(1.0)).await?;
+log.append_at(serde_json::json!({"actor": "reader"}), Some(1.0)).await?;
 let page = log.range(beaver_dict::LogRange::new().limit(10)).await?;
 ```
 
