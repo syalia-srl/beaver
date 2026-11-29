@@ -92,6 +92,8 @@ async def matrix(clients, native, tmp, modality="list"):
                         for value in json.loads(data):
                             if modality == "queue":
                                 await collection.put(value["data"], priority=value["priority"])
+                            elif modality == "log":
+                                await collection.log(value["data"], timestamp=value["timestamp"])
                             else:
                                 await collection.push(value)
                 elif action == "load":
@@ -106,6 +108,9 @@ async def matrix(clients, native, tmp, modality="list"):
                     if modality == "queue":
                         return json.dumps([dict(priority=v.priority, timestamp=v.timestamp, data=v.data)
                                            async for v in collection])
+                    if modality == "log":
+                        return json.dumps([dict(timestamp=v.timestamp, data=v.data)
+                                           for v in await collection.range()])
                     return json.dumps([v async for v in collection])
                 else:
                     raise ValueError(action)
@@ -138,6 +143,13 @@ async def matrix(clients, native, tmp, modality="list"):
                          for i, value in enumerate(expected)]
                 expected = sorted(seeds, key=lambda row: row["priority"])
                 control = [dict(priority=0, data="destination control")]
+            elif modality == "log":
+                # Backdated records and fractional seconds make loss of ordering
+                # or timestamp precision visible to every destination.
+                seeds = [dict(timestamp=(-1 if i % 2 else 1) * (i + 0.25), data=value)
+                         for i, value in enumerate(expected)]
+                expected = sorted(seeds, key=lambda row: row["timestamp"])
+                control = [dict(timestamp=1000.25, data="destination control")]
             await invoke(source, "seed", name, "json", json.dumps(seeds))
             rows = json.loads(await invoke(source, "read", name, "json"))
             verify(rows, expected)
@@ -193,7 +205,7 @@ async def matrix(clients, native, tmp, modality="list"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rust_binary", type=Path)
-    parser.add_argument("--modality", choices=("list", "queue"), default="list")
+    parser.add_argument("--modality", choices=("list", "queue", "log"), default="list")
     parser.add_argument(
         "--clients",
         nargs="+",

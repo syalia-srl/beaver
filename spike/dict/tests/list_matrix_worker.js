@@ -13,6 +13,7 @@ self.onmessage = async ({data: {action,path,format,input,modality = "list"}}) =>
                     await scoped.clear();
                     for (const value of values) {
                         if (modality === "queue") await scoped.put(value.data, value.priority);
+                        else if (modality === "log") await scoped.log(value.data, value.timestamp);
                         else await scoped.push(value);
                     }
                 });
@@ -22,7 +23,8 @@ self.onmessage = async ({data: {action,path,format,input,modality = "list"}}) =>
                 output = await collection.dump({format});
             } else if (action === "read") {
                 const values = [];
-                for await (const value of collection) values.push(value);
+                const records = modality === "log" ? await collection.range() : collection;
+                for await (const value of records) values.push(value);
                 output = JSON.stringify(values);
             } else {
                 throw Error("unknown operation");
