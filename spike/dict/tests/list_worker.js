@@ -320,7 +320,7 @@ async function oracle(db, steps) {
 
 async function lowLevel() {
     await init();
-    const db = await open_db(":memory:", 100);
+    const db = await open_db(":memory:", 100, false);
     const list = db.list("raw");
     const never = new Promise(() => {});
     const signal = new AbortController().signal;
