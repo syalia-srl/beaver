@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Priority queue core validation</title>
+<style>
+body{max-width:58rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}code{overflow-wrap:anywhere}h1,h2,h3{line-height:1.2}li{margin:.4rem 0}pre{overflow:auto;background:#eef2f3;padding:1rem}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.45rem;border-bottom:1px solid #bac3c8}.table{overflow:auto}
+</style>
+<h1>Priority queue acceptance</h1>
+<p>Slice 3 passed on <code>rust-core</code> at <code>6085ee9</code> with the release Rust executable, the installed release CPython wheel and the release Wasm package in Chromium. The reference distribution was <code>beaver-db==2.5.0</code>.</p>
+<h2>Client parity and persistence</h2>
+<ul><li>All 27 ordered exchanges passed across Rust, Python and JavaScript using JSON, JSONL and closed SQLite database images. The checks compare priorities, duplicate values, relative order and persistent timestamps for physical files. Imports from dumps assign new timestamps.</li>
+<li>The independent queue model passed 384 steps over two named queues and nine reopens. The Python run passed 90 system-wheel tests, 11 standalone tests and three split-SQLite tests. Native tests also exchanged files and dumps with the released package.</li>
+<li>Concurrent Rust, Python and raw SQLite processes produced and consumed 160 items on one database without missing or repeated identities. Killing a writer with an uncommitted dequeue restored the committed item and the database passed its integrity check.</li>
+<li>The optimized Chromium queue suite passed 275 assertions. A rejected dequeue of a legacy row with an infinite priority or timestamp preserves its rowid, field values and payload bytes, including after an outer transaction commits and after reopen. On the original implementation two errors reduced a four-row queue to two rows.</li></ul>
+<h2>Measured coverage</h2>
+<table><thead><tr><th>Implementation</th><th>Executable lines</th><th>Other measures</th></tr></thead><tbody>
+<tr><td>Shared Rust core across five environments</td><td>2,146/2,146</td><td>332/332 branch outcomes</td></tr>
+<tr><td>Python facade</td><td>610/610</td><td>166/166 branch outcomes</td></tr>
+<tr><td>First-party Rust Python adapters and runtime</td><td>668/668 distinct locations</td><td>24/24 branch outcomes. Four generated PyO3 attribute locations had zero hits.</td></tr>
+<tr><td>JavaScript facade</td><td>448/448</td><td>976/976 executable sites</td></tr>
+<tr><td>Rust browser adapter and storage</td><td>567/567</td><td>57/57 reachable branch outcomes, 57/58 raw</td></tr></tbody></table>
+<p>Coverage details, platform requirements and source locations are in the <a href="coverage/queue-core-report.html">shared core report</a>, <a href="QUEUE-PYTHON-GUIDE.html">Python guide</a> and <a href="QUEUE-JS-GUIDE.html">browser guide</a>.</p>
+<h2>Runtime limits</h2>
+<p>A committed dequeue removes the row once. A process crash or cancellation after commit can prevent the consumer from receiving the item. There is no delivery acknowledgment. The browser client was verified in Chromium with one worker owning OPFS per origin and storage partition. File-backed Python requires a shared SQLite runtime with the standard library. The tested standalone CPython 3.14 build supports in-memory queues. An empty queue inside a transaction requires a finite timeout for a blocking get.</p>
+<h2>Observed behavior</h2>
+<ul>
+<li>The installed reference exchanges physical files and JSON and JSONL in both directions. Its witness checks table columns, index keys including implicit rowid, Pydantic instance serialization, typed decode of plain objects, numeric strings and booleans accepted as priority, rejection of queue credentials, and Python's extended nonfinite JSON.</li>
+<li>The direct Rust suite checks ordering with equal priority and timestamp, duplicate values, signed fractional priorities, iteration snapshots, item fields, two import strategies, newly assigned timestamps, decoder failure, failed SQL statements, nested scope failure and parent rollback. Queue bootstrap repairs a missing index and refuses malformed existing tables or indexes.</li>
+<li>The process test starts six children behind one barrier on a fresh file. A raw SQLite producer creates the released schema if needed and races two Rust producers and three Rust consumers. An independent ID set of 120 records must match the union of consumer results, and raw SQLite must report zero remaining rows. A second phase cancels a dequeue blocked by another process's active write, kills the writer, then opens the file afresh and checks integrity and rolled-back rows.</li>
+<li>The WASM probe runs the Rust core in a Node worker and in Chromium workers. Chromium runs an in-memory phase, starts an OPFS transaction with an uncommitted dequeue and enqueue, terminates that worker, and verifies the committed item in a new worker.</li>
+</ul>
+
+<h2>Repeat the optimized exchange</h2><p>From <code>spike/dict</code>, install the queue wheel and Playwright in the test interpreter, generate the release browser package under <code>web/pkg</code>, and run the release Rust example and matrix.</p>
+<pre><code>cargo build --locked --release --example queue_exchange
+python tests/list_matrix.py "${CARGO_TARGET_DIR:-target}/release/examples/queue_exchange" --modality queue</code></pre>
+</html>

@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beaver Python list client</title>
+<style>
+body{max-width:54rem;margin:2rem auto;padding:0 1rem;font:1rem/1.55 system-ui,sans-serif;color:#17232a}
+h1,h2{line-height:1.2}pre{overflow:auto;padding:1rem;background:#eff3f4}code{font-size:.9em;overflow-wrap:anywhere}li{margin:.45rem 0}
+table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #cbd4d8;padding:.45rem;text-align:left}td:not(:first-child){white-space:nowrap}
+</style>
+</head>
+<body>
+<h1>Beaver Python list client</h1>
+<p>The Linux wheel <code>beaver-dict-spike</code> exposes the async list manager as
+<code>beaver_spike.AsyncBeaverDB.list(name, model=None)</code>. List and dictionary
+managers can share one SQLite file and one transaction in the same asyncio task.</p>
+<pre><code>import asyncio
+from io import StringIO
+
+from beaver_spike import AsyncBeaverDB
+from pydantic import BaseModel
+
+
+class Entry(BaseModel):
+    task: str
+
+
+async def main():
+    async with AsyncBeaverDB("example.db") as db:
+        rows = db.list("entries", model=Entry)
+        async with db.transaction():
+            await rows.clear()
+            async with rows.batched() as batch:
+                batch.push(Entry(task="write"))
+                batch.prepend(Entry(task="read"))
+            await db.dict("state").set("entries", await rows.count())
+        assert [row.task for row in await rows.get(slice(None))] == ["read", "write"]
+        data = StringIO()
+        await rows.dump(data, format="jsonl")
+        data.seek(0)
+        await db.list("copy", model=Entry).load(data, format="jsonl")
+        await rows.dump_file("entries.json")
+
+
+asyncio.run(main())</code></pre>
+
+<h2>Operations and errors</h2>
+<ul>
+<li><code>get</code>, <code>set</code> and <code>delete</code> accept zero-based indices.
+Negative indices count from the end. An out-of-range index raises <code>IndexError</code>.
+An object without the integer indexing protocol raises <code>TypeError</code>.
+<code>insert</code> clips positions to the ends and inserts all negative positions at the head.</li>
+<li><code>get(slice(...))</code> returns a list. The half-open bounds clip like Python
+list bounds. The omitted step and step one are supported. Other steps raise <code>ValueError</code>.</li>
+<li><code>count</code> counts duplicates. <code>contains</code> compares JSON types and values,
+ignoring object key order. <code>push</code> and <code>prepend</code> add to opposite ends.
+<code>pop</code> and <code>deque</code> remove and return the tail and head respectively.
+They return <code>None</code> for both an empty list and a removed JSON null.</li>
+<li><code>set</code>, <code>delete</code>, <code>insert</code>, <code>push</code>,
+<code>prepend</code>, <code>clear</code>, <code>load</code> and <code>dump_file</code>
+return <code>None</code>. A batch commits on normal exit. Pushes retain call order and
+prepends reverse it. Pending entries are discarded on exceptional exit.</li>
+<li>Plain managers use portable JSON. Python preserves integers such as <code>2**200</code>.
+Python floats have host precision and range. Use <code>dump_file</code> or untyped JSONL
+interchange to carry JSON number tokens without converting them to host floats. JavaScript
+readers must choose a numeric representation capable of preserving large integer tokens.</li>
+<li>Pydantic instances are serialized with <code>model_dump_json()</code>. Typed managers
+validate writes, reads, removals, imports, and exports. Removal reads and validates the value
+before deleting it in the same transaction, including when the caller catches
+<code>ValidationError</code> and commits the outer scope.</li>
+</ul>
+
+<h2>Interchange, cancellation, and lifetimes</h2>
+<p>JSON dumps contain <code>metadata</code> and <code>items</code>. Pass a text stream to write
+JSON or JSONL, or omit the stream to return the JSON document as a Python dictionary.
+JSONL requires a stream. A supplied stream can retain partial output if its own write fails.
+<code>dump_file</code> publishes by replacing the destination after staging the complete export.
+A dump inside a transaction sees its writes, and publication survives a later rollback.</p>
+<p><code>load</code> defaults to overwrite. Append preserves existing values before the new values.
+Malformed JSON, duplicate properties in list values, duplicate <code>items</code>, invalid
+strategies and unsupported formats raise <code>ValueError</code>. Blank JSONL lines are skipped.
+Typed loads stream through the engine parser and stage validated values in a private temporary
+file. Storage failures and cancellation observed before commit preserve existing rows.
+Cancellation can race commit. A synchronous stream callback that is already blocked must
+return before its native worker can finish unwinding.</p>
+<p>A manager resolves its connection and transaction on every operation. Before connection
+or after close, an operation raises <code>SessionClosedError</code>. The manager can be used
+again after reopening the database. Once iteration obtains a snapshot, the iterator owns its
+ordered values and can finish after changes, transaction exit or database close. This uses
+memory proportional to the number and size of values. A root transaction controls commit or
+rollback across both modalities. Native contention can raise <code>TransactionTimeoutError</code>.
+A deferred read snapshot can raise <code>SnapshotConflictError</code> on promotion to a writer.</p>
+<p>The wheel covers the async list protocol and filesystem interchange. The released package's
+synchronous facade, HTTP transport, event hooks and public advisory locks are outside this port.</p>
+
+<h2>File-backed databases and SQLite</h2>
+<p>Beaver requires its native adapter and CPython’s <code>sqlite3</code> to use the same
+SQLite library for file-backed databases. SQLite uses process-local bookkeeping for
+POSIX file locks. Two independent copies of SQLite can admit concurrent writers in
+one process, including when both copies were built from the same version.</p>
+<p>Before the first file-backed open in a process, Beaver creates a uniquely named
+in-memory SQLite database and asks CPython’s <code>_sqlite3</code> to read its schema.
+The URI enables the shared cache just for that probe. Beaver caches the result and
+rejects file-backed opens if Python cannot see the schema. This check takes place
+before the native engine receives the path. A process that fails the check can still
+use <code>AsyncBeaverDB(":memory:")</code> for dictionaries and lists.</p>
+<p>On Linux, use a distribution CPython with <code>_sqlite3</code> linked to the system
+<code>libsqlite3</code> and build the wheel against that same shared library. Install
+the distribution’s SQLite development package, such as <code>libsqlite3-dev</code>
+on Debian or Ubuntu, for the unversioned linker name. Use the same CPython executable
+to build the wheel and create its installation environment. For example, from
+<code>spike/dict</code> on the verified Ubuntu host:</p>
+<pre><code>maturin build --locked --release -i /usr/bin/python3.12 -o /mnt/data/beaver-wheels
+uv venv --python /usr/bin/python3.12 /mnt/data/beaver-system
+uv pip install --python /mnt/data/beaver-system/bin/python /mnt/data/beaver-wheels/*.whl</code></pre>
+<p>Standalone CPython builds with private SQLite are usable for memory databases.
+A different Python version can support files when it links to the same SQLite
+library as the wheel and SQLite supports the shared-cache probe. Custom builds
+that disable shared cache fail closed. The check covers Beaver’s coexistence with
+the standard library SQLite module. Other SQLite consumers in the same process
+must also share the library to open the same files safely.</p>
+<p><a href="https://sqlite.org/howtocorrupt.html#_multiple_copies_of_sqlite_linked_into_the_same_application">SQLite’s notes on multiple library copies</a>
+and <a href="https://sqlite.org/inmemorydb.html">the named in-memory database mechanism</a>.</p>
+
+<h2>Reproduce the installed-wheel checks</h2>
+<p>Run from the repository root. The runner uses existing Maturin installations and
+cached Python coverage dependencies, builds two instrumented wheels in the shared
+Cargo target, and creates fresh wheel installation environments. It requires
+<code>/usr/bin/python3.12</code>, the standalone 3.14 interpreter from the previous
+verification environment, <code>patchelf</code>, <code>jq</code>, the CPython 3.12
+development library for the Rust reader test, and the Rust toolchain’s LLVM tools.
+Set <code>PATCHELF</code> to its executable path if it is outside <code>PATH</code>.</p>
+<pre><code>spike/dict/tests/verify_python_list.sh \
+  /mnt/data/beaver-list-evidence \
+  /mnt/data/beaver-build/slice1-reference/bin/python</code></pre>
+<p>The second argument is the Python executable with Beaver 2.5.0 installed.
+Use a new evidence directory for each run. The runner defaults to
+<code>/mnt/data/beaver-list-python-run</code> for the Python build tools,
+<code>/mnt/data/beaver-build/python-client-target</code> for the target and
+<code>/mnt/data/beaver-build/cargo</code> for Cargo’s cache. Overrides are
+<code>BEAVER_PYTHON_TOOLS</code>, <code>CARGO_TARGET_DIR</code> and <code>CARGO_HOME</code>.
+The runner derives the system SQLite library location from the system
+interpreter’s <code>_sqlite3</code> dependency.</p>
+
+<h2>Verification matrix</h2>
+<table>
+<thead><tr><th>Linux x86-64 profile</th><th>What the checks exercise</th></tr></thead>
+<tbody>
+<tr><td>System CPython 3.12.3 with SQLite 3.45.1</td><td>Both writer-lock directions,
+rollback and integrity, published local dictionary and list suites, native runtime
+tests, the dictionary contract, the list oracle and cross-client interoperability.</td></tr>
+<tr><td>System CPython 3.12.3 with a second image of SQLite 3.45.1</td><td>glibc loads
+a copy of the system SQLite library with its own SONAME for <code>_sqlite3</code>.
+The tests check fail-closed behavior for new and existing paths and exercise
+both collections in memory.</td></tr>
+<tr><td>Standalone CPython 3.14.4 with private SQLite 3.50.4</td><td>The baseline admitted
+both second writers. The fixed wheel rejects file-backed opens without creating
+or modifying the file or sidecars and passes the memory-only checks.</td></tr>
+</tbody>
+</table>
+<p>The same-process locking checks exercise both orders, with each client holding
+an uncommitted write and the other attempting one. The interoperability suite uses
+separate processes for Beaver 2.5.0 and the spike wheel. It checks two cross-client
+SQLite writes and reopens, eight cross-client dump imports and eight same-client
+imports across JSON and JSONL.</p>
+<p>The instrumented system wheel passed 61 pytest cases, 13 shared dictionary
+contract cases plus transaction, cancellation, TTL and reopen checks, and the
+768-step list oracle with three reopens. The equal-version split passed three
+cases. The standalone wheel passed eleven cases, including three incompatible
+runtime regressions and eight memory-only callback checks. The Rust reader test
+passed separately. Optimized local wheels passed five native runtime tests on
+system Python, three incompatible runtime tests on standalone Python, and the
+same three incompatible tests against the equal-version split.</p>
+<p>The matrix covers local Linux/glibc x86-64 wheel builds. Published portable wheels,
+other architectures and operating systems, other SQLite builds and free-threaded Python
+remain unverified. The prior separate Beaver 2.5.0 run covered 12 local list and nine
+HTTP list tests. HTTP transport is outside this native client’s coverage denominator.</p>
+
+<h2>Coverage of the installed adapters</h2>
+<p>The Python report merges coverage from the system wheel’s full suites and the
+standalone wheel’s memory-only tests by source filename and branch arc.
+Coverage.py uses branch-aware <code>sys.monitoring</code> on 3.14 to record Python
+callbacks executed on Rust workers. The Rust report combines the system wheel’s
+raw LLVM records with the Rust reader contract test for the zero-length
+<code>Read</code> path. It counts branch outcomes by source span across
+monomorphizations. The raw profiles and reports for each wheel remain available
+separately in the evidence directory.</p>
+<table>
+<thead><tr><th>Scope</th><th>Lines hit / total</th><th>Branch outcomes hit / total</th></tr></thead>
+<tbody>
+<tr><td>Whole Python facade</td><td>491 / 491</td><td>130 / 130</td></tr>
+<tr><td>Python dictionary and database facade</td><td>334 / 334</td><td>100 / 100</td></tr>
+<tr><td>Python shared reader</td><td>11 / 11</td><td>4 / 4</td></tr>
+<tr><td>Python list facade</td><td>146 / 146</td><td>26 / 26</td></tr>
+<tr><td>Python system wheel alone</td><td>467 / 491</td><td>115 / 130</td></tr>
+<tr><td>Python standalone memory and rejection subset alone</td><td>308 / 491</td><td>61 / 130</td></tr>
+<tr><td>Rust first-party adapter and runtime</td><td>599 / 599</td><td>18 / 18</td></tr>
+<tr><td>Rust system wheel, raw LLVM report</td><td>598 / 602</td><td>17 / 18</td></tr>
+<tr><td>Rust system wheel plus reader test, including generated attribution</td><td>599 / 602</td><td>18 / 18</td></tr>
+<tr><td>PyO3-generated-only attribution within the raw figures</td><td>0 / 3</td><td>—</td></tr>
+<tr><td>Rust standalone memory and rejection subset, raw LLVM report</td><td>305 / 602</td><td>11 / 18</td></tr>
+</tbody>
+</table>
+<p>Every executable first-party line and every reported source branch outcome was
+exercised across the runs. Coverage.py excludes the static <code>TYPE_CHECKING</code>
+block. The raw system wheel misses <code>python.rs:331</code> and the true outcome
+of its zero-length buffer guard. The native reader test covers both. The remaining
+three zero-count line mappings belong to generated PyO3 wrappers at
+<code>python.rs:137</code>, <code>python.rs:176</code>, and <code>python/lists.rs:23</code>.
+Their Rust method bodies ran. Raw system-wheel LLVM region and function totals
+are 930 / 968 and 119 / 122. The source branch denominator comes from LLVM
+instrumentation and does not enumerate every implicit <code>?</code> error path.
+OS-level failures such as unavailable entropy or failure to start the Tokio
+runtime were outside this verification. The runner saves coverage.py JSON,
+LLVM JSON and LCOV, and annotated native line counts for review.</p>
+</body>
+</html>

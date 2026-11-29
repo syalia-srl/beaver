@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beaver Python priority queue client</title>
+<style>
+body{max-width:58rem;margin:2rem auto;padding:0 1rem;font:1rem/1.55 system-ui,sans-serif;color:#17232a}
+h1,h2,h3{line-height:1.2}pre{overflow:auto;padding:1rem;background:#eff3f4}code{font-size:.9em;overflow-wrap:anywhere}li{margin:.45rem 0}
+table{width:100%;border-collapse:collapse;margin:.75rem 0}th,td{border-bottom:1px solid #cbd4d8;padding:.45rem;text-align:left;vertical-align:top}
+</style>
+</head>
+<body>
+<h1>Beaver Python priority queue client</h1>
+<p>This slice binds the async Rust priority queue to Python and PyO3 only. The
+engine, schema, format helpers and list implementation are unchanged from the
+integrated base <code>ef8d2e7</code>.</p>
+
+<h2>Factory and item shape</h2>
+<pre><code>from beaver_spike import AsyncBeaverDB, QueueItem
+from pydantic import BaseModel
+
+
+class Job(BaseModel):
+    name: str
+
+
+async def main():
+    async with AsyncBeaverDB("example.db") as db:
+        queue = db.queue("jobs", model=Job)
+        await queue.put(Job(name="write"), priority=1.5)
+        await queue.put({"name": "read"}, priority="2.25")
+        head = await queue.peek()
+        item = await queue.get(block=True, timeout=5)
+        assert item.priority == 1.5 and item.data == Job(name="write")</code></pre>
+<p><code>AsyncBeaverDB.queue(name: str, model: type[BaseModel] | None = None)</code>
+returns <code>AsyncBeaverQueue[T]</code>. A non-string name raises
+<code>TypeError</code>; an empty name raises <code>ValueError</code>. Keyword
+arguments <code>password</code> and <code>secret</code> are not accepted and
+raise <code>TypeError</code>, matching the released factory.</p>
+<p><code>QueueItem</code> is a generic <code>NamedTuple</code> with the exact
+released field order:</p>
+<pre><code>QueueItem(priority: float, timestamp: float, data: T)
+item._fields == ("priority", "timestamp", "data")</code></pre>
+<p>Priority is an ascending number. Timestamp is Unix seconds assigned by the
+engine at insertion. Duplicate payloads occupy separate rows. Ordering is
+priority, timestamp, then implicit SQLite rowid.</p>
+
+<h2>Released operations</h2>
+<pre><code>await put(data: T, priority: float) -&gt; None
+await peek() -&gt; QueueItem[T] | None
+await get(block: bool = True, timeout: float | None = None) -&gt; QueueItem[T]
+await count() -&gt; int
+await clear() -&gt; None
+async for item in queue: ...
+await dump(fp: IO[str] | None = None, format: str = "json", indent: int = 2) -&gt; dict | None
+await dump_file(path, format: str = "json") -&gt; None
+await load(fp: IO[str], format: str = "json", strategy: str = "overwrite") -&gt; None</code></pre>
+<ul>
+<li><code>peek</code> returns <code>None</code> for an empty queue. <code>get(block=False)</code>
+on an empty queue raises <code>IndexError</code>. A blocking deadline raises
+<code>TimeoutError</code>. A database lock deadline raises
+<code>TransactionTimeoutError</code>, which is a distinct <code>TimeoutError</code>
+subclass.</li>
+<li><code>timeout</code> conversion: <code>None</code> waits indefinitely;
+positive infinity also waits indefinitely; zero and every negative value make one
+attempt without waiting for a writer lock; NaN raises <code>ValueError</code>; a
+finite value too large for <code>Duration</code> raises <code>ValueError</code>.
+<code>block=False</code> ignores the timeout argument entirely.</li>
+<li>A blocking get on an empty queue owned by a transaction requires a finite
+timeout or <code>block=False</code>; otherwise <code>ValueError</code> is raised
+and the error names the scoped handle.</li>
+</ul>
+
+<h2>Host codec, Pydantic and coercion</h2>
+<table>
+<thead><tr><th>Direction</th><th>Behavior</th></tr></thead>
+<tbody>
+<tr><td>Write data</td><td><code>BaseModel</code> uses <code>model_dump_json()</code>;
+everything else uses <code>json.dumps()</code> (Python extended JSON is retained).</td></tr>
+<tr><td>Read data</td><td>With a model, <code>model_validate_json()</code>; without
+one, <code>json.loads()</code>. Pydantic <code>ValidationError</code> and
+<code>JSONDecodeError</code> propagate unchanged.</td></tr>
+<tr><td>Priority</td><td><code>float(value)</code>: booleans become 1.0/0.0,
+numeric strings such as <code>"1.25"</code> are coerced, and nonnumeric values
+raise <code>TypeError</code> or <code>ValueError</code>.</td></tr>
+<tr><td>Extended JSON</td><td><code>NaN</code>, <code>Infinity</code> and
+<code>-Infinity</code> survive Python data and the raw SQLite text. A
+<code>NaN</code> priority reaches SQLite and is rejected by the <code>NOT NULL</code>
+constraint, surfacing as <code>RuntimeError</code>.</td></tr>
+</tbody>
+</table>
+<p>A Pydantic model does not validate <code>put</code> input before storage; it
+validates on read, exactly as the released client does. This keeps a rejected
+decode from destroying a row.</p>
+
+<h2>Decode before delete</h2>
+<p>Both typed and plain <code>get</code> use the native <code>get_with</code>
+path. The host decoder runs inside the dequeue operation before the
+<code>DELETE</code>. If <code>model_validate_json</code> or <code>json.loads</code>
+raises, the Python exception is re-raised and the row remains in the queue. The
+decoder is synchronous, non-reentrant and must not touch the database; this client
+only parses JSON and calls Pydantic.</p>
+
+<h2>Errors</h2>
+<table>
+<thead><tr><th>Engine condition</th><th>Python exception</th></tr></thead>
+<tbody>
+<tr><td><code>QueueEmpty</code></td><td><code>IndexError</code></td></tr>
+<tr><td><code>QueueTimeout</code></td><td><code>TimeoutError</code></td></tr>
+<tr><td><code>LockTimeout</code></td><td><code>TransactionTimeoutError</code></td></tr>
+<tr><td><code>Invalid</code>, <code>Json</code></td><td><code>ValueError</code></td></tr>
+<tr><td><code>UnsupportedSchema</code>, <code>LegacySchema</code></td><td><code>BeaverIncompatibleSchemaError</code></td></tr>
+<tr><td><code>SessionClosed</code></td><td><code>SessionClosedError</code></td></tr>
+<tr><td><code>SnapshotConflict</code></td><td><code>SnapshotConflictError</code></td></tr>
+<tr><td>Other SQL or <code>Cancelled</code></td><td><code>RuntimeError</code></td></tr>
+</tbody>
+</table>
+
+<h2>Interchange</h2>
+<p>JSON output has <code>metadata</code> with <code>type: "Queue"</code>,
+<code>name</code>, <code>count</code> and UTC <code>dump_date</code>, followed by
+<code>items</code>. JSONL has one item per line and a trailing newline. Both carry
+<code>priority</code>, <code>timestamp</code> and <code>data</code>.</p>
+<p><code>load</code> ignores metadata and imported timestamps, accepts blank JSONL
+lines, and assigns fresh timestamps. Parsing and codec work happen before the writer
+is acquired; the resulting batch is applied in one transaction. A parse error, a
+model error, a canceled caller or a failed SQL batch leaves the existing entries
+unchanged, including under <code>strategy="overwrite"</code>. Importing is done with
+<code>load_raw</code>, so Python extended JSON keeps its representation.</p>
+<p>A supplied output stream receives one staged write for JSON and a staged copy for
+JSONL, so a codec failure publishes nothing. <code>dump_file</code> stages in the
+destination directory and replaces the target only after the complete document is
+written. <code>dump()</code> returns the JSON document when <code>fp</code> is
+omitted; JSONL requires a stream.</p>
+
+<h2>Cancellation, GIL and lifetimes</h2>
+<p>A waiting <code>get</code> is an ordinary Python awaitable. The event loop keeps
+running and other tasks can put items while it waits. Cancelling the Python task
+drops the Rust future, which sets the engine cancellation flag, including while the
+operation is waiting for SQLite writer admission. A cancellation observed at the
+engine checkpoint prevents the delete or rolls the operation back. The committed
+row is still deleted at most once; delivery acknowledgment is not part of this
+protocol.</p>
+<p>The decoder is called from the engine's blocking worker through
+<code>Python::attach</code>, so it acquires the GIL only for the parse. The awaiting
+task has already released the GIL. The runtime shutdown hook joins workers while
+CPython can still attach foreign threads.</p>
+<p>A manager resolves its database or transaction on every operation. After
+<code>close</code> it raises <code>SessionClosedError</code>. Iteration takes one
+ordered snapshot and then yields owned values; later inserts or deletes do not
+extend or change it. Nested transactions leave their writes to the root; the root
+chooses commit or rollback, and a parent rollback undoes nested queue writes.</p>
+
+<h2>Mixed-process peer</h2>
+<p><code>tests/queue_client_peer.py</code> is a documented CLI for mixed
+producer/consumer tests:</p>
+<pre><code>python tests/queue_client_peer.py --db shared.db --queue race --role produce \
+  --id py --count 40 --ready ready-py --start start
+python tests/queue_client_peer.py --db shared.db --queue race --role consume \
+  --count 80 --timeout 30 --output delivered-py --ready ready-py --start start
+python tests/queue_client_peer.py --db shared.db --queue race --role raw-produce \
+  --count 40 --ready ready-raw --start start
+python tests/queue_client_peer.py --db shared.db --queue race --role hold \
+  --ready hold-ready</code></pre>
+<p>The <code>hold</code> role opens a write transaction, inserts an uncommitted
+item, writes the readiness marker and waits to be killed. The process matrix uses
+it to verify recovery from a killed writer.</p>
+
+<h2>Verification and coverage bounds</h2>
+<p>The installed wheel was validated on CPython 3.12.3 with system SQLite. The
+queue oracle ran 384 steps across two named queues and nine reopens. The physical
+file exchange ran in both directions with the separately installed
+<code>beaver-db==2.5.0</code>. Independent raw SQLite, Rust and Python processes
+produced and consumed 160 items on one file, and a writer kill recovered the
+committed item. The full Python suite, including the preserved list and dictionary
+tests, passed 54 cases.</p>
+<table>
+<thead><tr><th>Adapter scope</th><th>Lines</th><th>Branches</th><th>Outstanding</th></tr></thead>
+<tbody>
+<tr><td><code>python/beaver_spike/queues.py</code></td><td>116/116 (100%)</td><td>36/36 (100%)</td><td>none</td></tr>
+<tr><td>Whole installed Python facade</td><td>610/610</td><td>166/166</td><td>Union of system CPython 3.12 and standalone CPython 3.14.</td></tr>
+<tr><td>Queue PyO3 adapter</td><td>120/120 first-party locations</td><td>6/6</td><td>LCOV maps one additional generated attribute line at <code>queues.rs:50</code>. LLVM counts 136/138 line instances.</td></tr>
+<tr><td>First-party PyO3 adapters and runtime</td><td>668/668 distinct source locations</td><td>24/24</td><td>Installed wheel plus the native zero-length reader test.</td></tr>
+<tr><td>Raw CPython 3.12 wheel</td><td>742/748 LLVM line instances</td><td>See first-party union above</td><td>LCOV maps 672 distinct source locations, including four generated attribute locations. LLVM can attribute multiple expansions to one line.</td></tr>
+</tbody></table>
+<p>The integrated run passed 89 system-wheel tests, 11 standalone tests and three equal-version split-SQLite tests. Both list and queue oracles passed. Replaying the gate with only the restricted interpreter profile reduced the Rust adapter result to 286/668 lines and 13/24 branch outcomes and returned a failing exit code. Run <code>bash tests/verify_python_list.sh EVIDENCE_DIRECTORY REFERENCE_PYTHON</code> to rebuild and check both instrumented installations. The evidence directory must be new.</p>
+
+<h2>Engine notes</h2>
+<p>No engine defect was found. Two deliberate engine behaviors shape this adapter:
+the portable Rust JSON dump rejects nonfinite priority and timestamp, and the
+portable Rust parser rejects <code>NaN</code>/<code>Infinity</code>. The Python
+client therefore builds dumps from <code>snapshot_raw</code> and decodes with
+Python codecs. The shared engine files were not modified.</p>
+
+<h2>Reproduce</h2>
+<pre><code>cd spike/dict
+export CARGO_HOME=/path/to/cargo
+export CARGO_TARGET_DIR=/path/to/shared/target
+export SQLITE3_LIB_DIR=/path/to/linker/sqlite
+export LD_LIBRARY_PATH="$SQLITE3_LIB_DIR"
+maturin build --locked -i /path/to/python3.12 -o /path/to/wheels
+uv pip install --python /path/to/python3.12 --force-reinstall --no-deps /path/to/wheels/*.whl
+
+python -m pytest -q -c /dev/null -o asyncio_default_fixture_loop_scope=function \
+  tests/test_python_queue.py tests/test_python_list.py tests/test_python_slice.py \
+  tests/test_native_runtime.py tests/test_python_adapter.py
+python tests/queue_oracle.py
+python tests/queue_python_exchange.py check /path/to/released.db
+python tests/queue_python_exchange.py create /path/to/rust.db
+/path/to/reference/python tests/queue_exchange_25.py check_rust /path/to/rust.db
+BEAVER_PROCESS_BIN=/path/to/multiprocess-binary python tests/queue_process_matrix.py</code></pre>
+</body>
+</html>

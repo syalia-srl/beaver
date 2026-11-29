@@ -1,0 +1,15 @@
+[
+  ["clear", [], null],
+  ["fetch", ["absent", "fallback"], "fallback"],
+  ["set", ["κ", {"nested":[true,null,"ñ",17]}], null],
+  ["get", ["κ"], {"nested":[true,null,"ñ",17]}],
+  ["count", [], 1],
+  ["contains", ["κ"], true],
+  ["set", ["nullable", null], null],
+  ["fetch", ["nullable", 7], null],
+  ["pop", ["nullable",7], null],
+  ["pop", ["nullable",7], 7],
+  ["delete", ["κ"], null],
+  ["contains", ["κ"], false],
+  ["count", [], 0]
+]

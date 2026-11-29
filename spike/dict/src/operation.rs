@@ -1,0 +1,98 @@
+#[cfg(not(target_arch = "wasm32"))]
+use crate::Error;
+use crate::{Database, Result, Session, check_cancel};
+use rusqlite::Connection;
+use std::sync::atomic::AtomicBool;
+
+#[derive(Clone)]
+pub(crate) enum Owner {
+    Database(Database),
+    Session(Session),
+}
+
+impl Owner {
+    pub(crate) async fn session(&self, write: bool) -> Result<Session> {
+        match self {
+            Owner::Database(db) => db.session(write.then_some(true)).await,
+            Owner::Session(session) => Ok(session.clone()),
+        }
+    }
+
+    pub(crate) async fn operate<T: Send + 'static>(
+        &self,
+        write: bool,
+        operation: impl FnOnce(&Connection, &AtomicBool) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Owner::Database(db) = self {
+            return db
+                .operate(write, move |c, flag| {
+                    if write {
+                        return operation(c, flag);
+                    }
+                    // Keep all reads in the operation in the same snapshot.
+                    let snapshot = c.savepoint()?;
+                    let result = operation(&snapshot, flag)?;
+                    check_cancel(flag)?;
+                    snapshot.commit()?;
+                    Ok(result)
+                })
+                .await;
+        }
+        let session = self.session(write).await?;
+        let result = session
+            .run(move |c, flag| {
+                let savepoint = c.savepoint()?;
+                #[cfg(not(target_arch = "wasm32"))]
+                if write {
+                    reserve_write(&savepoint)?;
+                }
+                let result = operation(&savepoint, flag)?;
+                check_cancel(flag)?;
+                savepoint.commit()?;
+                Ok(result)
+            })
+            .await?;
+        if write && matches!(self, Owner::Database(_)) {
+            session.finish(true).await?;
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn reserve_write(c: &Connection) -> Result<()> {
+    use rusqlite::TransactionState;
+
+    let state = c.transaction_state(Some("main"))?;
+    if state == TransactionState::Write {
+        return Ok(());
+    }
+    // Acquire the writer before reading data. This opens a
+    // SQLite write transaction even though the statement changes no rows.
+    let mut statement = c.prepare_cached("UPDATE __beaver_dicts__ SET value=value WHERE 0")?;
+    let mut attempt = 0;
+    loop {
+        match statement.execute([]).map_err(Error::from) {
+            Err(Error::LockTimeout) if state == TransactionState::Read => {
+                if attempt == 0 {
+                    let mode: String =
+                        c.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+                    if mode != "wal" {
+                        // A rollback-journal writer may need this reader to
+                        // release its lock before it can commit.
+                        return Err(Error::SnapshotConflict);
+                    }
+                }
+                // SQLite bypasses the busy handler on promotion. In WAL a
+                // writer can finish while we retain our snapshot. If it
+                // committed changes, SQLite will return BUSY_SNAPSHOT.
+                if !crate::sqlite_busy(attempt) {
+                    return Err(Error::LockTimeout);
+                }
+                attempt = (attempt + 1).min(9);
+            }
+            result => return result.map(|_| ()),
+        }
+    }
+}

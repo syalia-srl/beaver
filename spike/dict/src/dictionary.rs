@@ -1,0 +1,474 @@
+#[cfg(not(target_arch = "wasm32"))]
+use crate::operation::reserve_write;
+use crate::{
+    Database, Error, Result, Session, check_cancel,
+    json::batch_entries,
+    operation::Owner,
+    security::{Credential, now},
+};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::sync::{Arc, atomic::AtomicBool};
+use zeroize::Zeroizing;
+
+#[derive(Clone)]
+pub struct Dictionary {
+    name: String,
+    owner: Owner,
+    credential: Option<Arc<Credential>>,
+}
+
+pub type SetEntry = (String, Value, Option<f64>);
+pub type ItemPage = Vec<(String, Value)>;
+
+#[derive(Clone, Copy)]
+pub struct PageSize(u16);
+
+impl PageSize {
+    pub const DEFAULT: Self = Self(64);
+
+    pub fn new(rows: u16) -> Result<Self> {
+        if (1..=1024).contains(&rows) {
+            Ok(Self(rows))
+        } else {
+            Err(Error::Invalid(
+                "page size must be between 1 and 1024".into(),
+            ))
+        }
+    }
+}
+
+pub struct ItemCursor {
+    dictionary: Dictionary,
+    size: PageSize,
+    after: Option<String>,
+    exhausted: bool,
+}
+
+impl ItemCursor {
+    /// Sorted keyset scan. Outside a session each page sees a new snapshot.
+    pub async fn next_page(&mut self) -> Result<ItemPage> {
+        if self.exhausted {
+            return Ok(Vec::new());
+        }
+        let page = self
+            .dictionary
+            .items_page(self.after.as_deref(), self.size)
+            .await?;
+        self.exhausted = page.len() < usize::from(self.size.0);
+        if let Some((last, _)) = page.last() {
+            self.after = Some(last.clone());
+        }
+        Ok(page)
+    }
+}
+
+impl Database {
+    pub fn dict(&self, name: &str) -> Dictionary {
+        Dictionary::new(Owner::Database(self.clone()), name)
+    }
+
+    pub async fn encrypted_dict(&self, name: &str, secret: String) -> Result<Dictionary> {
+        self.dict(name).with_secret(secret).await
+    }
+}
+
+impl Session {
+    pub fn dict(&self, name: &str) -> Dictionary {
+        Dictionary::new(Owner::Session(self.borrowed()), name)
+    }
+
+    pub async fn encrypted_dict(&self, name: &str, secret: String) -> Result<Dictionary> {
+        self.dict(name).with_secret(secret).await
+    }
+
+    /// Spike adapter for existing language builds. New callers should use Dictionary.
+    pub async fn call(
+        &self,
+        op: String,
+        name: String,
+        key: String,
+        value: Value,
+        ttl: Option<f64>,
+    ) -> Result<Value> {
+        let dict = self.dict(&name);
+        match op.as_str() {
+            "set" => Ok(json!(dict.set(&key, value, ttl).await?)),
+            "get" => dict.get(&key).await,
+            "fetch" => dict.fetch(&key, value).await,
+            "pop" => dict.pop(&key, value).await,
+            "delete" => Ok(json!(dict.delete(&key).await?)),
+            "clear" => Ok(json!(dict.clear().await?)),
+            "contains" => Ok(json!(dict.contains(&key).await?)),
+            "count" => Ok(json!(dict.count().await?)),
+            "items" => Ok(json!(dict.items().await?)),
+            "batch" => Ok(json!(
+                dict.set_batch(batch_entries(serde_json::from_value(value)?))
+                    .await?
+            )),
+            _ => Err(Error::Invalid(format!("unknown operation: {op}"))),
+        }
+    }
+}
+
+impl Dictionary {
+    fn new(owner: Owner, name: &str) -> Self {
+        Self {
+            name: name.into(),
+            owner,
+            credential: None,
+        }
+    }
+
+    async fn with_secret(mut self, secret: String) -> Result<Self> {
+        let secret = Zeroizing::new(secret);
+        validate_namespace(&self.name)?;
+        let name = self.name.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Owner::Database(db) = &self.owner {
+            self.credential = Some(Arc::new(
+                db.operate(true, move |c, _| Credential::open(c, &name, &secret))
+                    .await?,
+            ));
+            return Ok(self);
+        }
+        let session = self.owner.session(true).await?;
+        let credential = session
+            .run(move |c, flag| {
+                let savepoint = c.savepoint()?;
+                #[cfg(not(target_arch = "wasm32"))]
+                reserve_write(&savepoint)?;
+                let credential = Credential::open(&savepoint, &name, &secret)?;
+                check_cancel(flag)?;
+                savepoint.commit()?;
+                Ok(credential)
+            })
+            .await?;
+        if matches!(self.owner, Owner::Database(_)) {
+            session.finish(true).await?;
+        }
+        self.credential = Some(Arc::new(credential));
+        Ok(self)
+    }
+
+    /// Reuse an authenticated dictionary inside a scope. Metadata is checked again.
+    pub fn in_session(&self, session: &Session) -> Self {
+        Self {
+            owner: Owner::Session(session.borrowed()),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) async fn operate<T: Send + 'static>(
+        &self,
+        write: bool,
+        operation: impl FnOnce(&Connection, &str, Option<&Credential>, &AtomicBool) -> Result<T>
+        + Send
+        + 'static,
+    ) -> Result<T> {
+        validate_namespace(&self.name)?;
+        let name = self.name.clone();
+        let credential = self.credential.clone();
+        let operation = move |c: &Connection, flag: &AtomicBool| {
+            Credential::authorize(c, &name, credential.as_deref())?;
+            operation(c, &name, credential.as_deref(), flag)
+        };
+        self.owner.operate(write, operation).await
+    }
+
+    pub async fn set(&self, key: &str, value: Value, ttl: Option<f64>) -> Result<()> {
+        let key = key.to_owned();
+        self.operate(true, move |c, name, credential, _| {
+            set(c, name, credential, &key, &value, ttl)
+        })
+        .await
+    }
+
+    pub async fn set_typed<T: Serialize>(
+        &self,
+        key: &str,
+        value: T,
+        ttl: Option<f64>,
+    ) -> Result<()> {
+        self.set(key, to_json(value)?, ttl).await
+    }
+
+    /// For a top-level untyped value, use [Self::get]. For an untyped field
+    /// inside a Serde type, use [crate::deserialize_json_value] as its
+    /// `deserialize_with` hook to preserve all JSON property names.
+    pub async fn get_typed<T: DeserializeOwned>(&self, key: &str) -> Result<T> {
+        Ok(serde_json::from_value(self.get(key).await?)?)
+    }
+
+    async fn lookup(&self, key: &str, pop: bool) -> Result<Option<Value>> {
+        let lookup_key = key.to_owned();
+        let write = pop || cfg!(target_arch = "wasm32");
+        let (value, expired_at) = self.operate(write, move |c, name, credential, _| {
+            let row: Option<(String, Option<f64>)> = c
+                .prepare_cached(
+                    "SELECT value,expires_at FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=? AND key COLLATE BINARY=?",
+                )?
+                .query_row(params![name, lookup_key], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()?;
+            let Some((raw, expires)) = row else {
+                return Ok((None, None));
+            };
+            let cutoff = expires.map(|_| now());
+            let expired_at = cutoff.filter(|cutoff| expires.is_some_and(|expiry| expiry < *cutoff));
+            let value = if expired_at.is_some() {
+                None
+            } else {
+                Some(Credential::decode(credential, &raw)?)
+            };
+            if write && (expired_at.is_some() || pop) {
+                delete(c, name, &lookup_key)?;
+            }
+            Ok((value, expired_at))
+        })
+        .await?;
+        if let Some(cutoff) = expired_at.filter(|_| !write) {
+            let key = key.to_owned();
+            self.operate(true, move |c, name, _, _| {
+                // A concurrent writer may have refreshed or removed the row.
+                c.prepare_cached(
+                    "DELETE FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=?
+                     AND key COLLATE BINARY=? AND expires_at<?",
+                )?
+                .execute(params![name, key, cutoff])?;
+                Ok(())
+            })
+            .await?;
+        }
+        Ok(value)
+    }
+
+    pub async fn get(&self, key: &str) -> Result<Value> {
+        self.lookup(key, false)
+            .await?
+            .ok_or_else(|| Error::Missing(key.into()))
+    }
+
+    pub async fn fetch(&self, key: &str, default: Value) -> Result<Value> {
+        Ok(self.lookup(key, false).await?.unwrap_or(default))
+    }
+
+    pub async fn pop(&self, key: &str, default: Value) -> Result<Value> {
+        Ok(self.lookup(key, true).await?.unwrap_or(default))
+    }
+
+    pub async fn delete(&self, key: &str) -> Result<()> {
+        let key = key.to_owned();
+        self.operate(true, move |c, name, _, _| delete(c, name, &key))
+            .await
+    }
+
+    pub async fn clear(&self) -> Result<()> {
+        self.operate(true, |c, name, _, _| clear(c, name)).await
+    }
+
+    pub async fn contains(&self, key: &str) -> Result<bool> {
+        let key = key.to_owned();
+        self.operate(false, move |c, name, _, _| {
+            Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=? AND key COLLATE BINARY=?)",
+                params![name, key],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+    }
+
+    pub async fn count(&self) -> Result<u64> {
+        self.operate(false, |c, name, _, _| count(c, name)).await
+    }
+
+    pub async fn set_batch(&self, entries: Vec<SetEntry>) -> Result<()> {
+        self.operate(true, move |c, name, credential, flag| {
+            for (key, value, ttl) in entries {
+                check_cancel(flag)?;
+                set(c, name, credential, &key, &value, ttl)?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn items_page(&self, after: Option<&str>, size: PageSize) -> Result<ItemPage> {
+        let after = after.map(str::to_owned);
+        self.operate(false, move |c, name, credential, flag| {
+            let mut result = Vec::with_capacity(usize::from(size.0));
+            scan(
+                c,
+                name,
+                credential,
+                after.as_deref(),
+                i64::from(size.0),
+                flag,
+                |key, value| {
+                    result.push((key, value));
+                    Ok(())
+                },
+            )?;
+            Ok(result)
+        })
+        .await
+    }
+
+    pub fn items_cursor(&self, size: PageSize) -> ItemCursor {
+        ItemCursor {
+            dictionary: self.clone(),
+            size,
+            after: None,
+            exhausted: false,
+        }
+    }
+
+    /// Compatibility method for small collections. Use items_cursor for bounded scans.
+    pub async fn items(&self) -> Result<ItemPage> {
+        self.operate(false, |c, name, credential, flag| {
+            let mut result = Vec::new();
+            scan(c, name, credential, None, -1, flag, |key, value| {
+                result.push((key, value));
+                Ok(())
+            })?;
+            Ok(result)
+        })
+        .await
+    }
+
+    pub async fn keys_page(&self, after: Option<&str>, size: PageSize) -> Result<Vec<String>> {
+        self.scan_keys(after, i64::from(size.0)).await
+    }
+
+    pub async fn keys(&self) -> Result<Vec<String>> {
+        self.scan_keys(None, -1).await
+    }
+
+    async fn scan_keys(&self, after: Option<&str>, limit: i64) -> Result<Vec<String>> {
+        let after = after.map(str::to_owned);
+        self.operate(false, move |c, name, _, flag| {
+            let mut statement = c.prepare_cached(if after.is_some() {
+                "SELECT key FROM __beaver_dicts__
+                 WHERE dict_name COLLATE BINARY=?1 AND key COLLATE BINARY>?2
+                 ORDER BY key COLLATE BINARY LIMIT ?3"
+            } else {
+                "SELECT key FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=?1
+                 ORDER BY key COLLATE BINARY LIMIT ?3"
+            })?;
+            let mut result = Vec::new();
+            let mut rows = statement.query(params![name, after, limit])?;
+            while let Some(row) = rows.next()? {
+                check_cancel(flag)?;
+                result.push(row.get(0)?);
+            }
+            Ok(result)
+        })
+        .await
+    }
+
+    pub async fn values(&self) -> Result<Vec<Value>> {
+        Ok(self
+            .items()
+            .await?
+            .into_iter()
+            .map(|(_, value)| value)
+            .collect())
+    }
+}
+
+fn validate_namespace(name: &str) -> Result<()> {
+    match name {
+        "" => Err(Error::Invalid("dictionary name must be nonempty".into())),
+        "__metadata__" | "__security__" | "__beaver_event_registry__" => {
+            Err(Error::ReservedNamespace(name.into()))
+        }
+        _ => Ok(()),
+    }
+}
+
+// JSON has no nonfinite values. Serde JSON normalizes nonfinite floats to null.
+fn to_json<T: Serialize>(value: T) -> Result<Value> {
+    Ok(crate::parse_json(&serde_json::to_string(&value)?)?)
+}
+
+pub(crate) fn set(
+    c: &Connection,
+    name: &str,
+    credential: Option<&Credential>,
+    key: &str,
+    value: &Value,
+    ttl: Option<f64>,
+) -> Result<()> {
+    let expiry = ttl
+        .map(|ttl| {
+            let expiry = now() + ttl;
+            if ttl > 0. && expiry.is_finite() {
+                Ok(expiry)
+            } else {
+                Err(Error::InvalidTtl)
+            }
+        })
+        .transpose()?;
+    let raw = Credential::encode(credential, value)?;
+    c.prepare_cached(
+        "INSERT INTO __beaver_dicts__ (dict_name,key,value,expires_at) VALUES (?,?,?,?)
+         ON CONFLICT(dict_name COLLATE BINARY,key COLLATE BINARY) DO UPDATE
+         SET value=excluded.value, expires_at=excluded.expires_at",
+    )?
+    .execute(params![name, key, raw, expiry])?;
+    Ok(())
+}
+
+fn delete(c: &Connection, name: &str, key: &str) -> Result<()> {
+    if c.execute(
+        "DELETE FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=? AND key COLLATE BINARY=?",
+        params![name, key],
+    )? == 0
+    {
+        return Err(Error::Missing(key.into()));
+    }
+    Ok(())
+}
+
+pub(crate) fn clear(c: &Connection, name: &str) -> Result<()> {
+    c.execute(
+        "DELETE FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=?",
+        [name],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn count(c: &Connection, name: &str) -> Result<u64> {
+    let count: i64 = c.query_row(
+        "SELECT count(*) FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=?",
+        [name],
+        |row| row.get(0),
+    )?;
+    Ok(count as u64)
+}
+
+pub(crate) fn scan(
+    c: &Connection,
+    name: &str,
+    credential: Option<&Credential>,
+    after: Option<&str>,
+    limit: i64,
+    flag: &AtomicBool,
+    mut visit: impl FnMut(String, Value) -> Result<()>,
+) -> Result<()> {
+    let mut statement = c.prepare_cached(if after.is_some() {
+        "SELECT key,value FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=?1 AND key COLLATE BINARY>?2 ORDER BY key COLLATE BINARY LIMIT ?3"
+    } else {
+        "SELECT key,value FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=?1 ORDER BY key COLLATE BINARY LIMIT ?3"
+    })?;
+    let mut rows = statement.query(params![name, after, limit])?;
+    while let Some(row) = rows.next()? {
+        check_cancel(flag)?;
+        visit(
+            row.get(0)?,
+            Credential::decode(credential, &row.get::<_, String>(1)?)?,
+        )?;
+    }
+    Ok(())
+}

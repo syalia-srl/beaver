@@ -1,0 +1,143 @@
+# Async transactional dictionaries, lists, queues and time logs
+
+Migration work lives on the long-lived `rust-core` branch. Hold code changes to
+`main` until the migration decision. This directory is an independent package
+so the reference implementation and its released Python import can run beside it.
+
+One Rust crate owns SQLite operations, key identity, JSON values, TTL, batch
+savepoints, time-ordered logs and transaction leases. Native calls use Tokio's blocking pool for
+SQLite. PyO3 bridges Rust futures to asyncio. The browser compiles rusqlite
+and SQLite into WASM and runs the module in a dedicated worker. An OPFS
+sync-access-handle pool persists the database across worker lifetimes.
+
+## Python
+
+```python
+from beaver_spike import AsyncBeaverDB
+
+async def example(path):
+    async with AsyncBeaverDB(path) as db:
+        prefs = db.dict("prefs")
+        async with db.transaction():
+            await prefs.set("theme", "dark")
+            assert await prefs.get("theme") == "dark"
+```
+
+## Rust
+
+```rust
+let db = beaver_dict::Database::open(path).await?;
+let tx = db.transaction().await?;
+tx.dict("prefs").set("theme", serde_json::json!("dark"), None).await?;
+tx.finish(true).await?;
+```
+
+Dropping the last unfinished transaction handle rolls it back. Operations on
+the database wait for an active transaction to finish. Use the transaction
+handle for calls inside its scope.
+
+## JavaScript
+
+```javascript
+import {AsyncBeaverDB} from "./web/beaver.js";
+
+const db = await new AsyncBeaverDB("/example.db").connect();
+await db.transaction(async tx => {
+    await tx.dict("prefs").set("theme", "dark");
+});
+await db.close();
+```
+
+Import the module from a dedicated worker on a secure origin or localhost.
+Use the callback's scoped handle for every operation inside the transaction.
+An operation on the outer handle queues behind the transaction. Python
+identifies the owning asyncio task and keeps the existing context-manager syntax.
+
+## Reproduce
+
+Run in this directory. The native Linux build requires a C compiler and the host SQLite shared library. See the [Python build prerequisites](README-PYTHON.md) for the linker setup. The WASM build
+also requires a Clang installation with the wasm32 backend. Match the
+wasm-bindgen CLI to Cargo.lock. The browser test starts its own local HTTP server.
+
+```bash
+cargo test --locked
+python3.12 -m venv .venv
+. .venv/bin/activate
+pip install 'maturin>=1.8,<2' playwright pytest pytest-asyncio
+maturin build --locked -i python
+pip install target/wheels/*.whl
+python tests/python_contract.py
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+CC_wasm32_unknown_unknown=clang cargo build --locked --target wasm32-unknown-unknown
+wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/debug/beaver_dict.wasm
+playwright install chromium
+python tests/browser.py
+python tests/browser_exchange.py
+```
+
+Set CHROMIUM to use an existing Chromium executable. To compare against the
+released Python interface, install beaver-db==2.5.0 in a separate environment.
+Run the following with REFERENCE_PYTHON set to that environment's interpreter.
+
+```bash
+BEAVER_REFERENCE=1 "$REFERENCE_PYTHON" tests/python_contract.py
+python tests/exchange.py "$REFERENCE_PYTHON"
+```
+
+## Time log
+
+`Database::log(name)` and `indexed_log(name, fields)` append timestamped JSON
+entries, query an inclusive range with dotted-field filters, maintain the
+released `__beaver_field_index__` side tables, and expose a cancellable
+timestamp-cursor live stream. The [log binding contract](LOG-BINDING-CONTRACT.html)
+defines value, error, raw codec and feature mappings for the Python and
+JavaScript adapters.
+
+```rust
+let log = db.indexed_log("audit", vec!["actor".into()])?;
+log.append_at(serde_json::json!({"actor": "reader"}), Some(1.0)).await?;
+let page = log.range(beaver_dict::LogRange::new().limit(10)).await?;
+```
+
+The log slice has no gate script yet; measure its three modules by hand as
+[LOG-VALIDATION.html](LOG-VALIDATION.html) documents:
+
+```bash
+# instrumented `cargo test --test log --test log_process -- --include-ignored`,
+# then llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
+```
+
+## Dictionary contract and verification
+
+The [Rust contract](BINDING-CONTRACT.md) defines transactions, physical TTL
+visibility, encrypted dictionary authentication and the Beaver 2.5 interchange
+formats. The [Python guide](README-PYTHON.md) covers Pydantic models, task
+ownership and file-like input. The [JavaScript guide](JS-GUIDE.md) covers
+callback scopes, worker storage and staged file output.
+
+The migration includes CRUD, paginated iteration, transactional batches, typed
+values, encrypted namespaces and atomic JSON/JSONL import. Native tests check
+the schema, timeouts, cancellation, recovery and encrypted exchange against
+2.5. The same 13 public operation cases run on Rust, both installed Python
+implementations and a real browser worker. Additional client tests exercise
+runtime-specific lifecycle and error behavior. The browser exchange test
+moves JSON and JSONL from Python to Chromium and back and checks the resulting
+objects, including literal JSON property names.
+
+Run the opt-in Rust interchange test with a Python environment containing the
+published beaver-db[security]==2.5.0. The environment used to test the new
+wheel also needs pytest and pytest-asyncio for its Python-specific tests.
+
+```bash
+REFERENCE_PYTHON="$REFERENCE_PYTHON" cargo test --locked -- --include-ignored
+python -m pytest -q -o asyncio_mode=auto tests/test_python_slice.py tests/test_native_runtime.py
+```
+
+The Python package is installed as beaver_spike so both implementations can
+be tested independently. The browser uses one OPFS worker per origin and the
+JavaScript Number safe-integer range. Browser import and export stage full
+payloads in memory. Python typed JSON loads and formatted JSON dumps can
+also materialize the whole document. Measure workload capacity separately
+before sizing a deployment. Other modalities, events and the sync facade
+follow separate migration decisions.

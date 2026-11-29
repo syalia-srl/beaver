@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beaver shared Rust core coverage</title>
+<style>
+body { font: 1rem/1.55 system-ui, sans-serif; margin: 0; color: #19252e; background: #f8fafb; }
+main { max-width: 69rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+h1, h2 { line-height: 1.2; }
+.table, pre { overflow: auto; background: white; border: 1px solid #ccd8df; border-radius: .5rem; }
+table { border-collapse: collapse; width: 100%; white-space: nowrap; }
+th, td { padding: .6rem .8rem; border-bottom: 1px solid #dce5eb; text-align: right; }
+th:first-child { text-align: left; }
+thead, tbody tr:last-child { background: #e3eef4; }
+pre { padding: 1rem; }
+code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body><main>
+<h1>Beaver shared Rust core coverage</h1>
+<p><strong>1,724/1,724 executable lines and 276/276 branch outcomes</strong> across nine shared modules. The measured source is <code>2d21ae2</code> on <code>rust-core-final-coverage</code>, based on integrated commit <code>94f8d62</code>.</p>
+<p>The initial audit at <code>05ec3e8</code> measured 1,724/1,725 lines and 272/278 branch outcomes. Three dictionary column predicates, the trigger predicate, and the first native busy callback with cancellation already set now execute in tests. The only constructor puts the connection guard in the lease. Session close and invalidation take the enclosing lease, and only its destructor takes the guard. The explicit ownership assertion replaces the unreachable empty-guard return, removing one executable line and the two outcomes of that conditional. The destructor still transfers the guard into blocking rollback when a Tokio handle exists and rolls back directly otherwise.</p>
+<h2>Exact counters</h2>
+<p>Each cell gives executable lines followed by branch outcomes. The combined column is a union by source line and by LLVM source range and direction. A hit in any compatible lane covers the corresponding item. The TSV ledgers retain every measured row and outcome, including per-lane misses and absent target mappings.</p>
+<div class="table"><table>
+<thead><tr><th scope="col">Module</th><th scope="col">Native</th><th scope="col">CPython 3.12</th><th scope="col">CPython 3.14</th><th scope="col">Chromium</th><th scope="col">Node worker</th><th scope="col">Combined</th></tr></thead>
+<tbody>
+<tr><th scope='row'>dictionary.rs</th><td>362/363 · 35/36</td><td>252/363 · 21/36</td><td>147/363 · 10/36</td><td>255/356 · 27/34</td><td>108/356 · 7/34</td><td>363/363 · 36/36</td></tr>
+<tr><th scope='row'>format.rs</th><td>180/180 · 30/30</td><td>172/180 · 29/30</td><td>157/180 · 21/30</td><td>144/152 · 29/30</td><td>0/152 · 0/30</td><td>180/180 · 30/30</td></tr>
+<tr><th scope='row'>fracdex.rs</th><td>38/38 · 12/12</td><td>34/38 · 9/12</td><td>22/38 · 5/12</td><td>34/38 · 9/12</td><td>25/38 · 6/12</td><td>38/38 · 12/12</td></tr>
+<tr><th scope='row'>json.rs</th><td>111/111 · 10/10</td><td>83/111 · 8/10</td><td>52/111 · 3/10</td><td>92/111 · 8/10</td><td>46/111 · 3/10</td><td>111/111 · 10/10</td></tr>
+<tr><th scope='row'>lib.rs</th><td>448/448 · 104/104</td><td>394/448 · 66/104</td><td>317/448 · 46/104</td><td>294/346 · 50/78</td><td>272/346 · 41/78</td><td>467/467 · 104/104</td></tr>
+<tr><th scope='row'>list.rs</th><td>321/321 · 36/36</td><td>293/321 · 35/36</td><td>87/321 · 6/36</td><td>262/317 · 32/36</td><td>121/317 · 11/36</td><td>321/321 · 36/36</td></tr>
+<tr><th scope='row'>list_schema.rs</th><td>81/81 · 18/18</td><td>56/81 · 9/18</td><td>45/81 · 6/18</td><td>56/81 · 9/18</td><td>45/81 · 6/18</td><td>81/81 · 18/18</td></tr>
+<tr><th scope='row'>operation.rs</th><td>62/64 · 18/18</td><td>50/64 · 10/18</td><td>45/64 · 9/18</td><td>25/25 · 2/2</td><td>25/25 · 2/2</td><td>64/64 · 18/18</td></tr>
+<tr><th scope='row'>security.rs</th><td>99/99 · 12/12</td><td>92/99 · 8/12</td><td>23/99 · 0/12</td><td>94/99 · 10/12</td><td>88/99 · 7/12</td><td>99/99 · 12/12</td></tr>
+<tr><th scope='row'>Total</th><td>1702/1705 · 275/276</td><td>1426/1705 · 195/276</td><td>895/1705 · 106/276</td><td>1256/1525 · 176/232</td><td>730/1525 · 83/232</td><td>1724/1724 · 276/276</td></tr>
+</tbody></table></div>
+<p>The nine modules include their target-specific production mappings. The shared-core scope omits the Python and web binding modules, including the web storage adapter introduced on the integrated base, and the existing test-only source. The separate browser gate executes the web storage adapter and records 14/14 branch outcomes and 126/126 regions for it. The shared-core audit applies no reachability waiver.</p>
+<h2>Coverage and release verification</h2>
+<ul>
+<li>Native instrumented and optimized suites passed, including both explicit exchanges with installed <code>beaver-db==2.5.0</code>. The suite exercised cancellation, transactions and drop rollback on and outside Tokio, and multi-process contention.</li>
+<li>Instrumented Chromium 159.0.8154.6 passed 2,501 list and interchange, 143 dictionary, 63 focused error, and 61 pool assertions. It captured 21 execution snapshots. The separate Node 22.22.2 worker ran the Rust SQLite probe and captured one snapshot.</li>
+<li>Fresh installed instrumented wheels passed 61 CPython 3.12 and 11 CPython 3.14 pytest cases, plus the 3.12 list oracle (768 steps), dictionary contract, file and dump exchanges, split SQLite and adapter coverage gate. The optimized wheels passed 36 and 11 pytest cases respectively, and the optimized 3.12 installation passed the oracle, dictionary contract and cross-client exchanges.</li>
+<li>The optimized Wasm browser package passed the list, dictionary, focused-error and pool suites, plus JSON and JSONL exchange with the installed reference. Three mixed Rust/Python runs each verified 320 ordered appends and 320 unique removals across four processes, plus SQLite integrity.</li>
+</ul>
+<h2>Negative checks</h2>
+<p>Replaying the same native executables with only the three new regressions skipped preserved 1,724/1,724 lines and reduced branch coverage to 271/276. The exact gate exited 1. The five misses were the cancellation predicate at lib.rs:326, the type, nullability and primary-key predicates at lib.rs:470–472, and the trigger predicate at lib.rs:508. The unchanged browser, Node and wheel profiles were included in both runs.</p>
+<p>Changing the recorded CPython 3.12 <code>lib.rs</code> digest made the gate reject that lane.</p>
+<h2>Build provenance and reproduction</h2>
+<p>All five linked profiles were regenerated from the isolated worktree. The build used Rust 1.96.0 with LLVM 22.1.2, clang 18.1.3, wasm-bindgen 0.2.130 and the locked Cargo dependencies. Native and both Rust extensions linked the system SQLite 3.45.1. The CPython 3.14 stdlib used SQLite 3.50.4 for the incompatible-library check. Wasm used its locked bundled SQLite dependencies. CPython versions were 3.12.3 and 3.14.4.</p>
+<p>On <code>/mnt/data/beaver-final-evidence</code>, <code>coverage-run.sh</code> records the exact lane commands and cache locations, <code>release-run.sh</code> records optimized builds and checks, and <code>audit.sh</code> replays the negative coverage check. The manifest records all five linked-object and profile pairs, their source root, and all nine source digests. <code>provenance.txt</code> records the measured revision, toolchain, Cargo.lock and source digests. <code>input-sha256.txt</code> records linked-object and profile digests. The <code>*.log</code> and <code>*.exit</code> files retain runner output and status.</p>
+<pre><code># Recheck the retained coverage artifacts from spike/dict
+e=/mnt/data/beaver-final-evidence
+llvm="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
+python3 coverage/whole_core.py "$e/manifest.json" "$e/recheck" \
+  --llvm-cov "$llvm/llvm-cov" --expect-lines 1724 --expect-branches 276
+
+# Replay the retained negative profile, which must exit 1
+python3 coverage/whole_core.py "$e/negative/manifest.json" "$e/negative/recheck" \
+  --llvm-cov "$llvm/llvm-cov" --expect-lines 1724 --expect-branches 276</code></pre>
+<p>The collector checks for exactly the five lanes, byte-compares every mapped source file to the audited snapshot, validates each recorded source digest, requires mapped lines for all nine modules in every lane, rejects LLVM diagnostics, and fails if either exact measured denominator or any covered count differs from the claim.</p>
+</main></body>
+</html>

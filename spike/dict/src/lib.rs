@@ -1,0 +1,736 @@
+//! Async dictionary, list, priority queue and time-log storage sharing Beaver
+//! 2.5's SQLite format.
+mod dictionary;
+mod field_index;
+mod format;
+mod fracdex;
+mod json;
+mod list;
+mod list_schema;
+mod log;
+mod log_schema;
+mod operation;
+mod queue;
+mod queue_schema;
+mod security;
+
+pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry};
+pub use format::{Format, LoadStrategy, StagedOutput};
+pub use json::{deserialize_json_value, parse_json, parse_json_slice, parse_list_json};
+pub use list::{List, ListBatch, ListSlice};
+pub use log::{
+    CancelToken, FieldIndex, Filter, Log, LogCursor, LogItem, LogRange, Operator, Order, QueryPlan,
+};
+pub use queue::{Queue, QueueItem};
+
+use async_lock::{Mutex as AsyncMutex, MutexGuardArc};
+use futures_lite::future::race;
+use rusqlite::{Connection, ErrorCode};
+use std::sync::{
+    Arc, Mutex, Weak,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::Duration;
+use web_time::Instant;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Sql(rusqlite::Error),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error("get from an empty queue")]
+    QueueEmpty,
+    #[error("timeout expired while waiting for a queue item")]
+    QueueTimeout,
+    #[error("missing key: {0}")]
+    Missing(String),
+    #[error("list index out of range: {0}")]
+    ListIndex(i64),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("ttl_seconds must be finite and positive")]
+    InvalidTtl,
+    #[error("reserved dictionary namespace: {0}")]
+    ReservedNamespace(String),
+    #[error("unsupported database format: {0}")]
+    UnsupportedSchema(String),
+    #[error("legacy Beaver table: {0}")]
+    LegacySchema(String),
+    #[error("dictionary credentials are required")]
+    CredentialsRequired,
+    #[error("incorrect dictionary credentials")]
+    IncorrectCredentials,
+    #[error("invalid or changed dictionary security metadata")]
+    SecurityMetadata,
+    #[error("cannot enable encryption on a nonempty plaintext dictionary")]
+    PlaintextDictionary,
+    #[error("cannot authenticate stored ciphertext")]
+    Ciphertext,
+    #[error("secure randomness unavailable")]
+    Randomness,
+    #[error("database lock wait timed out")]
+    LockTimeout,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[error(
+        "cannot promote the read snapshot to a writer; roll back and start a write transaction"
+    )]
+    SnapshotConflict,
+    #[error("session closed")]
+    SessionClosed,
+    #[error("operation canceled")]
+    Cancelled,
+    #[error("SQLite connection could not be returned to autocommit")]
+    UnusableConnection,
+    #[error("database worker failed: {0}")]
+    Worker(String),
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(&error, rusqlite::Error::SqliteFailure(code, _)
+            if code.extended_code == rusqlite::ffi::SQLITE_BUSY_SNAPSHOT)
+        {
+            return Self::SnapshotConflict;
+        }
+        match error.sqlite_error_code() {
+            Some(ErrorCode::DatabaseBusy) => Self::LockTimeout,
+            #[cfg(target_arch = "wasm32")]
+            Some(ErrorCode::DatabaseLocked) => Self::LockTimeout,
+            Some(ErrorCode::NotADatabase) => Self::UnsupportedSchema("expected SQLite".into()),
+            _ => Self::Sql(error),
+        }
+    }
+}
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn work<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|error| Error::Worker(error.to_string()))?
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn work<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    f()
+}
+
+#[derive(Clone)]
+pub struct Database {
+    connection: Arc<AsyncMutex<Connection>>,
+    timeout: Option<Duration>,
+}
+
+impl Database {
+    pub async fn open(path: String) -> Result<Self> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return Self::open_inner(path, None).await;
+        #[cfg(target_arch = "wasm32")]
+        Self::open_with_timeout(path, Duration::from_secs(5)).await
+    }
+
+    pub async fn open_with_timeout(path: String, timeout: Duration) -> Result<Self> {
+        Self::open_inner(path, Some(timeout)).await
+    }
+
+    async fn open_inner(path: String, timeout: Option<Duration>) -> Result<Self> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let connection = open_native(path, timeout).await?;
+        #[cfg(target_arch = "wasm32")]
+        let connection = work(move || {
+            let connection = Connection::open(path)?;
+            connection
+                .busy_timeout(timeout.unwrap().min(Duration::from_millis(i32::MAX as u64)))?;
+            initialize(&connection, true)?;
+            connection.busy_timeout(Duration::ZERO)?;
+            Ok(connection)
+        })
+        .await?;
+        Ok(Self {
+            connection: Arc::new(AsyncMutex::new(connection)),
+            timeout,
+        })
+    }
+
+    /// None reserves the connection without opening a long-lived transaction.
+    /// Some(true) starts IMMEDIATE; Some(false) starts DEFERRED.
+    pub async fn session(&self, write: Option<bool>) -> Result<Session> {
+        self.acquire(write, self.timeout, |lease, _| Ok(Session::root(lease)))
+            .await
+    }
+
+    pub async fn session_with_timeout(
+        &self,
+        write: Option<bool>,
+        timeout: Duration,
+    ) -> Result<Session> {
+        self.acquire(write, Some(timeout), |lease, _| Ok(Session::root(lease)))
+            .await
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn operate<T: Send + 'static>(
+        &self,
+        write: bool,
+        operation: impl FnOnce(&mut Connection, &AtomicBool) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        self.acquire(
+            write.then_some(true),
+            self.timeout,
+            move |mut lease, wait| {
+                wait.run(|| {
+                    let connection = lease.connection();
+                    let result = operation(connection, &wait.cancelled)?;
+                    if write {
+                        check_cancel(&wait.cancelled)?;
+                        connection.execute_batch("COMMIT")?;
+                    }
+                    Ok(result)
+                })
+            },
+        )
+        .await
+    }
+
+    async fn acquire<T: Send + 'static, F>(
+        &self,
+        write: Option<bool>,
+        timeout: Option<Duration>,
+        mut acquired: F,
+    ) -> Result<T>
+    where
+        F: FnOnce(Lease, &LockWait) -> Result<T> + Send + 'static,
+    {
+        let cancellation = Cancellation::new();
+        let wait = LockWait::new(timeout, &cancellation);
+        let mut guard = if let Some(guard) = self.connection.try_lock_arc() {
+            guard
+        } else if let Some(timeout) = wait.remaining() {
+            if timeout.is_zero() {
+                return Err(Error::LockTimeout);
+            }
+            race(async { Ok(self.connection.lock_arc().await) }, async {
+                wait_timeout(timeout).await;
+                Err(Error::LockTimeout)
+            })
+            .await?
+        } else {
+            self.connection.lock_arc().await
+        };
+        loop {
+            let attempt = wait.clone();
+            let session_timeout = self.timeout;
+            match work(move || {
+                attempt.check_acquisition()?;
+                if !guard.is_autocommit() {
+                    return Err(Error::UnusableConnection);
+                }
+                let result = match write {
+                    Some(true) => guard.execute_batch("BEGIN IMMEDIATE"),
+                    Some(false) => guard.execute_batch("BEGIN DEFERRED"),
+                    None => Ok(()),
+                };
+                match result.map_err(Error::from) {
+                    Ok(()) => {
+                        let lease = Lease {
+                            guard: Some(guard),
+                            transaction: write.is_some(),
+                            #[cfg(not(target_arch = "wasm32"))]
+                            timeout: session_timeout,
+                        };
+                        #[cfg(target_arch = "wasm32")]
+                        let _ = session_timeout;
+                        check_cancel(&attempt.cancelled)?;
+                        Ok(Ok(acquired(lease, &attempt)?))
+                    }
+                    Err(Error::LockTimeout) => Ok(Err((guard, acquired))),
+                    Err(error) => Err(error),
+                }
+            })
+            .await?
+            {
+                Ok(result) => return Ok(result),
+                Err(retry) => (guard, acquired) = retry,
+            }
+            wait.retry().await?;
+        }
+    }
+
+    pub async fn transaction(&self) -> Result<Session> {
+        self.session(Some(true)).await
+    }
+}
+
+#[derive(Clone)]
+struct LockWait {
+    start: Instant,
+    timeout: Option<Duration>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl LockWait {
+    fn new(timeout: Option<Duration>, cancellation: &Cancellation) -> Self {
+        Self {
+            start: Instant::now(),
+            timeout,
+            cancelled: cancellation.flag(),
+        }
+    }
+
+    fn remaining(&self) -> Option<Duration> {
+        self.timeout
+            .map(|timeout| timeout.saturating_sub(self.start.elapsed()))
+    }
+
+    fn check_acquisition(&self) -> Result<()> {
+        check_cancel(&self.cancelled)?;
+        if self.timeout != Some(Duration::ZERO) && self.remaining() == Some(Duration::ZERO) {
+            return Err(Error::LockTimeout);
+        }
+        Ok(())
+    }
+
+    async fn retry(&self) -> Result<()> {
+        let interval = Duration::from_millis(if cfg!(target_arch = "wasm32") { 10 } else { 2 });
+        let remaining = self.remaining().unwrap_or(interval);
+        if remaining.is_zero() {
+            return Err(Error::LockTimeout);
+        }
+        delay(remaining.min(interval)).await;
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn run<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
+        // One synchronous SQLite call stack per worker. Clear the policy even
+        // if a binding callback panics and Tokio reuses this blocking thread.
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                NATIVE_WAIT.take();
+            }
+        }
+        NATIVE_WAIT.set(Some(self.clone()));
+        let _reset = Reset;
+        let result = operation();
+        if matches!(result, Err(Error::LockTimeout)) {
+            check_cancel(&self.cancelled)?;
+        }
+        result
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    static NATIVE_WAIT: std::cell::RefCell<Option<LockWait>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn sqlite_busy(attempt: i32) -> bool {
+    NATIVE_WAIT.with_borrow(|wait| {
+        let Some(wait) = wait else { return false };
+        let interval = Duration::from_millis(1 + attempt.clamp(0, 9) as u64);
+        let remaining = wait.remaining().unwrap_or(interval);
+        if remaining.is_zero() || wait.cancelled.load(Ordering::Acquire) {
+            return false;
+        }
+        std::thread::sleep(remaining.min(interval));
+        wait.remaining() != Some(Duration::ZERO) && !wait.cancelled.load(Ordering::Acquire)
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn open_native(path: String, timeout: Option<Duration>) -> Result<Connection> {
+    let cancellation = Cancellation::new();
+    let wait = LockWait::new(timeout, &cancellation);
+    work(move || {
+        wait.check_acquisition()?;
+        let mut connection = Connection::open(path)?;
+        connection.busy_handler(Some(sqlite_busy))?;
+        // SQLite can bypass its busy handler when switching journal modes.
+        // Bootstrap has no user callbacks and can be safely retried from scratch.
+        let mut retry = 0;
+        loop {
+            let result = wait.run(|| {
+                let disk = connection.path().is_some_and(|path| !path.is_empty());
+                if disk {
+                    connection.pragma_update(None, "synchronous", "FULL")?;
+                }
+                if !initialize(&connection, false)? {
+                    initialize(&connection, true)?;
+                }
+                if disk {
+                    let mode: String =
+                        connection.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+                    if mode != "wal" {
+                        let mode: String =
+                            connection
+                                .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
+                        if mode != "wal" {
+                            return Err(Error::UnsupportedSchema(format!(
+                                "cannot enable WAL (journal mode {mode})"
+                            )));
+                        }
+                    }
+                }
+                Ok(())
+            });
+            match result {
+                Ok(()) => return Ok(connection),
+                Err(Error::LockTimeout) if sqlite_busy_with_wait(&wait, retry) => {
+                    retry = (retry + 1).min(9);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    })
+    .await
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn sqlite_busy_with_wait(wait: &LockWait, attempt: i32) -> bool {
+    wait.run(|| Ok(sqlite_busy(attempt))).unwrap_or(false)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn delay(duration: Duration) {
+    tokio::time::sleep(duration).await;
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn delay(duration: Duration) {
+    futures_timer::Delay::new(duration).await;
+}
+
+async fn wait_timeout(timeout: Duration) {
+    let start = Instant::now();
+    loop {
+        let remaining = timeout.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            return;
+        }
+        // Browser timers accept at most a signed 32-bit millisecond interval.
+        delay(remaining.min(Duration::from_secs(86_400))).await;
+    }
+}
+
+fn initialize(connection: &Connection, write: bool) -> Result<bool> {
+    const LEGACY: &str = "'beaver_blobs','beaver_collection_versions','beaver_collections',
+        'beaver_dicts','beaver_edges','beaver_fts_index','beaver_lists','beaver_lock_waiters',
+        'beaver_logs','beaver_manager_versions','beaver_priority_queues','beaver_pubsub_log',
+        'beaver_sketches','beaver_trigrams','beaver_vector_change_log'";
+    let behavior = if write {
+        rusqlite::TransactionBehavior::Immediate
+    } else {
+        rusqlite::TransactionBehavior::Deferred
+    };
+    let transaction = rusqlite::Transaction::new_unchecked(connection, behavior)?;
+    use rusqlite::OptionalExtension;
+    let legacy: Option<String> = transaction
+        .query_row(
+            &format!("SELECT name FROM sqlite_schema WHERE type='table' AND lower(name) IN ({LEGACY}) LIMIT 1"),
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(name) = legacy {
+        return Err(Error::LegacySchema(name));
+    }
+    let version: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if !matches!(version, 0 | 1) {
+        return Err(Error::UnsupportedSchema(format!("user_version {version}")));
+    }
+    let app_id: i64 = transaction.pragma_query_value(None, "application_id", |row| row.get(0))?;
+    if app_id != 0 {
+        return Err(Error::UnsupportedSchema(format!("application_id {app_id}")));
+    }
+    let table_type: Option<String> = transaction
+        .query_row(
+            "SELECT type FROM sqlite_schema WHERE name='__beaver_dicts__' COLLATE NOCASE",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match table_type.as_deref() {
+        Some("table") => {}
+        Some(_) => return Err(Error::UnsupportedSchema("dictionary is not a table".into())),
+        None if !write => return Ok(false),
+        None => transaction.execute_batch(
+            "CREATE TABLE __beaver_dicts__(
+             dict_name TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+             expires_at REAL, PRIMARY KEY(dict_name,key))",
+        )?,
+    }
+    {
+        let mut statement = transaction.prepare(
+            "SELECT name, upper(type), \"notnull\", pk, hidden
+             FROM pragma_table_xinfo('__beaver_dicts__') ORDER BY cid",
+        )?;
+        let mut columns = statement.query([])?;
+        for (name, kind, required, pk) in [
+            ("dict_name", "TEXT", 1, 1),
+            ("key", "TEXT", 1, 2),
+            ("value", "TEXT", 1, 0),
+            ("expires_at", "REAL", 0, 0),
+        ] {
+            let compatible = if let Some(row) = columns.next()? {
+                row.get::<_, String>(0)? == name
+                    && row.get::<_, String>(1)? == kind
+                    && row.get::<_, i64>(2)? == required
+                    && row.get::<_, i64>(3)? == pk
+                    && row.get::<_, i64>(4)? == 0
+            } else {
+                false
+            };
+            if !compatible {
+                return Err(Error::UnsupportedSchema(
+                    "unexpected dictionary columns".into(),
+                ));
+            }
+        }
+        if columns.next()?.is_some() {
+            return Err(Error::UnsupportedSchema(
+                "unexpected dictionary columns".into(),
+            ));
+        }
+    }
+    let expected_index: bool = transaction
+        .query_row(
+            "SELECT count(*)=2 AND
+         sum(CASE WHEN (entry.seqno=0 AND entry.name='dict_name')
+                    OR (entry.seqno=1 AND entry.name='key') THEN 1 ELSE 0 END)=2 AND
+         sum(CASE WHEN entry.coll='BINARY' AND entry.desc=0 THEN 1 ELSE 0 END)=2
+         FROM pragma_index_list('__beaver_dicts__') AS idx,
+              pragma_index_xinfo(idx.name) AS entry
+         WHERE idx.origin='pk' AND entry.key=1",
+            [],
+            |row| row.get::<_, Option<bool>>(0),
+        )?
+        .unwrap_or(false);
+    let has_triggers: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema
+         WHERE type='trigger' AND tbl_name='__beaver_dicts__' COLLATE NOCASE)",
+        [],
+        |row| row.get(0),
+    )?;
+    if !expected_index || has_triggers {
+        return Err(Error::UnsupportedSchema(
+            "unexpected dictionary index or trigger".into(),
+        ));
+    }
+    if !list_schema::initialize(&transaction, write)?
+        || !queue_schema::initialize(&transaction, write)?
+        || !log_schema::initialize(&transaction, write)?
+    {
+        return Ok(false);
+    }
+    if version == 0 {
+        if !write {
+            return Ok(false);
+        }
+        transaction.pragma_update(None, "user_version", 1)?;
+    }
+    transaction.commit()?;
+    Ok(true)
+}
+
+struct Lease {
+    guard: Option<MutexGuardArc<Connection>>,
+    transaction: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    timeout: Option<Duration>,
+}
+
+impl Lease {
+    fn connection(&mut self) -> &mut Connection {
+        self.guard
+            .as_deref_mut()
+            .expect("live lease owns its guard")
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        // Only Drop takes the guard, transferring it to deferred rollback if needed.
+        let guard = self.guard.take().expect("live lease owns its guard");
+        if guard.is_autocommit() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn_blocking(move || {
+                let _ = guard.execute_batch("ROLLBACK");
+            });
+            return;
+        }
+        let _ = guard.execute_batch("ROLLBACK");
+    }
+}
+
+type SharedLease = Mutex<Option<Lease>>;
+
+#[derive(Clone)]
+enum Scope {
+    Root(Arc<SharedLease>),
+    Nested(Weak<SharedLease>, Arc<AtomicBool>),
+    Borrowed(Weak<SharedLease>),
+}
+
+#[derive(Clone)]
+pub struct Session(Scope);
+
+impl Session {
+    fn root(lease: Lease) -> Self {
+        Self(Scope::Root(Arc::new(Mutex::new(Some(lease)))))
+    }
+
+    /// A 2.5-style reentrant scope. Only the root can commit or roll back.
+    pub async fn nested(&self) -> Result<Self> {
+        let lease = self.shared()?;
+        self.run(|connection, _| {
+            if connection.is_autocommit() {
+                return Err(Error::Invalid("nested scope requires a transaction".into()));
+            }
+            Ok(())
+        })
+        .await?;
+        Ok(Self(Scope::Nested(
+            Arc::downgrade(&lease),
+            Arc::new(AtomicBool::new(false)),
+        )))
+    }
+
+    fn borrowed(&self) -> Self {
+        match &self.0 {
+            Scope::Root(lease) => Self(Scope::Borrowed(Arc::downgrade(lease))),
+            _ => self.clone(),
+        }
+    }
+
+    fn shared(&self) -> Result<Arc<SharedLease>> {
+        match &self.0 {
+            Scope::Root(lease) => Ok(lease.clone()),
+            Scope::Borrowed(lease) => lease.upgrade().ok_or(Error::SessionClosed),
+            Scope::Nested(lease, closed) if !closed.load(Ordering::Acquire) => {
+                lease.upgrade().ok_or(Error::SessionClosed)
+            }
+            Scope::Nested(..) => Err(Error::SessionClosed),
+        }
+    }
+
+    pub async fn finish(&self, commit: bool) -> Result<()> {
+        if let Scope::Nested(_, closed) = &self.0 {
+            if closed.swap(true, Ordering::AcqRel) {
+                return Err(Error::SessionClosed);
+            }
+            return Ok(());
+        }
+        let inner = self.shared()?;
+        let cancellation = Cancellation::new();
+        let flag = cancellation.flag();
+        work(move || {
+            let mut lease = inner
+                .lock()
+                .map_err(|_| Error::UnusableConnection)?
+                .take()
+                .ok_or(Error::SessionClosed)?;
+            let transaction = lease.transaction;
+            #[cfg(not(target_arch = "wasm32"))]
+            let wait = LockWait {
+                start: Instant::now(),
+                timeout: lease.timeout,
+                cancelled: flag.clone(),
+            };
+            let connection = lease.connection();
+            if transaction && connection.is_autocommit() {
+                return Err(Error::SessionClosed);
+            }
+            if !connection.is_autocommit() {
+                check_cancel(&flag)?;
+                let sql = if commit { "COMMIT" } else { "ROLLBACK" };
+                #[cfg(not(target_arch = "wasm32"))]
+                wait.run(|| Ok(connection.execute_batch(sql)?))?;
+                #[cfg(target_arch = "wasm32")]
+                connection.execute_batch(sql)?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    async fn run<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Connection, &AtomicBool) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let inner = self.shared()?;
+        let cancellation = Cancellation::new();
+        let flag = cancellation.flag();
+        work(move || {
+            let mut locked = inner.lock().map_err(|_| Error::UnusableConnection)?;
+            let lease = locked.as_mut().ok_or(Error::SessionClosed)?;
+            check_cancel(&flag)?;
+            let transaction = lease.transaction;
+            #[cfg(not(target_arch = "wasm32"))]
+            let wait = LockWait {
+                start: Instant::now(),
+                timeout: lease.timeout,
+                cancelled: flag.clone(),
+            };
+            let connection = lease.connection();
+            if transaction && connection.is_autocommit() {
+                return Err(Error::SessionClosed);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            let result = wait.run(|| operation(connection, &flag));
+            #[cfg(target_arch = "wasm32")]
+            let result = operation(connection, &flag);
+            if transaction && connection.is_autocommit() {
+                locked.take();
+                return result.and(Err(Error::SessionClosed));
+            }
+            result
+        })
+        .await
+    }
+}
+
+struct Cancellation(Arc<AtomicBool>);
+
+impl Cancellation {
+    fn new() -> Self {
+        Self(Arc::new(AtomicBool::new(false)))
+    }
+
+    fn flag(&self) -> Arc<AtomicBool> {
+        self.0.clone()
+    }
+}
+
+impl Drop for Cancellation {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+fn check_cancel(flag: &AtomicBool) -> Result<()> {
+    if flag.load(Ordering::Acquire) {
+        return Err(Error::Cancelled);
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+mod python;
+#[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+mod python_runtime;
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod list_coverage_tests;

@@ -1,0 +1,71 @@
+# Native dictionary concurrency and performance gates
+
+Applications may open one local file from multiple independent native
+processes. Each process owns its connection. All clients must use normal
+SQLite locking on a local filesystem that supports SQLite's locking and shared
+memory requirements. The persistent browser pool has a different ownership
+model; this native-process gate does not certify simultaneous browser tabs.
+
+## Correctness
+
+- A completed write is committed. An independent reader opening a subsequent
+  transaction observes it. A transaction reading an earlier snapshot may
+  continue to see the previous committed value.
+- Ordinary simultaneous opens, reads and writes must complete under finite
+  contention. SQLite serializes write transactions. A waiting writer must
+  never overwrite a concurrent committed increment or leak a partial batch.
+- A read-modify-write operation must use one write transaction. Independent
+  get and set calls cannot together guarantee an atomic increment.
+- An explicit deadline or cancellation can terminate a pending operation.
+  Never retry a caller's transaction callback or external side effects behind
+  its back. A caller upgrading an obsolete read snapshot may need to restart
+  its transaction. Report that condition explicitly.
+- Disk full, corruption, I/O errors, process death and unsupported filesystem
+  semantics must remain visible. Terminating a process during an uncommitted
+  write must leave its changes rolled back and the file usable.
+- Check final row identities, values, counter totals and SQLite integrity
+  after reopening. Count every failed call. Report failure even when aggregate
+  throughput looks good. Ordinary lock contention is a release blocker if a
+  mixed workload with short transactions produces any failed operation.
+
+## Performance
+
+Compare the installed **release** wheel against the host Python sqlite3 module,
+and the Rust release build against direct prepared rusqlite statements. Use the
+same filesystem, SQLite library, journal mode, durability, values, row counts
+and transaction boundaries. Keep readers and writers in distinct OS processes.
+Run trials sequentially, alternate backend order, start the timer after the
+process barrier, and report operations/second, confirmed rows/second and p95
+latency separately by role. A batch of 32 rows is one transaction.
+Separate read, single-write, batch and contention results. Record host load
+and all errors. Maximum and p99 latency are available in the JSONL output.
+
+Comparative speed is a migration criterion for every modality. Report the
+ratio to direct SQLite and investigate the largest absolute overhead. Fix
+durability settings before tuning. A faster result obtained by weakening
+commit guarantees does not count. These workloads cover small unencrypted
+JSON records; measure larger or encrypted payloads separately.
+
+## Run
+
+From the dictionary crate, install the wheel built with
+`maturin build --release --locked` in an isolated environment. Use an existing
+directory on the intended data volume for temporary databases. Both commands
+below use release code. A nonzero Python benchmark exit means at least one
+failed operation or a failed data check. The benchmark never retries calls
+at the application layer.
+
+```bash
+python benchmarks/processes.py /path/to/data-volume --operations 150 --repeats 3 > trials.jsonl
+cargo run --release --locked --example dict_latency -- /path/to/data-volume 300 > native.jsonl
+```
+
+The native microbenchmark opens both clients in one process and measures them
+separately. It isolates bridge and engine overhead from process contention.
+The multi-process harness uses fresh files, seeded through Beaver, and leaves
+journal mode at the engine default for both clients. The raw
+baseline deliberately performs the minimal SQLite work for the same logical
+operation. It performs JSON conversion, but omits Beaver's TTL and credential
+validation.
+
+See [measured results and raw trials](results/README.md).

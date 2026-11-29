@@ -1,0 +1,442 @@
+use super::*;
+
+mod lists;
+mod logs;
+mod queues;
+mod sqlite;
+use crate::python_runtime::{future_into_py, shutdown};
+use lists::{PyList, validate_list_json};
+use logs::PyLog;
+use pyo3::{
+    create_exception,
+    exceptions::{
+        PyIndexError, PyKeyError, PyOSError, PyRuntimeError, PyTimeoutError, PyValueError,
+    },
+    prelude::*,
+    types::PyBytes,
+};
+use queues::PyQueue;
+use serde_json::Value;
+use std::io::{BufReader, Read};
+
+create_exception!(_native, CredentialError, PyValueError);
+create_exception!(_native, TransactionTimeoutError, PyTimeoutError);
+create_exception!(_native, SnapshotConflictError, PyRuntimeError);
+create_exception!(_native, SessionClosedError, PyRuntimeError);
+create_exception!(_native, BeaverIncompatibleSchemaError, PyRuntimeError);
+
+fn error(e: Error) -> PyErr {
+    let message = e.to_string();
+    match e {
+        Error::QueueEmpty => PyIndexError::new_err(message),
+        Error::QueueTimeout => PyTimeoutError::new_err(message),
+        Error::ListIndex(_) => PyIndexError::new_err(message),
+        Error::Missing(key) => PyKeyError::new_err(key),
+        Error::Invalid(_) | Error::InvalidTtl | Error::ReservedNamespace(_) | Error::Json(_) => {
+            PyValueError::new_err(message)
+        }
+        Error::CredentialsRequired
+        | Error::IncorrectCredentials
+        | Error::SecurityMetadata
+        | Error::PlaintextDictionary
+        | Error::Ciphertext => CredentialError::new_err(message),
+        Error::UnsupportedSchema(_) | Error::LegacySchema(_) => {
+            BeaverIncompatibleSchemaError::new_err(message)
+        }
+        Error::LockTimeout => TransactionTimeoutError::new_err(message),
+        Error::SnapshotConflict => SnapshotConflictError::new_err(message),
+        Error::SessionClosed => SessionClosedError::new_err(message),
+        Error::Io(e) => {
+            if let Some(python) = e.get_ref().and_then(|cause| cause.downcast_ref::<PyErr>()) {
+                return Python::attach(|py| python.clone_ref(py));
+            }
+            PyOSError::new_err(message)
+        }
+        _ => PyRuntimeError::new_err(message),
+    }
+}
+
+fn duration(seconds: f64) -> PyResult<Duration> {
+    Duration::try_from_secs_f64(seconds)
+        .map_err(|_| PyValueError::new_err("timeout must be finite and non-negative"))
+}
+
+fn parse(raw: &str) -> PyResult<Value> {
+    crate::parse_json(raw).map_err(|e| error(e.into()))
+}
+
+fn data_format(format: &str) -> PyResult<Format> {
+    match format {
+        "json" => Ok(Format::Json),
+        "jsonl" => Ok(Format::JsonLines),
+        _ => Err(PyValueError::new_err("format must be 'json' or 'jsonl'")),
+    }
+}
+
+#[pyclass]
+struct Db(Database);
+
+#[pyfunction]
+fn open_db(py: Python<'_>, path: String, timeout: Option<f64>) -> PyResult<Bound<'_, PyAny>> {
+    let timeout = timeout.map(duration).transpose()?;
+    if path != ":memory:" {
+        sqlite::require_shared_image(py)?;
+    }
+    future_into_py(py, async move {
+        match timeout {
+            Some(timeout) => Database::open_with_timeout(path, timeout).await,
+            None => Database::open(path).await,
+        }
+        .map(Db)
+        .map_err(error)
+    })
+}
+
+#[pymethods]
+impl Db {
+    fn list(&self, name: &str) -> PyList {
+        PyList(self.0.list(name))
+    }
+
+    fn queue(&self, name: &str) -> PyResult<PyQueue> {
+        self.0.queue(name).map(PyQueue).map_err(error)
+    }
+
+    #[pyo3(signature = (name, indexed=None))]
+    fn log(&self, name: &str, indexed: Option<Vec<String>>) -> PyResult<PyLog> {
+        match indexed {
+            Some(fields) => self.0.indexed_log(name, fields),
+            None => self.0.log(name),
+        }
+        .map(PyLog)
+        .map_err(error)
+    }
+
+    #[pyo3(signature = (write, timeout=None))]
+    fn transaction<'py>(
+        &self,
+        py: Python<'py>,
+        write: bool,
+        timeout: Option<f64>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let db = self.0.clone();
+        let timeout = timeout.map(duration).transpose()?;
+        future_into_py(py, async move {
+            match timeout {
+                Some(timeout) => db.session_with_timeout(Some(write), timeout).await,
+                None => db.session(Some(write)).await,
+            }
+            .map(Tx)
+            .map_err(error)
+        })
+    }
+
+    fn dict(&self, name: &str) -> Dict {
+        Dict(self.0.dict(name))
+    }
+
+    fn encrypted_dict<'py>(
+        &self,
+        py: Python<'py>,
+        name: String,
+        secret: String,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let db = self.0.clone();
+        future_into_py(py, async move {
+            db.encrypted_dict(&name, secret)
+                .await
+                .map(Dict)
+                .map_err(error)
+        })
+    }
+}
+
+#[pyclass]
+struct Tx(Session);
+
+#[pymethods]
+impl Tx {
+    fn list(&self, name: &str) -> PyList {
+        PyList(self.0.list(name))
+    }
+
+    fn queue(&self, name: &str) -> PyResult<PyQueue> {
+        self.0.queue(name).map(PyQueue).map_err(error)
+    }
+
+    #[pyo3(signature = (name, indexed=None))]
+    fn log(&self, name: &str, indexed: Option<Vec<String>>) -> PyResult<PyLog> {
+        match indexed {
+            Some(fields) => self.0.indexed_log(name, fields),
+            None => self.0.log(name),
+        }
+        .map(PyLog)
+        .map_err(error)
+    }
+
+    fn nested<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let tx = self.0.clone();
+        future_into_py(py, async move { tx.nested().await.map(Tx).map_err(error) })
+    }
+
+    fn dict(&self, name: &str) -> Dict {
+        Dict(self.0.dict(name))
+    }
+
+    fn encrypted_dict<'py>(
+        &self,
+        py: Python<'py>,
+        name: String,
+        secret: String,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let tx = self.0.clone();
+        future_into_py(py, async move {
+            tx.encrypted_dict(&name, secret)
+                .await
+                .map(Dict)
+                .map_err(error)
+        })
+    }
+
+    fn finish<'py>(&self, py: Python<'py>, commit: bool) -> PyResult<Bound<'py, PyAny>> {
+        let tx = self.0.clone();
+        future_into_py(py, async move { tx.finish(commit).await.map_err(error) })
+    }
+}
+
+#[pyclass]
+struct Dict(Dictionary);
+
+#[pymethods]
+impl Dict {
+    fn in_session(&self, tx: &Tx) -> Dict {
+        Dict(self.0.in_session(&tx.0))
+    }
+
+    fn set<'py>(
+        &self,
+        py: Python<'py>,
+        key: String,
+        value: String,
+        ttl: Option<f64>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let dict = self.0.clone();
+        let value = parse(&value)?;
+        future_into_py(py, async move {
+            dict.set(&key, value, ttl).await.map_err(error)
+        })
+    }
+
+    fn get<'py>(&self, py: Python<'py>, key: String) -> PyResult<Bound<'py, PyAny>> {
+        let dict = self.0.clone();
+        future_into_py(py, async move {
+            dict.get(&key)
+                .await
+                .map(|value| value.to_string())
+                .map_err(error)
+        })
+    }
+
+    fn delete<'py>(&self, py: Python<'py>, key: String) -> PyResult<Bound<'py, PyAny>> {
+        let dict = self.0.clone();
+        future_into_py(py, async move { dict.delete(&key).await.map_err(error) })
+    }
+
+    fn contains<'py>(&self, py: Python<'py>, key: String) -> PyResult<Bound<'py, PyAny>> {
+        let dict = self.0.clone();
+        future_into_py(py, async move { dict.contains(&key).await.map_err(error) })
+    }
+
+    fn count<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let dict = self.0.clone();
+        future_into_py(py, async move { dict.count().await.map_err(error) })
+    }
+
+    fn clear<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let dict = self.0.clone();
+        future_into_py(py, async move { dict.clear().await.map_err(error) })
+    }
+
+    fn set_batch<'py>(
+        &self,
+        py: Python<'py>,
+        entries: Vec<(String, String, Option<f64>)>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let dict = self.0.clone();
+        let entries = entries
+            .into_iter()
+            .map(|(key, raw, ttl)| Ok((key, parse(&raw)?, ttl)))
+            .collect::<PyResult<Vec<SetEntry>>>()?;
+        future_into_py(
+            py,
+            async move { dict.set_batch(entries).await.map_err(error) },
+        )
+    }
+
+    fn keys_page<'py>(
+        &self,
+        py: Python<'py>,
+        after: Option<String>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let dict = self.0.clone();
+        future_into_py(py, async move {
+            dict.keys_page(after.as_deref(), PageSize::DEFAULT)
+                .await
+                .map_err(error)
+        })
+    }
+
+    fn items_page<'py>(
+        &self,
+        py: Python<'py>,
+        after: Option<String>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let dict = self.0.clone();
+        future_into_py(py, async move {
+            let page = dict
+                .items_page(after.as_deref(), PageSize::DEFAULT)
+                .await
+                .map_err(error)?;
+            Ok(page
+                .into_iter()
+                .map(|(key, value)| (key, value.to_string()))
+                .collect::<Vec<_>>())
+        })
+    }
+
+    fn export_file<'py>(
+        &self,
+        py: Python<'py>,
+        format: &str,
+        path: std::path::PathBuf,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let dict = self.0.clone();
+        let format = data_format(format)?;
+        future_into_py(py, async move {
+            dict.export_file(format, path).await.map_err(error)
+        })
+    }
+
+    fn import_stream<'py>(
+        &self,
+        py: Python<'py>,
+        format: &str,
+        strategy: &str,
+        reader: Py<PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let dict = self.0.clone();
+        let format = data_format(format)?;
+        let strategy = load_strategy(strategy)?;
+        future_into_py(py, async move {
+            dict.import(format, strategy, stream_input(reader))
+                .await
+                .map_err(error)
+        })
+    }
+}
+
+fn load_strategy(strategy: &str) -> PyResult<LoadStrategy> {
+    match strategy {
+        "append" => Ok(LoadStrategy::Append),
+        "overwrite" => Ok(LoadStrategy::Overwrite),
+        _ => Err(PyValueError::new_err(
+            "strategy must be 'append' or 'overwrite'",
+        )),
+    }
+}
+
+fn stream_input(reader: Py<PyAny>) -> BufReader<StreamReader> {
+    BufReader::new(StreamReader {
+        reader,
+        pending: std::io::Cursor::new(Vec::new()),
+    })
+}
+
+// The engine invokes synchronous reads on its blocking worker. Leftover UTF-8
+// bytes are retained when a text read produces more bytes than the Rust buffer.
+struct StreamReader {
+    reader: Py<PyAny>,
+    pending: std::io::Cursor<Vec<u8>>,
+}
+
+impl Read for StreamReader {
+    fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+        if output.is_empty() {
+            return Ok(0);
+        }
+        let count = self.pending.read(output)?;
+        if count != 0 {
+            return Ok(count);
+        }
+        let bytes = Python::attach(|py| {
+            let chunk = self.reader.bind(py).call_method1("read", (output.len(),))?;
+            if let Ok(bytes) = chunk.cast::<PyBytes>() {
+                Ok(bytes.as_bytes().to_vec())
+            } else {
+                chunk.extract::<String>().map(String::into_bytes)
+            }
+        })
+        .map_err(std::io::Error::other)?;
+        self.pending = std::io::Cursor::new(bytes);
+        self.pending.read(output)
+    }
+}
+
+#[pymodule]
+fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.py()
+        .import("atexit")?
+        .call_method1("register", (wrap_pyfunction!(shutdown, m)?,))?;
+    m.add_function(wrap_pyfunction!(open_db, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_list_json, m)?)?;
+    let py = m.py();
+    for (name, exception) in [
+        (
+            "SnapshotConflictError",
+            py.get_type::<SnapshotConflictError>(),
+        ),
+        ("CredentialError", py.get_type::<CredentialError>()),
+        (
+            "TransactionTimeoutError",
+            py.get_type::<TransactionTimeoutError>(),
+        ),
+        ("SessionClosedError", py.get_type::<SessionClosedError>()),
+        (
+            "BeaverIncompatibleSchemaError",
+            py.get_type::<BeaverIncompatibleSchemaError>(),
+        ),
+    ] {
+        m.add(name, exception)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pyo3::types::PyModule;
+
+    #[test]
+    fn empty_stream_read_does_not_call_python_or_consume_pending_bytes() {
+        Python::initialize();
+        Python::attach(|py| {
+            let reader = PyModule::from_code(
+                py,
+                c"def read(size):\n    return b'y'",
+                c"reader.py",
+                c"reader",
+            )
+            .unwrap();
+            let mut stream = StreamReader {
+                reader: reader.into_any().unbind(),
+                pending: std::io::Cursor::new(vec![b'x']),
+            };
+            assert_eq!(stream.read(&mut []).unwrap(), 0);
+            let mut output = [0];
+            assert_eq!(stream.read(&mut output).unwrap(), 1);
+            assert_eq!(output, [b'x']);
+            assert_eq!(stream.read(&mut output).unwrap(), 1);
+            assert_eq!(output, [b'y']);
+        });
+    }
+}

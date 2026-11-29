@@ -1,0 +1,90 @@
+# Shared core coverage
+
+`whole_core.py` accounts for exactly eleven shared Rust modules: `dictionary`,
+`format`, `fracdex`, `json`, `lib`, `list`, `list_schema`, `operation`, `queue`,
+`queue_schema` and `security`. The Python, Python runtime and web binding
+modules and the test-only source modules are out of scope. `queue_core.sh`
+builds the native and Node worker lanes and enforces the exact queue-slice
+counters. The five-lane integration adds the two installed Python extensions
+and the Chromium worker through `core_manifest.py`.
+
+Run from `spike/dict` with Rust 1.96 and its matching `llvm-tools-preview`,
+the `wasm32-unknown-unknown` target, clang with WASM support,
+`wasm-bindgen` matching Cargo.lock, Node 22, Python 3, and jq. Set
+`BEAVER_REFERENCE_PYTHON` to the Python executable in an isolated environment
+with the released Beaver 2.5 installed. The native tests use the configured
+SQLite library. For a non-system SQLite, export `SQLITE3_LIB_DIR` and
+`LD_LIBRARY_PATH` pointing to it.
+
+Use an existing Cargo cache and target directory. Create a fresh output
+directory for each run.
+
+```bash
+export CARGO_TARGET_DIR=/path/to/coverage-target
+export BEAVER_REFERENCE_PYTHON=/path/to/beaver-2.5/bin/python
+output=$(mktemp -d /path/to/evidence/coverage.XXXXXX)
+LIST_COVERAGE_DIR="$output/linux" bash coverage/native_core.sh
+LIST_COVERAGE_DIR="$output/wasm" bash coverage/wasm_core.sh
+python3 coverage/list_rows.py "$output/linux/native.lcov" "$output/wasm/wasm.lcov" \
+  --branches "$output/linux/native.json" "$output/wasm/wasm.json" \
+  --rows "$output/rows.tsv"
+```
+
+The queue slice uses the checked-in gate directly. The log slice has no gate
+script yet: `coverage/log_core.sh` was referenced by earlier drafts and never
+existed. Measure it by passing the three sources to the same collector, or run
+the native lane by hand as `LOG-VALIDATION.html` documents:
+
+```bash
+LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
+# log slice, native lane only (no gate):
+#   instrumented `cargo test --test log --test log_process`, then
+#   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
+```
+
+The eleven-module union gate still pins 2,146/2,146 executable lines and
+332/332 branch outcomes for the queue slice; the log wiring adds a call site
+and a short-circuit outcome in `lib.rs`, so that pin must be re-rolled before
+the union gate is trusted again.
+also accepts `--python312 PROFILE OBJECT`, `--python314 PROFILE OBJECT` and
+`--browser PROFILE OBJECT` for the five-lane integration; pass the matching
+`--lanes` list to `whole_core.py`. If a lane was built in another worktree, add
+`--python312-crate PATH`, `--python314-crate PATH` or `--browser-crate PATH`;
+the collector byte-compares that worktree's shared sources to the audited
+snapshot before accepting the lane.
+
+The Node worker runs a Rust probe against the actual WASM SQLite engine. The
+probe calls the public list and queue APIs on a database and on a transaction. The worker
+reads the compiler-emitted 64-bit LLVM execution counters after assertions pass.
+The collector reconstructs LLVM's textual instrumentation profile. Keep the
+unmodified linked WASM object alongside the profile for `llvm-cov`.
+
+`list_rows.py` unions executable LCOV rows for the list changes since
+`45062e4`. `whole_core.py` reads a lane manifest, re-exports the measured
+objects, verifies every source digest and byte against the audited snapshot,
+and unions all executable rows for the eleven shared modules. A row counts when
+any requested lane records a positive hit. Branch reporting uses the same
+source ranges and directions across LLVM instantiations and lanes. Every measured
+production row and outcome in scope enters the count. The TSV records a hit as
+`1`, a measured miss as `0`, and a lane without a row as `-`. Use reports from
+the same source snapshot and Rust toolchain.
+
+## Reusing the WASM profile collector in a binding test
+
+1. Build the instrumented WASM with `--emit-relocs`, following the flags in
+   `wasm_core.sh`. Retain the linked WASM before running wasm-bindgen.
+2. Run `python3 coverage/wasm_profile.py prepare linked.wasm layout.json --objdump PATH`
+   with the matching LLVM objdump. This emits entries of the form
+   `[symbol, signature, address, counter_count]`.
+3. Run the binding tests in their browser or Node worker. Read the memory of
+   each instance once at the end of the run. Follow `wasm_worker.mjs` for the
+   capture format. Serialize 64-bit counts as decimal strings.
+4. Run `python3 coverage/wasm_profile.py report layout.json counters.json profile.txt`.
+   Merge the text with `llvm-profdata merge profile.txt -o wasm.profdata`.
+   Export the desired source files with `llvm-cov export` using the original linked
+   WASM and the merged profile.
+
+The counter extraction follows the list browser coverage collector and depends
+on LLVM's CovMap V3 function record and wasm-ld's counter symbol layout. The
+runtime stub only provides the linker symbol on WASM. Profile counts come from
+the worker's linear memory.

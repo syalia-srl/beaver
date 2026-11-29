@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time-log core validation</title>
+<style>
+body{max-width:60rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.4rem 0}table{border-collapse:collapse;width:100%;margin:.8rem 0}th,td{border:1px solid #ccd3d8;padding:.4rem .55rem;text-align:left;vertical-align:top}th{background:#f2f5f7}.ok{color:#146c43;font-weight:600}.gap{color:#8a4b00}
+</style>
+<h1>Time log verification</h1>
+<p>This checkpoint covers the shared Rust time log at engine revision <code>ee2ea9e</code> and its exchange fixtures on the integration branch. The Python reference is the installed <code>beaver-db==2.5.0</code> distribution.</p>
+<table><tr><th>Check</th><th>Result</th><th>What was exercised</th></tr>
+<tr><td>Native library</td><td>83 passed</td><td>Includes first-row selective reindex, a pre-existing payload row and a stray field projection.</td></tr>
+<tr><td>Native time logs</td><td>28 passed</td><td>Includes live and reopened filtered reads, rollback, atomic imports, collisions, selective reindex and both installed-release witnesses.</td></tr>
+<tr><td>Separate processes</td><td>3 passed</td><td>Eight producers wrote 290 records using Rust appends, batches and direct SQLite. The other cases covered killing an uncommitted writer, lock timeout and cancellation.</td></tr>
+<tr><td>Rust and Python 2.5 exchange</td><td>12/12</td><td>The two writers and two readers exchanged JSON, JSONL and closed SQLite files. Each destination checked exact timestamps and payloads, including a duplicate timestamp with a neighbor half a microsecond away.</td></tr>
+<tr><td>Python 2.5 oracle</td><td>288 steps</td><td>Two log names and nine reopens. The call contract also exercises positional and keyword arguments, unpacking entries, index reports, query plans and file-like streams.</td></tr></table>
+<h2>WASM worker</h2>
+<p>The worker ran SQLite compiled to WASM and checked first-row selective indexing and exact fractional collision placement. The build, worker and LLVM export all exited successfully. The worker returned 1,539 counter arrays. On this run the baseline V8 WASM compiler used 228 MiB peak RSS. Set <code>BEAVER_WASM_LOW_MEMORY=1</code> when running <code>coverage/wasm_core.sh</code> to use this configuration.</p>
+<table><tr><th>Shared module</th><th>Unique executable lines hit / mapped</th><th>Branch outcomes hit / mapped</th></tr>
+<tr><td><code>field_index.rs</code></td><td>373 / 485</td><td>20 / 52</td></tr>
+<tr><td><code>log.rs</code></td><td>551 / 743</td><td>80 / 128</td></tr>
+<tr><td><code>log_schema.rs</code></td><td>120 / 166</td><td>16 / 34</td></tr></table>
+<p>These counts come from the worker profile alone, with source digests checked for all fourteen shared modules. The worker hit 1,044 of 1,394 unique mapped lines and 116 of 214 branch outcomes in the three log modules. The native and client profiles must be combined before evaluating the final gate.</p>
+<h2>Regression witnesses</h2>
+<ul><li>A narrow handle can rebuild its fields without removing projections another handle uses. If an external writer updates an indexed payload or deletes and replaces a row at the same timestamp, a reader finds the committed contents. The test checks both a retained connection and a fresh connection. A rolled-back change in another log preserves its index.</li>
+<li>In a dense run of 200 occupied timestamps, a row between microsecond steps previously pushed a duplicate past the first free step. The native test compares its stored timestamp against repeated addition of one microsecond. The transport fixture also failed against the earlier native binary and passed on the released Python implementation.</li>
+<li>A fully projected first append permits a selective rebuild to mark the field complete. A stale payload or stray projection keeps the log on the scan path until a full rebuild.</li></ul>
+<h2>Reproduction</h2>
+<p>From the crate directory, set <code>REFERENCE_PYTHON</code> to a Python interpreter with Beaver 2.5.0 installed. For a non-default Cargo target directory, substitute its path for <code>target</code> below.</p>
+<pre><code>cargo test --locked --lib
+cargo test --locked --test log -- --include-ignored
+cargo test --locked --test log_process
+cargo build --locked --example log_exchange
+BEAVER_REFERENCE=1 "$REFERENCE_PYTHON" tests/list_matrix.py target/debug/examples/log_exchange --modality log --clients rust python js
+CHROMIUM=chromium "$REFERENCE_PYTHON" tests/log_browser.py
+"$REFERENCE_PYTHON" tests/log_oracle.py --reference
+CARGO_TARGET_DIR=... LIST_COVERAGE_DIR=... BEAVER_REFERENCE_PYTHON=... bash coverage/log_core.sh</code></pre>
+<h2>Client verification</h2>
+<p>The CPython 3.12 wheel built from the integrated core passed the 12 focused adapter tests and all 288 oracle steps across two named logs and nine reopens. In Chromium the browser client passed a test of batched appends, declared field indexes, the plan, selective reads and the live cursor. The 27 ordered exchanges among the Rust, Python and browser clients passed over JSON, JSONL and the SQLite image, with backdated entries, fractional seconds and a collision inside the next microsecond.</p>
+<h2>Outstanding verification</h2>
+<p>The shared-core coverage gate still rejects the three log modules after the native and worker profiles are combined. The browser lane of that gate must be re-run against the new binding before the numbers are final.</p>
+<h2>Combined native and WASM coverage</h2>
+<p>All native tests and installed-release witnesses passed. The profiles from eight native binaries were combined with the Node probe on matching shared source. Across the fourteen modules, 3,497 of 3,497 executable lines and 530 of 530 branch outcomes were hit, and the exact gate accepted both totals.</p>
+<table><tr><th>Module</th><th>Executable lines</th><th>Branch outcomes</th></tr>
+<tr><td><code>dictionary.rs</code></td><td>363 / 363</td><td>36 / 36</td></tr>
+<tr><td><code>field_index.rs</code></td><td>453 / 453</td><td>40 / 40</td></tr>
+<tr><td><code>format.rs</code></td><td>198 / 198</td><td>32 / 32</td></tr>
+<tr><td><code>fracdex.rs</code></td><td>38 / 38</td><td>12 / 12</td></tr>
+<tr><td><code>json.rs</code></td><td>111 / 111</td><td>10 / 10</td></tr>
+<tr><td><code>lib.rs</code></td><td>471 / 471</td><td>108 / 108</td></tr>
+<tr><td><code>list.rs</code></td><td>321 / 321</td><td>36 / 36</td></tr>
+<tr><td><code>list_schema.rs</code></td><td>81 / 81</td><td>18 / 18</td></tr>
+<tr><td><code>log.rs</code></td><td>755 / 755</td><td>128 / 128</td></tr>
+<tr><td><code>log_schema.rs</code></td><td>142 / 142</td><td>28 / 28</td></tr>
+<tr><td><code>operation.rs</code></td><td>64 / 64</td><td>18 / 18</td></tr>
+<tr><td><code>queue.rs</code></td><td>338 / 338</td><td>42 / 42</td></tr>
+<tr><td><code>queue_schema.rs</code></td><td>63 / 63</td><td>10 / 10</td></tr>
+<tr><td><code>security.rs</code></td><td>99 / 99</td><td>12 / 12</td></tr></table>
+<p>Four checks that no input could reach were removed instead of suppressed: the primary-key comparisons duplicated the column probes that run before them, the two finite-number guards sat behind an <code>as_f64</code> that never returns a non-finite value, and one match arm named a type the enclosing arm had already excluded. The duplicate-retry decision is now one function, tested for the three outcomes it can take.</p>
+</html>
