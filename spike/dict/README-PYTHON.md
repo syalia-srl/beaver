@@ -121,8 +121,10 @@ callback must return before shutdown can finish.
 
 This wheel uses the `beaver_spike` namespace. It preserves the released
 dictionary operation signatures and the transaction context signature.
-`AsyncBeaverDB` supports the database path and `connection_timeout` from the
-released constructor. Pydantic dictionaries validate and normalize values on
+`AsyncBeaverDB` supports the database path, `connection_timeout` and
+`pragma_synchronous` from the released constructor. A disk database commits at
+WAL's NORMAL level unless `pragma_synchronous=True` asks for FULL. Pydantic
+dictionaries validate and normalize values on
 writes and imports as well as reads. Invalid imports roll back atomically.
 Reserved namespaces, enabling encryption on populated plaintext dictionaries,
 and incompatible schemas are rejected. Events, the synchronous facade, remote

@@ -62,9 +62,17 @@ class _Scope:
 
 
 class AsyncBeaverDB:
-    def __init__(self, db_path: str, /, *, connection_timeout: float | None = None):
+    def __init__(
+        self,
+        db_path: str,
+        /,
+        *,
+        connection_timeout: float | None = None,
+        pragma_synchronous: bool = False,
+    ):
         self.path = str(db_path)
         self._timeout = connection_timeout
+        self._synchronous = bool(pragma_synchronous)
         self._db = None
         self._generation = 0
         self._lifecycle = asyncio.Lock()
@@ -75,7 +83,7 @@ class AsyncBeaverDB:
     async def connect(self):
         async with self._lifecycle:
             if self._db is None:
-                self._db = await open_db(self.path, self._timeout)
+                self._db = await open_db(self.path, self._timeout, self._synchronous)
         return self
 
     async def close(self):
@@ -123,6 +131,10 @@ class AsyncBeaverDB:
         if self._db is None:
             raise SessionClosedError("database is not connected")
         return self._db
+
+    async def synchronous(self) -> int:
+        """The SQLite synchronous level: 1 for NORMAL, 2 for FULL."""
+        return await self._connected().synchronous()
 
     def transaction(self, *, timeout: float | None = None, write: bool = True):
         return _Transaction(self, timeout, write)
