@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blob validation</title>
+<style>
+body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}pre{background:#f4f6f7;padding:.75rem 1rem;overflow-x:auto}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.45rem 0}td,th{padding:.25rem .6rem;border-bottom:1px solid #d8dde0;text-align:left}
+</style>
+<h1>Blob validation</h1>
+<p>Every command ran from <code>spike/dict</code> on Linux x86-64, CPython 3.12.3, system SQLite 3.45.1, Rust 1.96.0 and Chromium from Playwright. The release build shares the host SQLite library; the browser build embeds its own.</p>
+<h2>Commands</h2>
+<pre><code>export SQLITE3_LIB_DIR=/path/to/sqlite-link JS=web/pkg
+cargo test --test blob --test blob_process
+maturin build --locked -i python &amp;&amp; pip install target/wheels/*.whl
+python -m pytest -q -o asyncio_mode=auto tests/test_python_blob.py
+cargo build --example blob_exchange
+python tests/list_matrix.py target/debug/examples/blob_exchange --modality blob
+BEAVER_REFERENCE=1 "$REFERENCE_PYTHON" tests/list_matrix.py \
+    target/debug/examples/blob_exchange --modality blob --clients rust python
+cargo build --target wasm32-unknown-unknown
+wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/debug/beaver_dict.wasm
+python tests/blob_browser.py
+LIST_COVERAGE_DIR=/path/to/fresh bash coverage/log_core.sh
+</code></pre>
+<h2>Cross-client exchange</h2>
+<p><code>tests/list_matrix.py --modality blob</code> seeds five records (an empty payload, all 256 byte values, UTF-8 text with non-ASCII, the empty key, and a repeated key) plus one record per producer, then dumps JSON, dumps JSONL and copies the SQLite file itself. Each transport is loaded by each client, and the stored state is compared after reopening.</p>
+<table>
+<tr><th>Clients</th><th>Ordered cases</th><th>Result</th></tr>
+<tr><td>Rust core, wheel, browser worker</td><td>3 × 3 × 3 = 27</td><td>all passed</td></tr>
+<tr><td>Rust core and released 2.5.0</td><td>2 × 2 × 3 = 12</td><td>all passed</td></tr>
+</table>
+<p>The 2.5 run puts the released package in the client slot, so it is a witness for both directions of the file format and both dump formats, not only an oracle.</p>
+<h2>Native processes and recovery</h2>
+<ul>
+<li>Four writer processes put 25 distinct 4 KiB blobs each into one file; 100 rows were read back byte for byte and <code>PRAGMA integrity_check</code> returned <code>ok</code>.</li>
+<li>A writer holding an uncommitted 1 MiB blob is killed with <code>SIGKILL</code>. A newly opened connection sees no row for it and an intact file.</li>
+<li>A writer holding the file makes a second process with a 100 ms deadline fail with <code>LockTimeout</code>; after the holder commits, the same write succeeds.</li>
+<li>The coverage suite adds a regression for a failed decode: the next zero-deadline write must find an idle connection rather than one held by a deferred rollback.</li>
+</ul>
+<h2>Browser worker</h2>
+<ul>
+<li>One worker writes 21 blobs (20 of them through concurrent <code>Promise.all</code> promises), reads bytes and metadata back, deletes, and observes <code>MISSING_KEY</code> on a missing key.</li>
+<li>The worker is terminated. A second worker opens the same OPFS path and reads the committed rows and their exact bytes, then reports the deleted key as missing.</li>
+</ul>
+<h2>Python client</h2>
+<p>Six pytest cases cover the factory, the item shape, replacement, every missing-key path, byte-type rejection, both dump formats, both load strategies, four malformed imports that leave the store untouched, transaction rollback, batches, and a file written by 2.5.0 read and extended through the wheel.</p>
+<h2>Coverage</h2>
+<p><code>coverage/log_core.sh</code> builds the instrumented native and Node WASM lanes, unions the executable rows of all shared modules and enforces an exact count. The blob slice is counted in the same union:</p>
+<table>
+<tr><th>Module</th><th>Lines</th><th>Branches</th></tr>
+<tr><td><code>blob.rs</code></td><td>330/330</td><td>32/32</td></tr>
+<tr><td><code>blob_schema.rs</code></td><td>63/63</td><td>8/8</td></tr>
+<tr><td>Whole port (13 modules)</td><td>3930/3930</td><td>576/576</td></tr>
+</table>
+<p>The Python and browser bindings and the test-only modules are outside the shared-core denominator; their behavior is covered by the client suites above. No row is suppressed to reach the figure: the fault-injection tests in <code>src/blob_coverage_tests.rs</code> execute the error paths that public calls cannot reach (ignored inserts and deletes, denied reads and writes, a failing sink and reader, malformed entries, and every schema mismatch).</p>
+<h2>Speed</h2>
+<p><code>benchmarks/clients.py --modality blob</code> measures a 1 KiB put and get on four backends; the table and raw trials are in <code>benchmarks/results</code>.</p>
+</html>

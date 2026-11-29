@@ -31,6 +31,22 @@ struct Model {
 }
 
 #[tokio::test]
+async fn a_failed_write_releases_the_connection_before_the_next_call() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("release.db");
+    let db = Database::open_with_timeout(path.to_str().unwrap().into(), Duration::ZERO)
+        .await
+        .unwrap();
+    let q = db.queue("jobs").unwrap();
+    q.put_raw("NaN".into(), 0.0).await.unwrap();
+    assert!(matches!(q.get(false, None).await, Err(Error::Json(_))));
+    // With a zero deadline the writer must find an idle connection, not one
+    // still held by a deferred rollback of the failed decode.
+    q.put_raw("ok".into(), 0.0).await.unwrap();
+    assert_eq!(q.count().await.unwrap(), 2);
+}
+
+#[tokio::test]
 async fn snapshots_order_codec_and_exchange() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("queue.db");

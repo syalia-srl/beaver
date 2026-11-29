@@ -14,6 +14,7 @@ from weakref import WeakKeyDictionary
 from pydantic import BaseModel
 
 from ._streams import _ImportReader
+from .blobs import AsyncBeaverBlob, AsyncBlobBatch, BlobItem
 from .lists import AsyncBeaverList, AsyncListBatch
 from .logs import AsyncBeaverLog, AsyncLogBatch, FieldIndex, LogEntry, QueryPlan
 from .queries import Filter, Query, q
@@ -34,10 +35,13 @@ __all__ = [
     "AsyncBeaverList",
     "AsyncBeaverLog",
     "AsyncBeaverQueue",
+    "AsyncBeaverBlob",
+    "AsyncBlobBatch",
     "AsyncListBatch",
     "AsyncLogBatch",
     "AsyncDictBatch",
     "BeaverIncompatibleSchemaError",
+    "BlobItem",
     "CredentialError",
     "Dictionary",
     "FieldIndex",
@@ -118,6 +122,9 @@ class AsyncBeaverDB:
         self, name: str, model: type[T] | None = None
     ) -> AsyncBeaverQueue[T]:
         return AsyncBeaverQueue(name, self, model)
+
+    def blob(self, name: str) -> AsyncBeaverBlob:
+        return AsyncBeaverBlob(name, self)
 
     def log[T: BaseModel](
         self,

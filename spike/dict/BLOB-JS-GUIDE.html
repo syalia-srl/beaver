@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JavaScript blob client</title>
+<style>
+body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}pre{background:#f4f6f7;padding:.75rem 1rem;overflow-x:auto}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.45rem 0}
+</style>
+<h1>JavaScript blob client</h1>
+<p>The browser client runs in a dedicated module worker with the WASM engine over OPFS. Import <code>web/beaver.js</code> from that worker, as for the other managers.</p>
+<h2>Store and read</h2>
+<pre><code>import {AsyncBeaverDB} from "./beaver.js";
+
+const db = await new AsyncBeaverDB("/files.db").connect();
+try {
+    const files = db.blob("files");
+    await files.put("a", new Uint8Array([0, 255, 1]), {kind: "raw"});
+    await files.set("b", new TextEncoder().encode("text"));
+
+    const bytes = await files.get("a");          // Uint8Array
+    const item = await files.fetch("a");         // {key, data, metadata}
+    await files.delete("b");
+    await files.clear();
+} finally {
+    await db.close();
+}
+</code></pre>
+<ul>
+<li>Payloads are <code>Uint8Array</code>, <code>ArrayBuffer</code> or any typed-array view on input, and always a fresh <code>Uint8Array</code> on output. A missing key rejects with a <code>BeaverError</code> whose <code>code</code> is <code>MISSING_KEY</code>.</li>
+<li><code>keys()</code> resolves an array of strings; <code>items()</code> an array of <code>[key, Uint8Array]</code> pairs; <code>for await (const key of files)</code> yields the keys of one snapshot.</li>
+<li>Every call takes <code>{signal}</code>; aborting the signal cancels the engine call before it commits where the operation allows it.</li>
+</ul>
+<h2>Transactions and competing tasks</h2>
+<pre><code>await db.transaction(async tx => {
+    await tx.blob("files").put("a", new Uint8Array([1]));
+    await tx.blob("files").put("b", new Uint8Array([2]));
+});
+</code></pre>
+<p>The exclusive OPFS worker serializes calls behind one database handle. Independent tasks may run <code>put</code> calls concurrently with <code>Promise.all</code>; they are applied one at a time and all complete under finite contention. A transaction's scoped handle must be used inside its callback.</p>
+<h2>Dump and load</h2>
+<pre><code>const json = await files.dump({format: "json", payload: true});
+const jsonl = await files.dump({format: "jsonl"});
+await other.load(jsonl, {format: "jsonl", strategy: "overwrite"});
+const file = await handle.createWritable();   // a FileSystemFileHandle
+await files.dump({format: "jsonl", sink: handle});
+</code></pre>
+<p>JSON output carries base64 payloads only when <code>payload: true</code>; JSONL always does. <code>load</code> accepts a string, a <code>Uint8Array</code> or a <code>Blob</code>, requires a payload on every record, and applies the document atomically. A <code>sink</code> receives the bytes as they are produced, so a failed dump can leave a partial file there; without a sink the text is returned.</p>
+<h2>Durability and limits</h2>
+<ul>
+<li>OPFS uses a rollback journal, not WAL, so the browser opens with <code>synchronous=FULL</code> and the client exposes no durability switch. This is why the browser never offers the engine's NORMAL level.</li>
+<li>A whole payload is copied through the WASM boundary and held in memory on both sides. Measure a representative size before sizing a deployment; small blobs are fine, multi-megabyte files are not a streaming story.</li>
+<li>The file format is 2.5's table. A database written by the browser opens with Python or Rust and the reverse, which the exchange matrix checks through the OPFS fixture.</li>
+</ul>
+</html>

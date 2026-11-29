@@ -108,6 +108,26 @@ The log slice has no gate script yet; measure its three modules by hand as
 # then llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
+## Binary blobs
+
+`Database::blob(name)` stores bytes under string keys with optional JSON
+metadata in the released `__beaver_blobs__` table. The [blob binding
+contract](BLOB-BINDING-CONTRACT.html) fixes the key rules, the error mapping,
+the row order and both interchange formats. The Python and browser guides show
+the client API.
+
+```rust
+let files = db.blob("files")?;
+files.put_raw("a".into(), vec![0, 255], Some(r#"{"kind":"raw"}"#.into())).await?;
+assert_eq!(files.get("a").await?, vec![0, 255]);
+let json = files.dump(beaver_dict::Format::Json, true, Vec::new()).await?;
+```
+
+Blobs have no TTL and no encryption in 2.5, and this slice adds neither. A
+payload is materialized in memory on every path, so measure a representative
+size before relying on this for large files. The browser always commits with
+FULL because OPFS uses a rollback journal, as the JavaScript guide explains.
+
 ## Dictionary contract and verification
 
 The [Rust contract](BINDING-CONTRACT.md) defines transactions, physical TTL

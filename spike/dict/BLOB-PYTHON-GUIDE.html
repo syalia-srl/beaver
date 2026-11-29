@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Python blob client</title>
+<style>
+body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}pre{background:#f4f6f7;padding:.75rem 1rem;overflow-x:auto}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.45rem 0}
+</style>
+<h1>Python blob client</h1>
+<p>Install the wheel built from this directory and use <code>beaver_spike</code>, which can sit beside the released <code>beaver-db</code> package.</p>
+<h2>Store and read</h2>
+<pre><code>from beaver_spike import AsyncBeaverDB
+
+async def demo(path):
+    async with AsyncBeaverDB(path) as db:
+        files = db.blob("files")
+        await files.put("notes.bin", b"\x00\xffraw", {"kind": "raw", "n": 1})
+        await files.set("readme", b"plain text")       # no metadata
+        item = await files.fetch("notes.bin")
+        assert item.data == b"\x00\xffraw"
+        assert item.metadata == {"kind": "raw", "n": 1}
+        assert await files.get("readme") == b"plain text"
+        assert await files.contains("readme")
+        assert await files.count() == 2
+        keys = [key async for key in files.keys()]
+        pairs = [(key, data) async for key, data in files.items()]
+</code></pre>
+<ul>
+<li><code>put(key, data, metadata=None)</code> replaces an existing key. Only <code>bytes</code> are accepted.</li>
+<li><code>get</code> returns the bytes, <code>fetch</code> returns <code>BlobItem(key, data, metadata)</code>. Both raise <code>KeyError</code> when the key is missing, as does <code>delete</code>.</li>
+<li><code>keys()</code>, <code>items()</code> and <code>async for key in store</code> iterate one snapshot in insertion order. Replacing a key moves it to the end.</li>
+<li><code>clear()</code> empties the store; <code>count()</code> returns <code>int</code>.</li>
+</ul>
+<h2>Transactions and batches</h2>
+<pre><code>async with db.transaction():
+    await db.blob("files").put("a", b"one")
+
+async with db.blob("files").batched() as batch:
+    batch.put("a", b"one", {"n": 1})
+    batch.put("b", b"two")
+</code></pre>
+<p>Inside <code>db.transaction()</code> the same <code>db.blob(...)</code> call resolves to the transaction's scope, so a rollback removes its writes. A batch buffers in memory and applies one atomic import on exit; an exception discards the pending writes.</p>
+<h2>Dump and load</h2>
+<pre><code>await files.dump()                      # metadata only, payload=None
+await files.dump(payload=True)          # dict with base64 payloads
+with open("files.json", "w") as fp:
+    await files.dump(fp, payload=True)
+with open("files.jsonl", "w") as fp:
+    await files.dump(fp, format="jsonl")   # always carries the payload
+with open("files.json", "r") as fp:
+    await db.blob("copy").load(fp, strategy="overwrite")
+</code></pre>
+<p>The envelope is <code>{"metadata": {"type": "BlobStore", "name", "count"}, "items": [{"key", "metadata", "size", "payload"}]}</code>. Loading requires <code>payload</code> on every record and applies the whole document atomically; a failed decode leaves the store untouched. <code>strategy="append"</code> keeps existing rows and replaces repeated keys.</p>
+<h2>Compatibility notes</h2>
+<ul>
+<li>Files written by 2.5.0 and by this client are the same table, so either can read the other; the exchange matrix checks both directions.</li>
+<li>Python decodes base64 with the standard library, so it keeps 2.5's tolerance for stray characters. The Rust and browser loaders are stricter.</li>
+<li>Metadata is stored as JSON text. A row written by hand with invalid JSON fails when read or dumped instead of disappearing.</li>
+<li>There is no TTL and no encryption on blobs, and the whole payload is held in memory per call.</li>
+</ul>
+</html>

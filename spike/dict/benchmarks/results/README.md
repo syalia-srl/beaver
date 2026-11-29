@@ -112,3 +112,24 @@ the released default it is 2.4 to 2.7 times slower on writes, because it always
 commits with `synchronous=FULL` while 2.5 defaults to `synchronous=NORMAL`;
 reads stay equal or faster. The Rust core needs the same durability knob before
 its write numbers are comparable to the shipped default.
+
+## Blob point operations, 2026-11-29
+
+Raw trials are in `clients-blob-2026-11-29.jsonl`, written by
+`python benchmarks/clients.py /mnt/data/bench-data --operations 200 --rounds 3 --modality blob`.
+Rust-core wheel at `b6ef3d4` plus this slice, against released Beaver 2.5.0.
+Same host and method as the table above; each payload is 1 KiB of binary data
+with a small metadata object, and every trial verified the stored bytes.
+
+| Workload | Core (NORMAL) | Core (FULL) | 2.5 (FULL) | 2.5 (default) | Unit |
+|---|---:|---:|---:|---:|---|
+| Blob put, 1 KiB | 727 | 90 | 45 | 240 | puts/s |
+| Blob get, 1 KiB | 1,039 | 1,169 | 1,179 | 1,277 | gets/s |
+
+Medians of three rounds. At equal NORMAL durability the core is 3.0 times
+faster on puts. At FULL it is 2.0 times faster on puts. Point reads are within
+20% of the released client in every pairing, and the released default is the
+fastest reader: a 1 KiB read is dominated by client overhead, not by the
+engine, so this row does not repeat the dictionary's read advantage. Writes
+carry the commit cost: p95 for a core FULL put was 17.6 ms against 40 ms for
+2.5 FULL, and 5.8 ms for the released NORMAL default.

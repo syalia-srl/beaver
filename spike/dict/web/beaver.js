@@ -5,6 +5,7 @@ const dictionaries = new WeakMap();
 const lists = new WeakMap();
 const queues = new WeakMap();
 const logs = new WeakMap();
+const blobs = new WeakMap();
 
 function failure(code, message) {
     return Object.assign(new Error(message), {name: "BeaverError", code});
@@ -179,10 +180,12 @@ class Scope {
 
     queue(name) { return queue(this.#context, string(name, "name")); }
 
+    blob(name) { return blob(this.#context, string(name, "name")); }
+
     log(name, options) { return log(this.#context, name, options); }
 
     use(manager) {
-        const source = queues.get(manager) ?? lists.get(manager) ?? dictionaries.get(manager) ?? logs.get(manager);
+        const source = queues.get(manager) ?? lists.get(manager) ?? dictionaries.get(manager) ?? logs.get(manager) ?? blobs.get(manager);
         const context = this.#context;
         let ancestor = context;
         while (ancestor && ancestor !== source?.context) ancestor = ancestor.parent;
@@ -191,6 +194,7 @@ class Scope {
         if (queues.has(manager)) return queue(context, source.name);
         if (lists.has(manager)) return list(context, source.name, source);
         if (logs.has(manager)) return log(context, source.name, {indexed: source.indexed});
+        if (blobs.has(manager)) return blob(context, source.name);
         const handle = source.handle && context.life.retain(source.handle.in_session(context.handle));
         return dictionary(context, source.name, handle);
     }
@@ -307,6 +311,7 @@ export class AsyncBeaverDB {
     dict(name) { return dictionary(this.#current(), string(name, "name")); }
     list(name, options) { return list(this.#current(), name, options); }
     queue(name) { return queue(this.#current(), string(name, "name")); }
+    blob(name) { return blob(this.#current(), string(name, "name")); }
     log(name, options) { return log(this.#current(), name, options); }
     async encryptedDict(name, secret, options) { return encrypted(this.#current(), name, secret, options); }
     async transaction(callback, options) { return transaction(this.#current(), callback, options); }
@@ -732,6 +737,116 @@ class BeaverQueue {
         checkSink(sink);
         return onQueue(this, signal, async (native, active) => {
             const bytes = await abortable(active, cancel => native.dump(jsonl, cancel, active));
+            return publishDump(bytes, sink, active);
+        });
+    }
+}
+
+function blob(context, name) {
+    if (name.length === 0) throw invalid("blob store name must be nonempty");
+    const result = new BeaverBlob();
+    blobs.set(result, {context, name});
+    return result;
+}
+
+function onBlob(manager, signal, operation) {
+    const {context, name} = blobs.get(manager);
+    return context.life.run(async () => {
+        const active = combine(context.signal, signal);
+        checkAbort(active);
+        const native = context.handle.blob(name);
+        try { return await operation(native, active); }
+        finally { native.free(); }
+    });
+}
+
+function bytes(value, label) {
+    if (value instanceof Uint8Array) return value;
+    if (value instanceof ArrayBuffer) return new Uint8Array(value);
+    if (ArrayBuffer.isView(value)) {
+        return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    }
+    throw invalid(`${label} must be a Uint8Array, ArrayBuffer or typed array`);
+}
+
+class BeaverBlob {
+    async put(key, data, metadata, {signal} = {}) {
+        const name = string(key, "key");
+        const payload = bytes(data, "data");
+        const text = metadata === undefined || metadata === null ? undefined : encode(metadata);
+        await onBlob(this, signal, (native, active) =>
+            abortable(active, cancel => native.put(name, payload, text, cancel, active)));
+    }
+
+    async get(key, {signal} = {}) {
+        return onBlob(this, signal, (native, active) =>
+            abortable(active, cancel => native.get(string(key, "key"), cancel, active)));
+    }
+
+    async fetch(key, {signal} = {}) {
+        const record = await onBlob(this, signal, (native, active) =>
+            abortable(active, cancel => native.fetch(string(key, "key"), cancel, active)));
+        return {
+            key: record.key,
+            data: record.data,
+            metadata: record.metadata === null ? null : JSON.parse(record.metadata),
+        };
+    }
+
+    async set(key, data, {signal} = {}) {
+        await onBlob(this, signal, (native, active) => abortable(active, cancel =>
+            native.set(string(key, "key"), bytes(data, "data"), cancel, active)));
+    }
+
+    async delete(key, {signal} = {}) {
+        await onBlob(this, signal, (native, active) =>
+            abortable(active, cancel => native.delete(string(key, "key"), cancel, active)));
+    }
+
+    async count({signal} = {}) {
+        return onBlob(this, signal, (native, active) =>
+            abortable(active, cancel => native.count(cancel, active)));
+    }
+
+    async contains(key, {signal} = {}) {
+        return onBlob(this, signal, (native, active) =>
+            abortable(active, cancel => native.contains(string(key, "key"), cancel, active)));
+    }
+
+    async clear({signal} = {}) {
+        await onBlob(this, signal, (native, active) =>
+            abortable(active, cancel => native.clear(cancel, active)));
+    }
+
+    async keys({signal} = {}) {
+        return onBlob(this, signal, (native, active) =>
+            abortable(active, cancel => native.keys(cancel, active)));
+    }
+
+    async items({signal} = {}) {
+        return onBlob(this, signal, (native, active) =>
+            abortable(active, cancel => native.items(cancel, active)));
+    }
+
+    async *[Symbol.asyncIterator]() {
+        for (const key of await this.keys()) yield key;
+    }
+
+    async load(source, {format = "json", strategy = "overwrite", signal} = {}) {
+        const jsonl = interchange(format, strategy);
+        return onBlob(this, signal, async (native, active) => {
+            const input = await inputBytes(source, active);
+            await abortable(active, cancel =>
+                native.load(input, jsonl, strategy === "overwrite", cancel, active));
+        });
+    }
+
+    async dump({format = "json", payload = false, sink, signal} = {}) {
+        const jsonl = interchange(format);
+        checkSink(sink);
+        return onBlob(this, signal, async (native, active) => {
+            const bytes = await abortable(active, cancel =>
+                native.dump(jsonl, Boolean(payload), cancel, active));
             return publishDump(bytes, sink, active);
         });
     }
