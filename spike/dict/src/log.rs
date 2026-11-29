@@ -22,7 +22,6 @@ use web_time::{SystemTime, UNIX_EPOCH};
 pub use crate::field_index::{FieldIndex, Filter, Operator, QueryPlan};
 
 const KIND: &str = "log";
-const MAX_COLLISION_ATTEMPTS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LogItem<T = Value> {
@@ -768,27 +767,64 @@ fn max_timestamp(c: &Connection, name: &str) -> Result<Option<f64>> {
     )?)
 }
 
-fn insert_exact(c: &Connection, name: &str, mut timestamp: f64, data: &str) -> Result<f64> {
+fn insert_exact(
+    c: &Connection,
+    name: &str,
+    timestamp: f64,
+    data: &str,
+    flag: &AtomicBool,
+) -> Result<f64> {
     validate_timestamp(timestamp)?;
-    let mut attempts = 0;
+    // A taken timestamp moves to the first free released microstep after it,
+    // not past the current maximum: a backdated append must stay before the
+    // entries that follow it, as the released Python writer did.
+    let mut timestamp = first_free(c, name, timestamp, flag)?;
     loop {
+        check_cancel(flag)?;
+        validate_timestamp(timestamp)?;
         match insert_row(c, name, timestamp, data) {
             Ok(()) => return Ok(timestamp),
             Err(Error::Sql(error)) if duplicate(&error) => {
-                if attempts >= MAX_COLLISION_ATTEMPTS {
-                    return Err(Error::Invalid(
-                        "could not allocate a unique log timestamp".into(),
-                    ));
+                // Only a row that actually holds this timestamp is ours to step
+                // over; any other unique violation is a real error.
+                if !occupied(c, name, timestamp)? {
+                    return Err(Error::Sql(error));
                 }
-                let maximum = max_timestamp(c, name)?.unwrap_or(timestamp);
-                timestamp = bump(timestamp.max(maximum))
+                timestamp = bump(timestamp)
                     .ok_or_else(|| Error::Invalid("log timestamp space is exhausted".into()))?;
-                validate_timestamp(timestamp)?;
-                attempts += 1;
             }
             Err(error) => return Err(error),
         }
     }
+}
+
+/// The first timestamp at or after `timestamp` that no row of this log holds.
+/// Every occupant is visited, however many there are, and cancellation is
+/// honoured while the run is walked.
+fn first_free(c: &Connection, name: &str, timestamp: f64, flag: &AtomicBool) -> Result<f64> {
+    let mut candidate = timestamp;
+    let mut statement = c.prepare_cached(
+        "SELECT timestamp FROM __beaver_logs__
+         WHERE log_name COLLATE BINARY=? AND timestamp>=? ORDER BY timestamp ASC",
+    )?;
+    let mut cursor = statement.query(params![name, candidate])?;
+    while let Some(row) = cursor.next()? {
+        check_cancel(flag)?;
+        if row.get::<_, f64>(0)? > candidate {
+            break;
+        }
+        candidate = bump(candidate)
+            .ok_or_else(|| Error::Invalid("log timestamp space is exhausted".into()))?;
+    }
+    Ok(candidate)
+}
+
+fn occupied(c: &Connection, name: &str, timestamp: f64) -> Result<bool> {
+    Ok(c.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM __beaver_logs__
+         WHERE log_name COLLATE BINARY=? AND timestamp=?)",
+    )?
+    .query_row(params![name, timestamp], |row| row.get(0))?)
 }
 
 fn append_one(
@@ -821,7 +857,7 @@ fn append_one_at(
         parse_json(data).ok()
     };
     let degraded = !fields.is_empty() && parsed.is_none();
-    let timestamp = insert_exact(c, name, timestamp, data)?;
+    let timestamp = insert_exact(c, name, timestamp, data, flag)?;
     check_cancel(flag)?;
     if let Some(item) = parsed {
         field_index::index_item(c, KIND, name, &timestamp.to_string(), &item, fields)?;
