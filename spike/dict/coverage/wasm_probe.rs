@@ -157,16 +157,40 @@ pub async fn exercise_log() {
     use std::{io::Cursor, time::Duration};
 
     let database = Database::open(":memory:".into()).await.unwrap();
+    let first = database
+        .indexed_log("fractional", vec!["label".into()])
+        .unwrap();
+    let start = 1.25;
+    first
+        .append_at(json!({"label":"first"}), Some(start))
+        .await
+        .unwrap();
+    assert_eq!(first.reindex(Some(vec!["label".into()])).await.unwrap(), 1);
+    assert!(first.indexes().await.unwrap()[0].complete);
+    first
+        .append_at(json!({"label":"between"}), Some(start + 0.5e-6))
+        .await
+        .unwrap();
+    first
+        .append_at(json!({"label":"duplicate"}), Some(start))
+        .await
+        .unwrap();
+    let rows = first.range(LogRange::new()).await.unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[1].timestamp, start + 0.5e-6);
+    assert_eq!(rows[2].timestamp, start + 1e-6);
+    assert_eq!(rows[2].data, json!({"label":"duplicate"}));
+
     let log = database
         .indexed_log("audit", vec!["actor".into(), "duration".into()])
         .unwrap();
-    log.append_at(json!({"actor":"alex","duration":900}), Some(1.0))
+    log.append_at(json!({"actor":"reader","duration":900}), Some(1.0))
         .await
         .unwrap();
-    log.append_at(json!({"actor":"yudi","duration":2000}), Some(2.0))
+    log.append_at(json!({"actor":"writer","duration":2000}), Some(2.0))
         .await
         .unwrap();
-    log.append_at(json!({"actor":"alex","duration":50}), Some(3.0))
+    log.append_at(json!({"actor":"reader","duration":50}), Some(3.0))
         .await
         .unwrap();
     assert_eq!(log.count().await.unwrap(), 3);
@@ -174,7 +198,7 @@ pub async fn exercise_log() {
     let filter = Filter {
         path: "actor".into(),
         operator: Operator::Eq,
-        value: json!("alex"),
+        value: json!("reader"),
     };
     let scanned = log
         .range(LogRange::new().filter(filter.clone()))
