@@ -118,6 +118,15 @@ impl Db {
         self.0.queue(name).map(WebQueue).map_err(error)
     }
 
+    pub fn log(&self, name: &str, indexed: Vec<String>) -> WebResult<WebLog> {
+        let log = if indexed.is_empty() {
+            self.0.log(name)
+        } else {
+            self.0.indexed_log(name, indexed)
+        };
+        log.map(WebLog).map_err(error)
+    }
+
     pub async fn encrypted_dict(
         &self,
         name: String,
@@ -166,6 +175,15 @@ impl Tx {
             ))
         })
         .await
+    }
+
+    pub fn log(&self, name: &str, indexed: Vec<String>) -> WebResult<WebLog> {
+        let log = if indexed.is_empty() {
+            self.0.log(name)
+        } else {
+            self.0.indexed_log(name, indexed)
+        };
+        log.map(WebLog).map_err(error)
     }
 
     pub async fn nested(&self) -> WebResult<Tx> {
@@ -506,6 +524,279 @@ impl WebQueue {
         })
         .await
     }
+}
+
+#[wasm_bindgen]
+pub struct WebLog(Log);
+
+#[wasm_bindgen]
+impl WebLog {
+    pub async fn append(
+        &self,
+        data: String,
+        timestamp: Option<f64>,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        cancellable(cancel, signal, async {
+            validate_portable_json(data.as_bytes())?;
+            self.0.append_raw(data, timestamp).await
+        })
+        .await
+    }
+
+    pub async fn append_batch(
+        &self,
+        entries: String,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        cancellable(cancel, signal, async {
+            // Each entry is [host JSON text, timestamp or null] in input order.
+            let entries: Vec<(String, Option<f64>)> = serde_json::from_str(&entries)?;
+            for (raw, _) in &entries {
+                validate_portable_json(raw.as_bytes())?;
+            }
+            let entries = entries
+                .into_iter()
+                .map(|(raw, timestamp)| (timestamp, raw))
+                .collect();
+            self.0.append_batch_raw(entries).await
+        })
+        .await
+    }
+
+    pub async fn range(
+        &self,
+        start: Option<f64>,
+        end: Option<f64>,
+        limit: Option<f64>,
+        offset: Option<f64>,
+        order: String,
+        filters: String,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<String> {
+        cancellable(cancel, signal, async {
+            let query = LogRange {
+                start,
+                end,
+                limit: log_count(limit)?,
+                offset: log_count(offset)?,
+                order: Order::parse(&order)?,
+                filters: log_filters(&filters)?,
+            };
+            log_items(self.0.range_raw(query).await?)
+        })
+        .await
+    }
+
+    pub async fn indexes(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<String> {
+        cancellable(cancel, signal, async {
+            let rows = self
+                .0
+                .indexes()
+                .await?
+                .into_iter()
+                .map(|index| {
+                    Ok(format!(
+                        "{{\"field\":{},\"declared\":{},\"complete\":{},\"rows\":{}}}",
+                        serde_json::to_string(&index.field)?,
+                        index.declared,
+                        index.complete,
+                        index.rows
+                    ))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Ok(format!("[{}]", rows.join(",")))
+        })
+        .await
+    }
+
+    pub async fn explain(
+        &self,
+        filters: String,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<String> {
+        cancellable(cancel, signal, async {
+            let plan = self.0.explain(&log_filters(&filters)?).await?;
+            Ok(serde_json::to_string(&serde_json::json!({
+                "indexed": plan.indexed,
+                "scanned": plan.scanned,
+                "estimatedRows": plan.estimated_rows,
+            }))?)
+        })
+        .await
+    }
+
+    pub async fn reindex(
+        &self,
+        fields: Vec<String>,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<f64> {
+        cancellable(cancel, signal, async {
+            let fields = if fields.is_empty() { None } else { Some(fields) };
+            Ok(self.0.reindex(fields).await? as f64)
+        })
+        .await
+    }
+
+    pub async fn count(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<f64> {
+        cancellable(cancel, signal, async { Ok(self.0.count().await? as f64) }).await
+    }
+
+    pub async fn clear(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<()> {
+        cancellable(cancel, signal, self.0.clear()).await
+    }
+
+    pub async fn load(
+        &self,
+        input: Vec<u8>,
+        jsonl: bool,
+        overwrite: bool,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        cancellable(cancel, signal, async {
+            std::str::from_utf8(&input)
+                .map_err(|_| Error::Invalid("input must be UTF-8".into()))?;
+            validate_portable_json(&input)?;
+            let strategy = if overwrite {
+                LoadStrategy::Overwrite
+            } else {
+                LoadStrategy::Append
+            };
+            self.0
+                .load(format(jsonl), strategy, Cursor::new(input))
+                .await
+        })
+        .await
+    }
+
+    pub async fn dump(
+        &self,
+        jsonl: bool,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<Vec<u8>> {
+        cancellable(
+            cancel,
+            signal,
+            self.0.export_staged(format(jsonl), BufferOutput::default()),
+        )
+        .await
+    }
+
+    pub fn live(&self, poll_ms: f64) -> WebResult<WebLogCursor> {
+        let interval = log_interval(poll_ms).map_err(error)?;
+        let cursor = self.0.live(interval);
+        let stop = cursor.token();
+        Ok(WebLogCursor {
+            cursor: std::sync::Arc::new(async_lock::Mutex::new(cursor)),
+            stop,
+        })
+    }
+}
+
+#[wasm_bindgen]
+pub struct WebLogCursor {
+    cursor: std::sync::Arc<async_lock::Mutex<LogCursor>>,
+    stop: CancelToken,
+}
+
+#[wasm_bindgen]
+impl WebLogCursor {
+    /// Wait for the next entry after the boundary fixed on the first call.
+    pub async fn next(
+        &self,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<Option<String>> {
+        let cursor = self.cursor.clone();
+        cancellable(cancel, signal, async move {
+            let mut cursor = cursor.lock().await;
+            match cursor.next_raw().await? {
+                Some(item) => Ok(Some(log_item(item)?)),
+                None => Ok(None),
+            }
+        })
+        .await
+    }
+
+    pub fn cancel(&self) {
+        self.stop.cancel();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.stop.is_cancelled()
+    }
+}
+
+fn log_filters(filters: &str) -> Result<Vec<Filter>> {
+    #[derive(serde::Deserialize)]
+    struct WebFilter {
+        path: String,
+        operator: String,
+        value: serde_json::Value,
+    }
+    serde_json::from_str::<Vec<WebFilter>>(filters)?
+        .into_iter()
+        .map(|filter| {
+            Ok(Filter {
+                path: filter.path,
+                operator: Operator::parse(&filter.operator)?,
+                value: filter.value,
+            })
+        })
+        .collect()
+}
+
+// A count crosses the JS boundary as a number, so it must be a nonnegative
+// integer no larger than the largest integer a JS Number holds exactly.
+fn log_count(count: Option<f64>) -> Result<Option<u64>> {
+    const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
+    let Some(value) = count else {
+        return Ok(None);
+    };
+    if !value.is_finite() || value < 0.0 || value.fract() != 0.0 || value > MAX_SAFE {
+        return Err(Error::Invalid(
+            "log limit and offset must be nonnegative safe integers".into(),
+        ));
+    }
+    Ok(Some(value as u64))
+}
+
+fn log_interval(poll_ms: f64) -> Result<Duration> {
+    if !poll_ms.is_finite() || poll_ms < 0.0 {
+        return Err(Error::Invalid(
+            "poll interval must be a non-negative duration".into(),
+        ));
+    }
+    Duration::try_from_secs_f64(poll_ms / 1000.0)
+        .map_err(|_| Error::Invalid("poll interval is too large".into()))
+}
+
+// Entries cross as {timestamp, data} with the stored text kept as a JSON
+// string, so the host decodes it exactly as range_raw would return it.
+fn log_items(items: Vec<LogItem<String>>) -> Result<String> {
+    let rows = items
+        .into_iter()
+        .map(log_item)
+        .collect::<Result<Vec<_>>>()?;
+    Ok(format!("[{}]", rows.join(",")))
+}
+
+fn log_item(item: LogItem<String>) -> Result<String> {
+    if !item.timestamp.is_finite() {
+        return Err(Error::Invalid("log timestamp must be finite".into()));
+    }
+    Ok(format!(
+        "{{\"timestamp\":{},\"data\":{}}}",
+        serde_json::to_string(&item.timestamp)?,
+        serde_json::to_string(&item.data)?
+    ))
 }
 
 // Store the host's text verbatim after checking it is one portable value.

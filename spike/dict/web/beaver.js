@@ -4,6 +4,7 @@ let runtime;
 const dictionaries = new WeakMap();
 const lists = new WeakMap();
 const queues = new WeakMap();
+const logs = new WeakMap();
 
 function failure(code, message) {
     return Object.assign(new Error(message), {name: "BeaverError", code});
@@ -178,8 +179,10 @@ class Scope {
 
     queue(name) { return queue(this.#context, string(name, "name")); }
 
+    log(name, options) { return log(this.#context, name, options); }
+
     use(manager) {
-        const source = queues.get(manager) ?? lists.get(manager) ?? dictionaries.get(manager);
+        const source = queues.get(manager) ?? lists.get(manager) ?? dictionaries.get(manager) ?? logs.get(manager);
         const context = this.#context;
         let ancestor = context;
         while (ancestor && ancestor !== source?.context) ancestor = ancestor.parent;
@@ -187,6 +190,7 @@ class Scope {
         if (!context.life.accepting || !ancestor.life.accepting) throw closed();
         if (queues.has(manager)) return queue(context, source.name);
         if (lists.has(manager)) return list(context, source.name, source);
+        if (logs.has(manager)) return log(context, source.name, {indexed: source.indexed});
         const handle = source.handle && context.life.retain(source.handle.in_session(context.handle));
         return dictionary(context, source.name, handle);
     }
@@ -303,6 +307,7 @@ export class AsyncBeaverDB {
     dict(name) { return dictionary(this.#current(), string(name, "name")); }
     list(name, options) { return list(this.#current(), name, options); }
     queue(name) { return queue(this.#current(), string(name, "name")); }
+    log(name, options) { return log(this.#current(), name, options); }
     async encryptedDict(name, secret, options) { return encrypted(this.#current(), name, secret, options); }
     async transaction(callback, options) { return transaction(this.#current(), callback, options); }
 }
@@ -726,6 +731,194 @@ class BeaverQueue {
         const jsonl = interchange(format);
         checkSink(sink);
         return onQueue(this, signal, async (native, active) => {
+            const bytes = await abortable(active, cancel => native.dump(jsonl, cancel, active));
+            return publishDump(bytes, sink, active);
+        });
+    }
+}
+
+function logName(name) {
+    const value = string(name, "name");
+    if (value.length === 0) throw invalid("log name must be nonempty");
+    return value;
+}
+
+function logFields(indexed) {
+    if (indexed === undefined || indexed === null) return [];
+    if (!Array.isArray(indexed)) throw invalid("indexed must be an array of field names");
+    return Array.from(indexed, field => {
+        const name = string(field, "indexed field");
+        if (name.length === 0) throw invalid("indexed field names must be nonempty");
+        return name;
+    });
+}
+
+function logTimestamp(value) {
+    if (value === undefined || value === null || value === 0) return undefined;
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+        throw invalid("timestamp must be a finite number");
+    }
+    return value;
+}
+
+function logBound(value, label) {
+    if (value === undefined || value === null) return undefined;
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+        throw invalid(`${label} must be a finite number`);
+    }
+    return value;
+}
+
+// Filters travel as plain records with a portable JSON value, the same
+// contract the engine gives Python through json.dumps.
+function logFilters(where) {
+    if (where === undefined || where === null) return "[]";
+    if (!Array.isArray(where)) throw invalid("where must be an array of filters");
+    return JSON.stringify(where.map(filter => {
+        if (filter === null || typeof filter !== "object" || Array.isArray(filter)) {
+            throw invalid("filters must be plain records");
+        }
+        const {path, operator, value} = filter;
+        const field = string(path, "filter path");
+        if (field.length === 0) throw invalid("filter path must be nonempty");
+        if (typeof operator !== "string") throw invalid("filter operator must be a string");
+        return {path: field, operator, value: JSON.parse(encode(value))};
+    }));
+}
+
+function log(context, name, {indexed} = {}) {
+    const result = new BeaverLog();
+    logs.set(result, {context, name: logName(name), indexed: logFields(indexed)});
+    return result;
+}
+
+function onLog(manager, signal, operation) {
+    const {context, name, indexed} = logs.get(manager);
+    return context.life.run(async () => {
+        const active = combine(context.signal, signal);
+        checkAbort(active);
+        const native = context.handle.log(name, indexed);
+        try { return await operation(native, active); }
+        finally { native.free(); }
+    });
+}
+
+function logEntry(row) {
+    return {timestamp: row.timestamp, data: JSON.parse(row.data)};
+}
+
+class BeaverLog {
+    async log(data, timestamp, {signal} = {}) {
+        const text = encode(data);
+        const at = logTimestamp(timestamp);
+        await onLog(this, signal, (native, active) =>
+            abortable(active, cancel => native.append(text, at, cancel, active)));
+    }
+
+    async range({start, end, limit, offset, order = "ASC", where, signal} = {}) {
+        const from = logBound(start, "start");
+        const to = logBound(end, "end");
+        if (limit !== undefined) integer(limit, 0, Number.MAX_SAFE_INTEGER, "limit");
+        if (offset !== undefined) integer(offset, 0, Number.MAX_SAFE_INTEGER, "offset");
+        if (typeof order !== "string") throw invalid("order must be a string");
+        const filters = logFilters(where);
+        const text = await onLog(this, signal, (native, active) =>
+            abortable(active, cancel => native.range(from, to, limit, offset, order, filters, cancel, active)));
+        return JSON.parse(text).map(logEntry);
+    }
+
+    async indexes({signal} = {}) {
+        const text = await onLog(this, signal, (native, active) =>
+            abortable(active, cancel => native.indexes(cancel, active)));
+        return JSON.parse(text);
+    }
+
+    async explain(where, {signal} = {}) {
+        const filters = logFilters(where);
+        const text = await onLog(this, signal, (native, active) =>
+            abortable(active, cancel => native.explain(filters, cancel, active)));
+        return JSON.parse(text);
+    }
+
+    async reindex(fields, {signal} = {}) {
+        const names = fields === undefined || fields === null ? [] : logFields(fields);
+        return onLog(this, signal, (native, active) =>
+            abortable(active, cancel => native.reindex(names, cancel, active)));
+    }
+
+    async count({signal} = {}) {
+        return onLog(this, signal, (native, active) =>
+            abortable(active, cancel => native.count(cancel, active)));
+    }
+
+    async clear({signal} = {}) {
+        await onLog(this, signal, (native, active) =>
+            abortable(active, cancel => native.clear(cancel, active)));
+    }
+
+    // The cursor fixes its boundary on the first next() and only yields
+    // entries newer than it; breaking the loop cancels the pending wait.
+    async *live({pollIntervalMs = 100, signal} = {}) {
+        if (typeof pollIntervalMs !== "number" || !Number.isFinite(pollIntervalMs) || pollIntervalMs < 0) {
+            throw invalid("pollIntervalMs must be a non-negative finite number");
+        }
+        const {context, name, indexed} = logs.get(this);
+        const active = combine(context.signal, signal);
+        checkAbort(active);
+        const native = await context.life.run(() => context.handle.log(name, indexed));
+        let cursor;
+        try {
+            cursor = native.live(pollIntervalMs);
+        } catch (error) {
+            native.free();
+            throw error;
+        }
+        try {
+            while (true) {
+                const text = await context.life.run(() =>
+                    abortable(active, cancel => cursor.next(cancel, active)));
+                if (text === undefined) return;
+                yield logEntry(JSON.parse(text));
+            }
+        } finally {
+            cursor.cancel();
+            cursor.free();
+            native.free();
+        }
+    }
+
+    async batched(callback, {signal} = {}) {
+        if (typeof callback !== "function") throw invalid("batched requires a callback");
+        return onLog(this, signal, async (native, active) => {
+            const entries = [];
+            let collecting = true;
+            const add = (data, timestamp) => {
+                if (!collecting) throw closed();
+                entries.push([encode(data), logTimestamp(timestamp) ?? null]);
+            };
+            try {
+                await beforeAbort(active, () => callback(Object.freeze({log: add})));
+            } finally {
+                collecting = false;
+            }
+            await abortable(active, cancel =>
+                native.append_batch(JSON.stringify(entries), cancel, active));
+        });
+    }
+
+    async load(source, {format = "json", strategy = "overwrite", signal} = {}) {
+        const jsonl = interchange(format, strategy);
+        return onLog(this, signal, async (native, active) => {
+            const bytes = await inputBytes(source, active);
+            await abortable(active, cancel =>
+                native.load(bytes, jsonl, strategy === "overwrite", cancel, active));
+        });
+    }
+
+    async dump({format = "json", sink, signal} = {}) {
+        const jsonl = interchange(format);
+        checkSink(sink);
+        return onLog(this, signal, async (native, active) => {
             const bytes = await abortable(active, cancel => native.dump(jsonl, cancel, active));
             return publishDump(bytes, sink, active);
         });
