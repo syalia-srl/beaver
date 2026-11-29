@@ -210,12 +210,24 @@ impl Database {
             move |mut lease, wait| {
                 wait.run(|| {
                     let connection = lease.connection();
-                    let result = operation(connection, &wait.cancelled)?;
+                    let result = operation(connection, &wait.cancelled).and_then(|value| {
+                        if write {
+                            check_cancel(&wait.cancelled)?;
+                        }
+                        Ok(value)
+                    });
                     if write {
-                        check_cancel(&wait.cancelled)?;
-                        connection.execute_batch("COMMIT")?;
+                        // Roll a failed write back here, in the blocking worker,
+                        // so the next caller finds an idle connection instead of
+                        // a lock held by the deferred rollback.
+                        match &result {
+                            Ok(_) => connection.execute_batch("COMMIT")?,
+                            Err(_) => {
+                                let _ = connection.execute_batch("ROLLBACK");
+                            }
+                        }
                     }
-                    Ok(result)
+                    result
                 })
             },
         )

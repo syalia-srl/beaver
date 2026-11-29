@@ -27,7 +27,11 @@ async fn store_round_trip_and_identity() {
     assert!(matches!(store.delete("a").await, Err(Error::Missing(_))));
 
     store
-        .put_raw("a".into(), vec![0, 255, 1], Some(r#"{"kind":"raw"}"#.into()))
+        .put_raw(
+            "a".into(),
+            vec![0, 255, 1],
+            Some(r#"{"kind":"raw"}"#.into()),
+        )
         .await
         .unwrap();
     store.put_raw("b".into(), Vec::new(), None).await.unwrap();
@@ -58,7 +62,11 @@ async fn store_round_trip_and_identity() {
     assert!(store.keys().await.unwrap().is_empty());
 
     // A store is a namespace: another name sees nothing.
-    db.blob("other").unwrap().put_raw("a".into(), vec![1], None).await.unwrap();
+    db.blob("other")
+        .unwrap()
+        .put_raw("a".into(), vec![1], None)
+        .await
+        .unwrap();
     assert!(!store.contains("a").await.unwrap());
 }
 
@@ -75,9 +83,15 @@ async fn dumps_carry_metadata_and_payload_only_on_request() {
         )
         .await
         .unwrap();
-    store.put_raw("b".into(), b"plain".to_vec(), None).await.unwrap();
+    store
+        .put_raw("b".into(), b"plain".to_vec(), None)
+        .await
+        .unwrap();
 
-    let jsonl = store.dump(Format::JsonLines, false, Vec::new()).await.unwrap();
+    let jsonl = store
+        .dump(Format::JsonLines, false, Vec::new())
+        .await
+        .unwrap();
     let lines: Vec<Value> = String::from_utf8(jsonl)
         .unwrap()
         .lines()
@@ -111,7 +125,10 @@ async fn loads_apply_atomically_in_both_formats() {
         .put_raw("a".into(), b"one".to_vec(), Some(r#"{"n":1}"#.into()))
         .await
         .unwrap();
-    source.put_raw("b".into(), b"two".to_vec(), None).await.unwrap();
+    source
+        .put_raw("b".into(), b"two".to_vec(), None)
+        .await
+        .unwrap();
 
     let destination = db.blob("destination").unwrap();
     destination
@@ -127,7 +144,12 @@ async fn loads_apply_atomically_in_both_formats() {
         assert_eq!(destination.keys().await.unwrap(), ["a", "b"]);
         assert_eq!(destination.get("a").await.unwrap(), b"one");
         assert_eq!(
-            destination.fetch_raw("a").await.unwrap().metadata.as_deref(),
+            destination
+                .fetch_raw("a")
+                .await
+                .unwrap()
+                .metadata
+                .as_deref(),
             Some(r#"{"n":1}"#)
         );
 
@@ -198,7 +220,16 @@ async fn loads_apply_atomically_in_both_formats() {
         )
         .await;
     assert!(empty.is_ok());
-    assert_eq!(destination.snapshot_raw().await.unwrap(), control);
+    // A dump without an items array imports nothing, as in 2.5.
+    destination
+        .load(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(b"{}".to_vec()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(destination.count().await.unwrap(), 0);
 }
 
 #[tokio::test]
@@ -208,12 +239,20 @@ async fn writes_join_the_caller_transaction() {
     let store = db.blob("files").unwrap();
 
     let tx = db.transaction().await.unwrap();
-    tx.blob("files").unwrap().put_raw("a".into(), vec![1], None).await.unwrap();
+    tx.blob("files")
+        .unwrap()
+        .put_raw("a".into(), vec![1], None)
+        .await
+        .unwrap();
     tx.finish(false).await.unwrap();
     assert_eq!(store.count().await.unwrap(), 0);
 
     let tx = db.transaction().await.unwrap();
-    tx.blob("files").unwrap().put_raw("a".into(), vec![1], None).await.unwrap();
+    tx.blob("files")
+        .unwrap()
+        .put_raw("a".into(), vec![1], None)
+        .await
+        .unwrap();
     tx.finish(true).await.unwrap();
     assert_eq!(store.get("a").await.unwrap(), vec![1]);
 
@@ -251,11 +290,16 @@ async fn the_released_file_is_read_and_written_faithfully() {
         store.fetch_raw("a").await.unwrap().metadata.as_deref(),
         Some(r#"{"n": 2}"#)
     );
-    store.put_raw("c".into(), b"new".to_vec(), None).await.unwrap();
+    store
+        .put_raw("c".into(), b"new".to_vec(), None)
+        .await
+        .unwrap();
 
     let raw = Connection::open(&path).unwrap();
     let rows: i64 = raw
-        .query_row("SELECT count(*) FROM __beaver_blobs__", [], |row| row.get(0))
+        .query_row("SELECT count(*) FROM __beaver_blobs__", [], |row| {
+            row.get(0)
+        })
         .unwrap();
     assert_eq!(rows, 4);
     let metadata: String = raw
@@ -273,7 +317,11 @@ async fn a_foreign_schema_is_reported_not_used() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("foreign.db");
     let db = open(&path).await;
-    db.blob("files").unwrap().put_raw("a".into(), vec![1], None).await.unwrap();
+    db.blob("files")
+        .unwrap()
+        .put_raw("a".into(), vec![1], None)
+        .await
+        .unwrap();
     drop(db);
 
     let raw = Connection::open(&path).unwrap();
@@ -329,4 +377,27 @@ async fn arbitrary_bytes_survive_the_file() {
     let store = db.blob("files").unwrap();
     assert_eq!(store.get("big").await.unwrap(), payload);
     assert_eq!(store.get("").await.unwrap(), vec![0]);
+}
+
+#[tokio::test]
+async fn a_missing_blob_table_is_created_on_the_next_open() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("repair.db");
+    let db = open(&path).await;
+    db.blob("files")
+        .unwrap()
+        .put_raw("a".into(), vec![1], None)
+        .await
+        .unwrap();
+    drop(db);
+
+    let raw = Connection::open(&path).unwrap();
+    raw.execute_batch("DROP TABLE __beaver_blobs__").unwrap();
+    drop(raw);
+
+    let db = open(&path).await;
+    let store = db.blob("files").unwrap();
+    assert_eq!(store.count().await.unwrap(), 0);
+    store.put_raw("b".into(), vec![2], None).await.unwrap();
+    assert_eq!(store.get("b").await.unwrap(), vec![2]);
 }

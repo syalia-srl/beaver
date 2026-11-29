@@ -42,9 +42,10 @@ impl PyBlob {
         data: Vec<u8>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let blob = self.0.clone();
-        future_into_py(py, async move {
-            blob.set_raw(key, data).await.map_err(error)
-        })
+        future_into_py(
+            py,
+            async move { blob.set_raw(key, data).await.map_err(error) },
+        )
     }
 
     fn delete<'py>(&self, py: Python<'py>, key: String) -> PyResult<Bound<'py, PyAny>> {
@@ -79,9 +80,7 @@ impl PyBlob {
 
     fn snapshot_raw<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let blob = self.0.clone();
-        future_into_py(py, async move {
-            blob.snapshot_raw().await.map_err(error)
-        })
+        future_into_py(py, async move { blob.snapshot_raw().await.map_err(error) })
     }
 
     fn load_raw<'py>(

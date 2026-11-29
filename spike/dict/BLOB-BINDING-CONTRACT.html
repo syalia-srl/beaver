@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blob binding contract</title>
+<style>
+body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.45rem 0}
+</style>
+<h1>Blob binding contract</h1>
+<p>Slice 5 exposes binary blob stores through the async Rust engine, the installed Python client and the browser worker.</p>
+<h2>Names, rows, and values</h2>
+<ul>
+<li><code>Database::blob(name)</code> and <code>Session::blob(name)</code> require a nonempty string. Python raises <code>ValueError</code> for an empty name and <code>TypeError</code> for a non-string. Keys are arbitrary strings, including the empty string, and are compared with SQLite's BINARY collation.</li>
+<li>Rows live in <code>__beaver_blobs__(store_name TEXT NOT NULL, key TEXT NOT NULL, data BLOB NOT NULL, metadata TEXT, PRIMARY KEY (store_name, key))</code>. That is 2.5.0's table: a rowid table with no side table, no trigger and no index beyond the automatic primary-key index. <code>PRAGMA user_version</code> stays 1. The schema check verifies the column order, types, NOT NULL flags, primary-key order and the primary-key index; a foreign shape raises <code>BeaverIncompatibleSchemaError</code> instead of being used. A missing table is created on the next writable open, so the change is additive.</li>
+<li>The payload is stored verbatim as a BLOB. The engine accepts empty payloads and arbitrary bytes. Python requires exact <code>bytes</code> and raises <code>TypeError</code> for text or <code>bytearray</code>. JavaScript accepts a <code>Uint8Array</code>, an <code>ArrayBuffer</code> or any typed-array view and always returns a fresh <code>Uint8Array</code>.</li>
+<li>Metadata is optional JSON text. The engine stores the host's text without inspecting it, as 2.5 does; the clients serialize a value with <code>json.dumps</code> (Python) or the portable encoder (browser) and parse it on read. A hand-written row whose metadata is not JSON fails when a client reads or dumps it, rather than being silently dropped.</li>
+<li>Iteration returns insertion order, which is SQLite rowid order. Replacing an existing key deletes and reinserts its row, so the key moves to the end; 2.5 uses the same <code>INSERT OR REPLACE</code> and behaves the same. <code>keys</code>, <code>items</code> and <code>snapshot_raw</code> capture one snapshot and release the connection before the host consumes it.</li>
+<li>There is no TTL and no encrypted store: 2.5.0 has neither for blobs, and this slice does not invent them. A whole payload is materialized in memory on every path, so a binding should not be sized as a file server; SQLite's own limit applies to one row.</li>
+</ul>
+<h2>Errors, transactions, and scope</h2>
+<ul>
+<li>A missing key on <code>get</code>, <code>fetch</code> or <code>delete</code> maps to Python <code>KeyError</code> and to a browser <code>BeaverError</code> with code <code>MISSING_KEY</code>. Invalid input maps to <code>ValueError</code> and <code>INVALID_DATA</code>; a foreign schema maps to <code>BeaverIncompatibleSchemaError</code> and <code>UNSUPPORTED_SCHEMA</code>.</li>
+<li>Every operation is one write transaction or one read snapshot. A failed insert or delete is rolled back in the blocking worker before the connection is released, so the caller's next operation finds an idle connection. Writes inside <code>Session</code> join the caller's transaction: a rollback removes them, and a database-level rollback on the root undoes the whole scope.</li>
+<li>The browser keeps one OPFS worker per origin and the exclusive worker owns the file. Competing tasks in that worker serialize behind the database handle; a second worker cannot open the same path concurrently.</li>
+</ul>
+<h2>Interchange</h2>
+<ul>
+<li>JSON dump is <code>{"metadata": {"type": "BlobStore", "name": name, "count": n}, "items": [{"key", "metadata", "size", "payload"}]}</code>. 2.5's envelope has no <code>dump_date</code> and this slice keeps it that way. <code>payload</code> is base64 or <code>null</code>; JSONL forces the payload because a metadata-only stream cannot be restored, and writes one item per line with a trailing newline.</li>
+<li>Load requires a payload on every record. It decodes the whole document before opening a writer, then applies it in one transaction: overwrite clears first, append keeps existing rows and replaces repeated keys. A missing or non-string key, a non-string payload, a document that is not an object, an <code>items</code> member that is not an array, invalid base64 or a read error leaves the store exactly as it was. A document without <code>items</code> imports nothing, matching 2.5's <code>.get("items", [])</code>.</li>
+<li>Python decodes base64 with <code>base64.b64decode</code> and therefore keeps 2.5's tolerance for discarded characters; the Rust and browser loaders require canonical padded base64. This is an intentional difference, recorded here and exercised by the exchange matrix.</li>
+<li>A dump sink can hold a partial document on an IO error. A binding that must publish atomically stages the output first, as the Python client does for JSONL and the browser does for a file sink.</li>
+</ul>
+<h2>Evidence</h2>
+<ul>
+<li><a href="BLOB-VALIDATION.html">Validation</a> lists the commands, the cross-client matrix and the coverage figures. The shared union gate includes <code>blob.rs</code> and <code>blob_schema.rs</code>.</li>
+</ul>
+</html>

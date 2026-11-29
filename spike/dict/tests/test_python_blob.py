@@ -104,7 +104,10 @@ async def test_dump_and_load_both_formats(tmp_path):
             await store.dump(format="yaml")
 
         other = db.blob("other")
-        for text, format in ((json.dumps(carried), "json"), (jsonl.getvalue(), "jsonl")):
+        for text, format in (
+            (json.dumps(carried), "json"),
+            (jsonl.getvalue(), "jsonl"),
+        ):
             with io.StringIO(text) as source:
                 await other.load(source, format=format)
             assert await other.get("a") == b"binary\x00\xff"
@@ -175,8 +178,7 @@ async def test_batches_and_transaction_scope():
 async def test_released_file_round_trip(tmp_path):
     path = tmp_path / "released.db"
     raw = sqlite3.connect(path)
-    raw.executescript(
-        """
+    raw.executescript("""
         CREATE TABLE __beaver_blobs__(
             store_name TEXT NOT NULL, key TEXT NOT NULL,
             data BLOB NOT NULL, metadata TEXT,
@@ -185,8 +187,7 @@ async def test_released_file_round_trip(tmp_path):
             ('files', 'a', X'00FF', '{"n": 2}'),
             ('files', 'b', X'', NULL);
         PRAGMA user_version = 1;
-        """
-    )
+        """)
     raw.commit()
     raw.close()
 

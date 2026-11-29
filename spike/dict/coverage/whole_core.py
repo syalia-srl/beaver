@@ -24,7 +24,8 @@ QUEUE_SOURCES = {
     "security.rs",
 }
 LOG_SOURCES = {"field_index.rs", "log.rs", "log_schema.rs"}
-ALL_SOURCES = QUEUE_SOURCES | LOG_SOURCES
+BLOB_SOURCES = {"blob.rs", "blob_schema.rs"}
+ALL_SOURCES = QUEUE_SOURCES | LOG_SOURCES | BLOB_SOURCES
 EXCLUDED = {
     "python.rs",
     "python_runtime.rs",
@@ -34,6 +35,8 @@ EXCLUDED = {
     "field_index_coverage_tests.rs",
     "log_coverage_tests.rs",
     "log_schema_coverage_tests.rs",
+    "blob_coverage_tests.rs",
+    "durability_tests.rs",
 }
 
 
@@ -49,9 +52,9 @@ def production_sources(root, names=None):
         if name not in names:
             continue
         lines = path.read_text().splitlines()
-        # The only inline test module is the final item in fracdex.rs.
+        # Only fracdex.rs and blob.rs close with an inline test module.
         if "#[cfg(test)]" in lines:
-            if name != "fracdex.rs":
+            if name not in ("fracdex.rs", "blob.rs"):
                 raise ValueError(f"review inline test scope in {path}")
             lines = lines[: lines.index("#[cfg(test)]")]
         # The final declaration in lib.rs includes the external test-only module.

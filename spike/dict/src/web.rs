@@ -580,10 +580,7 @@ impl WebBlob {
         cancel: js_sys::Promise,
         signal: JsValue,
     ) -> WebResult<()> {
-        cancellable(cancel, signal, async {
-            self.0.set_raw(key, data).await
-        })
-        .await
+        cancellable(cancel, signal, async { self.0.set_raw(key, data).await }).await
     }
 
     pub async fn delete(
@@ -605,21 +602,14 @@ impl WebBlob {
         cancel: js_sys::Promise,
         signal: JsValue,
     ) -> WebResult<bool> {
-        cancellable(cancel, signal, async {
-            self.0.contains(&key).await
-        })
-        .await
+        cancellable(cancel, signal, async { self.0.contains(&key).await }).await
     }
 
     pub async fn clear(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<()> {
         cancellable(cancel, signal, self.0.clear()).await
     }
 
-    pub async fn keys(
-        &self,
-        cancel: js_sys::Promise,
-        signal: JsValue,
-    ) -> WebResult<Vec<String>> {
+    pub async fn keys(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<Vec<String>> {
         cancellable(cancel, signal, async { self.0.keys().await }).await
     }
 
@@ -789,7 +779,11 @@ impl WebLog {
         signal: JsValue,
     ) -> WebResult<f64> {
         cancellable(cancel, signal, async {
-            let fields = if fields.is_empty() { None } else { Some(fields) };
+            let fields = if fields.is_empty() {
+                None
+            } else {
+                Some(fields)
+            };
             Ok(self.0.reindex(fields).await? as f64)
         })
         .await
@@ -997,7 +991,8 @@ fn queue_json(item: QueueItem<String>) -> Result<String> {
     ))
 }
 
-fn queue_timeout(timeout_ms: Option<f64>) -> Result<Option<Duration>> {    let Some(millis) = timeout_ms else {
+fn queue_timeout(timeout_ms: Option<f64>) -> Result<Option<Duration>> {
+    let Some(millis) = timeout_ms else {
         return Ok(None);
     };
     if !millis.is_finite() || !(0.0..=4_294_967_295.0).contains(&millis) {

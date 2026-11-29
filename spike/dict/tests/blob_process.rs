@@ -84,12 +84,10 @@ async fn blob_process_worker() {
     let path = dir.join("shared.db");
     match role.as_str() {
         "writer" => {
-            let db = Database::open_with_timeout(
-                path.to_str().unwrap().into(),
-                Duration::from_secs(20),
-            )
-            .await
-            .unwrap();
+            let db =
+                Database::open_with_timeout(path.to_str().unwrap().into(), Duration::from_secs(20))
+                    .await
+                    .unwrap();
             let store = db.blob("files").unwrap();
             for key in 0..KEYS {
                 store

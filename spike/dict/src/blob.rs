@@ -277,6 +277,7 @@ impl Blob {
     }
 }
 
+#[derive(Debug)]
 struct Entry {
     key: String,
     metadata: Option<Value>,
@@ -302,9 +303,7 @@ fn read_items<R: BufRead>(
                 None => &[][..],
                 Some(Value::Array(items)) => items.as_slice(),
                 Some(_) => {
-                    return Err(Error::Invalid(
-                        "blob dump requires an items array".into(),
-                    ));
+                    return Err(Error::Invalid("blob dump requires an items array".into()));
                 }
             };
             for value in entries {
@@ -350,7 +349,10 @@ fn entry(value: &Value) -> Result<Entry> {
             )));
         }
     };
-    let metadata = object.get("metadata").filter(|value| !value.is_null()).cloned();
+    let metadata = object
+        .get("metadata")
+        .filter(|value| !value.is_null())
+        .cloned();
     Ok(Entry {
         key,
         payload,

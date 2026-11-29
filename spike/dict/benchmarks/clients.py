@@ -23,13 +23,18 @@ import sys
 import time
 from pathlib import Path
 
-MODALITIES = ("dict", "list", "queue", "log")
+MODALITIES = ("dict", "list", "queue", "log", "blob")
 BACKENDS = ("spike", "spike-full", "release-full", "release-normal")
 READ_LIMIT = 100
 
 
 def value(index: int) -> dict:
     return {"i": index, "text": "café", "flag": True}
+
+
+def payload(index: int) -> bytes:
+    """One kilobyte of binary data, distinct per key."""
+    return f"blob-{index}-".encode() + bytes(range(64)) * 16
 
 
 def open_database(backend: str, path: Path):
@@ -50,6 +55,8 @@ async def prefill(manager, modality: str, count: int) -> None:
             await manager.push(value(index))
         elif modality == "queue":
             await manager.put(value(index), float(index % 5))
+        elif modality == "blob":
+            await manager.put(f"k{index}", payload(index), {"i": index})
         else:
             await manager.log(value(index))
 
@@ -58,11 +65,15 @@ async def verify(manager, modality: str, op: str, count: int) -> bool:
     if op == "write":
         if modality == "dict":
             return await manager.get("w0") == value(0)
+        if modality == "blob":
+            return await manager.get("w0") == payload(0)
         if modality == "queue":
             return await manager.count() == count
         return await manager.count() == count
     if modality == "dict":
         return await manager.get("k0") == value(0)
+    if modality == "blob":
+        return await manager.count() == count
     if modality == "queue":
         return await manager.count() == 0
     return await manager.count() == count
@@ -99,6 +110,11 @@ async def trial(
                             await manager.put(value(index), float(index % 5))
                         else:
                             await manager.get(block=False)
+                    elif modality == "blob":
+                        if op == "write":
+                            await manager.put(f"w{index}", payload(index), {"i": index})
+                        else:
+                            await manager.get(f"k{index % count}")
                     else:
                         if op == "write":
                             await manager.log(value(index))
@@ -128,11 +144,11 @@ async def trial(
 
 
 async def run_backend(
-    backend: str, count: int, rounds: int, directory: Path
+    backend: str, count: int, rounds: int, directory: Path, modalities=MODALITIES
 ) -> list[dict]:
     records = []
     for round_index in range(rounds):
-        for modality in MODALITIES:
+        for modality in modalities:
             for op in ("write", "read"):
                 record = await trial(backend, modality, op, count, directory)
                 record["round"] = round_index + 1
@@ -157,6 +173,11 @@ def drive(args: argparse.Namespace) -> int:
                         str(args.operations),
                         "--rounds",
                         "1",
+                        *(
+                            flag
+                            for modality in args.modalities
+                            for flag in ("--modality", modality)
+                        ),
                         str(args.data),
                     ],
                     capture_output=True,
@@ -207,10 +228,22 @@ def main() -> int:
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--out", type=Path, default=Path("trials.jsonl"))
     parser.add_argument("--backend", choices=BACKENDS, help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--modality",
+        action="append",
+        choices=MODALITIES,
+        dest="modalities",
+        help="repeat to run a subset; default is every modality",
+    )
     args = parser.parse_args()
+    args.modalities = args.modalities or list(MODALITIES)
     args.data.mkdir(parents=True, exist_ok=True)
     if args.backend:
-        asyncio.run(run_backend(args.backend, args.operations, args.rounds, args.data))
+        asyncio.run(
+            run_backend(
+                args.backend, args.operations, args.rounds, args.data, args.modalities
+            )
+        )
         return 0
     status = drive(args)
     if status == 0:
