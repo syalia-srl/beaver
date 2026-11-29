@@ -35,5 +35,11 @@ BEAVER_REFERENCE=1 "$REFERENCE_PYTHON" tests/list_matrix.py target/debug/example
 "$REFERENCE_PYTHON" tests/log_oracle.py --reference</code></pre>
 <h2>Outstanding verification</h2>
 <p>The native exchange above uses the released Python library. Acceptance of the new clients requires the installed spike wheel and the browser client in Chromium, including the 27 ordered exchanges among the three clients. Raw Python extended JSON and portable browser JSON also need separate compatibility tests.</p>
-<p>The earlier native-only log coverage at revision <code>35064ca</code> recorded 1,038/1,218 executable lines and 125/174 branch outcomes in the three log modules. Changes to timestamps and index invalidation require fresh profiles. The verifier now checks fourteen shared Rust modules by default. The final combined line and branch counts and both adapter measurements are pending.</p>
+<p>The first installed spike wheel for CPython 3.12 passed the public call contract and all 288 oracle steps. This wheel was built on the earlier core. The final wheel must repeat the oracle and exchange cases on the corrected source.</p>
+<h2>Combined native and WASM coverage</h2>
+<p>All native tests and installed-release witnesses passed. The profiles from eight native binaries were combined with the Node worker on matching shared source. Across the fourteen modules, 3,488 of 3,544 executable lines and 530 of 548 branch outcomes were hit. The exact coverage gate rejected both shortfalls. All remaining misses were in the three log modules.</p>
+<table><tr><th>Module</th><th>Unique executable lines</th><th>Branch outcomes</th></tr>
+<tr><td><code>field_index.rs</code></td><td>469 / 485</td><td>45 / 52</td></tr>
+<tr><td><code>log.rs</code></td><td>723 / 746</td><td>124 / 128</td></tr>
+<tr><td><code>log_schema.rs</code></td><td>149 / 166</td><td>27 / 34</td></tr></table>
 </html>
