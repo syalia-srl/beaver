@@ -5,6 +5,10 @@ use std::collections::BTreeMap;
 
 pub(crate) const TABLE: &str = "__beaver_field_index__";
 pub(crate) const MANIFEST: &str = "__beaver_field_index_manifest__";
+/// One row per projected item, so a reader can prove the index covers every
+/// row in the owner table. A resource name is never a JSON path: `\0` cannot
+/// appear in a JSON key produced by a host.
+pub(crate) const ROW_MARKER: &str = "\0row";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldIndex {
@@ -376,7 +380,26 @@ pub(crate) fn index_item(
         ))?
         .execute(params![kind, name, item_key, field, value, value_num])?;
     }
+    insert_marker(c, kind, name, item_key)
+}
+
+fn insert_marker(c: &Connection, kind: &str, name: &str, item_key: &str) -> Result<()> {
+    c.prepare_cached(&format!(
+        "INSERT INTO {TABLE} (kind, name, item_key, field, value, value_num)
+         VALUES (?, ?, ?, ?, NULL, NULL)"
+    ))?
+    .execute(params![kind, name, item_key, ROW_MARKER])?;
     Ok(())
+}
+
+/// How many items this index has projected. A reader compares it with the
+/// owner table's row count: equality means no writer bypassed the index.
+pub(crate) fn indexed_items(c: &Connection, kind: &str, name: &str) -> Result<u64> {
+    Ok(c.query_row(
+        &format!("SELECT count(*) FROM {TABLE} WHERE kind=? AND name=? AND field=?"),
+        params![kind, name, ROW_MARKER],
+        |row| row.get::<_, i64>(0),
+    )? as u64)
 }
 
 pub(crate) fn unindex_item(c: &Connection, kind: &str, name: &str, item_key: &str) -> Result<()> {

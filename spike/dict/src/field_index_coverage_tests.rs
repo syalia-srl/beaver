@@ -13,11 +13,11 @@ fn rows(connection: &Connection, name: &str) -> Vec<(String, String, Option<Stri
     let mut statement = connection
         .prepare(
             "SELECT item_key, field, value, value_num FROM __beaver_field_index__
-             WHERE kind='log' AND name=? ORDER BY item_key, field",
+             WHERE kind='log' AND name=? AND field != ? ORDER BY item_key, field",
         )
         .unwrap();
     statement
-        .query_map([name], |row| {
+        .query_map(params![name, ROW_MARKER], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })
         .unwrap()
@@ -140,6 +140,11 @@ fn build_rows_skips_absent_fields_and_index_item_replaces() {
         field_indexes(&connection, "log", "audit").unwrap()[0].rows,
         1
     );
+    assert_eq!(
+        indexed_items(&connection, "log", "audit").unwrap(),
+        1,
+        "one projected item leaves one coverage marker"
+    );
 
     index_item(&connection, "log", "audit", "1", &json!({}), &["a".into()]).unwrap();
     assert!(rows(&connection, "audit").is_empty());
@@ -176,6 +181,7 @@ fn build_rows_skips_absent_fields_and_index_item_replaces() {
     .unwrap();
     clear_index(&connection, "log", "audit").unwrap();
     assert!(rows(&connection, "audit").is_empty());
+    assert_eq!(indexed_items(&connection, "log", "audit").unwrap(), 0);
     assert_eq!(rows(&connection, "other").len(), 1);
 }
 

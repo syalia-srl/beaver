@@ -127,7 +127,8 @@ async fn schema_preserves_released_rows_and_shared_side_tables() {
         .execute_batch(
             "INSERT INTO __beaver_logs__ VALUES ('outside', 42.5, '{\"actor\":\"raw\"}');
              INSERT INTO __beaver_field_index_manifest__ VALUES ('log','outside','actor',1);
-             INSERT INTO __beaver_field_index__ VALUES ('log','outside','42.5','actor','raw',NULL);",
+             INSERT INTO __beaver_field_index__ VALUES ('log','outside','42.5','actor','raw',NULL);
+             INSERT INTO __beaver_field_index__ VALUES ('log','outside','42.5',char(0)||'row',NULL,NULL);",
         )
         .unwrap();
     drop(sqlite);
@@ -157,7 +158,7 @@ async fn schema_preserves_released_rows_and_shared_side_tables() {
     let (count, index_rows): (i64, i64) = sqlite
         .query_row(
             "SELECT (SELECT count(*) FROM __beaver_logs__ WHERE log_name='outside'),
-                    (SELECT count(*) FROM __beaver_field_index__ WHERE name='outside')",
+                    (SELECT count(*) FROM __beaver_field_index__ WHERE name='outside' AND field='actor')",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -381,6 +382,57 @@ async fn writes_by_another_handle_keep_a_complete_index_fresh() {
 
     let cursor = indexed.live(Duration::from_millis(5));
     cursor.cancel();
+}
+
+/// A writer that knows nothing about the field index (a released 2.5 process)
+/// appends after the index was marked complete. The index cannot prove the new
+/// row was projected, so no filtered read may hide it, warm or reopened.
+#[tokio::test]
+async fn stale_index_from_a_foreign_writer_never_hides_rows() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("foreign.db");
+    let db = open(&path).await;
+    let log = db.indexed_log("events", vec!["kind".into()]).unwrap();
+    log.append_at(json!({"kind": "match", "id": 1}), Some(1.25))
+        .await
+        .unwrap();
+    assert_eq!(log.reindex(None).await.unwrap(), 1);
+    assert_eq!(
+        log.explain(&[filter("kind", Operator::Eq, json!("match"))])
+            .await
+            .unwrap()
+            .indexed,
+        ["kind"]
+    );
+
+    {
+        let sqlite = raw(&path);
+        sqlite
+            .execute(
+                "INSERT INTO __beaver_logs__ VALUES
+                 ('events', 2.25, '{\"kind\":\"match\",\"id\":2}')",
+                [],
+            )
+            .unwrap();
+    }
+
+    let query = || {
+        LogRange::new()
+            .filter(filter("kind", Operator::Eq, json!("match")))
+    };
+    let ids = |rows: Vec<beaver_dict::LogItem>| {
+        rows.iter().map(|row| row.data["id"].as_i64().unwrap()).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(log.range(query()).await.unwrap()), [1, 2]);
+    let plan = log.explain(&[filter("kind", Operator::Eq, json!("match"))]).await.unwrap();
+    assert!(
+        plan.indexed.is_empty() && plan.scanned == ["kind"],
+        "a stale index must be reported as a scan: {plan:?}"
+    );
+
+    let reopened = open(&path).await;
+    let cold = reopened.indexed_log("events", vec!["kind".into()]).unwrap();
+    assert_eq!(ids(cold.range(query()).await.unwrap()), [1, 2]);
 }
 
 #[tokio::test]

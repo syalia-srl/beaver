@@ -354,7 +354,14 @@ impl Log {
     pub async fn indexes(&self) -> Result<Vec<FieldIndex>> {
         self.ensure_declared().await?;
         self.operate(false, |c, name, _| {
-            field_index::field_indexes(c, KIND, name)
+            let mut indexes = field_index::field_indexes(c, KIND, name)?;
+            if !fresh(c, name)? {
+                // The flag describes the last projection, not the file: say so.
+                for index in &mut indexes {
+                    index.complete = false;
+                }
+            }
+            Ok(indexes)
         })
         .await
     }
@@ -363,7 +370,7 @@ impl Log {
         self.ensure_declared().await?;
         let filters = filters.to_vec();
         self.operate(false, move |c, name, _| {
-            let complete = field_index::manifest(c, KIND, name)?;
+            let complete = trusted_manifest(c, name)?;
             let (_, _, indexed, scanned) = field_index::plan_filters(
                 KIND,
                 name,
@@ -803,6 +810,25 @@ fn count_rows(c: &Connection, name: &str) -> Result<u64> {
     )? as u64)
 }
 
+/// The index still describes the file: it projected exactly as many items as
+/// the log holds. Anything else may have arrived through a writer that does not
+/// maintain this index, so no filter may trust the flags.
+fn fresh(c: &Connection, name: &str) -> Result<bool> {
+    Ok(count_rows(c, name)? == field_index::indexed_items(c, KIND, name)?)
+}
+
+/// Completeness flags, but only for a log whose index is provably current.
+fn trusted_manifest(
+    c: &Connection,
+    name: &str,
+) -> Result<std::collections::BTreeMap<String, bool>> {
+    if fresh(c, name)? {
+        field_index::manifest(c, KIND, name)
+    } else {
+        Ok(std::collections::BTreeMap::new())
+    }
+}
+
 fn clear_rows(c: &Connection, name: &str) -> Result<()> {
     c.prepare_cached("DELETE FROM __beaver_logs__ WHERE log_name COLLATE BINARY=?")?
         .execute([name])?;
@@ -836,7 +862,7 @@ fn select_rows(
         parameters.push(SqlValue::Real(end));
     }
     if !query.filters.is_empty() {
-        let complete = field_index::manifest(c, KIND, name)?;
+        let complete = trusted_manifest(c, name)?;
         let (clauses, values, _, _) = field_index::plan_filters(
             KIND,
             name,
