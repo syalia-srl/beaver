@@ -148,7 +148,16 @@ async def matrix(clients, native, tmp, modality="list"):
                 # or timestamp precision visible to every destination.
                 seeds = [dict(timestamp=(-1 if i % 2 else 1) * (i + 0.25), data=value)
                          for i, value in enumerate(expected)]
-                expected = sorted(seeds, key=lambda row: row["timestamp"])
+                # The second seed already occupies -1.25. A row between it and
+                # the next microsecond must keep its own timestamp on every host.
+                start = seeds[1]["timestamp"]
+                between = dict(timestamp=start + 0.5e-6, data="between microsteps")
+                duplicate = dict(timestamp=start, data="backdated duplicate")
+                expected = sorted(
+                    [*seeds, between, dict(duplicate, timestamp=start + 1e-6)],
+                    key=lambda row: row["timestamp"],
+                )
+                seeds.extend([between, duplicate])
                 control = [dict(timestamp=1000.25, data="destination control")]
             await invoke(source, "seed", name, "json", json.dumps(seeds))
             rows = json.loads(await invoke(source, "read", name, "json"))
