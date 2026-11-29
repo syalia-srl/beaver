@@ -390,8 +390,12 @@ impl Log {
     }
 
     /// Backfill the field index and mark the target fields complete in one
-    /// transaction. A failure leaves the previous completeness flags intact.
+    /// transaction. A subset rebuild replaces only the named fields, so the
+    /// fields it does not name keep their projections and queries keep
+    /// answering from them. A failure leaves the previous rows and
+    /// completeness flags intact.
     pub async fn reindex(&self, fields: Option<Vec<String>>) -> Result<u64> {
+        let subset = matches!(&fields, Some(fields) if !fields.is_empty());
         let target = match fields {
             Some(fields) if !fields.is_empty() => fields,
             _ => self.indexed.clone(),
@@ -401,6 +405,22 @@ impl Log {
         }
         self.operate(true, move |c, name, flag| {
             field_index::declare(c, KIND, name, &target)?;
+            // Only marker rows prove that this engine projected every item, and
+            // a subset rebuild neither adds nor removes them. Other fields'
+            // flags say nothing about this file: a released writer may have
+            // left them set on an index that was already stale.
+            let proven = fresh(c, name)?;
+            field_index::clear_fields(c, KIND, name, &target)?;
+            if !subset {
+                field_index::clear_markers(c, KIND, name)?;
+                if !proven {
+                    let others = field_index::manifest(c, KIND, name)?
+                        .into_keys()
+                        .filter(|field| !target.contains(field))
+                        .collect::<Vec<_>>();
+                    field_index::downgrade_fields(c, KIND, name, &others)?;
+                }
+            }
             let mut rows = Vec::new();
             {
                 let mut statement = c.prepare(
@@ -416,9 +436,16 @@ impl Log {
             for (timestamp, data) in &rows {
                 check_cancel(flag)?;
                 let item = parse_json(data)?;
-                field_index::index_item(c, KIND, name, &timestamp.to_string(), &item, &target)?;
+                let key = timestamp.to_string();
+                if subset {
+                    field_index::project_item(c, KIND, name, &key, &item, &target)?;
+                } else {
+                    field_index::index_item(c, KIND, name, &key, &item, &target)?;
+                }
             }
-            field_index::mark_complete(c, KIND, name, &target)?;
+            if !subset || proven {
+                field_index::mark_complete(c, KIND, name, &target)?;
+            }
             Ok(rows.len() as u64)
         })
         .await

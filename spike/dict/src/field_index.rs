@@ -292,6 +292,22 @@ pub(crate) fn downgrade(c: &Connection, kind: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Clear the completeness flag of the named fields, leaving the others alone.
+pub(crate) fn downgrade_fields(
+    c: &Connection,
+    kind: &str,
+    name: &str,
+    fields: &[String],
+) -> Result<()> {
+    let mut statement = c.prepare_cached(&format!(
+        "UPDATE {MANIFEST} SET complete=0 WHERE kind=? AND name=? AND field=?"
+    ))?;
+    for field in fields {
+        statement.execute(params![kind, name, field])?;
+    }
+    Ok(())
+}
+
 fn extract<'a>(item: &'a Value, path: &str) -> Option<&'a Value> {
     let mut current = item;
     for part in path.split('.') {
@@ -372,15 +388,29 @@ pub(crate) fn index_item(
     fields: &[String],
 ) -> Result<()> {
     unindex_item(c, kind, name, item_key)?;
-    for (kind, name, item_key, field, value, value_num) in
-        build_rows(kind, name, item_key, item, fields)?
-    {
-        c.prepare_cached(&format!(
-            "INSERT INTO {TABLE} (kind, name, item_key, field, value, value_num) VALUES (?, ?, ?, ?, ?, ?)"
-        ))?
-        .execute(params![kind, name, item_key, field, value, value_num])?;
-    }
+    project_item(c, kind, name, item_key, item, fields)?;
     insert_marker(c, kind, name, item_key)
+}
+
+/// Insert this item's projections for `fields`, leaving every other field and
+/// the item's coverage marker untouched. A subset rebuild clears the target
+/// fields once, then projects each item with this.
+pub(crate) fn project_item(
+    c: &Connection,
+    kind: &str,
+    name: &str,
+    item_key: &str,
+    item: &Value,
+    fields: &[String],
+) -> Result<()> {
+    let rows = build_rows(kind, name, item_key, item, fields)?;
+    let mut statement = c.prepare_cached(&format!(
+        "INSERT INTO {TABLE} (kind, name, item_key, field, value, value_num) VALUES (?, ?, ?, ?, ?, ?)"
+    ))?;
+    for (kind, name, item_key, field, value, value_num) in rows {
+        statement.execute(params![kind, name, item_key, field, value, value_num])?;
+    }
+    Ok(())
 }
 
 fn insert_marker(c: &Connection, kind: &str, name: &str, item_key: &str) -> Result<()> {
@@ -413,6 +443,30 @@ pub(crate) fn unindex_item(c: &Connection, kind: &str, name: &str, item_key: &st
 pub(crate) fn clear_index(c: &Connection, kind: &str, name: &str) -> Result<()> {
     c.prepare_cached(&format!("DELETE FROM {TABLE} WHERE kind=? AND name=?"))?
         .execute(params![kind, name])?;
+    Ok(())
+}
+
+/// Delete one field's projections, including keys written by the released
+/// Python writer (`1.0` where this engine writes `1`). Other fields and the
+/// coverage markers are untouched, so a subset rebuild can replace a single
+/// field without weakening the rest of the index.
+pub(crate) fn clear_fields(c: &Connection, kind: &str, name: &str, fields: &[String]) -> Result<()> {
+    let mut statement = c.prepare_cached(&format!(
+        "DELETE FROM {TABLE} WHERE kind=? AND name=? AND field=?"
+    ))?;
+    for field in fields {
+        statement.execute(params![kind, name, field])?;
+    }
+    Ok(())
+}
+
+/// Delete the per-item coverage markers, which the next full rebuild recreates
+/// as it projects every row.
+pub(crate) fn clear_markers(c: &Connection, kind: &str, name: &str) -> Result<()> {
+    c.prepare_cached(&format!(
+        "DELETE FROM {TABLE} WHERE kind=? AND name=? AND field=?"
+    ))?
+    .execute(params![kind, name, ROW_MARKER])?;
     Ok(())
 }
 
