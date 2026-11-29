@@ -7,7 +7,7 @@
 body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.45rem 0}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccd3d8;padding:.4rem .55rem;text-align:left;vertical-align:top}th{background:#f2f5f7}
 </style>
 <h1>Time-log binding contract</h1>
-<p>Slice 4 exposes the time log through the async Rust core. Python and JavaScript adapters follow in separate slices. This page is the boundary contract for those adapters; it does not describe an adapter implementation.</p>
+<p>Slice 4 exposes the time log through the async Rust core. The Python and JavaScript adapters follow it in separate slices. This page is the boundary contract for those adapters; it does not describe an adapter implementation.</p>
 
 <h2>Names, rows, and persistent format</h2>
 <ul>
@@ -89,7 +89,7 @@ body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,
 <li>Corrected: a failed load or batch no longer leaves a prefix of entries behind.</li>
 <li>Retained: an explicit batch timestamp at or below the existing maximum is moved above it; a single append preserves a backdated timestamp unless it collides. <code>clear()</code> removes rows and index rows but leaves manifest declarations and their <code>complete</code> flags. A future write through a Rust handle maintains them; a released Python 2.5 handle may not.</li>
 <li>Retained: the live cursor skips backdated writes and jumps to future timestamps.</li>
-<li>Not provided: remote/CLI exposure, events, a sync facade, and a JavaScript adapter. <code>explain</code> reports plan paths and a row estimate, not SQL text.</li>
+<li>The browser adapter lives in <code>web/beaver.js</code> over the WASM bridge and mirrors the Python surface with portable JSON. Not provided: remote/CLI exposure, events and a sync facade. <code>explain</code> reports plan paths and a row estimate, not SQL text.</li>
 <li>Files created by Beaver 2.5 or an earlier Rust spike can contain a complete flag and plausible row counts alongside stale field values. Until a full rebuild through an indexed handle, filtered reads scan these logs and <code>explain</code> reports the scanned fields. A raw SQLite update or a subsequent append by a 2.5 writer invalidates coverage for the affected log. File interchange preserves the stored log entries throughout.</li>
 </ul>
 </html>

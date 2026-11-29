@@ -33,9 +33,10 @@ cargo test --locked --test log_process
 cargo build --locked --example log_exchange
 BEAVER_REFERENCE=1 "$REFERENCE_PYTHON" tests/list_matrix.py target/debug/examples/log_exchange --modality log --clients rust python
 "$REFERENCE_PYTHON" tests/log_oracle.py --reference</code></pre>
+<h2>Client verification</h2>
+<p>The CPython 3.12 wheel built from the integrated core passed the 12 focused adapter tests and all 288 oracle steps across two named logs and nine reopens. In Chromium the browser client passed a test of batched appends, declared field indexes, the plan, selective reads and the live cursor. The 27 ordered exchanges among the Rust, Python and browser clients passed over JSON, JSONL and the SQLite image, with backdated entries, fractional seconds and a collision inside the next microsecond.</p>
 <h2>Outstanding verification</h2>
-<p>The native exchange above uses the released Python library. Acceptance of the new clients requires the installed spike wheel and the browser client in Chromium, including the 27 ordered exchanges among the three clients. Raw Python extended JSON and portable browser JSON also need separate compatibility tests.</p>
-<p>The first installed spike wheel for CPython 3.12 passed the public call contract and all 288 oracle steps. This wheel was built on the earlier core. The final wheel must repeat the oracle and exchange cases on the corrected source.</p>
+<p>The shared-core coverage gate still rejects the three log modules after the native and worker profiles are combined. The browser lane of that gate must be re-run against the new binding before the numbers are final.</p>
 <h2>Combined native and WASM coverage</h2>
 <p>All native tests and installed-release witnesses passed. The profiles from eight native binaries were combined with the Node worker on matching shared source. Across the fourteen modules, 3,488 of 3,544 executable lines and 530 of 548 branch outcomes were hit. The exact coverage gate rejected both shortfalls. All remaining misses were in the three log modules.</p>
 <table><tr><th>Module</th><th>Unique executable lines</th><th>Branch outcomes</th></tr>
