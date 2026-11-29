@@ -11,6 +11,7 @@ import math
 import os
 import sqlite3
 
+from base64 import b64decode, b64encode
 from opfs_fixture import transfer_sqlite
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -32,6 +33,40 @@ VALUES = [
     ["repeat"],
     ["repeat"],
 ]
+
+# Blob seeds: empty and non-UTF8 payloads, a nested metadata object, the empty
+# key and a repeated key, in insertion order.
+BLOBS = [
+    {"key": "empty", "data": b"", "metadata": None},
+    {"key": "binary", "data": bytes(range(256)), "metadata": {"kind": "raw", "n": 1}},
+    {"key": "text", "data": "café ☃".encode(), "metadata": {"tags": ["a", "b"]}},
+    {"key": "", "data": b"\x00", "metadata": None},
+    {"key": "repeat", "data": b"one", "metadata": None},
+]
+
+
+def blob_dump_items(items):
+    return [
+        {"key": item["key"], "metadata": item["metadata"], "data": item["payload"]}
+        for item in items
+    ]
+
+
+def blob_seeds(source):
+    return [
+        {
+            "key": record["key"],
+            "metadata": record["metadata"],
+            "data": b64encode(record["data"]).decode(),
+        }
+        for record in BLOBS
+    ] + [
+        {
+            "key": f"producer-{source}",
+            "metadata": {"from": source},
+            "data": b64encode(source.encode()).decode(),
+        }
+    ]
 
 
 async def matrix(clients, native, tmp, modality="list"):
@@ -104,6 +139,12 @@ async def matrix(clients, native, tmp, modality="list"):
                                 await collection.log(
                                     value["data"], timestamp=value["timestamp"]
                                 )
+                            elif modality == "blob":
+                                await collection.put(
+                                    value["key"],
+                                    b64decode(value["data"]),
+                                    value["metadata"],
+                                )
                             else:
                                 await collection.push(value)
                 elif action == "load":
@@ -112,7 +153,10 @@ async def matrix(clients, native, tmp, modality="list"):
                     )
                 elif action == "dump":
                     buf = StringIO()
-                    await collection.dump(buf, format=fmt)
+                    if modality == "blob":
+                        await collection.dump(buf, format=fmt, payload=True)
+                    else:
+                        await collection.dump(buf, format=fmt)
                     return buf.getvalue()
                 elif action == "read":
                     if modality == "queue":
@@ -133,6 +177,18 @@ async def matrix(clients, native, tmp, modality="list"):
                                 for v in await collection.range()
                             ]
                         )
+                    if modality == "blob":
+                        records = []
+                        async for key in collection.keys():
+                            item = await collection.fetch(key)
+                            records.append(
+                                {
+                                    "key": item.key,
+                                    "metadata": item.metadata,
+                                    "data": b64encode(item.data).decode(),
+                                }
+                            )
+                        return json.dumps(records)
                     return json.dumps([v async for v in collection])
                 else:
                     raise ValueError(action)
@@ -140,6 +196,11 @@ async def matrix(clients, native, tmp, modality="list"):
                 await db.close()
 
         def verify(actual, expected, timestamps=None):
+            if modality == "blob":
+                assert {row["key"]: row for row in actual} == {
+                    row["key"]: row for row in expected
+                }, actual
+                return
             if modality == "queue":
                 assert len(actual) == len(expected)
                 for i, row in enumerate(actual):
@@ -163,6 +224,16 @@ async def matrix(clients, native, tmp, modality="list"):
             expected = [*VALUES, {"producer": source}]
             seeds = expected
             control = ["destination control"]
+            if modality == "blob":
+                seeds = blob_seeds(source)
+                expected = seeds
+                control = [
+                    {
+                        "key": "control",
+                        "metadata": None,
+                        "data": b64encode(b"destination control").decode(),
+                    }
+                ]
             if modality == "queue":
                 seeds = [
                     dict(priority=(1.5, -2.25, 0.0)[i % 3], data=value)
@@ -199,13 +270,15 @@ async def matrix(clients, native, tmp, modality="list"):
                 if fmt == "json":
                     envelope = json.loads(payload)
                     assert envelope["metadata"]["count"] == len(expected)
-                    verify(envelope["items"], expected, timestamps)
+                    items = envelope["items"]
+                    if modality == "blob":
+                        items = blob_dump_items(items)
+                    verify(items, expected, timestamps)
                 else:
-                    verify(
-                        [json.loads(line) for line in payload.splitlines()],
-                        expected,
-                        timestamps,
-                    )
+                    items = [json.loads(line) for line in payload.splitlines()]
+                    if modality == "blob":
+                        items = blob_dump_items(items)
+                    verify(items, expected, timestamps)
                 for dest in clients:
                     target = f"target-{source}-{dest}-{fmt}.db"
                     if dest == "js":
@@ -249,7 +322,7 @@ async def matrix(clients, native, tmp, modality="list"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rust_binary", type=Path)
-    parser.add_argument("--modality", choices=("list", "queue", "log"), default="list")
+    parser.add_argument("--modality", choices=("list", "queue", "log", "blob"), default="list")
     parser.add_argument(
         "--clients",
         nargs="+",

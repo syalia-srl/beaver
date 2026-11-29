@@ -108,38 +108,23 @@ class AsyncBeaverBlob:
         """Return just the bytes. Raises KeyError if missing."""
         return await self._handle().get(key)
 
-    async def __getitem__(self, key: str) -> bytes:
-        return await self.get(key)
-
     async def set(self, key: str, data: bytes) -> None:
         """Store bytes without metadata."""
         if not isinstance(data, bytes):
             raise TypeError("Blob data must be bytes.")
         await self._handle().set_raw(key, data)
 
-    async def __setitem__(self, key: str, data: bytes) -> None:
-        await self.set(key, data)
-
     async def delete(self, key: str) -> None:
         """Remove one blob. Raises KeyError if missing."""
         await self._handle().delete(key)
-
-    async def __delitem__(self, key: str) -> None:
-        await self.delete(key)
 
     async def count(self) -> int:
         """Return the number of stored blobs."""
         return await self._handle().count()
 
-    async def __len__(self) -> int:
-        return await self.count()
-
     async def contains(self, key: str) -> bool:
         """Say whether a key exists."""
         return await self._handle().contains(key)
-
-    async def __contains__(self, key: str) -> bool:
-        return await self.contains(key)
 
     async def clear(self) -> None:
         """Remove every blob in this store."""
