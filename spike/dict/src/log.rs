@@ -437,10 +437,14 @@ impl Log {
                 check_cancel(flag)?;
                 let item = parse_json(data)?;
                 let key = timestamp.to_string();
-                if subset {
-                    field_index::project_item(c, KIND, name, &key, &item, &target)?;
-                } else {
-                    field_index::index_item(c, KIND, name, &key, &item, &target)?;
+                // Replace this item's projections for the target fields only. A
+                // full rebuild of a narrow handle must not delete the fields a
+                // wider handle declared and still trusts.
+                field_index::project_item(c, KIND, name, &key, &item, &target)?;
+                if !subset {
+                    // The markers were cleared above and every row of this log
+                    // is visited, so this rebuild restores them one by one.
+                    field_index::insert_marker(c, KIND, name, &key)?;
                 }
             }
             if !subset || proven {

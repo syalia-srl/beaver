@@ -413,7 +413,9 @@ pub(crate) fn project_item(
     Ok(())
 }
 
-fn insert_marker(c: &Connection, kind: &str, name: &str, item_key: &str) -> Result<()> {
+/// Record that one item was projected by this engine. A full rebuild clears the
+/// markers first and recreates them as it visits every row.
+pub(crate) fn insert_marker(c: &Connection, kind: &str, name: &str, item_key: &str) -> Result<()> {
     c.prepare_cached(&format!(
         "INSERT INTO {TABLE} (kind, name, item_key, field, value, value_num)
          VALUES (?, ?, ?, ?, NULL, NULL)"
