@@ -14,6 +14,13 @@ body{max-width:60rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,
 <tr><td>Separate processes</td><td>3 passed</td><td>Eight producers wrote 290 records using Rust appends, batches and direct SQLite. The other cases covered killing an uncommitted writer, lock timeout and cancellation.</td></tr>
 <tr><td>Rust and Python 2.5 exchange</td><td>12/12</td><td>The two writers and two readers exchanged JSON, JSONL and closed SQLite files. Each destination checked exact timestamps and payloads, including a duplicate timestamp with a neighbor half a microsecond away.</td></tr>
 <tr><td>Python 2.5 oracle</td><td>288 steps</td><td>Two log names and nine reopens. The call contract also exercises positional and keyword arguments, unpacking entries, index reports, query plans and file-like streams.</td></tr></table>
+<h2>WASM worker</h2>
+<p>The worker ran SQLite compiled to WASM and checked first-row selective indexing and exact fractional collision placement. The build, worker and LLVM export all exited successfully. The worker returned 1,539 counter arrays. On this run the baseline V8 WASM compiler used 228 MiB peak RSS. Set <code>BEAVER_WASM_LOW_MEMORY=1</code> when running <code>coverage/wasm_core.sh</code> to use this configuration.</p>
+<table><tr><th>Shared module</th><th>Unique executable lines hit / mapped</th><th>Branch outcomes hit / mapped</th></tr>
+<tr><td><code>field_index.rs</code></td><td>373 / 485</td><td>20 / 52</td></tr>
+<tr><td><code>log.rs</code></td><td>551 / 743</td><td>80 / 128</td></tr>
+<tr><td><code>log_schema.rs</code></td><td>120 / 166</td><td>16 / 34</td></tr></table>
+<p>These counts come from the worker profile alone, with source digests checked for all fourteen shared modules. The worker hit 1,044 of 1,394 unique mapped lines and 116 of 214 branch outcomes in the three log modules. The native and client profiles must be combined before evaluating the final gate.</p>
 <h2>Regression witnesses</h2>
 <ul><li>A narrow handle can rebuild its fields without removing projections another handle uses. If an external writer updates an indexed payload or deletes and replaces a row at the same timestamp, a reader finds the committed contents. The test checks both a retained connection and a fresh connection. A rolled-back change in another log preserves its index.</li>
 <li>In a dense run of 200 occupied timestamps, a row between microsecond steps previously pushed a duplicate past the first free step. The native test compares its stored timestamp against repeated addition of one microsecond. The transport fixture also failed against the earlier native binary and passed on the released Python implementation.</li>
