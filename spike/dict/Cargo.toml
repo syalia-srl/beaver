@@ -14,7 +14,7 @@ python = ["dep:pyo3", "dep:pyo3-async-runtimes"]
 [dependencies]
 async-lock = "3"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["arbitrary_precision"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
 base64 = "0.22"
 fernet = { version = "0.2.2", default-features = false, features = ["rustcrypto", "fernet_danger_timestamps"] }
 getrandom = "0.2"

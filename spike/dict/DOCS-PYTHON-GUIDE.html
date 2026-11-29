@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Python document client</title>
+<style>
+body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}pre{background:#f4f6f7;padding:.75rem 1rem;overflow-x:auto}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.45rem 0}
+</style>
+<h1>Python document client</h1>
+<p>Install the wheel built from this directory and use <code>beaver_spike</code>, which can sit beside the released <code>beaver-db</code> package.</p>
+<h2>Index and read</h2>
+<pre><code>from beaver_spike import AsyncBeaverDB
+
+async def demo(path):
+    async with AsyncBeaverDB(path) as db:
+        docs = db.docs("notes")
+        note = await docs.index(
+            body={"title": "alpha beta", "body": {"text": "gamma"}, "n": 1},
+            fuzzy=True,
+        )
+        assert note.id
+        assert (await docs.get(note.id)).body["title"] == "alpha beta"
+        assert await docs.count() == 1
+        async for document in docs:
+            print(document.id, document.body)
+</code></pre>
+<ul>
+<li><code>index(document=None, id=None, body=None, fts=True, fuzzy=False)</code> inserts or replaces one document and returns it. With no id it generates <code>uuid4().hex</code>. Passing a <code>Document</code> keeps its id; passing a plain mapping validates it against the collection's model.</li>
+<li><code>get(id)</code> raises <code>KeyError</code> when the id is missing. <code>get_many(ids)</code> returns the documents that exist, in id order, and skips the rest.</li>
+<li><code>drop(id_or_document)</code> removes the document and both index entries; dropping a missing id is silent.</li>
+<li>Iteration, dumps and <code>get_many</code> use ascending id order.</li>
+</ul>
+<h2>Search</h2>
+<pre><code>from beaver_spike import q
+
+hits = await docs.search("alpha")                      # full text
+hits = await docs.search("alpha", on=["title"])        # one field
+hits = await docs.search("alph", fuzzy=True)           # trigrams
+hits = await docs.search(
+    "alpha",
+    where=[q("n") &gt; 0],
+    sort={"n": "DESC"},
+    limit=10,
+    offset=0,
+)
+for hit in hits:
+    print(hit.document.id, hit.document.body, hit.score)
+</code></pre>
+<p>The fluent builder is the same call in pieces: <code>docs.query().fts(...).where(...).sort(...).limit(...).offset(...)</code>, awaited or iterated directly. <code>ScoredDocument</code> wraps <code>document</code> and <code>score</code>; the score is the best FTS rank for a full-text query, the matching trigram count for a fuzzy one, and <code>None</code> for a plain filter.</p>
+<ul>
+<li>Full text is stemmed by the porter tokenizer, so <code>run</code> finds <code>running</code>. Field paths are dotted: <code>on=["body.text"]</code>.</li>
+<li><code>sort</code> accepts dotted <code>json_extract</code> paths; sort is ignored when the query also has a full-text or fuzzy clause, as in 2.5.0.</li>
+<li><code>where</code> takes <code>Filter</code> objects from <code>q(Model).field == value</code> and the other comparison operators. It is a full scan.</li>
+<li>A query with FTS punctuation raises <code>ValueError</code> carrying the FTS5 message; tokenize user input before handing it to <code>search</code>.</li>
+</ul>
+<h2>Transactions and batches</h2>
+<pre><code>async with db.transaction():
+    await db.docs("notes").index(id="a", body={"title": "alpha"})
+
+async with db.docs("notes").batched() as batch:
+    batch.index(id="a", body={"title": "alpha"}, fuzzy=True)
+    batch.index(id="b", body={"title": "beta"})
+</code></pre>
+<p>Inside <code>db.transaction()</code> the same <code>db.docs(...)</code> call resolves to the transaction's scope, so a rollback removes its writes. A batch buffers in memory and applies one atomic transaction on exit, carrying each document's <code>fts</code> and <code>fuzzy</code> flags; an exception discards the pending documents.</p>
+<h2>Dump and load</h2>
+<pre><code>await docs.dump()                       # dict in memory
+with open("notes.json", "w") as fp:
+    await docs.dump(fp)
+with open("notes.jsonl", "w") as fp:
+    await docs.dump(fp, format="jsonl")
+with open("notes.json", "r") as fp:
+    await db.docs("copy").load(fp, strategy="overwrite")
+</code></pre>
+<p>The envelope is <code>{"metadata": {"type": "Documents", "name", "count"}, "items": [{"id", "body"}]}</code>. Loading parses the whole file first and applies it atomically; a malformed record leaves the collection untouched. <code>strategy="append"</code> keeps existing ids and replaces repeated ones. Load reindexes full text only, so trigram rows are not restored: index again with <code>fuzzy=True</code> if fuzzy search matters.</p>
+<h2>Compatibility notes</h2>
+<ul>
+<li>Files written by 2.5.0 and by this client are the same three tables, so either can read and extend the other; the exchange matrix checks both directions, including FTS ranks and trigram counts.</li>
+<li>Typed collections validate bodies with Pydantic on the way in and out, like the released client.</li>
+<li>A body is stored as JSON text; a hand-written row with invalid JSON fails when read or dumped instead of disappearing.</li>
+<li>There is no TTL, no encryption and no reranking between full-text and fuzzy results; combining them with embeddings is the caller's job.</li>
+</ul>
+</html>

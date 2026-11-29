@@ -1,12 +1,14 @@
 use super::*;
 
 mod blobs;
+mod docs;
 mod lists;
 mod logs;
 mod queues;
 mod sqlite;
 use crate::python_runtime::{future_into_py, shutdown};
 use blobs::PyBlob;
+use docs::PyDocs;
 use lists::{PyList, validate_list_json};
 use logs::PyLog;
 use pyo3::{
@@ -121,6 +123,10 @@ impl Db {
         self.0.blob(name).map(PyBlob).map_err(error)
     }
 
+    fn docs(&self, name: &str) -> PyResult<PyDocs> {
+        self.0.docs(name).map(PyDocs).map_err(error)
+    }
+
     #[pyo3(signature = (name, indexed=None))]
     fn log(&self, name: &str, indexed: Option<Vec<String>>) -> PyResult<PyLog> {
         match indexed {
@@ -185,6 +191,10 @@ impl Tx {
 
     fn blob(&self, name: &str) -> PyResult<PyBlob> {
         self.0.blob(name).map(PyBlob).map_err(error)
+    }
+
+    fn docs(&self, name: &str) -> PyResult<PyDocs> {
+        self.0.docs(name).map(PyDocs).map_err(error)
     }
 
     #[pyo3(signature = (name, indexed=None))]

@@ -122,6 +122,10 @@ impl Db {
         self.0.blob(name).map(WebBlob).map_err(error)
     }
 
+    pub fn docs(&self, name: &str) -> WebResult<WebDocs> {
+        self.0.docs(name).map(WebDocs).map_err(error)
+    }
+
     pub fn log(&self, name: &str, indexed: Vec<String>) -> WebResult<WebLog> {
         let log = if indexed.is_empty() {
             self.0.log(name)
@@ -167,6 +171,10 @@ impl Tx {
 
     pub fn blob(&self, name: &str) -> WebResult<WebBlob> {
         self.0.blob(name).map(WebBlob).map_err(error)
+    }
+
+    pub fn docs(&self, name: &str) -> WebResult<WebDocs> {
+        self.0.docs(name).map(WebDocs).map_err(error)
     }
 
     pub async fn encrypted_dict(
@@ -666,6 +674,206 @@ impl WebBlob {
         })
         .await
     }
+}
+
+#[wasm_bindgen]
+pub struct WebDocs(Docs);
+
+#[wasm_bindgen]
+impl WebDocs {
+    pub async fn index(
+        &self,
+        id: Option<String>,
+        body: String,
+        fts: bool,
+        fuzzy: bool,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<String> {
+        cancellable(cancel, signal, async {
+            validate_portable_json(body.as_bytes())?;
+            let id = id.unwrap_or_default();
+            self.0.index_raw(id.clone(), body, fts, fuzzy).await?;
+            Ok(id)
+        })
+        .await
+    }
+
+    pub async fn get(
+        &self,
+        id: String,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<JsValue> {
+        let doc = cancellable(cancel, signal, async { self.0.get_raw(&id).await }).await?;
+        doc_record(doc)
+    }
+
+    pub async fn get_many(
+        &self,
+        ids: Vec<String>,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<JsValue> {
+        let docs = cancellable(cancel, signal, async {
+            self.0.get_many_raw(ids).await
+        })
+        .await?;
+        doc_records(docs)
+    }
+
+    pub async fn drop(
+        &self,
+        id: String,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        cancellable(cancel, signal, async { self.0.drop(&id).await }).await
+    }
+
+    pub async fn search(
+        &self,
+        fts: Option<String>,
+        on: Vec<String>,
+        fuzzy: Option<String>,
+        filters: String,
+        sort: String,
+        limit: Option<f64>,
+        offset: Option<f64>,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<JsValue> {
+        let filters = log_filters(&filters).map_err(error)?;
+        let sort = doc_sort(&sort).map_err(error)?;
+        let limit = doc_count(limit).map_err(error)?;
+        let offset = doc_count(offset).map_err(error)?;
+        let rows = cancellable(cancel, signal, async {
+            self.0
+                .query_raw(DocQuery {
+                    fts,
+                    on,
+                    fuzzy,
+                    filters,
+                    sort,
+                    limit,
+                    offset,
+                })
+                .await
+        })
+        .await?;
+        scored_records(rows)
+    }
+
+    pub async fn count(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<f64> {
+        cancellable(cancel, signal, async { Ok(self.0.count().await? as f64) }).await
+    }
+
+    pub async fn clear(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<()> {
+        cancellable(cancel, signal, self.0.clear()).await
+    }
+
+    pub async fn snapshot(
+        &self,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<JsValue> {
+        let docs = cancellable(cancel, signal, async { self.0.snapshot_raw().await }).await?;
+        doc_records(docs)
+    }
+
+    pub async fn dump(
+        &self,
+        jsonl: bool,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<Vec<u8>> {
+        cancellable(cancel, signal, async {
+            let output = self.0.dump(format(jsonl), BufferOutput::default()).await?;
+            crate::format::publish(output).await
+        })
+        .await
+    }
+
+    pub async fn load(
+        &self,
+        input: Vec<u8>,
+        jsonl: bool,
+        overwrite: bool,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        cancellable(cancel, signal, async {
+            std::str::from_utf8(&input)
+                .map_err(|_| Error::Invalid("input must be UTF-8".into()))?;
+            validate_portable_json(&input)?;
+            let strategy = if overwrite {
+                LoadStrategy::Overwrite
+            } else {
+                LoadStrategy::Append
+            };
+            self.0
+                .load(format(jsonl), strategy, Cursor::new(input))
+                .await
+        })
+        .await
+    }
+}
+
+fn doc_record(doc: Doc) -> WebResult<JsValue> {
+    let object = js_sys::Object::new();
+    js_sys::Reflect::set(&object, &"id".into(), &doc.id.into())?;
+    js_sys::Reflect::set(&object, &"body".into(), &doc.body.into())?;
+    Ok(object.into())
+}
+
+fn doc_records(docs: Vec<Doc>) -> WebResult<JsValue> {
+    let array = js_sys::Array::new();
+    for doc in docs {
+        array.push(&doc_record(doc)?);
+    }
+    Ok(array.into())
+}
+
+fn scored_records(rows: Vec<ScoredDoc>) -> WebResult<JsValue> {
+    let array = js_sys::Array::new();
+    for row in rows {
+        let object = js_sys::Object::new();
+        let score = match row.score {
+            Some(score) if score.is_finite() => score.into(),
+            Some(_) => {
+                let exception = js_sys::Error::new("document score must be finite");
+                exception.set_name("BeaverError");
+                let _ = js_sys::Reflect::set(&exception, &"code".into(), &"INVALID_DATA".into());
+                return Err(exception.into());
+            }
+            None => JsValue::NULL,
+        };
+        js_sys::Reflect::set(&object, &"id".into(), &row.id.into())?;
+        js_sys::Reflect::set(&object, &"body".into(), &row.body.into())?;
+        js_sys::Reflect::set(&object, &"score".into(), &score)?;
+        array.push(&object);
+    }
+    Ok(array.into())
+}
+
+fn doc_count(count: Option<f64>) -> Result<Option<u64>> {
+    const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
+    let Some(value) = count else {
+        return Ok(None);
+    };
+    if !value.is_finite() || value < 0.0 || value.fract() != 0.0 || value > MAX_SAFE {
+        return Err(Error::Invalid(
+            "document limit and offset must be nonnegative safe integers".into(),
+        ));
+    }
+    Ok(Some(value as u64))
+}
+
+fn doc_sort(sort: &str) -> Result<Vec<(String, Order)>> {
+    serde_json::from_str::<Vec<(String, String)>>(sort)?
+        .into_iter()
+        .map(|(field, order)| Ok((field, Order::parse(&order)?)))
+        .collect()
 }
 
 #[wasm_bindgen]

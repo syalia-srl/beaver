@@ -6,6 +6,7 @@ const lists = new WeakMap();
 const queues = new WeakMap();
 const logs = new WeakMap();
 const blobs = new WeakMap();
+const documents = new WeakMap();
 
 function failure(code, message) {
     return Object.assign(new Error(message), {name: "BeaverError", code});
@@ -182,10 +183,12 @@ class Scope {
 
     blob(name) { return blob(this.#context, string(name, "name")); }
 
+    docs(name) { return docs(this.#context, name); }
+
     log(name, options) { return log(this.#context, name, options); }
 
     use(manager) {
-        const source = queues.get(manager) ?? lists.get(manager) ?? dictionaries.get(manager) ?? logs.get(manager) ?? blobs.get(manager);
+        const source = queues.get(manager) ?? lists.get(manager) ?? dictionaries.get(manager) ?? logs.get(manager) ?? blobs.get(manager) ?? documents.get(manager);
         const context = this.#context;
         let ancestor = context;
         while (ancestor && ancestor !== source?.context) ancestor = ancestor.parent;
@@ -195,6 +198,7 @@ class Scope {
         if (lists.has(manager)) return list(context, source.name, source);
         if (logs.has(manager)) return log(context, source.name, {indexed: source.indexed});
         if (blobs.has(manager)) return blob(context, source.name);
+        if (documents.has(manager)) return docs(context, source.name);
         const handle = source.handle && context.life.retain(source.handle.in_session(context.handle));
         return dictionary(context, source.name, handle);
     }
@@ -312,6 +316,7 @@ export class AsyncBeaverDB {
     list(name, options) { return list(this.#current(), name, options); }
     queue(name) { return queue(this.#current(), string(name, "name")); }
     blob(name) { return blob(this.#current(), string(name, "name")); }
+    docs(name) { return docs(this.#current(), name); }
     log(name, options) { return log(this.#current(), name, options); }
     async encryptedDict(name, secret, options) { return encrypted(this.#current(), name, secret, options); }
     async transaction(callback, options) { return transaction(this.#current(), callback, options); }
@@ -847,6 +852,172 @@ class BeaverBlob {
         return onBlob(this, signal, async (native, active) => {
             const bytes = await abortable(active, cancel =>
                 native.dump(jsonl, Boolean(payload), cancel, active));
+            return publishDump(bytes, sink, active);
+        });
+    }
+}
+
+function docs(context, name) {
+    const value = string(name, "name");
+    if (value.length === 0) throw invalid("document collection name must be nonempty");
+    const result = new BeaverDocs();
+    documents.set(result, {context, name: value});
+    return result;
+}
+
+function onDocs(manager, signal, operation) {
+    const {context, name} = documents.get(manager);
+    return context.life.run(async () => {
+        const active = combine(context.signal, signal);
+        checkAbort(active);
+        const native = context.handle.docs(name);
+        try { return await operation(native, active); }
+        finally { native.free(); }
+    });
+}
+
+function documentId() {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function documentRecord(record) {
+    return {id: record.id, body: JSON.parse(record.body)};
+}
+
+function documentList(values) {
+    return values.map(documentRecord);
+}
+
+function documentFilters(where) {
+    if (where === undefined || where === null) return "[]";
+    if (!Array.isArray(where)) throw invalid("where must be an array of filters");
+    return JSON.stringify(where.map(filter => {
+        if (filter === null || typeof filter !== "object" || Array.isArray(filter)) {
+            throw invalid("filters must be plain records");
+        }
+        const {path, operator, value} = filter;
+        const field = string(path, "filter path");
+        if (field.length === 0) throw invalid("filter path must be nonempty");
+        if (typeof operator !== "string") throw invalid("filter operator must be a string");
+        return {path: field, operator, value: JSON.parse(encode(value))};
+    }));
+}
+
+function documentSort(sort) {
+    if (sort === undefined || sort === null) return "[]";
+    if (typeof sort !== "object" || Array.isArray(sort)) {
+        throw invalid("sort must be an object of field orders");
+    }
+    return JSON.stringify(Object.entries(sort).map(([field, order]) => {
+        const name = string(field, "sort field");
+        if (name.length === 0) throw invalid("sort field must be nonempty");
+        if (order !== "ASC" && order !== "DESC") {
+            throw invalid("sort order must be ASC or DESC");
+        }
+        return [name, order];
+    }));
+}
+
+class BeaverDocs {
+    async index(body, {id, fts = true, fuzzy = false, signal} = {}) {
+        if (typeof fts !== "boolean" || typeof fuzzy !== "boolean") {
+            throw invalid("fts and fuzzy must be booleans");
+        }
+        const text = encode(body);
+        const key = id === undefined ? documentId() : string(id, "id");
+        await onDocs(this, signal, (native, active) =>
+            abortable(active, cancel =>
+                native.index(key, text, fts, fuzzy, cancel, active)));
+        return {id: key, body};
+    }
+
+    async get(id, {signal} = {}) {
+        const record = await onDocs(this, signal, (native, active) =>
+            abortable(active, cancel => native.get(string(id, "id"), cancel, active)));
+        return documentRecord(record);
+    }
+
+    async getMany(ids, {signal} = {}) {
+        if (!Array.isArray(ids)) throw invalid("ids must be an array");
+        const keys = Array.from(ids, id => string(id, "id"));
+        const records = await onDocs(this, signal, (native, active) =>
+            abortable(active, cancel => native.get_many(keys, cancel, active)));
+        return documentList(records);
+    }
+
+    async drop(id, {signal} = {}) {
+        await onDocs(this, signal, (native, active) =>
+            abortable(active, cancel => native.drop(string(id, "id"), cancel, active)));
+    }
+
+    async search({query, on, fuzzy = false, where, sort, limit, offset, signal} = {}) {
+        if (fuzzy !== undefined && typeof fuzzy !== "boolean") {
+            throw invalid("fuzzy must be a boolean");
+        }
+        const fields = on === undefined || on === null
+            ? []
+            : Array.from(on, field => {
+                const name = string(field, "search field");
+                if (name.length === 0) throw invalid("search fields must be nonempty");
+                return name;
+            });
+        if (limit !== undefined && limit !== null) integer(limit, 0, Number.MAX_SAFE_INTEGER, "limit");
+        if (offset !== undefined && offset !== null) integer(offset, 0, Number.MAX_SAFE_INTEGER, "offset");
+        const text = query === undefined || query === null ? undefined : string(query, "query");
+        const filters = documentFilters(where);
+        const orders = documentSort(sort);
+        const rows = await onDocs(this, signal, (native, active) =>
+            abortable(active, cancel => native.search(
+                fuzzy ? undefined : text,
+                fields,
+                fuzzy ? text : undefined,
+                filters,
+                orders,
+                limit,
+                offset,
+                cancel,
+                active)));
+        return rows.map(row => ({
+            document: documentRecord(row),
+            score: row.score,
+        }));
+    }
+
+    async count({signal} = {}) {
+        return onDocs(this, signal, (native, active) =>
+            abortable(active, cancel => native.count(cancel, active)));
+    }
+
+    async clear({signal} = {}) {
+        await onDocs(this, signal, (native, active) =>
+            abortable(active, cancel => native.clear(cancel, active)));
+    }
+
+    async snapshot({signal} = {}) {
+        const records = await onDocs(this, signal, (native, active) =>
+            abortable(active, cancel => native.snapshot(cancel, active)));
+        return documentList(records);
+    }
+
+    async *[Symbol.asyncIterator]() {
+        for (const document of await this.snapshot()) yield document;
+    }
+
+    async load(source, {format = "json", strategy = "overwrite", signal} = {}) {
+        const jsonl = interchange(format, strategy);
+        return onDocs(this, signal, async (native, active) => {
+            const input = await inputBytes(source, active);
+            await abortable(active, cancel =>
+                native.load(input, jsonl, strategy === "overwrite", cancel, active));
+        });
+    }
+
+    async dump({format = "json", sink, signal} = {}) {
+        const jsonl = interchange(format);
+        checkSink(sink);
+        return onDocs(this, signal, async (native, active) => {
+            const bytes = await abortable(active, cancel => native.dump(jsonl, cancel, active));
             return publishDump(bytes, sink, active);
         });
     }

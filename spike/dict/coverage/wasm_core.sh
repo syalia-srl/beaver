@@ -13,9 +13,12 @@ llvm="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/
 printf 'int __llvm_profile_runtime;\n' > "$output/runtime.c"
 "${CC_wasm32_unknown_unknown:-clang}" --target=wasm32-unknown-unknown \
     -c "$output/runtime.c" -o "$output/runtime.o"
+# The workspace wrapper adds the runtime stub to every instrumented link,
+# including the cdylib the example is built beside.
+export BEAVER_PROFILE_RUNTIME="$output/runtime.o"
 RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER="$PWD/coverage/wasm_rustc.sh" \
     cargo rustc --locked --target wasm32-unknown-unknown --example list_coverage_wasm -- \
-    -C link-arg=--emit-relocs -C "link-arg=$output/runtime.o"
+    -C link-arg=--emit-relocs
 cp "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/examples/list_coverage_wasm.wasm" "$output/coverage.wasm"
 
 python3 coverage/wasm_profile.py prepare "$output/coverage.wasm" "$output/layout.json" \

@@ -133,3 +133,25 @@ fastest reader: a 1 KiB read is dominated by client overhead, not by the
 engine, so this row does not repeat the dictionary's read advantage. Writes
 carry the commit cost: p95 for a core FULL put was 17.6 ms against 40 ms for
 2.5 FULL, and 5.8 ms for the released NORMAL default.
+
+## Document point operations, 2026-11-29
+
+Raw trials are in `clients-docs-2026-11-29.jsonl`, written by
+`python benchmarks/clients.py /mnt/data/bench-data --operations 200 --rounds 3 --modality docs`.
+Rust-core wheel at `4bc60d3` plus this slice, against released Beaver 2.5.0.
+Same host and method as the tables above. Each document is a nested body of
+about 100 bytes indexed with the released defaults (`fts=True`, `fuzzy=False`),
+and every trial verified the stored document before reporting.
+
+| Workload | Core (NORMAL) | Core (FULL) | 2.5 (FULL) | 2.5 (default) | Unit |
+|---|---:|---:|---:|---:|---|
+| Document index | 472 | 55 | 42 | 193 | docs/s |
+| Document get | 978 | 1,004 | 1,342 | 1,317 | gets/s |
+
+Medians of three rounds. At equal NORMAL durability the core is 2.4 times
+faster on index calls, because it writes the row and its full-text rows in one
+transaction instead of one per statement; at FULL it is 1.3 times faster. Point
+reads are 25% slower than the released client: a get is one row plus a JSON
+parse, so the PyO3 future and the client's decode dominate, the same shape the
+blob slice measured. The index workload includes flattening the body and
+writing one FTS row per string leaf; it does not include fuzzy trigrams.
