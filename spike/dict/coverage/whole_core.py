@@ -14,20 +14,28 @@ SOURCES = {
     "dictionary.rs", "format.rs", "fracdex.rs", "json.rs", "lib.rs", "list.rs",
     "list_schema.rs", "operation.rs", "queue.rs", "queue_schema.rs", "security.rs",
 }
+LOG_SOURCES = {"field_index.rs", "log.rs", "log_schema.rs"}
+ALL_SOURCES = SOURCES | LOG_SOURCES
 EXCLUDED = {
     "python.rs",
     "python_runtime.rs",
     "web.rs",
     "list_coverage_tests.rs",
     "queue_coverage_tests.rs",
+    "field_index_coverage_tests.rs",
+    "log_coverage_tests.rs",
+    "log_schema_coverage_tests.rs",
 }
 
 
-def production_sources(root):
+def production_sources(root, names=None):
+    names = set(SOURCES if names is None else names)
     sources = {}
     for path in sorted((root / "src").rglob("*.rs")):
         name = path.relative_to(root / "src").as_posix()
         if name in EXCLUDED or name.startswith(("python/", "web/")):
+            continue
+        if name not in names:
             continue
         lines = path.read_text().splitlines()
         # The only inline test module is the final item in fracdex.rs.
@@ -39,9 +47,9 @@ def production_sources(root):
         if name == "lib.rs" and "mod list_coverage_tests;" in lines:
             lines = lines[:lines.index("mod list_coverage_tests;") - 2]
         sources[name] = lines
-    if set(sources) != SOURCES:
-        extra = sorted(set(sources) - SOURCES)
-        missing = sorted(SOURCES - set(sources))
+    if set(sources) != names:
+        extra = sorted(set(sources) - names)
+        missing = sorted(names - set(sources))
         raise ValueError(f"shared source set changed: extra={extra} missing={missing}")
     return sources
 
@@ -136,10 +144,11 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--llvm-cov", type=Path, required=True)
     parser.add_argument("--lanes", nargs="+", choices=LANES, default=list(LANES))
+    parser.add_argument("--sources", nargs="+", choices=sorted(ALL_SOURCES))
     parser.add_argument("--expect-lines", type=int, required=True)
     parser.add_argument("--expect-branches", type=int, required=True)
     args = parser.parse_args()
-    sources = production_sources(CRATE)
+    sources = production_sources(CRATE, args.sources)
     args.output.mkdir(parents=True, exist_ok=True)
     lines, branches = {}, {}
     manifest = json.loads(args.manifest.read_text())

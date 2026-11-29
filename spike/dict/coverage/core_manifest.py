@@ -9,10 +9,10 @@ from pathlib import Path
 import whole_core
 
 
-def digest_sources(crate):
+def digest_sources(crate, sources=None):
     return {
         name: hashlib.sha256((crate / "src" / name).read_bytes()).hexdigest()
-        for name in sorted(whole_core.SOURCES)
+        for name in sorted(sources or whole_core.SOURCES)
     }
 
 
@@ -62,10 +62,11 @@ def main():
     parser.add_argument("--python312-crate", type=Path)
     parser.add_argument("--python314-crate", type=Path)
     parser.add_argument("--browser-crate", type=Path)
+    parser.add_argument("--sources", nargs="+", choices=sorted(whole_core.ALL_SOURCES))
     args = parser.parse_args()
 
     crate = whole_core.CRATE
-    digests = digest_sources(crate)
+    digests = digest_sources(crate, args.sources)
     manifest = {}
     if args.native:
         manifest["native"] = entry(

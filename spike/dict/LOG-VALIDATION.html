@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time-log core validation</title>
+<style>
+body{max-width:60rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.4rem 0}table{border-collapse:collapse;width:100%;margin:.8rem 0}th,td{border:1px solid #ccd3d8;padding:.4rem .55rem;text-align:left;vertical-align:top}th{background:#f2f5f7}.ok{color:#146c43;font-weight:600}.gap{color:#8a4b00}
+</style>
+<h1>Time-log core validation</h1>
+<p>Slice 4 was validated at the commit returned with this page. The reference distribution was <code>beaver-db==2.5.0</code> from <code>/mnt/data/beaver-build/slice1-reference/bin/python</code>. Native tests use the configured SQLite shared library; the Node lane uses the bundled WASM SQLite runtime. No Python or JavaScript adapter was edited.</p>
+
+<h2>Functional result</h2>
+<ul>
+<li class="ok">Direct Rust log suite: 13 passed, 1 ignored (the release witness), 0 failed.</li>
+<li class="ok">Released 2.5 witness: passed both SQLite-file directions and both JSON/JSONL dump directions, including Python-written field-index rows and a Rust-written field index read by Python.</li>
+<li class="ok">Multiprocess suite: equal-timestamp Rust, batch and raw-SQLite producers; kill with an open writer; transaction timeout and dropped append. All passed, with WAL integrity <code>ok</code> after recovery.</li>
+<li class="ok">Unit suite: 71 passed, including the new helper, schema and index-plan tests.</li>
+<li class="ok">PyO3 wheel built with maturin and a native Python smoke exercised append, range, filters, reindex, explain, live cancellation, export/import, transaction rollback and order rejection.</li>
+<li class="ok">Node WASM runtime ran the log probe in a real worker: <code>1513</code> LLVM counter arrays and <code>4551</code> counters were captured after the assertions passed.</li>
+</ul>
+
+<h2>Measured coverage</h2>
+<p>The numbers below are the native plus Node-WASM union for the three new shared modules. The gate is <code>coverage/log_core.sh</code>; the report TSVs record every measured line and branch outcome, including misses.</p>
+<table>
+<tr><th>Source</th><th>Executable lines</th><th>Branch outcomes</th></tr>
+<tr><td><code>field_index.rs</code></td><td>[fi-lines]</td><td>[fi-branches]</td></tr>
+<tr><td><code>log.rs</code></td><td>[log-lines]</td><td>[log-branches]</td></tr>
+<tr><td><code>log_schema.rs</code></td><td>[schema-lines]</td><td>[schema-branches]</td></tr>
+<tr><td><b>Union</b></td><td><b>[total-lines]</b></td><td><b>[total-branches]</b></td></tr>
+</table>
+<p>The shared eleven-module core gate was re-measured on the same lanes after the log wiring. Its pinned totals moved from <code>2,146/2,146</code> lines and <code>332/332</code> branches to <code>[whole-lines]</code> and <code>[whole-branches]</code>; <code>coverage/queue_core.sh</code> now pins the new totals so the queue gate remains usable. The delta is the single <code>log_schema::initialize</code> call and its short-circuit outcome in <code>lib.rs</code>.</p>
+<p>Coverage is a union, not a claim about any one environment. The native lane includes the release witness; the WASM lane includes the probe. Uncovered rows and outcomes are listed in <code>coverage/log-core-4/log-check/lines.tsv</code> and <code>branches.tsv</code> and summarized under Gaps.</p>
+
+<h2>Reproduce</h2>
+<pre><code>cd spike/dict
+export CARGO_HOME=/mnt/data/beaver-build/cargo
+export CARGO_TARGET_DIR=/mnt/data/beaver-build/slice2-target
+export SQLITE3_LIB_DIR=/path/to/sqlite-link-dir
+export LD_LIBRARY_PATH=$SQLITE3_LIB_DIR
+export REFERENCE_PYTHON=/path/to/beaver-2.5/bin/python
+
+cargo test --locked
+cargo test --locked --test log installed_25_log_files_and_dumps_both_directions -- --ignored
+cargo test --locked --test log_process
+cargo test --locked --lib
+
+LIST_COVERAGE_DIR=/path/to/new/log-core bash coverage/log_core.sh
+</code></pre>
+<p>The coverage gate requires Rust 1.96 with <code>llvm-tools-preview</code>, the <code>wasm32-unknown-unknown</code> target, clang with WASM support, wasm-bindgen matching <code>Cargo.lock</code>, Node 22, and the released 2.5 interpreter. It uses the existing Cargo cache and target directories and refuses a nonfresh output directory.</p>
+
+<h2>What the tests exercise</h2>
+<ul>
+<li><strong>Append and range.</strong> Optional timestamps, zero as "now", collisions, backdated entries, inclusive bounds, ascending/descending order, limit/offset, raw payload preservation, nonfinite rejection, and a large finite collision that has to advance to the next f64.</li>
+<li><strong>Batches.</strong> 500 buffered entries, seed-from-max monotonicity, duplicate supplied timestamps, trigger-induced failure that rolls back both rows and index rows, and a 1000-entry failure.</li>
+<li><strong>Field index.</strong> Scan/index agreement for equality, inequality, ordering, boolean, string, numeric and null filters; nested paths; absent fields; mixed text/number fields; <code>explain</code>; incomplete-index fallback; a write through a non-indexed handle that keeps a complete index fresh; reindex rollback; clear.</li>
+<li><strong>Schema.</strong> Released columns and indexes, repair only in write mode, malformed views/columns/primary keys/indexes, shared field-index and manifest rows, user_version 1, integrity check.</li>
+<li><strong>Transactions.</strong> Dict, list, queue and log in one root; nested commit; root rollback removes rows and index rows; a failed indexed append leaves the surrounding transaction usable; cross-modality commit.</li>
+<li><strong>Interchange.</strong> JSON metadata shape, JSONL line count, append/overwrite, timestamp preservation and collision, malformed input keeping existing state, atomic overwrite, staged file export on failure, raw load/range.</li>
+<li><strong>Live.</strong> Boundary on first poll, strict greater-than, skipped backdated entry, delivered future entry and cursor advance, cancellation token, dropped future, and a write from another connection while the cursor waits.</li>
+<li><strong>Processes.</strong> Eight children behind one barrier on one file: four Rust writers, two batch writers and two raw SQLite producers, all reusing the same timestamps; 290 unique rows, no duplicates, WAL integrity. A holder with an open log/index write is killed; the uncommitted row and index row are gone and the file reopens. A 150 ms timeout returns <code>LockTimeout</code>; a dropped append releases before the writer is killed.</li>
+</ul>
+
+<h2>Gaps and limits</h2>
+<ul>
+<li class="gap">No JavaScript adapter exists in this slice, so the WASM check is a Node worker against the bundled SQLite runtime, not a Chromium OPFS worker. The queue slice's Chromium harness remains the place to test an adapter lifecycle.</li>
+<li class="gap">A released Python 2.5 handle opened without <code>indexed</code> does not maintain declarations made by another handle. A raw SQLite writer cannot maintain them either. Reindex after such writes before trusting a complete index. The engine cannot make an unaware writer correct.</li>
+<li class="gap">Portable dump rejects nonportable stored JSON, such as Python's <code>NaN</code>. Raw append/range and <code>load_raw</code> preserve those payloads. A log containing one cannot be reindexed by the Rust core; Python 2.5 can still index its object form.</li>
+<li class="gap">[uncovered]</li>
+<li>The full-suite run can expose a pre-existing queue flake under parallel test load: a zero-timeout queue get can map a rollback lease to <code>QueueTimeout</code> instead of the decode error. The queue binary passes serially and alone; the log changes only add schema work. The serial full run is the recorded gate.</li>
+</ul>
+
+<h2>Integration notes</h2>
+<ul>
+<li>Both binding workers can rely on <code>LOG-BINDING-CONTRACT.html</code> for value, error, raw codec, lazy declaration, filter typing and cursor semantics.</li>
+<li><code>coverage/whole_core.py</code> and <code>coverage/core_manifest.py</code> now accept <code>--sources</code>; the default remains the original eleven modules, so the queue gate is unchanged in scope. <code>coverage/log_core.sh</code> selects the three log modules.</li>
+<li>The log modules are omitted from the queue gate's source list; they are measured by the log gate. The shared <code>lib.rs</code> wiring is measured by both because it belongs to the shared core.</li>
+</ul>
+</html>

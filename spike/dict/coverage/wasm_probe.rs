@@ -148,3 +148,108 @@ pub async fn exercise_queue(path: Option<String>, mode: Option<String>) {
         std::future::pending::<()>().await;
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub async fn exercise_log() {
+    use beaver_dict::{Database, Filter, Format, LoadStrategy, LogRange, Operator, Order};
+    use serde_json::json;
+    use std::{io::Cursor, time::Duration};
+
+    let database = Database::open(":memory:".into()).await.unwrap();
+    let log = database
+        .indexed_log("audit", vec!["actor".into(), "duration".into()])
+        .unwrap();
+    log.append_at(json!({"actor":"alex","duration":900}), Some(1.0))
+        .await
+        .unwrap();
+    log.append_at(json!({"actor":"yudi","duration":2000}), Some(2.0))
+        .await
+        .unwrap();
+    log.append_at(json!({"actor":"alex","duration":50}), Some(3.0))
+        .await
+        .unwrap();
+    assert_eq!(log.count().await.unwrap(), 3);
+
+    let filter = Filter {
+        path: "actor".into(),
+        operator: Operator::Eq,
+        value: json!("alex"),
+    };
+    let scanned = log
+        .range(LogRange::new().filter(filter.clone()))
+        .await
+        .unwrap();
+    assert_eq!(scanned.len(), 2);
+    assert_eq!(log.reindex(None).await.unwrap(), 3);
+    assert!(
+        log.indexes()
+            .await
+            .unwrap()
+            .iter()
+            .all(|index| index.complete)
+    );
+    let indexed = log
+        .range(LogRange::new().filter(filter.clone()))
+        .await
+        .unwrap();
+    assert_eq!(indexed.len(), 2);
+    let plan = log.explain(&[filter]).await.unwrap();
+    assert_eq!(plan.indexed, ["actor"]);
+    assert_eq!(plan.estimated_rows, 3);
+
+    log.append_batch(vec![
+        (None, json!({"actor":"batch","duration":1})),
+        (None, json!({"actor":"batch","duration":2})),
+    ])
+    .await
+    .unwrap();
+    assert_eq!(log.count().await.unwrap(), 5);
+    let newest = log
+        .range(LogRange::new().order(Order::Desc).limit(2))
+        .await
+        .unwrap();
+    assert_eq!(newest.len(), 2);
+
+    let json_dump = log.dump(Format::Json, Vec::new()).await.unwrap();
+    let jsonl_dump = log.dump(Format::JsonLines, Vec::new()).await.unwrap();
+    let target = database.log("target").unwrap();
+    target
+        .load(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(json_dump),
+        )
+        .await
+        .unwrap();
+    assert_eq!(target.count().await.unwrap(), 5);
+    let target2 = database.log("target2").unwrap();
+    target2
+        .load(
+            Format::JsonLines,
+            LoadStrategy::Append,
+            Cursor::new(jsonl_dump),
+        )
+        .await
+        .unwrap();
+    assert_eq!(target2.count().await.unwrap(), 5);
+
+    let mut cursor = log.live(Duration::from_millis(1));
+    log.append_at(json!({"actor":"future","duration":5}), Some(4102444800.0))
+        .await
+        .unwrap();
+    let item = cursor.next_raw().await.unwrap().unwrap();
+    assert_eq!(item.data, "{\"actor\":\"future\",\"duration\":5}");
+    cursor.cancel();
+    assert!(cursor.next_raw().await.unwrap().is_none());
+
+    let transaction = database.transaction().await.unwrap();
+    transaction
+        .log("target")
+        .unwrap()
+        .append_at(json!({"rolled": true}), Some(20.0))
+        .await
+        .unwrap();
+    transaction.finish(false).await.unwrap();
+    assert_eq!(target.count().await.unwrap(), 5);
+}

@@ -1,0 +1,874 @@
+use beaver_dict::{
+    CancelToken, Database, Error, Filter, Format, LoadStrategy, LogRange, Operator, Order,
+};
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use std::{
+    io::Cursor,
+    process::Command,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tempfile::tempdir;
+
+async fn open(path: &std::path::Path) -> Database {
+    Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap()
+}
+
+fn raw(path: &std::path::Path) -> Connection {
+    let connection = Connection::open(path).unwrap();
+    connection.busy_timeout(Duration::from_secs(10)).unwrap();
+    connection
+}
+
+fn filter(path: &str, operator: Operator, value: Value) -> Filter {
+    Filter {
+        path: path.into(),
+        operator,
+        value,
+    }
+}
+
+fn live_value(raw: &str) -> Value {
+    serde_json::from_str(raw).unwrap()
+}
+
+fn now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+}
+
+#[tokio::test]
+async fn append_range_order_collisions_and_raw_payloads() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("audit").unwrap();
+    log.append_at(json!("one"), Some(10.0)).await.unwrap();
+    log.append_at(json!("two"), Some(10.0)).await.unwrap();
+    log.append_at(json!("backdated"), Some(5.0)).await.unwrap();
+    let raw = "{\"b\": 1.0000, \"a\": [true, null, \"x\"]}";
+    log.append_raw(raw.into(), Some(7.5)).await.unwrap();
+
+    assert_eq!(log.count().await.unwrap(), 4);
+    let all = log.range(LogRange::new()).await.unwrap();
+    assert_eq!(
+        all.iter().map(|item| item.timestamp).collect::<Vec<_>>(),
+        [5.0, 7.5, 10.0, 10.000001]
+    );
+    assert_eq!(all[0].data, json!("backdated"));
+    assert_eq!(log.range_raw(LogRange::new()).await.unwrap()[1].data, raw);
+
+    let inclusive = log
+        .range(LogRange::new().start(5.0).end(10.0))
+        .await
+        .unwrap();
+    assert_eq!(inclusive.len(), 3);
+    let newest = log
+        .range(LogRange::new().order(Order::Desc).limit(2))
+        .await
+        .unwrap();
+    assert_eq!(newest[0].data, json!("two"));
+    assert_eq!(newest[0].timestamp, 10.000001);
+    let page = log.range(LogRange::new().offset(1).limit(1)).await.unwrap();
+    assert_eq!(page[0].timestamp, 7.5);
+    assert_eq!(log.range(LogRange::new().offset(2)).await.unwrap().len(), 2);
+
+    let before = now();
+    log.append_at(json!("clock"), Some(0.0)).await.unwrap();
+    let clock = log
+        .range(LogRange::new().order(Order::Desc).limit(1))
+        .await
+        .unwrap();
+    assert!(clock[0].timestamp >= before);
+
+    let large = 1e300;
+    log.append_at(json!("large-1"), Some(large)).await.unwrap();
+    log.append_at(json!("large-2"), Some(large)).await.unwrap();
+    let items = log.range(LogRange::new().start(large)).await.unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(items[1].timestamp > items[0].timestamp);
+    assert!(items[1].timestamp.is_finite());
+
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(matches!(
+            log.append_at(json!(1), Some(bad)).await,
+            Err(Error::Invalid(_))
+        ));
+    }
+    assert!(matches!(
+        log.range(LogRange::new().start(f64::NAN)).await,
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        Order::parse("ASC; DROP TABLE"),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(db.log(""), Err(Error::Invalid(_))));
+}
+
+#[tokio::test]
+async fn schema_preserves_released_rows_and_shared_side_tables() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("shared.db");
+    let db = open(&path).await;
+    db.log("audit").unwrap().append(json!(1)).await.unwrap();
+    drop(db);
+
+    let sqlite = raw(&path);
+    assert_eq!(
+        sqlite
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    sqlite
+        .execute_batch(
+            "INSERT INTO __beaver_logs__ VALUES ('outside', 42.5, '{\"actor\":\"raw\"}');
+             INSERT INTO __beaver_field_index_manifest__ VALUES ('log','outside','actor',1);
+             INSERT INTO __beaver_field_index__ VALUES ('log','outside','42.5','actor','raw',NULL);",
+        )
+        .unwrap();
+    drop(sqlite);
+
+    let db = open(&path).await;
+    let outside = db.log("outside").unwrap();
+    let rows = outside.range(LogRange::new()).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].data, json!({"actor": "raw"}));
+    let indexes = outside.indexes().await.unwrap();
+    assert_eq!(indexes.len(), 1);
+    assert_eq!(indexes[0].field, "actor");
+    assert!(indexes[0].complete);
+    assert_eq!(indexes[0].rows, 1);
+    let filtered = outside
+        .range(LogRange::new().filter(filter("actor", Operator::Eq, json!("raw"))))
+        .await
+        .unwrap();
+    assert_eq!(filtered.len(), 1);
+    outside
+        .append_at(json!({"actor": "new"}), Some(43.0))
+        .await
+        .unwrap();
+    drop(db);
+
+    let sqlite = raw(&path);
+    let (count, index_rows): (i64, i64) = sqlite
+        .query_row(
+            "SELECT (SELECT count(*) FROM __beaver_logs__ WHERE log_name='outside'),
+                    (SELECT count(*) FROM __beaver_field_index__ WHERE name='outside')",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((count, index_rows), (2, 2));
+    let integrity: String = sqlite
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(integrity, "ok");
+}
+
+#[tokio::test]
+async fn batches_are_atomic_monotonic_and_indexed() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.indexed_log("audit", vec!["actor".into()]).unwrap();
+    let entries = (0..500)
+        .map(|n| (None, json!({"actor": format!("a{n}")})))
+        .collect();
+    log.append_batch(entries).await.unwrap();
+    assert_eq!(log.count().await.unwrap(), 500);
+    let items = log.range(LogRange::new()).await.unwrap();
+    let timestamps: Vec<f64> = items.iter().map(|item| item.timestamp).collect();
+    assert!(timestamps.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(
+        log.indexes().await.unwrap()[0].rows,
+        500,
+        "declared fields are maintained by every write"
+    );
+
+    let dense = db.indexed_log("dense", vec!["actor".into()]).unwrap();
+    let explicit = vec![
+        (Some(100.0), json!({"actor": "first"})),
+        (Some(100.0), json!({"actor": "second"})),
+        (Some(50.0), json!({"actor": "third"})),
+    ];
+    dense.append_batch(explicit).await.unwrap();
+    let tail = dense.range(LogRange::new().start(100.0)).await.unwrap();
+    assert_eq!(tail.len(), 3);
+    assert_eq!(
+        tail.iter()
+            .map(|item| item.data["actor"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["first", "second", "third"]
+    );
+    assert!(
+        tail.windows(2)
+            .all(|pair| pair[0].timestamp < pair[1].timestamp)
+    );
+}
+
+#[tokio::test]
+async fn failed_batch_rolls_back_rows_and_index() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("batch.db");
+    let db = open(&path).await;
+    let log = db.indexed_log("audit", vec!["actor".into()]).unwrap();
+    {
+        let sqlite = raw(&path);
+        sqlite
+            .execute_batch(
+                "CREATE TRIGGER reject_boom BEFORE INSERT ON __beaver_logs__
+                 WHEN NEW.data = '{\"actor\":\"boom\"}'
+                 BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+            )
+            .unwrap();
+    }
+    let entries = vec![
+        (None, json!({"actor": "a"})),
+        (None, json!({"actor": "boom"})),
+        (None, json!({"actor": "c"})),
+    ];
+    assert!(log.append_batch(entries).await.is_err());
+    assert_eq!(log.count().await.unwrap(), 0);
+    assert_eq!(log.indexes().await.unwrap()[0].rows, 0);
+
+    let mut large = vec![(None, json!({"actor": "large"})); 1000];
+    large[999] = (None, json!({"actor": "boom"}));
+    assert!(log.append_batch(large).await.is_err());
+    assert_eq!(log.count().await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn filters_agree_between_scan_index_and_mixed_types() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("filters.db");
+    let db = open(&path).await;
+    let fields = vec![
+        "actor".into(),
+        "duration".into(),
+        "ok".into(),
+        "inner.name".into(),
+    ];
+    let log = db.indexed_log("audit", fields).unwrap();
+    for (timestamp, data) in [
+        (
+            1.0,
+            json!({"actor":"alex","duration":900,"ok":true,"inner":{"name":"deep"}}),
+        ),
+        (2.0, json!({"actor":"alex","duration":2000,"ok":false})),
+        (
+            3.0,
+            json!({"actor":"yudi","duration":50,"ok":true,"inner":null}),
+        ),
+        (4.0, json!({"actor":null,"duration":10,"ok":true})),
+        (5.0, json!({"duration":"900","ok":true})),
+    ] {
+        log.append_at(data, Some(timestamp)).await.unwrap();
+    }
+
+    let queries = vec![
+        vec![filter("actor", Operator::Eq, json!("alex"))],
+        vec![filter("actor", Operator::Ne, json!("alex"))],
+        vec![filter("duration", Operator::Gt, json!(1000))],
+        vec![filter("duration", Operator::Le, json!(900))],
+        vec![filter("duration", Operator::Gt, json!("100"))],
+        vec![filter("duration", Operator::Lt, json!("100"))],
+        vec![filter("ok", Operator::Eq, json!(true))],
+        vec![filter("ok", Operator::Ne, json!(true))],
+        vec![filter("inner.name", Operator::Eq, json!("deep"))],
+        vec![filter("actor", Operator::Eq, Value::Null)],
+        vec![filter("missing", Operator::Eq, json!(1))],
+        vec![
+            filter("actor", Operator::Eq, json!("alex")),
+            filter("duration", Operator::Gt, json!(1000)),
+        ],
+    ];
+
+    let mut scanned = Vec::new();
+    for filters in &queries {
+        let mut range = LogRange::new();
+        for item in filters {
+            range = range.filter(item.clone());
+        }
+        scanned.push(
+            log.range(range)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|item| item.timestamp)
+                .collect::<Vec<_>>(),
+        );
+    }
+
+    let written = log.reindex(None).await.unwrap();
+    assert_eq!(written, 5);
+    for index in log.indexes().await.unwrap() {
+        assert!(index.complete, "{} should be complete", index.field);
+    }
+
+    for (filters, expected) in queries.iter().zip(&scanned) {
+        let mut range = LogRange::new();
+        for item in filters {
+            range = range.filter(item.clone());
+        }
+        let rows = log.range(range).await.unwrap();
+        assert_eq!(
+            rows.iter().map(|item| item.timestamp).collect::<Vec<_>>(),
+            *expected,
+            "filters {filters:?}"
+        );
+    }
+
+    let plan = log
+        .explain(&[
+            filter("actor", Operator::Eq, json!("alex")),
+            filter("missing", Operator::Gt, json!(1)),
+        ])
+        .await
+        .unwrap();
+    assert_eq!(plan.indexed, ["actor"]);
+    assert_eq!(plan.scanned, ["missing"]);
+    assert_eq!(plan.estimated_rows, 5);
+
+    let incomplete = db.indexed_log("incomplete", vec!["actor".into()]).unwrap();
+    incomplete
+        .append_at(json!({"actor":"x"}), Some(1.0))
+        .await
+        .unwrap();
+    {
+        let sqlite = raw(&path);
+        sqlite
+            .execute(
+                "DELETE FROM __beaver_field_index__ WHERE name='incomplete'",
+                [],
+            )
+            .unwrap();
+    }
+    let rows = incomplete
+        .range(LogRange::new().filter(filter("actor", Operator::Eq, json!("x"))))
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.len(),
+        1,
+        "an incomplete index must fall back to a scan"
+    );
+}
+
+#[tokio::test]
+async fn writes_by_another_handle_keep_a_complete_index_fresh() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let indexed = db.indexed_log("audit", vec!["actor".into()]).unwrap();
+    indexed
+        .append_at(json!({"actor": "alex"}), Some(1.0))
+        .await
+        .unwrap();
+    indexed.reindex(None).await.unwrap();
+    assert!(indexed.indexes().await.unwrap()[0].complete);
+
+    let plain = db.log("audit").unwrap();
+    plain
+        .append_at(json!({"actor": "yudi"}), Some(2.0))
+        .await
+        .unwrap();
+    let rows = indexed
+        .range(LogRange::new().filter(filter("actor", Operator::Eq, json!("yudi"))))
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(indexed.indexes().await.unwrap()[0].rows, 2);
+
+    let cursor = indexed.live(Duration::from_millis(5));
+    cursor.cancel();
+}
+
+#[tokio::test]
+async fn reindex_failure_and_clear_keep_flags_honest() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("reindex.db");
+    let db = open(&path).await;
+    let log = db.indexed_log("audit", vec!["actor".into()]).unwrap();
+    log.append_at(json!({"actor": "good"}), Some(1.0))
+        .await
+        .unwrap();
+    {
+        let sqlite = raw(&path);
+        sqlite
+            .execute(
+                "INSERT INTO __beaver_logs__ VALUES ('audit', 2.0, '{\"actor\":[1,2]}')",
+                [],
+            )
+            .unwrap();
+    }
+    assert!(matches!(log.reindex(None).await, Err(Error::Invalid(_))));
+    let indexes = log.indexes().await.unwrap();
+    assert!(!indexes[0].complete);
+    assert_eq!(
+        indexes[0].rows, 1,
+        "the indexed append remains; the failed reindex adds nothing"
+    );
+
+    log.clear().await.unwrap();
+    assert_eq!(log.count().await.unwrap(), 0);
+    log.append_at(json!({"actor": "after"}), Some(3.0))
+        .await
+        .unwrap();
+    assert_eq!(log.indexes().await.unwrap()[0].rows, 1);
+}
+
+#[tokio::test]
+async fn dump_load_json_jsonl_and_atomic_failures() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let source = db.log("source").unwrap();
+    for (timestamp, data) in [
+        (1.0, json!({"n": 1})),
+        (2.0, json!({"n": 2})),
+        (3.0, json!({"n": 3})),
+    ] {
+        source.append_at(data, Some(timestamp)).await.unwrap();
+    }
+
+    let json_bytes = source.dump(Format::Json, Vec::new()).await.unwrap();
+    let document: Value = serde_json::from_slice(&json_bytes).unwrap();
+    assert_eq!(
+        document["metadata"],
+        json!({"type": "Log", "name": "source", "count": 3})
+    );
+    assert_eq!(
+        document["items"][1],
+        json!({"timestamp": 2.0, "data": {"n": 2}})
+    );
+    let jsonl = source.dump(Format::JsonLines, Vec::new()).await.unwrap();
+    assert_eq!(jsonl.iter().filter(|byte| **byte == b'\n').count(), 3);
+
+    let target = db.log("target").unwrap();
+    target
+        .load(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(json_bytes.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(target.count().await.unwrap(), 3);
+    assert_eq!(
+        target.range(LogRange::new()).await.unwrap()[2].timestamp,
+        3.0
+    );
+    target
+        .load(Format::JsonLines, LoadStrategy::Append, Cursor::new(jsonl))
+        .await
+        .unwrap();
+    assert_eq!(target.count().await.unwrap(), 6);
+
+    let collided = db.log("collisions").unwrap();
+    collided.append_at(json!(0), Some(2.0)).await.unwrap();
+    collided
+        .load(
+            Format::Json,
+            LoadStrategy::Append,
+            Cursor::new(json_bytes.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(collided.count().await.unwrap(), 4);
+    let items = collided.range(LogRange::new().start(2.0)).await.unwrap();
+    assert!(
+        items
+            .windows(2)
+            .all(|pair| pair[0].timestamp < pair[1].timestamp)
+    );
+
+    let parsed = format!(
+        r#"{{"metadata":{{}},"items":[{{"timestamp":10.0,"data":{{"a":1}}}},{{"bad":1}}]}}"#
+    );
+    assert!(matches!(
+        target
+            .load(
+                Format::Json,
+                LoadStrategy::Overwrite,
+                Cursor::new(parsed.into_bytes())
+            )
+            .await,
+        Err(Error::Json(_))
+    ));
+    assert_eq!(target.count().await.unwrap(), 6);
+    target
+        .load(Format::Json, LoadStrategy::Append, Cursor::new(b"{}"))
+        .await
+        .unwrap();
+    target
+        .load(
+            Format::JsonLines,
+            LoadStrategy::Append,
+            Cursor::new(b"\n  \n"),
+        )
+        .await
+        .unwrap();
+
+    let raw_log = db.log("raw").unwrap();
+    raw_log
+        .load_raw(
+            LoadStrategy::Append,
+            vec![(Some(5.5), "{\"b\":1,\"a\":2}".into())],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        raw_log.range_raw(LogRange::new()).await.unwrap()[0].data,
+        "{\"b\":1,\"a\":2}"
+    );
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("export.db");
+    let destination = dir.path().join("dump.json");
+    std::fs::write(&destination, "previous").unwrap();
+    let db = open(&path).await;
+    let log = db.log("export").unwrap();
+    log.append_raw("not json".into(), Some(1.0)).await.unwrap();
+    assert!(
+        log.export_file(Format::Json, destination.clone())
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(&destination).unwrap(), "previous");
+    log.clear().await.unwrap();
+    log.append_at(json!({"ok": true}), Some(2.0)).await.unwrap();
+    log.export_file(Format::Json, destination.clone())
+        .await
+        .unwrap();
+    let document: Value = serde_json::from_slice(&std::fs::read(destination).unwrap()).unwrap();
+    assert_eq!(
+        document["items"],
+        json!([{"timestamp": 2.0, "data": {"ok": true}}])
+    );
+}
+
+#[tokio::test]
+async fn live_boundary_cancellation_and_lock_release() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("live").unwrap();
+    for (timestamp, data) in [
+        (100.0, json!("at-boundary")),
+        (100.5, json!("after")),
+        (101.0, json!("second")),
+    ] {
+        log.append_at(data, Some(timestamp)).await.unwrap();
+    }
+    let stop = CancelToken::new();
+    let first = log
+        .next_live(Some(100.0), Duration::from_millis(5), &stop)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(live_value(&first.1.data), json!("after"));
+    let second = log
+        .next_live(Some(first.0), Duration::from_millis(5), &stop)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(live_value(&second.1.data), json!("second"));
+
+    log.append_at(json!("future"), Some(1000.0)).await.unwrap();
+    let future = log
+        .next_live(Some(101.0), Duration::from_millis(5), &stop)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(live_value(&future.1.data), json!("future"));
+    log.append_at(json!("backdated"), Some(500.0))
+        .await
+        .unwrap();
+    log.append_at(json!("next"), Some(1001.0)).await.unwrap();
+    let next = log
+        .next_live(Some(1000.0), Duration::from_millis(5), &stop)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(live_value(&next.1.data), json!("next"));
+
+    let waiting = CancelToken::new();
+    let cancel = waiting.clone();
+    let waiter = tokio::spawn({
+        let log = log.clone();
+        async move {
+            log.next_live(Some(2000.0), Duration::from_millis(10), &waiting)
+                .await
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    cancel.cancel();
+    let result = tokio::time::timeout(Duration::from_secs(1), waiter)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(result.unwrap().is_none());
+
+    let stop = CancelToken::new();
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(30),
+            log.next_live(Some(3000.0), Duration::from_millis(10), &stop)
+        )
+        .await
+        .is_err()
+    );
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("lock.db");
+    let db = open(&path).await;
+    let log = db.log("lock").unwrap();
+    let stop = CancelToken::new();
+    let wait = tokio::spawn({
+        let log = log.clone();
+        let stop = stop.clone();
+        async move {
+            log.next_live(Some(0.0), Duration::from_millis(10), &stop)
+                .await
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    let wal = tokio::time::timeout(
+        Duration::from_secs(2),
+        log.append_at(json!({"released": true}), Some(now() + 1.0)),
+    )
+    .await
+    .expect("a waiting live cursor must not hold a SQLite lock");
+    wal.unwrap();
+    let item = tokio::time::timeout(Duration::from_secs(2), wait)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(live_value(&item.1.data), json!({"released": true}));
+}
+
+#[tokio::test]
+async fn live_cursor_starts_when_first_polled_and_cancels() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let log = db.log("cursor").unwrap();
+    log.append_at(json!("past"), Some(now() - 10.0))
+        .await
+        .unwrap();
+    let mut cursor = log.live(Duration::from_millis(5));
+    log.append_at(json!("future"), Some(now() + 10.0))
+        .await
+        .unwrap();
+    let item = tokio::time::timeout(Duration::from_secs(2), cursor.next_raw())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(live_value(&item.data), json!("future"));
+    cursor.cancel();
+    assert!(cursor.is_cancelled());
+}
+
+#[tokio::test]
+async fn scoped_transactions_cover_all_modalities_and_rollback() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("mixed.db");
+    let db = open(&path).await;
+    let log = db.indexed_log("audit", vec!["actor".into()]).unwrap();
+    let root = db.transaction().await.unwrap();
+    root.dict("d").set("k", json!(1), None).await.unwrap();
+    root.list("l").push(json!(1)).await.unwrap();
+    root.queue("q").unwrap().put(json!(1), 0.0).await.unwrap();
+    root.indexed_log("audit", vec!["actor".into()])
+        .unwrap()
+        .append_at(json!({"actor": "tx"}), Some(1.0))
+        .await
+        .unwrap();
+    let nested = root.nested().await.unwrap();
+    nested
+        .log("audit")
+        .unwrap()
+        .append_at(json!({"actor": "nested"}), Some(2.0))
+        .await
+        .unwrap();
+    nested.finish(true).await.unwrap();
+    root.finish(false).await.unwrap();
+
+    assert_eq!(db.dict("d").count().await.unwrap(), 0);
+    assert_eq!(db.list("l").count().await.unwrap(), 0);
+    assert_eq!(db.queue("q").unwrap().count().await.unwrap(), 0);
+    assert_eq!(log.count().await.unwrap(), 0);
+    assert_eq!(log.indexes().await.unwrap()[0].rows, 0);
+
+    let root = db.transaction().await.unwrap();
+    root.dict("d").set("k", json!(1), None).await.unwrap();
+    root.log("audit")
+        .unwrap()
+        .append_at(json!({"actor": "tx"}), Some(3.0))
+        .await
+        .unwrap();
+    root.finish(true).await.unwrap();
+    assert_eq!(db.dict("d").get("k").await.unwrap(), json!(1));
+    assert_eq!(log.count().await.unwrap(), 1);
+
+    let root = db.transaction().await.unwrap();
+    let scoped = root.indexed_log("audit", vec!["actor".into()]).unwrap();
+    assert!(matches!(
+        scoped.append_at(json!({"actor": [1, 2]}), Some(4.0)).await,
+        Err(Error::Invalid(_))
+    ));
+    scoped
+        .append_at(json!({"actor": "ok"}), Some(4.0))
+        .await
+        .unwrap();
+    root.finish(true).await.unwrap();
+    assert_eq!(log.count().await.unwrap(), 2);
+    assert_eq!(log.indexes().await.unwrap()[0].rows, 2);
+}
+
+#[tokio::test]
+#[ignore = "requires REFERENCE_PYTHON with beaver-db==2.5.0"]
+async fn installed_25_log_files_and_dumps_both_directions() {
+    let python = std::env::var_os("REFERENCE_PYTHON").expect("set REFERENCE_PYTHON");
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("log.db");
+    let dump = dir.path().join("log.json");
+    let run = |phase: &str| {
+        let output = Command::new(&python)
+            .arg("-c")
+            .arg(include_str!("log_exchange_25.py"))
+            .arg(phase)
+            .arg(&path)
+            .arg(&dump)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    run("write");
+
+    let db = open(&path).await;
+    let log = db
+        .indexed_log("audit", vec!["actor".into(), "duration".into()])
+        .unwrap();
+    assert_eq!(log.count().await.unwrap(), 3);
+    let rows = log
+        .range(LogRange::new().filter(filter("actor", Operator::Eq, json!("alex"))))
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    let plan = log
+        .explain(&[filter("actor", Operator::Eq, json!("alex"))])
+        .await
+        .unwrap();
+    assert_eq!(
+        plan.indexed,
+        ["actor"],
+        "Python's complete manifest is trusted"
+    );
+    assert_eq!(plan.estimated_rows, 3);
+
+    log.append_at(
+        json!({"actor": "rust", "duration": 7, "note": "from rust"}),
+        Some(1000.25),
+    )
+    .await
+    .unwrap();
+    log.reindex(None).await.unwrap();
+    let json_bytes = log.dump(Format::Json, Vec::new()).await.unwrap();
+    let jsonl_bytes = log.dump(Format::JsonLines, Vec::new()).await.unwrap();
+    std::fs::write(dump.with_extension("rust.json"), &json_bytes).unwrap();
+    std::fs::write(dump.with_extension("rust.jsonl"), &jsonl_bytes).unwrap();
+    drop(log);
+    drop(db);
+
+    run("read");
+}
+
+#[tokio::test]
+async fn unrelated_sql_failure_does_not_spin() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("failure.db");
+    let db = open(&path).await;
+    let log = db.log("audit").unwrap();
+    {
+        let sqlite = raw(&path);
+        sqlite
+            .execute_batch(
+                "CREATE TRIGGER reject_all BEFORE INSERT ON __beaver_logs__
+                 BEGIN SELECT RAISE(ABORT, 'nope'); END;",
+            )
+            .unwrap();
+    }
+    let start = std::time::Instant::now();
+    assert!(log.append_at(json!(1), Some(1.0)).await.is_err());
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert_eq!(log.count().await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn concurrent_in_process_writers_share_one_file() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("writers.db");
+    let db = std::sync::Arc::new(open(&path).await);
+    let mut tasks = Vec::new();
+    for writer in 0..8 {
+        let db = db.clone();
+        tasks.push(tokio::spawn(async move {
+            let log = db.log("shared").unwrap();
+            for n in 0..25 {
+                log.append_at(json!({"writer": writer, "n": n}), Some(2000.0))
+                    .await
+                    .unwrap();
+            }
+        }));
+    }
+    for task in tasks {
+        task.await.unwrap();
+    }
+    let log = db.log("shared").unwrap();
+    assert_eq!(log.count().await.unwrap(), 200);
+    let items = log.range(LogRange::new()).await.unwrap();
+    assert!(
+        items
+            .windows(2)
+            .all(|pair| pair[0].timestamp < pair[1].timestamp)
+    );
+    let unique = items
+        .iter()
+        .map(|item| item.data["writer"].as_u64().unwrap() * 1000 + item.data["n"].as_u64().unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(unique.len(), 200);
+}
+
+#[tokio::test]
+async fn missing_log_tables_are_repaired_on_open() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("repair.db");
+    {
+        let db = open(&path).await;
+        db.log("audit")
+            .unwrap()
+            .append_at(json!({"kept": true}), Some(1.0))
+            .await
+            .unwrap();
+    }
+    {
+        let sqlite = raw(&path);
+        sqlite
+            .execute_batch(
+                "DROP TABLE __beaver_logs__;
+                 DROP TABLE __beaver_field_index__;
+                 DROP TABLE __beaver_field_index_manifest__;",
+            )
+            .unwrap();
+    }
+    let db = open(&path).await;
+    let log = db.indexed_log("audit", vec!["actor".into()]).unwrap();
+    assert_eq!(log.count().await.unwrap(), 0);
+    log.append_at(json!({"actor": "repaired"}), Some(2.0))
+        .await
+        .unwrap();
+    assert_eq!(log.count().await.unwrap(), 1);
+    assert_eq!(log.indexes().await.unwrap()[0].rows, 1);
+}

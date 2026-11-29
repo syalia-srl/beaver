@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time-log binding contract</title>
+<style>
+body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.45rem 0}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccd3d8;padding:.4rem .55rem;text-align:left;vertical-align:top}th{background:#f2f5f7}
+</style>
+<h1>Time-log binding contract</h1>
+<p>Slice 4 exposes the time log through the async Rust core. Python and JavaScript adapters follow in separate slices. This page is the boundary contract for those adapters; it does not describe an adapter implementation.</p>
+
+<h2>Names, rows, and persistent format</h2>
+<ul>
+<li><code>Database::log(name)</code>, <code>Database::indexed_log(name, fields)</code>, <code>Session::log(name)</code> and <code>Session::indexed_log(name, fields)</code> require a nonempty name. The released Python factory accepts <code>name</code>, an optional Pydantic model and an optional <code>indexed</code> list. The model stays a host concern.</li>
+<li>Rows live in <code>__beaver_logs__(log_name TEXT NOT NULL, timestamp REAL NOT NULL, data TEXT NOT NULL, PRIMARY KEY (log_name, timestamp))</code> with the nonunique index <code>idx_logs_timestamp(log_name, timestamp)</code>. Field indexes use the released <code>__beaver_field_index__</code> and <code>__beaver_field_index_manifest__</code> tables. SQLite <code>user_version</code> stays 1; no migration is performed. An existing 2.5 file keeps its log rows, field-index rows and manifest rows. Other modalities share the same SQLite file and connection.</li>
+<li>The engine never creates a parallel single-underscore schema. Legacy <code>beaver_logs</code>, a future <code>user_version</code>, malformed log columns, a changed primary key, a changed order index or malformed field-index tables fail the open with <code>UnsupportedSchema</code> or <code>LegacySchema</code>.</li>
+</ul>
+
+<h2>Append, timestamps, and batches</h2>
+<ul>
+<li><code>append(value)</code>, <code>append_at(value, timestamp)</code>, <code>append_typed(value)</code>, <code>append_typed_at(value, timestamp)</code> and <code>append_raw(text, timestamp)</code> insert one entry. The timestamp is Unix seconds. A missing timestamp, <code>None</code>, or the exact value <code>0.0</code> means "now", matching the released <code>timestamp or time.time()</code>. Negative nonfinite values are rejected.</li>
+<li>Timestamps must be finite. A collision on the <code>(log_name, timestamp)</code> key adds one microsecond; when that float step is not representable, the engine advances to the next f64 so a large finite timestamp still makes progress. It retries only primary-key or unique-constraint failures, at most 64 times, and never spins on another SQL error. This corrects the released unbounded <code>ts += 0.000001</code> loop, which does not progress at large magnitudes and can spin forever for NaN or infinity.</li>
+<li><code>append_batch</code>, <code>append_batch_typed</code> and <code>append_batch_raw</code> apply a host-buffered batch in one savepoint. The batch seeds its monotonic clock from <code>MAX(timestamp)</code>, keeps strictly increasing timestamps, and preserves input order when a supplied timestamp is at or below the seed. A failed or canceled entry rolls back the whole batch, including field-index rows.</li>
+<li>Payloads are SQLite TEXT. <code>append_raw</code> stores host-serialized text verbatim and does not require portable JSON. Typed and <code>Value</code> entry points use Serde JSON and therefore reject nonfinite numbers. Python adapters should use <code>model_dump_json()</code> or <code>json.dumps()</code> and read with <code>model_validate_json()</code> or <code>json.loads()</code>.</li>
+</ul>
+
+<h2>Field indexing, manifest, and plans</h2>
+<ul>
+<li><code>indexed_log(name, fields)</code> declares fields. Because a Rust factory is synchronous, the declaration row lands on the first awaited operation of that handle, matching the released lazy declaration. Re-declaring never downgrades a complete field.</li>
+<li>The manifest row is <code>(kind='log', name, field, complete)</code>. <code>indexes()</code> reports <code>FieldIndex { field, declared, complete, rows }</code>. <code>reindex(fields)</code> scans the log in timestamp order, replaces each item's index rows and marks the target fields complete in one write transaction. A parse, projection or SQL failure rolls back the backfill and leaves earlier completeness flags unchanged.</li>
+<li>Index rows use <code>item_key = timestamp.to_string()</code> and are always compared through <code>CAST(item_key AS REAL)</code>. Formatting may differ from Python's <code>repr</code>; both round-trip through the real comparison.</li>
+<li>Every Rust write maintains every field already declared in the manifest, including writes through a handle that did not request <code>indexed</code>. This prevents a complete index from going stale when another Rust handle appends. A released Python 2.5 handle that was opened without <code>indexed</code> cannot perform this maintenance and can still make a complete index stale; the adapter must open log handles with the same declaration or reindex after such writes.</li>
+<li>If a raw payload is not portable JSON and this log declares fields, the append stores the row but downgrades every complete flag for the log to 0. Queries then scan instead of returning a silent subset. An unindexable field (array or object) fails the append or reindex with <code>Invalid</code> in the transaction, so no partial index remains.</li>
+<li><code>explain(filters)</code> returns the indexed and scanned paths and the current row count. A field is routed to the index only when its manifest <code>complete</code> flag is 1. An absent row, a deleted index row with <code>complete=0</code>, or a nonportable payload falls back to <code>json_extract</code> and remains correct.</li>
+</ul>
+
+<h2>Range queries and filter semantics</h2>
+<ul>
+<li><code>LogRange</code> carries optional inclusive <code>start</code> and <code>end</code>, <code>limit</code>, <code>offset</code>, <code>order</code> (<code>Asc</code> or <code>Desc</code>) and a list of <code>Filter { path, operator, value }</code>. The released keyword is <code>where</code>; the Rust field is <code>filters</code>. Operators are <code>==</code>, <code>!=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code> and <code>&lt;=</code>. Any other order or operator is <code>Invalid</code>; order is never interpolated into SQL.</li>
+<li>Bounds are inclusive on both ends. <code>offset</code> without <code>limit</code> emits <code>LIMIT -1 OFFSET</code>. Bounds must be finite.</li>
+<li>Filter paths are dotted JSON object paths. The scan path binds <code>$.path</code> to <code>json_extract(data, ?)</code>, so a path is data, not SQL. A missing path, a path through null, or a path through an array yields SQL NULL and is excluded from the comparison, matching the released scan.</li>
+<li>Only JSON scalars are filterable. Booleans compare as 0/1, numbers numerically, strings as text and null never matches an equality or ordering predicate. The index predicates reproduce SQLite's storage-class comparison for mixed text and numeric fields instead of comparing text lexicographically; numeric operators use <code>value_num</code> and string operators use <code>value</code>, with explicit handling for the cases where SQLite orders every text above every number. Array and object filter values are <code>Invalid</code>.</li>
+<li><code>range</code>, <code>range_typed</code> and <code>range_raw</code> return owned results after releasing the connection. <code>range_raw</code> preserves the stored payload bytes.</li>
+</ul>
+
+<h2>Live cursor and cancellation</h2>
+<ul>
+<li><code>log.live(interval)</code> returns a <code>LogCursor</code>. The boundary is captured on the first <code>next</code>, not when the cursor is constructed, matching an async generator that starts when first polled. The boundary is the current Unix time.</li>
+<li>Only entries with <code>timestamp &gt; boundary</code> are delivered. An entry written after the cursor starts but backdated at or below the boundary is skipped forever. A future-dated entry is delivered on the next poll and advances the cursor to its timestamp; an entry inserted after that with an earlier timestamp is then skipped. This is the released cursor semantics.</li>
+<li>Each poll is a short read operation that releases the connection before sleeping. Waiting never holds a SQLite read or write lock. Drop the <code>next</code> future to cancel, or call <code>cancel()</code>/<code>CancelToken::cancel()</code> to wake a waiting cursor with <code>None</code>. A cancellation observed before an append's commit rolls the append back; a cancellation after commit cannot undo it.</li>
+<li><code>next_raw</code> returns stored text, <code>next</code> parses JSON and <code>next_typed</code> decodes a Serde type. A parse error after the row was read is returned to the caller; the row remains stored.</li>
+</ul>
+
+<h2>Transactions, scope, and cross-modality</h2>
+<ul>
+<li><code>db.transaction()</code> and <code>db.session(write)</code> own a lease. <code>session.log(name)</code> and <code>session.indexed_log(name, fields)</code> operate in that scope. Each mutation is a savepoint; an error rolls back that operation and leaves the surrounding transaction usable. <code>nested()</code> shares the root; finishing a nested handle closes only that handle, and the root decides commit or rollback.</li>
+<li>Log writes, their field-index rows and the manifest declaration share the same transaction. A rollback removes all three. The same transaction can write dictionaries, lists, queues and logs; locks and savespoints are per lease, not per modality.</li>
+<li>A dropped root rolls back. A closed session returns <code>SessionClosed</code>. Read operations on an unscoped database use a savepoint snapshot and release the connection when they return.</li>
+</ul>
+
+<h2>JSON and JSONL interchange</h2>
+<ul>
+<li><code>dump(Format::Json, writer)</code> writes <code>{"metadata":{"type":"Log","name":...,"count":...},"items":[{"timestamp":...,"data":...}]}</code>. <code>Format::JsonLines</code> writes one item object per nonblank line with a trailing newline. Item order is ascending timestamp; no <code>dump_date</code> is published, matching 2.5.</li>
+<li><code>load(format, strategy, reader)</code> parses the complete document before acquiring a writer, ignores metadata, accepts blank JSONL lines and a JSON document without <code>items</code>, and preserves supplied timestamps. <code>Overwrite</code> clears rows and index rows in the same savepoint; a parse or IO failure before the writer, or a failed entry, leaves the previous state. This corrects 2.5's per-entry partial load.</li>
+<li>A missing or zero timestamp during load means "now". A duplicate timestamp is bumped by the same collision rule. <code>load_raw</code> accepts host-serialized payload text and is the path for a Python adapter that must preserve a nonportable representation.</li>
+<li>A portable dump rejects a nonfinite stored timestamp and a payload that is not portable JSON with <code>Invalid</code>/<code>Json</code>; a sink may therefore contain a partial document on failure. <code>export_file</code> stages a sibling temporary file and replaces the destination only after a complete successful export.</li>
+<li>The host owns file objects, indentation, Pydantic conversion and its own extended-JSON policy. Do not use the portable engine dump for NaN or Infinity payloads; use <code>range_raw</code>/<code>load_raw</code> with a host codec.</li>
+</ul>
+
+<h2>Binding mapping</h2>
+<table>
+<tr><th>Rust</th><th>Python binding</th><th>JavaScript binding</th></tr>
+<tr><td><code>Error::Invalid</code>, <code>Error::Json</code></td><td><code>ValueError</code></td><td><code>INVALID_DATA</code></td></tr>
+<tr><td><code>Error::LockTimeout</code></td><td><code>TransactionTimeoutError</code></td><td><code>LOCK_TIMEOUT</code></td></tr>
+<tr><td><code>Error::SnapshotConflict</code></td><td><code>SnapshotConflictError</code></td><td><code>SNAPSHOT_CONFLICT</code></td></tr>
+<tr><td><code>Error::SessionClosed</code></td><td><code>SessionClosedError</code></td><td><code>SESSION_CLOSED</code></td></tr>
+<tr><td><code>Error::UnsupportedSchema</code>, <code>Error::LegacySchema</code></td><td><code>BeaverIncompatibleSchemaError</code></td><td><code>UNSUPPORTED_SCHEMA</code></td></tr>
+<tr><td><code>Error::Cancelled</code></td><td>host cancellation</td><td><code>CANCELLED</code></td></tr>
+<tr><td><code>append_raw</code>/<code>range_raw</code></td><td><code>append_raw</code>/<code>range_raw</code>; decode in host</td><td>same text contract</td></tr>
+<tr><td><code>indexed_log(name, fields)</code></td><td><code>log(name, indexed=[...])</code></td><td><code>log(name, {indexed: [...]})</code></td></tr>
+<tr><td><code>LogRange</code> and <code>Filter</code></td><td>keyword arguments; filter values serialized as JSON strings and parsed by the engine</td><td>plain object; numeric values must fit a JS Number</td></tr>
+<tr><td><code>live</code>/<code>LogCursor</code></td><td>async iterator around <code>next_decoded</code>; call <code>cancel</code> on close</td><td>async iterator around the cursor; AbortSignal maps to <code>cancel</code></td></tr>
+</table>
+
+<h2>Known 2.5 limitations and deliberate corrections</h2>
+<ul>
+<li>Corrected: unbounded microsecond retry, nonprogress at large finite floats, and infinite retry for NaN/infinity. Timestamps must be finite.</li>
+<li>Corrected: indexed comparisons for booleans, numeric equality with a float spelling, <code>!=</code> against numeric fields, and string ordering against numeric fields now match the scan path's SQLite comparison. The released index compared text spellings in those cases.</li>
+<li>Corrected: a failed load or batch no longer leaves a prefix of entries behind.</li>
+<li>Retained: an explicit batch timestamp at or below the existing maximum is moved above it; a single append preserves a backdated timestamp unless it collides. <code>clear()</code> removes rows and index rows but leaves manifest declarations and their <code>complete</code> flags. A future write through a Rust handle maintains them; a released Python 2.5 handle may not.</li>
+<li>Retained: the live cursor skips backdated writes and jumps to future timestamps.</li>
+<li>Not provided: remote/CLI exposure, events, a sync facade, and a JavaScript adapter. <code>explain</code> reports plan paths and a row estimate, not SQL text.</li>
+<li>Plain SQLite writes and Python 2.5 handles that do not declare fields are outside the maintenance guarantee. Reindex after such writes if an index must be trusted.</li>
+</ul>
+</html>

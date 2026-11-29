@@ -30,10 +30,13 @@ python3 coverage/list_rows.py "$output/linux/native.lcov" "$output/wasm/wasm.lco
   --rows "$output/rows.tsv"
 ```
 
-The queue slice uses the checked-in gate directly:
+The queue slice uses the checked-in gate directly. The log slice has a
+separate gate that selects `field_index.rs`, `log.rs` and `log_schema.rs` from
+the same native and Node-WASM lanes:
 
 ```bash
 LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
+LIST_COVERAGE_DIR=/path/to/new/log bash coverage/log_core.sh
 ```
 
 It writes `native-lane/`, `wasm-lane/`, `manifest.json` and `check/` under the
