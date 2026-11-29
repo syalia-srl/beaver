@@ -88,7 +88,9 @@ async def verify(manager, modality: str, op: str, count: int) -> bool:
     if modality == "blob":
         return await manager.count() == count
     if modality == "docs":
-        return await manager.count() == count and (await manager.get("k0")).body == document(0)
+        return await manager.count() == count and (
+            await manager.get("k0")
+        ).body == document(0)
     if modality == "queue":
         return await manager.count() == 0
     return await manager.count() == count

@@ -209,7 +209,8 @@ async def test_batches_and_transaction_scope():
 async def test_released_file_round_trip(tmp_path):
     path = tmp_path / "released.db"
     raw = sqlite3.connect(path)
-    raw.executescript("""
+    raw.executescript(
+        """
         CREATE TABLE __beaver_documents__(
             collection TEXT NOT NULL, item_id TEXT NOT NULL, data TEXT NOT NULL,
             PRIMARY KEY (collection, item_id));
@@ -227,7 +228,8 @@ async def test_released_file_round_trip(tmp_path):
         INSERT INTO __beaver_trigrams__(collection, item_id, trigram) VALUES
             ('notes', 'a', 'alp'), ('notes', 'a', 'lph'), ('notes', 'a', 'pha');
         PRAGMA user_version = 1;
-        """)
+        """
+    )
     raw.commit()
     raw.close()
 
