@@ -43,17 +43,17 @@ class Query[T]:
 
 @overload
 def q[T](model_or_path: type[T]) -> T:
-    pass
+    pass  # pragma: no cover
 
 
 @overload
 def q(model_or_path: str) -> Query:
-    pass
+    pass  # pragma: no cover
 
 
 @overload
 def q() -> Query:
-    pass
+    pass  # pragma: no cover
 
 
 def q(model_or_path: type | str | None = None) -> Any:
