@@ -34,7 +34,9 @@ async def main(url):
         checks = sum([await run(phase) for phase in ("install", "create", "reopen")])
         # Opening the next distinct database needs another slot. Restrict the
         # actual Chromium quota for this origin, then lift it and try again.
-        await cdp.send("Storage.overrideQuotaForOrigin", {"origin": url, "quotaSize": 1})
+        await cdp.send(
+            "Storage.overrideQuotaForOrigin", {"origin": url, "quotaSize": 1}
+        )
         try:
             checks += await run("quota")
         finally:

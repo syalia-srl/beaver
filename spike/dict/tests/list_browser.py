@@ -43,9 +43,14 @@ class BrowserCoverage:
         if event["targetInfo"]["type"] == "worker":
             session = event["sessionId"]
             await self.send(session, "Profiler.enable")
-            await self.send(session, "Profiler.startPreciseCoverage", {
-                "callCount": True, "detailed": True,
-            })
+            await self.send(
+                session,
+                "Profiler.startPreciseCoverage",
+                {
+                    "callCount": True,
+                    "detailed": True,
+                },
+            )
             await self.send(session, "Runtime.runIfWaitingForDebugger")
             self.ready.put_nowait(session)
 
@@ -54,10 +59,15 @@ class BrowserCoverage:
         identifier = self.sequence
         future = asyncio.get_running_loop().create_future()
         self.calls[identifier] = future
-        await self.cdp.send("Target.sendMessageToTarget", {
-            "sessionId": session,
-            "message": json.dumps({"id": identifier, "method": method, "params": params or {}}),
-        })
+        await self.cdp.send(
+            "Target.sendMessageToTarget",
+            {
+                "sessionId": session,
+                "message": json.dumps(
+                    {"id": identifier, "method": method, "params": params or {}}
+                ),
+            },
+        )
         return await asyncio.wait_for(future, 10)
 
     def receive(self, event):
@@ -77,43 +87,63 @@ class BrowserCoverage:
 
         session = None if window else await asyncio.wait_for(self.ready.get(), 10)
         profile = await command("Profiler.takePreciseCoverage")
-        scripts = [record for record in profile["result"]
-                   if record["url"].endswith("/web/beaver.js")]
+        scripts = [
+            record
+            for record in profile["result"]
+            if record["url"].endswith("/web/beaver.js")
+        ]
         assert len(scripts) == 1, [record["url"] for record in profile["result"]]
         scripts[0]["context"] = "window" if window else "worker"
         self.results.extend(scripts)
         if COUNTER_SPANS is not None:
-            sample = await command("Runtime.evaluate", {
-                "expression": f"""(async () => {{
+            sample = await command(
+                "Runtime.evaluate",
+                {
+                    "expression": f"""(async () => {{
                     const module = await import(new URL("/web/pkg/beaver_dict.js", location.href));
                     const {{memory}} = await module.default();
                     return {json.dumps(COUNTER_SPANS)}.map(([address, count]) =>
                         Array.from(new BigUint64Array(memory.buffer, address, count), String));
                 }})()""",
-                "awaitPromise": True,
-                "returnByValue": True,
-            })
+                    "awaitPromise": True,
+                    "returnByValue": True,
+                },
+            )
             assert "exceptionDetails" not in sample, sample
-            COUNTERS.append({"context": scripts[0]["context"], "counters": sample["result"]["value"]})
+            COUNTERS.append(
+                {
+                    "context": scripts[0]["context"],
+                    "counters": sample["result"]["value"],
+                }
+            )
 
 
-async def run_worker(page, coverage, worker="list_worker.js", message=None, while_open=None, **args):
+async def run_worker(
+    page, coverage, worker="list_worker.js", message=None, while_open=None, **args
+):
     try:
-        result = await asyncio.wait_for(page.evaluate(
-            """({script, args}) => new Promise((resolve, reject) => {
+        result = await asyncio.wait_for(
+            page.evaluate(
+                """({script, args}) => new Promise((resolve, reject) => {
                 const worker = new Worker('/tests/' + script, {type: 'module'});
                 self.listWorker = worker;
                 worker.onmessage = ({data}) => resolve(data);
                 worker.onerror = event => reject(Error(event.message));
                 worker.postMessage(args);
-            })""", {"script": worker, "args": args if message is None else message}), 120)
+            })""",
+                {"script": worker, "args": args if message is None else message},
+            ),
+            120,
+        )
         await coverage.collect()
         assert "error" not in result, result
         if while_open is not None:
             await while_open()
         return result
     finally:
-        await page.evaluate("self.listWorker?.terminate(); self.listWorker = undefined;")
+        await page.evaluate(
+            "self.listWorker?.terminate(); self.listWorker = undefined;"
+        )
 
 
 async def values(list_):
@@ -131,8 +161,14 @@ async def exchange(page, coverage, directory):
         for fmt in ("json", "jsonl"):
             output = StringIO()
             await source.dump(output, format=fmt)
-            result = await run_worker(page, coverage, phase="exchange", format=fmt,
-                                      dump=output.getvalue(), expected=RECORDS)
+            result = await run_worker(
+                page,
+                coverage,
+                phase="exchange",
+                format=fmt,
+                dump=output.getvalue(),
+                expected=RECORDS,
+            )
             destination = db.list(f"browser-{fmt}")
             await destination.load(StringIO(result["dump"]), format=fmt)
             assert await values(destination) == [*RECORDS, ["from-browser", None]]
@@ -149,8 +185,20 @@ def oracle_sequences():
         state = []
         cases = []
         for turn in range(256):
-            op = rng.choice(("push", "prepend", "insert", "get", "set",
-                             "delete", "pop", "deque", "getSlice", "contains"))
+            op = rng.choice(
+                (
+                    "push",
+                    "prepend",
+                    "insert",
+                    "get",
+                    "set",
+                    "delete",
+                    "pop",
+                    "deque",
+                    "getSlice",
+                    "contains",
+                )
+            )
             value = rng.choice((None, False, "café", {"record": [turn, None]}, 7))
             index = rng.randrange(-len(state) - 2, len(state) + 3)
             args = []
@@ -185,8 +233,15 @@ def oracle_sequences():
             else:
                 args = [value]
                 expected = {"value": value in state}
-            cases.append(dict(op=op, args=args, expected=expected, indexError=index_error,
-                              state=copy.deepcopy(state)))
+            cases.append(
+                dict(
+                    op=op,
+                    args=args,
+                    expected=expected,
+                    indexError=index_error,
+                    state=copy.deepcopy(state),
+                )
+            )
         result.append(dict(seed=seed, cases=cases, state=state))
     return result
 
@@ -206,7 +261,8 @@ async def sqlite_exchange(page, coverage, directory):
     with closing(sqlite3.connect(path)) as sql:
         assert sql.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert sql.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
-        sql.executescript("""
+        sql.executescript(
+            """
             CREATE UNIQUE INDEX list_import_failure ON __beaver_lists__(item_value)
             WHERE item_value = '999';
             INSERT INTO __beaver_dicts__ (dict_name, key, value)
@@ -216,7 +272,8 @@ async def sqlite_exchange(page, coverage, directory):
             INSERT INTO __beaver_dicts__ (dict_name, key, value) VALUES
                 ('pop-failure', 'unsafe', '9007199254740992'),
                 ('pop-failure', 'protected', '1');
-        """)
+        """
+        )
     await run_worker(page, coverage, phase="file-stub")
     await transfer_sqlite(page, list(path.read_bytes()))
     result = await run_worker(page, coverage, phase="file-roundtrip", expected=RECORDS)
@@ -234,14 +291,19 @@ async def sqlite_exchange(page, coverage, directory):
     with closing(sqlite3.connect(path)) as sql:
         sql.execute("PRAGMA user_version=999")
     await transfer_sqlite(page, list(path.read_bytes()))
-    unsupported = await run_worker(page, coverage, worker="coverage_worker.js", phase="unsupported-schema")
+    unsupported = await run_worker(
+        page, coverage, worker="coverage_worker.js", phase="unsupported-schema"
+    )
     return result["checks"] + 6, unsupported["checks"]
 
 
 async def check_window(page, coverage):
     await coverage.cdp.send("Profiler.enable")
-    await coverage.cdp.send("Profiler.startPreciseCoverage", {"callCount": True, "detailed": True})
-    checks = await page.evaluate("""async () => {
+    await coverage.cdp.send(
+        "Profiler.startPreciseCoverage", {"callCount": True, "detailed": True}
+    )
+    checks = await page.evaluate(
+        """async () => {
         const {AsyncBeaverDB} = await import('/web/beaver.js');
         const wasm = await import('/web/pkg/beaver_dict.js');
         let checks = 0;
@@ -258,7 +320,8 @@ async def check_window(page, coverage):
         await wasm.default();
         await rejects(() => wasm.install_opfs(), /support/i);
         return checks;
-    }""")
+    }"""
+    )
     await coverage.collect(window=True)
     return checks
 
@@ -273,41 +336,61 @@ async def main(url, directory):
         await contender.goto(url)
         cdp = await page.context.new_cdp_session(page)
         coverage = BrowserCoverage(cdp)
-        await cdp.send("Target.setAutoAttach", {
-            "autoAttach": True, "waitForDebuggerOnStart": True, "flatten": False,
-        })
+        await cdp.send(
+            "Target.setAutoAttach",
+            {
+                "autoAttach": True,
+                "waitForDebuggerOnStart": True,
+                "flatten": False,
+            },
+        )
         counts = {}
         oracle = oracle_sequences()
+
         async def check_contender():
             other_cdp = await contender.context.new_cdp_session(contender)
             other = BrowserCoverage(other_cdp)
-            await other_cdp.send("Target.setAutoAttach", {
-                "autoAttach": True, "waitForDebuggerOnStart": True, "flatten": False,
-            })
+            await other_cdp.send(
+                "Target.setAutoAttach",
+                {
+                    "autoAttach": True,
+                    "waitForDebuggerOnStart": True,
+                    "flatten": False,
+                },
+            )
             result = await run_worker(contender, other, phase="pool-blocked")
             counts["pool_blocked"] = result["checks"]
             coverage.results.extend(other.results)
 
         for phase in ("contract", "interrupt", "reopen"):
             result = await run_worker(
-                page, coverage, phase=phase, oracle=oracle,
+                page,
+                coverage,
+                phase=phase,
+                oracle=oracle,
                 while_open=check_contender if phase == "interrupt" else None,
             )
             counts[phase] = result["checks"]
         counts.update(await exchange(page, coverage, directory))
         counts["sqlite"], unsupported = await sqlite_exchange(page, coverage, directory)
-        print(f"Chromium {browser.version}, installed beaver-db {version('beaver-db')}: "
-              f"{sum(counts.values())} assertions {counts}")
+        print(
+            f"Chromium {browser.version}, installed beaver-db {version('beaver-db')}: "
+            f"{sum(counts.values())} assertions {counts}"
+        )
         dictionary = {}
         for phase in ("write", "interrupt", "reopen"):
             result = await run_worker(page, coverage, worker="worker.js", message=phase)
             assert result["ok"], result
             dictionary[phase] = result["checks"]
-        print(f"Dictionary regression: {sum(dictionary.values())} assertions {dictionary}")
+        print(
+            f"Dictionary regression: {sum(dictionary.values())} assertions {dictionary}"
+        )
         focused = await run_worker(page, coverage, worker="coverage_worker.js")
         window = await check_window(page, coverage)
-        print(f"Focused browser errors: {focused['checks'] + window + unsupported} assertions "
-              f"(worker {focused['checks']}, OPFS schema {unsupported}, window {window})")
+        print(
+            f"Focused browser errors: {focused['checks'] + window + unsupported} assertions "
+            f"(worker {focused['checks']}, OPFS schema {unsupported}, window {window})"
+        )
         assert len(coverage.results) == 14, len(coverage.results)
         if profile := os.getenv("LIST_V8_PROFILE"):
             Path(profile).write_text(json.dumps(coverage.results))
@@ -318,7 +401,10 @@ async def main(url, directory):
 
 if __name__ == "__main__":
     handler = partial(SimpleHTTPRequestHandler, directory=ROOT)
-    with TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+    with (
+        TemporaryDirectory() as directory,
+        ThreadingHTTPServer(("127.0.0.1", 0), handler) as server,
+    ):
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             asyncio.run(main(f"http://127.0.0.1:{server.server_port}", directory))

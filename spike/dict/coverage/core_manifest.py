@@ -54,8 +54,12 @@ def pair(values, flag):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--native", type=Path, default=None, help="native lane run directory")
-    parser.add_argument("--wasm", type=Path, default=None, help="Node WASM lane run directory")
+    parser.add_argument(
+        "--native", type=Path, default=None, help="native lane run directory"
+    )
+    parser.add_argument(
+        "--wasm", type=Path, default=None, help="Node WASM lane run directory"
+    )
     parser.add_argument("--python312", nargs=2, metavar=("PROFILE", "OBJECT"))
     parser.add_argument("--python314", nargs=2, metavar=("PROFILE", "OBJECT"))
     parser.add_argument("--browser", nargs=2, metavar=("PROFILE", "OBJECT"))

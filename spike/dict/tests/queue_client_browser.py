@@ -46,9 +46,15 @@ async def exchange(page, coverage, directory):
         for fmt in ("json", "jsonl"):
             output = StringIO()
             await source.dump(output, format=fmt)
-            result = await run_worker(page, coverage, worker="queue_worker.js",
-                                      phase="exchange", format=fmt,
-                                      dump=output.getvalue(), expected=EXPECTED)
+            result = await run_worker(
+                page,
+                coverage,
+                worker="queue_worker.js",
+                phase="exchange",
+                format=fmt,
+                dump=output.getvalue(),
+                expected=EXPECTED,
+            )
             destination = db.queue(f"browser-{fmt}")
             await destination.load(StringIO(result["dump"]), format=fmt)
             assert [item.data for item in await rows(destination)] == RECEIVED
@@ -71,8 +77,10 @@ async def sqlite_exchange(page, coverage, directory):
     with closing(sqlite3.connect(path)) as sql:
         assert sql.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert sql.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
-        insert = ("INSERT INTO __beaver_priority_queues__"
-                  " (queue_name, priority, timestamp, data) VALUES (?, ?, ?, ?)")
+        insert = (
+            "INSERT INTO __beaver_priority_queues__"
+            " (queue_name, priority, timestamp, data) VALUES (?, ?, ?, ?)"
+        )
         fields = [
             ("fields", -math.inf, 1.0, '"priority-negative"'),
             ("fields", 3.0, -math.inf, '"timestamp-negative"'),
@@ -94,42 +102,69 @@ async def sqlite_exchange(page, coverage, directory):
             return sql.execute(
                 "SELECT rowid, priority, timestamp, typeof(priority), typeof(timestamp),"
                 " hex(data) FROM __beaver_priority_queues__ WHERE queue_name=?"
-                " ORDER BY priority, timestamp, rowid", (name,)).fetchall()
+                " ORDER BY priority, timestamp, rowid",
+                (name,),
+            ).fetchall()
 
         fields_before = field_rows("fields")
         stamps_before = field_rows("stamps")
         assert [(row[1], row[2]) for row in fields_before] == [
-            (-math.inf, 1.0), (3.0, -math.inf), (4.0, math.inf), (math.inf, 2.0)]
+            (-math.inf, 1.0),
+            (3.0, -math.inf),
+            (4.0, math.inf),
+            (math.inf, 2.0),
+        ]
         assert [(row[1], row[2]) for row in stamps_before] == [
-            (1.0, -math.inf), (2.0, math.inf)]
+            (1.0, -math.inf),
+            (2.0, math.inf),
+        ]
         assert [bytes.fromhex(row[5]).decode() for row in fields_before] == [
-            row[3] for row in fields]
+            row[3] for row in fields
+        ]
         assert [bytes.fromhex(row[5]).decode() for row in stamps_before] == [
-            row[3] for row in stamps]
-        sql.execute("CREATE UNIQUE INDEX queue_import_failure"
-                    " ON __beaver_priority_queues__(data)")
+            row[3] for row in stamps
+        ]
+        sql.execute(
+            "CREATE UNIQUE INDEX queue_import_failure"
+            " ON __beaver_priority_queues__(data)"
+        )
     await run_worker(page, coverage, worker="queue_worker.js", phase="file-stub")
     await transfer_sqlite(page, list(path.read_bytes()))
-    result = await run_worker(page, coverage, worker="queue_worker.js",
-                              phase="file-roundtrip", expected=EXPECTED)
+    result = await run_worker(
+        page,
+        coverage,
+        worker="queue_worker.js",
+        phase="file-roundtrip",
+        expected=EXPECTED,
+    )
     browser_file = Path(directory) / "browser.db"
     browser_file.write_bytes(bytes(await transfer_sqlite(page)))
     with closing(sqlite3.connect(browser_file)) as sql:
         assert sql.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert sql.execute("PRAGMA user_version").fetchone() == (1,)
         # Nonportable rows survive every rejected decode.
-        assert sql.execute("SELECT count(*) FROM __beaver_priority_queues__"
-                           " WHERE queue_name='unsafe'").fetchone() == (1,)
+        assert sql.execute(
+            "SELECT count(*) FROM __beaver_priority_queues__"
+            " WHERE queue_name='unsafe'"
+        ).fetchone() == (1,)
         # Rejected nonfinite fields keep every row, byte for byte, through the
         # root, scoped and reopened gets exercised by the worker.
-        assert sql.execute(
-            "SELECT rowid, priority, timestamp, typeof(priority), typeof(timestamp),"
-            " hex(data) FROM __beaver_priority_queues__ WHERE queue_name='fields'"
-            " ORDER BY priority, timestamp, rowid").fetchall() == fields_before
-        assert sql.execute(
-            "SELECT rowid, priority, timestamp, typeof(priority), typeof(timestamp),"
-            " hex(data) FROM __beaver_priority_queues__ WHERE queue_name='stamps'"
-            " ORDER BY priority, timestamp, rowid").fetchall() == stamps_before
+        assert (
+            sql.execute(
+                "SELECT rowid, priority, timestamp, typeof(priority), typeof(timestamp),"
+                " hex(data) FROM __beaver_priority_queues__ WHERE queue_name='fields'"
+                " ORDER BY priority, timestamp, rowid"
+            ).fetchall()
+            == fields_before
+        )
+        assert (
+            sql.execute(
+                "SELECT rowid, priority, timestamp, typeof(priority), typeof(timestamp),"
+                " hex(data) FROM __beaver_priority_queues__ WHERE queue_name='stamps'"
+                " ORDER BY priority, timestamp, rowid"
+            ).fetchall()
+            == stamps_before
+        )
     db = await AsyncBeaverDB(str(browser_file)).connect()
     try:
         assert [item.data for item in await rows(db.queue("exchange"))] == RECEIVED
@@ -140,8 +175,11 @@ async def sqlite_exchange(page, coverage, directory):
 
 async def check_window(page, coverage):
     await coverage.cdp.send("Profiler.enable")
-    await coverage.cdp.send("Profiler.startPreciseCoverage", {"callCount": True, "detailed": True})
-    checks = await page.evaluate("""async () => {
+    await coverage.cdp.send(
+        "Profiler.startPreciseCoverage", {"callCount": True, "detailed": True}
+    )
+    checks = await page.evaluate(
+        """async () => {
         const {AsyncBeaverDB} = await import('/web/beaver.js');
         let checks = 0;
         try { await new AsyncBeaverDB(':memory:').connect(); }
@@ -150,7 +188,8 @@ async def check_window(page, coverage):
             checks++;
         }
         return checks;
-    }""")
+    }"""
+    )
     await coverage.collect(window=True)
     return checks
 
@@ -165,33 +204,49 @@ async def main(url, directory):
         await contender.goto(url)
         cdp = await page.context.new_cdp_session(page)
         coverage = BrowserCoverage(cdp)
-        await cdp.send("Target.setAutoAttach", {
-            "autoAttach": True, "waitForDebuggerOnStart": True, "flatten": False,
-        })
+        await cdp.send(
+            "Target.setAutoAttach",
+            {
+                "autoAttach": True,
+                "waitForDebuggerOnStart": True,
+                "flatten": False,
+            },
+        )
         counts = {}
 
         async def check_contender():
             other_cdp = await contender.context.new_cdp_session(contender)
             other = BrowserCoverage(other_cdp)
-            await other_cdp.send("Target.setAutoAttach", {
-                "autoAttach": True, "waitForDebuggerOnStart": True, "flatten": False,
-            })
-            result = await run_worker(contender, other, worker="queue_worker.js",
-                                      phase="pool-blocked")
+            await other_cdp.send(
+                "Target.setAutoAttach",
+                {
+                    "autoAttach": True,
+                    "waitForDebuggerOnStart": True,
+                    "flatten": False,
+                },
+            )
+            result = await run_worker(
+                contender, other, worker="queue_worker.js", phase="pool-blocked"
+            )
             counts["pool_blocked"] = result["checks"]
             coverage.results.extend(other.results)
 
         for phase in ("contract", "interrupt", "reopen"):
             result = await run_worker(
-                page, coverage, worker="queue_worker.js", phase=phase,
+                page,
+                coverage,
+                worker="queue_worker.js",
+                phase=phase,
                 while_open=check_contender if phase == "interrupt" else None,
             )
             counts[phase] = result["checks"]
         counts.update(await exchange(page, coverage, directory))
         counts["sqlite"] = await sqlite_exchange(page, coverage, directory)
         counts["window"] = await check_window(page, coverage)
-        print(f"Chromium {browser.version}, installed beaver-db {version('beaver-db')}: "
-              f"{sum(counts.values())} assertions {counts}")
+        print(
+            f"Chromium {browser.version}, installed beaver-db {version('beaver-db')}: "
+            f"{sum(counts.values())} assertions {counts}"
+        )
         if profile := os.getenv("LIST_V8_PROFILE"):
             Path(profile).write_text(json.dumps(coverage.results))
         if COUNTER_SPANS is not None:
@@ -201,7 +256,10 @@ async def main(url, directory):
 
 if __name__ == "__main__":
     handler = partial(SimpleHTTPRequestHandler, directory=ROOT)
-    with TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+    with (
+        TemporaryDirectory() as directory,
+        ThreadingHTTPServer(("127.0.0.1", 0), handler) as server,
+    ):
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             asyncio.run(main(f"http://127.0.0.1:{server.server_port}", directory))

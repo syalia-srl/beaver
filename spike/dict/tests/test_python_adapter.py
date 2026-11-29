@@ -175,12 +175,16 @@ async def main():
 
 asyncio.run(main())
 """
-    subprocess.run([sys.executable, "-I", "-c", script, str(initialized)], check=True, timeout=15)
+    subprocess.run(
+        [sys.executable, "-I", "-c", script, str(initialized)], check=True, timeout=15
+    )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("already_finished", [False, True])
-async def test_cancellation_during_commit_rechecks_rollback(monkeypatch, already_finished):
+async def test_cancellation_during_commit_rechecks_rollback(
+    monkeypatch, already_finished
+):
     db = AsyncBeaverDB(":memory:")
     async with db:
         native_db = db._connected()

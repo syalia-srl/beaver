@@ -11,8 +11,17 @@ from pathlib import Path
 CRATE = Path(__file__).resolve().parents[1]
 LANES = ("native", "python312", "python314", "wasm-browser", "wasm-probe")
 QUEUE_SOURCES = {
-    "dictionary.rs", "format.rs", "fracdex.rs", "json.rs", "lib.rs", "list.rs",
-    "list_schema.rs", "operation.rs", "queue.rs", "queue_schema.rs", "security.rs",
+    "dictionary.rs",
+    "format.rs",
+    "fracdex.rs",
+    "json.rs",
+    "lib.rs",
+    "list.rs",
+    "list_schema.rs",
+    "operation.rs",
+    "queue.rs",
+    "queue_schema.rs",
+    "security.rs",
 }
 LOG_SOURCES = {"field_index.rs", "log.rs", "log_schema.rs"}
 ALL_SOURCES = QUEUE_SOURCES | LOG_SOURCES
@@ -44,10 +53,10 @@ def production_sources(root, names=None):
         if "#[cfg(test)]" in lines:
             if name != "fracdex.rs":
                 raise ValueError(f"review inline test scope in {path}")
-            lines = lines[:lines.index("#[cfg(test)]")]
+            lines = lines[: lines.index("#[cfg(test)]")]
         # The final declaration in lib.rs includes the external test-only module.
         if name == "lib.rs" and "mod list_coverage_tests;" in lines:
-            lines = lines[:lines.index("mod list_coverage_tests;") - 2]
+            lines = lines[: lines.index("mod list_coverage_tests;") - 2]
         sources[name] = lines
     if set(sources) != names:
         extra = sorted(set(sources) - names)
@@ -66,7 +75,13 @@ def collect(llvm, name, entry, output, sources):
         if entry["source_sha256"].get(path) != hashlib.sha256(current).hexdigest():
             raise ValueError(f"{name}: source digest mismatch for {path}")
     first, *extra = entry["objects"]
-    command = [str(llvm), "export", "-num-threads=1", first, f"-instr-profile={entry['profile']}"]
+    command = [
+        str(llvm),
+        "export",
+        "-num-threads=1",
+        first,
+        f"-instr-profile={entry['profile']}",
+    ]
     for obj in extra:
         command.extend(["-object", obj])
     # Select actual mapped source paths. This deliberately accepts historical
@@ -75,7 +90,9 @@ def collect(llvm, name, entry, output, sources):
     paths = {str(root / "src" / path): path for path in sources}
 
     def export(suffix, *flags):
-        result = subprocess.run([*command, *flags], capture_output=True, check=True, text=True)
+        result = subprocess.run(
+            [*command, *flags], capture_output=True, check=True, text=True
+        )
         if result.stderr:
             raise ValueError(f"{name}: {result.stderr.strip()}")
         (output / f"{name}.{suffix}").write_text(result.stdout)
@@ -116,17 +133,30 @@ def summarize(targets, mode, output, sources):
         for key, hit in entries.items():
             union[key] = union.get(key, False) or hit
     targets = {**targets, "combined": union}
-    columns = ["file", "line"] if mode == "lines" else [
-        "file", "start_line", "start_column", "end_line", "end_column", "outcome",
-    ]
+    columns = (
+        ["file", "line"]
+        if mode == "lines"
+        else [
+            "file",
+            "start_line",
+            "start_column",
+            "end_line",
+            "end_column",
+            "outcome",
+        ]
+    )
     with (output / f"{mode}.tsv").open("w", newline="") as file:
         writer = csv.writer(file, delimiter="\t", lineterminator="\n")
         writer.writerow([*columns, *targets])
         for key in sorted(union):
-            writer.writerow([*key, *(int(t[key]) if key in t else "-" for t in targets.values())])
+            writer.writerow(
+                [*key, *(int(t[key]) if key in t else "-" for t in targets.values())]
+            )
 
     def score(entries, path=None):
-        hits = [value for key, value in entries.items() if path is None or key[0] == path]
+        hits = [
+            value for key, value in entries.items() if path is None or key[0] == path
+        ]
         return f"{sum(hits)}/{len(hits)}"
 
     print(mode, *targets, sep="\t")
@@ -142,7 +172,11 @@ def summarize(targets, mode, output, sources):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("manifest", type=Path, help="JSON mapping lanes to crate, profile, objects, and source_sha256")
+    parser.add_argument(
+        "manifest",
+        type=Path,
+        help="JSON mapping lanes to crate, profile, objects, and source_sha256",
+    )
     parser.add_argument("output", type=Path)
     parser.add_argument("--llvm-cov", type=Path, required=True)
     parser.add_argument("--lanes", nargs="+", choices=LANES, default=list(LANES))
@@ -157,7 +191,9 @@ def main():
     if set(manifest) != set(args.lanes):
         raise ValueError(f"expected lanes {sorted(args.lanes)}, got {sorted(manifest)}")
     for name, entry in manifest.items():
-        lines[name], branches[name] = collect(args.llvm_cov, name, entry, args.output, sources)
+        lines[name], branches[name] = collect(
+            args.llvm_cov, name, entry, args.output, sources
+        )
     failed = False
     for mode, targets, expected in [
         ("lines", lines, args.expect_lines),

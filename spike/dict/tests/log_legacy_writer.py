@@ -37,13 +37,19 @@ async def check(reference, use_reference_reader):
             assert await ids(log) == [1, 2]
             warm = await ids(log, where=[q("kind") == "match"])
         async with AsyncBeaverDB(str(path)) as db:
-            cold = await ids(db.log("events", indexed=["kind"]), where=[q("kind") == "match"])
+            cold = await ids(
+                db.log("events", indexed=["kind"]), where=[q("kind") == "match"]
+            )
         assert warm == cold == [1, 2], (warm, cold)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference", default=sys.executable, help="Interpreter with Beaver 2.5 installed")
+    parser.add_argument(
+        "--reference",
+        default=sys.executable,
+        help="Interpreter with Beaver 2.5 installed",
+    )
     parser.add_argument("--reference-reader", action="store_true")
     parser.add_argument("--append", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -51,4 +57,6 @@ if __name__ == "__main__":
         asyncio.run(append_legacy(args.append))
     else:
         asyncio.run(check(args.reference, args.reference_reader))
-        print("2 matching log records visible to both warm and reopened indexed readers")
+        print(
+            "2 matching log records visible to both warm and reopened indexed readers"
+        )

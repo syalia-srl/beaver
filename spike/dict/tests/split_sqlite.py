@@ -24,8 +24,14 @@ mappings = Path("/proc/self/maps").read_text()
 assert "libsqlite3-copy.so" in mappings and "libsqlite3.so.0" in mappings
 assert _native.__file__
 raise SystemExit(
-    pytest.main([
-        "-q", "-c", "/dev/null", "-o", "asyncio_default_fixture_loop_scope=function",
-        str(Path(__file__).with_name("incompatible_sqlite.py")),
-    ])
+    pytest.main(
+        [
+            "-q",
+            "-c",
+            "/dev/null",
+            "-o",
+            "asyncio_default_fixture_loop_scope=function",
+            str(Path(__file__).with_name("incompatible_sqlite.py")),
+        ]
+    )
 )

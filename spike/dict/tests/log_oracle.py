@@ -17,13 +17,18 @@ async def verify_call_contract(factory, q):
         async with log.batched() as batch:
             batch.log(data={"kind": "b"}, timestamp=2.25)
         assert await log.reindex(fields=None) == 2
-        index, = await log.indexes()
-        assert (index.field, index.declared, index.complete, index.rows) == ("kind", True, True, 2)
+        (index,) = await log.indexes()
+        assert (index.field, index.declared, index.complete, index.rows) == (
+            "kind",
+            True,
+            True,
+            2,
+        )
         where = [q("kind") == "a"]
         plan = await log.explain(where=where)
         assert plan.indexed == ["kind"] and plan.scanned == []
         assert isinstance(plan.estimated_rows, int)
-        row, = await log.range(None, None, None, where, "DESC", None)
+        (row,) = await log.range(None, None, None, where, "DESC", None)
         timestamp, data = row
         assert (row.timestamp, row.data) == (timestamp, data) == (1.25, {"kind": "a"})
         envelope = await log.dump()
@@ -50,7 +55,9 @@ async def verify(factory, q, path, seed):
             name = randomizer.choice(tuple(series))
             data = series[name]
             log = database.log(name, indexed=["meta.rank"])
-            action = randomizer.choice(("write", "write", "write", "batch", "reindex", "abort"))
+            action = randomizer.choice(
+                ("write", "write", "write", "batch", "reindex", "abort")
+            )
             timestamp = randomizer.randrange(1, 17) + 0.25
             payload = {"id": step, "meta": {"rank": step % 4}, "tag": "café"}
             if action == "write":
@@ -76,7 +83,9 @@ async def verify(factory, q, path, seed):
             else:
                 assert await log.reindex() == len(data)
                 indexes = {index.field: index for index in await log.indexes()}
-                assert indexes["meta.rank"].complete and indexes["meta.rank"].rows == len(data)
+                assert indexes["meta.rank"].complete and indexes[
+                    "meta.rank"
+                ].rows == len(data)
 
             if step in (31, 63, 95):
                 await database.close()
@@ -91,20 +100,31 @@ async def verify(factory, q, path, seed):
                 offset = randomizer.randrange(3)
                 limit = randomizer.randrange(5)
                 rank = randomizer.randrange(4)
-                window = [(ts, v) for ts, v in reversed(expected)
-                          if start <= ts <= end and v["meta"]["rank"] >= rank]
-                rows = await handle.range(start=start, end=end, order="DESC", offset=offset,
-                                          limit=limit, where=[q("meta.rank") >= rank])
-                assert [(r.timestamp, r.data) for r in rows] == window[offset:offset + limit], (
-                    seed, step, label, rank
+                window = [
+                    (ts, v)
+                    for ts, v in reversed(expected)
+                    if start <= ts <= end and v["meta"]["rank"] >= rank
+                ]
+                rows = await handle.range(
+                    start=start,
+                    end=end,
+                    order="DESC",
+                    offset=offset,
+                    limit=limit,
+                    where=[q("meta.rank") >= rank],
                 )
+                assert [(r.timestamp, r.data) for r in rows] == window[
+                    offset : offset + limit
+                ], (seed, step, label, rank)
     finally:
         await database.close()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference", action="store_true", help="Use the installed Beaver 2.5 release")
+    parser.add_argument(
+        "--reference", action="store_true", help="Use the installed Beaver 2.5 release"
+    )
     if parser.parse_args().reference:
         from beaver import AsyncBeaverDB, q
     else:

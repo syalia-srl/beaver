@@ -60,7 +60,13 @@ async def matrix(clients, native, tmp, modality="list"):
                     w.onerror = e => {w.terminate(); reject(Error(e.message));};
                     w.postMessage(data);
                 })""",
-                        dict(action=action, path="/" + name, format=fmt, input=data, modality=modality),
+                        dict(
+                            action=action,
+                            path="/" + name,
+                            format=fmt,
+                            input=data,
+                            modality=modality,
+                        ),
                     ),
                     timeout=30,
                 )
@@ -91,9 +97,13 @@ async def matrix(clients, native, tmp, modality="list"):
                         await collection.clear()
                         for value in json.loads(data):
                             if modality == "queue":
-                                await collection.put(value["data"], priority=value["priority"])
+                                await collection.put(
+                                    value["data"], priority=value["priority"]
+                                )
                             elif modality == "log":
-                                await collection.log(value["data"], timestamp=value["timestamp"])
+                                await collection.log(
+                                    value["data"], timestamp=value["timestamp"]
+                                )
                             else:
                                 await collection.push(value)
                 elif action == "load":
@@ -106,11 +116,23 @@ async def matrix(clients, native, tmp, modality="list"):
                     return buf.getvalue()
                 elif action == "read":
                     if modality == "queue":
-                        return json.dumps([dict(priority=v.priority, timestamp=v.timestamp, data=v.data)
-                                           async for v in collection])
+                        return json.dumps(
+                            [
+                                dict(
+                                    priority=v.priority,
+                                    timestamp=v.timestamp,
+                                    data=v.data,
+                                )
+                                async for v in collection
+                            ]
+                        )
                     if modality == "log":
-                        return json.dumps([dict(timestamp=v.timestamp, data=v.data)
-                                           for v in await collection.range()])
+                        return json.dumps(
+                            [
+                                dict(timestamp=v.timestamp, data=v.data)
+                                for v in await collection.range()
+                            ]
+                        )
                     return json.dumps([v async for v in collection])
                 else:
                     raise ValueError(action)
@@ -125,7 +147,10 @@ async def matrix(clients, native, tmp, modality="list"):
                     assert math.isfinite(row["timestamp"]) and row["timestamp"] > 0
                     if timestamps is not None:
                         assert row["timestamp"] == timestamps[i]
-                actual = [dict(priority=float(row["priority"]), data=row["data"]) for row in actual]
+                actual = [
+                    dict(priority=float(row["priority"]), data=row["data"])
+                    for row in actual
+                ]
 
             # Canonical JSON distinguishes false from 0 and true from 1.
             assert json.dumps(actual, sort_keys=True) == json.dumps(
@@ -139,15 +164,19 @@ async def matrix(clients, native, tmp, modality="list"):
             seeds = expected
             control = ["destination control"]
             if modality == "queue":
-                seeds = [dict(priority=(1.5, -2.25, 0.0)[i % 3], data=value)
-                         for i, value in enumerate(expected)]
+                seeds = [
+                    dict(priority=(1.5, -2.25, 0.0)[i % 3], data=value)
+                    for i, value in enumerate(expected)
+                ]
                 expected = sorted(seeds, key=lambda row: row["priority"])
                 control = [dict(priority=0, data="destination control")]
             elif modality == "log":
                 # Backdated records and fractional seconds make loss of ordering
                 # or timestamp precision visible to every destination.
-                seeds = [dict(timestamp=(-1 if i % 2 else 1) * (i + 0.25), data=value)
-                         for i, value in enumerate(expected)]
+                seeds = [
+                    dict(timestamp=(-1 if i % 2 else 1) * (i + 0.25), data=value)
+                    for i, value in enumerate(expected)
+                ]
                 # The second seed already occupies -1.25. A row between it and
                 # the next microsecond must keep its own timestamp on every host.
                 start = seeds[1]["timestamp"]
@@ -162,7 +191,9 @@ async def matrix(clients, native, tmp, modality="list"):
             await invoke(source, "seed", name, "json", json.dumps(seeds))
             rows = json.loads(await invoke(source, "read", name, "json"))
             verify(rows, expected)
-            timestamps = [row["timestamp"] for row in rows] if modality == "queue" else None
+            timestamps = (
+                [row["timestamp"] for row in rows] if modality == "queue" else None
+            )
             for fmt in ("json", "jsonl"):
                 payload = await invoke(source, "dump", name, fmt)
                 if fmt == "json":
@@ -171,7 +202,9 @@ async def matrix(clients, native, tmp, modality="list"):
                     verify(envelope["items"], expected, timestamps)
                 else:
                     verify(
-                        [json.loads(line) for line in payload.splitlines()], expected, timestamps
+                        [json.loads(line) for line in payload.splitlines()],
+                        expected,
+                        timestamps,
                     )
                 for dest in clients:
                     target = f"target-{source}-{dest}-{fmt}.db"
@@ -198,13 +231,15 @@ async def matrix(clients, native, tmp, modality="list"):
             for dest in clients:
                 target = "file-target.db"
                 if dest == "js":
-                    await invoke(
-                        dest, "seed", target, "json", json.dumps(control)
-                    )
+                    await invoke(dest, "seed", target, "json", json.dumps(control))
                     await transfer_sqlite(page, list(contents), "/" + target)
                 else:
                     (Path(tmp) / target).write_bytes(contents)
-                verify(json.loads(await invoke(dest, "read", target, "json")), expected, timestamps)
+                verify(
+                    json.loads(await invoke(dest, "read", target, "json")),
+                    expected,
+                    timestamps,
+                )
                 passed += 1
                 print(f"{source} -> {dest} (SQLite): passed", flush=True)
         assert passed == len(clients) ** 2 * 3
@@ -223,4 +258,6 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
-        asyncio.run(matrix(args.clients, str(args.rust_binary.resolve()), tmp, args.modality))
+        asyncio.run(
+            matrix(args.clients, str(args.rust_binary.resolve()), tmp, args.modality)
+        )

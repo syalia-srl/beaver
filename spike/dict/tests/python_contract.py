@@ -53,7 +53,10 @@ async def run(path):
         await d.set("expires", 3, ttl_seconds=0.01)
         await asyncio.sleep(0.05)
         assert await d.fetch("expires", "expired") == "expired"
-        assert dict([pair async for pair in d.items()]) == {"saved": {"v": 1}, "nested": True}
+        assert dict([pair async for pair in d.items()]) == {
+            "saved": {"v": 1},
+            "nested": True,
+        }
         ready = asyncio.Event()
 
         async def interrupted():
@@ -86,4 +89,6 @@ async def run(path):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         asyncio.run(run(str(Path(root) / "test.db")))
-    print(f"{len(CASES)} shared cases plus transaction, cancellation, TTL and reopen checks passed")
+    print(
+        f"{len(CASES)} shared cases plus transaction, cancellation, TTL and reopen checks passed"
+    )

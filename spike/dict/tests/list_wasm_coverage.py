@@ -31,13 +31,15 @@ def coverage_hashes(wasm):
         if section != 0:
             continue
         length, start = uleb(wasm, start)
-        if wasm[start:start + length] != b"__llvm_covfun":
+        if wasm[start : start + length] != b"__llvm_covfun":
             continue
         start += length
         hashes = {}
         offset = 0
         while start + offset < end:
-            name, length, signature, _ = struct.unpack_from("<QIQQ", wasm, start + offset)
+            name, length, signature, _ = struct.unpack_from(
+                "<QIQQ", wasm, start + offset
+            )
             hashes.setdefault(name, set()).add(signature)
             offset = (offset + 28 + length + 7) & ~7
         return hashes
@@ -62,7 +64,9 @@ def prepare(args):
         hashes.pop(identifier)
     assert records and not unmatched, (len(records), unmatched)
     args.layout.write_text(json.dumps(records))
-    print(f"{len(records)} LLVM counter arrays with {sum(row[3] for row in records)} counters")
+    print(
+        f"{len(records)} LLVM counter arrays with {sum(row[3] for row in records)} counters"
+    )
 
 
 def report(args):
@@ -70,17 +74,24 @@ def report(args):
     snapshots = json.loads(args.counters.read_text())
     windows = sum(record["context"] == "window" for record in snapshots)
     workers = sum(record["context"] == "worker" for record in snapshots)
-    assert windows and workers and windows + workers == len(snapshots), (windows, workers)
+    assert windows and workers and windows + workers == len(snapshots), (
+        windows,
+        workers,
+    )
     captures = [record["counters"] for record in snapshots]
     assert captures and all(len(capture) == len(layout) for capture in captures)
     with args.profile.open("w") as profile:
         for index, (name, signature, _, count) in enumerate(layout):
             rows = [capture[index] for capture in captures]
             assert all(len(row) == count for row in rows)
-            counter_lines = "\n".join(str(sum(map(int, values))) for values in zip(*rows))
+            counter_lines = "\n".join(
+                str(sum(map(int, values))) for values in zip(*rows)
+            )
             profile.write(f"{name}\n{signature}\n{count}\n{counter_lines}\n\n")
-    print(f"{len(captures)} browser snapshots ({workers} workers, {windows} windows) "
-          f"across {len(layout)} LLVM counter arrays")
+    print(
+        f"{len(captures)} browser snapshots ({workers} workers, {windows} windows) "
+        f"across {len(layout)} LLVM counter arrays"
+    )
 
 
 def lines(args):
@@ -93,22 +104,31 @@ def lines(args):
         changed.update(range(int(start), int(start) + int(count or 1)))
     hits = {
         int(line): int(count) > 0
-        for line, count in re.findall(r"^DA:(\d+),(\d+)$", args.lcov.read_text(), re.MULTILINE)
+        for line, count in re.findall(
+            r"^DA:(\d+),(\d+)$", args.lcov.read_text(), re.MULTILINE
+        )
     }
     assert hits, "no LCOV source line records"
     incomplete = False
-    for title, scope in (("whole Rust browser binding", hits), ("changed Rust binding", changed)):
+    for title, scope in (
+        ("whole Rust browser binding", hits),
+        ("changed Rust binding", changed),
+    ):
         measured = sorted(set(hits).intersection(scope))
         missed = [line for line in measured if not hits[line]]
         incomplete |= bool(missed)
         count = len(measured) - len(missed)
-        print(f"{title}: {count}/{len(measured)} executable lines ({count / len(measured):.2%})")
+        print(
+            f"{title}: {count}/{len(measured)} executable lines ({count / len(measured):.2%})"
+        )
         print(f"  uncovered lines: {', '.join(map(str, missed)) or 'none'}")
 
     # Every browser import reads a memory Cursor and every export writes to
     # BufferOutput. The scanner creates the only Error::Io this adapter can
     # receive, with InvalidData. Storage errors use SQLite or Worker variants.
-    unreachable = 'Error::Io(e) if e.kind() == io::ErrorKind::InvalidData => "INVALID_DATA",'
+    unreachable = (
+        'Error::Io(e) if e.kind() == io::ErrorKind::InvalidData => "INVALID_DATA",'
+    )
     source = args.source.read_text().splitlines()
     branches = [
         (int(line), arm, int(count) if count != "-" else 0)
@@ -117,12 +137,21 @@ def lines(args):
         )
     ]
     assert branches, "no LCOV branch records"
-    physical = [(line, arm) for line, arm, count in branches
-                if not count and arm == "1" and source[line - 1].strip() == unreachable]
-    missing = [(line, arm) for line, arm, count in branches if not count and (line, arm) not in physical]
+    physical = [
+        (line, arm)
+        for line, arm, count in branches
+        if not count and arm == "1" and source[line - 1].strip() == unreachable
+    ]
+    missing = [
+        (line, arm)
+        for line, arm, count in branches
+        if not count and (line, arm) not in physical
+    ]
     hit = sum(count > 0 for _, _, count in branches)
-    print(f"Rust LLVM branch outcomes: {hit}/{len(branches)} raw, "
-          f"{hit}/{len(branches) - len(physical)} reachable")
+    print(
+        f"Rust LLVM branch outcomes: {hit}/{len(branches)} raw, "
+        f"{hit}/{len(branches) - len(physical)} reachable"
+    )
     print(f"  physically unreachable (line, arm): {physical or 'none'}")
     print(f"  uncovered reachable (line, arm): {missing or 'none'}")
     if incomplete or missing:
@@ -151,12 +180,12 @@ def regions(args):
         '"count" => return Ok(Some(portable_json(list.count().await?)?)),',
         '"contains" => return Ok(Some(portable_json(list.contains(value()?).await?)?)),',
         # Built-in JSON values and string keys written to memory.
-        'Ok(serde_json::to_string(&values)?)',
-        'let text = serde_json::to_string(&value)?;',
+        "Ok(serde_json::to_string(&values)?)",
+        "let text = serde_json::to_string(&value)?;",
         # queue_json rejects nonfinite fields, so both finite-float writers
         # cannot fail.
-        'serde_json::to_string(&item.priority)?,',
-        'serde_json::to_string(&item.timestamp)?,',
+        "serde_json::to_string(&item.priority)?,",
+        "serde_json::to_string(&item.timestamp)?,",
     }
     physical = set()
     for line, col, end_line, end_col in all_regions - hits:
@@ -165,10 +194,16 @@ def regions(args):
             if col == text.rfind("?") + 1:
                 physical.add((line, col, end_line, end_col))
     missing = all_regions - hits - physical
-    print(f"Rust LLVM regions: {len(hits)}/{len(all_regions)} raw, "
-          f"{len(hits)}/{len(all_regions) - len(physical)} reachable")
-    print(f"  physically unreachable (line, column): {sorted(p[:2] for p in physical) or 'none'}")
-    print(f"  uncovered reachable (line, column): {sorted(p[:2] for p in missing) or 'none'}")
+    print(
+        f"Rust LLVM regions: {len(hits)}/{len(all_regions)} raw, "
+        f"{len(hits)}/{len(all_regions) - len(physical)} reachable"
+    )
+    print(
+        f"  physically unreachable (line, column): {sorted(p[:2] for p in physical) or 'none'}"
+    )
+    print(
+        f"  uncovered reachable (line, column): {sorted(p[:2] for p in missing) or 'none'}"
+    )
     if missing:
         raise SystemExit("whole Rust browser binding region coverage is incomplete")
 

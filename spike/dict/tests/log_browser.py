@@ -52,16 +52,24 @@ async def run():
 def verify(result):
     assert result["count"] == 3, result
     assert result["rebuilt"] == 3, result
-    assert [(row["field"], row["complete"], row["rows"]) for row in result["indexes"]] == [
+    assert [
+        (row["field"], row["complete"], row["rows"]) for row in result["indexes"]
+    ] == [
         ("actor", True, 3),
         ("duration", True, 3),
-    ], result["indexes"]
+    ], result[
+        "indexes"
+    ]
     plan = result["plan"]
     assert plan["indexed"] == ["actor"] and plan["scanned"] == [], plan
     rows = result["rows"]
     assert [(row["data"]["duration"]) for row in rows] == [2000, 900], rows
     envelope = result["envelope"]
-    assert envelope["metadata"] == {"type": "Log", "name": "audit", "count": 3}, envelope
+    assert envelope["metadata"] == {
+        "type": "Log",
+        "name": "audit",
+        "count": 3,
+    }, envelope
     assert [row["data"]["actor"] for row in result["copied"]] == [
         "reader",
         "reader",
@@ -74,4 +82,6 @@ def verify(result):
 
 if __name__ == "__main__":
     checked = verify(asyncio.run(run()))
-    print(f"browser log client: {checked} entries, indexes, plan and live cursor passed")
+    print(
+        f"browser log client: {checked} entries, indexes, plan and live cursor passed"
+    )

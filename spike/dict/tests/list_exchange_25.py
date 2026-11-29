@@ -17,8 +17,14 @@ class Message(BaseModel):
     time: datetime
 
 
-MESSAGE = Message(body="café 🦫", number=2**127, time=datetime(2025, 1, 2, tzinfo=timezone.utc))
-VALUE = {"unicode": "café 🦫", "integer": 2**128 - 1, "$serde_json::private::Number": "literal"}
+MESSAGE = Message(
+    body="café 🦫", number=2**127, time=datetime(2025, 1, 2, tzinfo=timezone.utc)
+)
+VALUE = {
+    "unicode": "café 🦫",
+    "integer": 2**128 - 1,
+    "$serde_json::private::Number": "literal",
+}
 ITEMS = [None, VALUE, VALUE, [True, "line\nbreak"]]
 
 
@@ -36,7 +42,9 @@ async def main():
             for name in ("shared", "typed"):
                 for fmt in ("json", "jsonl"):
                     source = db.list(name, model=Message if name == "typed" else None)
-                    with (directory / f"python-{name}.{fmt}").open("w", encoding="utf-8") as fp:
+                    with (directory / f"python-{name}.{fmt}").open(
+                        "w", encoding="utf-8"
+                    ) as fp:
                         await source.dump(fp, format=fmt)
     else:
         # Check the file Rust created before Python's additive initialization runs.
@@ -53,7 +61,12 @@ async def main():
         async with AsyncBeaverDB(python_db) as db:
             assert await db.dict("shared").get("origin") == "python"
             values = db.list("shared")
-            assert [value async for value in values] == [None, "middle", *ITEMS[1:], "rust"]
+            assert [value async for value in values] == [
+                None,
+                "middle",
+                *ITEMS[1:],
+                "rust",
+            ]
             assert await values.pop() == "rust"
             await values.prepend("python again")
         async with AsyncBeaverDB(rust_db) as db:
@@ -64,9 +77,13 @@ async def main():
                 for fmt in ("json", "jsonl"):
                     model = Message if name == "typed" else None
                     target = db.list(f"{name}-{fmt}", model=model)
-                    with (directory / f"rust-{name}.{fmt}").open(encoding="utf-8") as fp:
+                    with (directory / f"rust-{name}.{fmt}").open(
+                        encoding="utf-8"
+                    ) as fp:
                         await target.load(fp, format=fmt, strategy="overwrite")
-                    assert [value async for value in target] == ([MESSAGE] if model else ITEMS)
+                    assert [value async for value in target] == (
+                        [MESSAGE] if model else ITEMS
+                    )
             await db.list("shared").push("python append")
 
 

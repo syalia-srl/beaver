@@ -10,8 +10,14 @@ from pathlib import Path
 CRATE = "spike/dict/"
 # The outer #[cfg(test)] module is the last section of fracdex.rs.
 PRODUCTION_FILES = {
-    "dictionary.rs", "format.rs", "fracdex.rs", "json.rs",
-    "lib.rs", "list.rs", "list_schema.rs", "operation.rs",
+    "dictionary.rs",
+    "format.rs",
+    "fracdex.rs",
+    "json.rs",
+    "lib.rs",
+    "list.rs",
+    "list_schema.rs",
+    "operation.rs",
 }
 
 
@@ -89,7 +95,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
     parser.add_argument("wasm", type=Path)
-    parser.add_argument("--branches", type=Path, nargs=2, metavar=("NATIVE_JSON", "WASM_JSON"))
+    parser.add_argument(
+        "--branches", type=Path, nargs=2, metavar=("NATIVE_JSON", "WASM_JSON")
+    )
     parser.add_argument("--rows", type=Path, help="write per-target row status as TSV")
     parser.add_argument("--base", default="45062e4")
     args = parser.parse_args()
@@ -121,16 +129,25 @@ def main():
                 print(path, line, *statuses, int(hit), sep="\t", file=output)
 
     for name, report in (("Native", native), ("WASM", wasm)):
-        covered, total = score({(path, line): hit for path, rows in report.items()
-                                for line, hit in rows.items()})
+        covered, total = score(
+            {
+                (path, line): hit
+                for path, rows in report.items()
+                for line, hit in rows.items()
+            }
+        )
         print(f"{name}: {covered}/{total} changed production rows")
     covered, total = score(combined)
-    print(f"Combined: {covered}/{total} changed production rows ({covered / total:.2%})")
+    print(
+        f"Combined: {covered}/{total} changed production rows ({covered / total:.2%})"
+    )
     for path, line in sorted(combined):
         if not combined[path, line]:
             print(f"Uncovered: {path}:{line}")
     branches_missed = (
-        report_branches(args.branches, changes, fracdex_test_start) if args.branches else False
+        report_branches(args.branches, changes, fracdex_test_start)
+        if args.branches
+        else False
     )
     return covered != total or branches_missed
 

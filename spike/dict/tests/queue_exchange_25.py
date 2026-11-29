@@ -69,8 +69,10 @@ async def run(mode, path):
         ]
         index = raw.execute("PRAGMA index_xinfo('idx_priority_queue_order')").fetchall()
         assert [(row[2], row[3], row[4], row[5]) for row in index] == [
-            ("queue_name", 0, "BINARY", 1), ("priority", 0, "BINARY", 1),
-            ("timestamp", 0, "BINARY", 1), (None, 0, "BINARY", 0),
+            ("queue_name", 0, "BINARY", 1),
+            ("priority", 0, "BINARY", 1),
+            ("timestamp", 0, "BINARY", 1),
+            (None, 0, "BINARY", 0),
         ]
         rows = raw.execute(
             "SELECT rowid, priority, timestamp, data FROM __beaver_priority_queues__"

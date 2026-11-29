@@ -31,13 +31,15 @@ def coverage_hashes(wasm):
         if section != 0:
             continue
         length, start = uleb(wasm, start)
-        if wasm[start:start + length] != b"__llvm_covfun":
+        if wasm[start : start + length] != b"__llvm_covfun":
             continue
         start += length
         hashes = {}
         offset = 0
         while start + offset < end:
-            name, length, signature, _ = struct.unpack_from("<QIQQ", wasm, start + offset)
+            name, length, signature, _ = struct.unpack_from(
+                "<QIQQ", wasm, start + offset
+            )
             hashes.setdefault(name, set()).add(signature)
             offset = (offset + 28 + length + 7) & ~7
         return hashes
@@ -62,7 +64,9 @@ def prepare(args):
         hashes.pop(identifier)
     assert records and not unmatched, (len(records), unmatched)
     args.layout.write_text(json.dumps(records))
-    print(f"{len(records)} LLVM counter arrays with {sum(row[3] for row in records)} counters")
+    print(
+        f"{len(records)} LLVM counter arrays with {sum(row[3] for row in records)} counters"
+    )
 
 
 def report(args):
@@ -73,7 +77,9 @@ def report(args):
         for index, (name, signature, _, count) in enumerate(layout):
             rows = [capture[index] for capture in captures]
             assert all(len(row) == count for row in rows)
-            counter_lines = "\n".join(str(sum(map(int, values))) for values in zip(*rows))
+            counter_lines = "\n".join(
+                str(sum(map(int, values))) for values in zip(*rows)
+            )
             profile.write(f"{name}\n{signature}\n{count}\n{counter_lines}\n\n")
     print(f"{len(captures)} worker snapshots across {len(layout)} LLVM counter arrays")
 

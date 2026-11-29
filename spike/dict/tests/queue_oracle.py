@@ -41,7 +41,9 @@ async def verify(factory, path, seed):
                     except IndexError:
                         pass
                     else:
-                        raise AssertionError("Nonblocking get on an empty queue must raise IndexError")
+                        raise AssertionError(
+                            "Nonblocking get on an empty queue must raise IndexError"
+                        )
             else:
                 item = await queue.peek()
                 assert (None if item is None else (item.priority, item.data)) == (
@@ -58,18 +60,26 @@ async def verify(factory, path, seed):
                 actual = [item async for item in handle]
                 expected = sorted(model)
                 assert len(actual) == len(expected)
-                for item, (priority, ordinal, data) in zip(actual, expected, strict=True):
+                for item, (priority, ordinal, data) in zip(
+                    actual, expected, strict=True
+                ):
                     assert item.priority == priority
-                    assert json.dumps(item.data, sort_keys=True) == json.dumps(data, sort_keys=True)
+                    assert json.dumps(item.data, sort_keys=True) == json.dumps(
+                        data, sort_keys=True
+                    )
                     assert math.isfinite(item.timestamp)
-                    assert item.timestamp == previous_timestamps.setdefault(ordinal, item.timestamp)
+                    assert item.timestamp == previous_timestamps.setdefault(
+                        ordinal, item.timestamp
+                    )
     finally:
         await database.close()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference", action="store_true", help="Use the installed Beaver 2.5 release")
+    parser.add_argument(
+        "--reference", action="store_true", help="Use the installed Beaver 2.5 release"
+    )
     if parser.parse_args().reference:
         from beaver import AsyncBeaverDB
     else:
@@ -78,4 +88,6 @@ if __name__ == "__main__":
     with TemporaryDirectory() as directory:
         for seed in (17, 71, 2026):
             asyncio.run(verify(AsyncBeaverDB, Path(directory) / f"{seed}.db", seed))
-    print("384 queue oracle steps across two named queues and nine database reopens passed")
+    print(
+        "384 queue oracle steps across two named queues and nine database reopens passed"
+    )

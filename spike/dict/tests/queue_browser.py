@@ -20,7 +20,9 @@ async def check(url, directory):
         )
         page = await browser.new_page()
         await page.goto(url)
-        result = await asyncio.wait_for(page.evaluate("""async () => {
+        result = await asyncio.wait_for(
+            page.evaluate(
+                """async () => {
             const layout = await (await fetch("/layout.json")).json();
             const source = `
                 import init, { exercise_queue, install_opfs } from "${location.href}probe.mjs";
@@ -65,7 +67,10 @@ async def check(url, directory):
             }
             return [await run(undefined, "complete"), await run("hold", "held"),
                     await run("recover", "complete")];
-        }"""), timeout=30)
+        }"""
+            ),
+            timeout=30,
+        )
         assert [entry["phase"] for entry in result] == ["complete", "held", "complete"]
         (directory / "chromium-counters.json").write_text(
             json.dumps([entry["counters"] for entry in result])

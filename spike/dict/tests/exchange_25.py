@@ -22,7 +22,11 @@ async def main():
         if phase == "write":
             await source.set("python", original)
             for format in ("json", "jsonl"):
-                with Path(dump).with_suffix(f".{format}").open("w", encoding="utf-8") as output:
+                with (
+                    Path(dump)
+                    .with_suffix(f".{format}")
+                    .open("w", encoding="utf-8") as output
+                ):
                     await source.dump(output, format=format)
         else:
             assert await source.get("rust") == {
@@ -33,7 +37,11 @@ async def main():
             assert await rust.get("python") == original
             for format in ("json", "jsonl"):
                 destination = db.dict(f"from-{format}")
-                with Path(dump).with_suffix(f".{format}").open(encoding="utf-8") as input_file:
+                with (
+                    Path(dump)
+                    .with_suffix(f".{format}")
+                    .open(encoding="utf-8") as input_file
+                ):
                     await destination.load(input_file, format=format)
                 assert await destination.get("python") == original
 
