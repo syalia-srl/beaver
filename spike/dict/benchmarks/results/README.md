@@ -84,3 +84,31 @@ level the released constructor has always used. Reads are unaffected by the
 level in dict, list and log; the queue's empty read claims and commits, so it
 follows the write path in every backend.
 
+
+## Client comparison before the durability change, 2026-11-29
+
+Taken at `b2aa4ce`, when the core still fixed `synchronous=FULL`. Rust-core wheel `b2aa4ce` against released Beaver 2.5.0. CPython 3.12.3, system
+SQLite 3.45.1, x86-64 Linux, four visible CPUs, ext4 on a separate mounted data
+volume. One process per trial, one connection, no contention, 200 operations
+per trial, three rounds with the backend order alternating, no retries. Every
+trial verified its stored state; no call failed.
+
+| Workload | Rust core | 2.5 (FULL) | 2.5 (default NORMAL) | Unit |
+|---|---:|---:|---:|---|
+| Dict point write | 94 | 42 | 256 | writes/s |
+| Dict point read | 1,867 | 1,281 | 1,078 | reads/s |
+| List push | 91 | 41 | 224 | pushes/s |
+| List index read | 1,586 | 894 | 1,019 | reads/s |
+| Queue put | 98 | 42 | 246 | puts/s |
+| Queue get | 92 | 67 | 216 | gets/s |
+| Log append | 88 | 43 | 241 | appends/s |
+| Log range, last 100 | 762 | 789 | 813 | reads/s |
+
+Medians of three rounds. Latency percentiles are in the JSONL.
+
+At equal durability the Rust core is 2.1 to 2.3 times faster on single writes
+and 1.2 to 1.8 times on point reads, and log range reads are at parity. Against
+the released default it is 2.4 to 2.7 times slower on writes, because it always
+commits with `synchronous=FULL` while 2.5 defaults to `synchronous=NORMAL`;
+reads stay equal or faster. The Rust core needs the same durability knob before
+its write numbers are comparable to the shipped default.
