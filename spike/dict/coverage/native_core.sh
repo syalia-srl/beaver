@@ -25,7 +25,7 @@ mapfile -t binaries < <(jq -r 'select(.reason=="compiler-artifact" and .profile.
 objects=("${binaries[0]}")
 for binary in "${binaries[@]:1}"; do objects+=(-object "$binary"); done
 "$llvm/llvm-profdata" merge -sparse "$output"/native/*.profraw -o "$output/native.profdata"
-"$llvm/llvm-cov" export -format=lcov "${objects[@]}" \
+"$llvm/llvm-cov" export -num-threads=1 -format=lcov "${objects[@]}" \
     -instr-profile="$output/native.profdata" src/*.rs > "$output/native.lcov"
-"$llvm/llvm-cov" export "${objects[@]}" \
+"$llvm/llvm-cov" export -num-threads=1 -skip-functions "${objects[@]}" \
     -instr-profile="$output/native.profdata" src/*.rs > "$output/native.json"

@@ -66,7 +66,7 @@ def collect(llvm, name, entry, output, sources):
         if entry["source_sha256"].get(path) != hashlib.sha256(current).hexdigest():
             raise ValueError(f"{name}: source digest mismatch for {path}")
     first, *extra = entry["objects"]
-    command = [str(llvm), "export", first, f"-instr-profile={entry['profile']}"]
+    command = [str(llvm), "export", "-num-threads=1", first, f"-instr-profile={entry['profile']}"]
     for obj in extra:
         command.extend(["-object", obj])
     # Select actual mapped source paths. This deliberately accepts historical
