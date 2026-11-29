@@ -325,7 +325,7 @@ async function formats(db) {
 
 async function lowLevel() {
     await init();
-    const db = await open_db(":memory:", 100, false);
+    const db = await open_db(":memory:", 100);
     const never = new Promise(() => {});
     const signal = new AbortController().signal;
     let queue;

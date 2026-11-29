@@ -39,14 +39,10 @@ pub(super) async fn install_opfs() -> WebResult<()> {
     pool().await.map(|_| ())
 }
 
-pub(super) async fn open(
-    path: String,
-    timeout: Duration,
-    synchronous: bool,
-) -> WebResult<Database> {
+pub(super) async fn open(path: String, timeout: Duration) -> WebResult<Database> {
     let _guard = SQLITE.lock().await;
     if path == ":memory:" {
-        return Database::open_with_synchronous(path, Some(timeout), synchronous)
+        return Database::open_with_timeout(path, timeout)
             .await
             .map_err(error);
     }
@@ -84,7 +80,7 @@ pub(super) async fn open(
     pool.ensure_capacity(files.len() + missing_db + missing_journals)
         .await
         .map_err(storage_error)?;
-    let db = Database::open_with_synchronous(path.clone(), Some(timeout), synchronous)
+    let db = Database::open_with_timeout(path.clone(), timeout)
         .await
         .map_err(error)?;
     OPEN.with_borrow_mut(|open| open.insert(path, std::sync::Arc::downgrade(&db.connection)));

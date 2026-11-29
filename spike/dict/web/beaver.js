@@ -91,14 +91,6 @@ function queueTimeout(value) {
     return value;
 }
 
-function flag(value, name, fallback) {
-    if (value === undefined) return fallback;
-    if (typeof value !== "boolean") {
-        throw invalid(`${name} must be a boolean`);
-    }
-    return value;
-}
-
 function encode(value) {
     const ancestors = new Set();
     function copy(item) {
@@ -262,15 +254,13 @@ async function transaction(parent, callback, {write = true, timeoutMs, signal} =
 export class AsyncBeaverDB {
     #path;
     #timeoutMs;
-    #synchronous;
     #opening;
     #closing;
     #context;
 
-    constructor(path, {timeoutMs = 5000, synchronous = false} = {}) {
+    constructor(path, {timeoutMs = 5000} = {}) {
         this.#path = string(path, "path");
         this.#timeoutMs = integer(timeoutMs, 0, 0xffffffff, "timeoutMs");
-        this.#synchronous = flag(synchronous, "synchronous", false);
     }
 
     async connect() {
@@ -291,7 +281,7 @@ export class AsyncBeaverDB {
         }
         runtime ??= init().catch(error => { runtime = undefined; throw error; });
         await runtime;
-        const handle = await open_db(this.#path, this.#timeoutMs, this.#synchronous);
+        const handle = await open_db(this.#path, this.#timeoutMs);
         const life = new Lifetime();
         this.#context = {handle, life, signal: life.controller.signal};
     }

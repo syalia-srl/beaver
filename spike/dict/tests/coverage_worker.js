@@ -101,7 +101,7 @@ async function dictionary(db) {
 }
 
 async function malformedOperations() {
-    const db = await open_db(":memory:", 0, false);
+    const db = await open_db(":memory:", 0);
     const dict = db.dict("old");
     const list = db.list("new");
     const cancel = new Promise(() => {});
