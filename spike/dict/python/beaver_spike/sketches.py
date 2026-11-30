@@ -1,0 +1,149 @@
+"""Approximate sets backed by the native engine.
+
+A sketch answers two questions about a stream of items with a fixed size: the
+filter says whether one was ever added, and the registers say about how many
+distinct ones there were. Both live in one blob in the file.
+
+An item is hashed as the bytes it is. A sketch created ``raw`` takes ``str`` and
+``bytes``; one created ``json`` takes anything and hashes canonical JSON with
+sorted keys, which is how a model or a dict becomes stable.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import TYPE_CHECKING, Iterable
+
+if TYPE_CHECKING:
+    from . import AsyncBeaverDB
+
+
+def _canonical(value) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _stats(pairs) -> dict:
+    raw = dict(pairs)
+    for key in ("exists", "saturated"):
+        raw[key] = bool(raw.get(key, 0))
+    for key in ("bytes", "pending", "revision", "capacity", "bits", "probes", "registers", "estimate"):
+        raw[key] = int(raw[key])
+    for key in ("precision", "encoding"):
+        raw[key] = int(raw[key])
+    return {
+        "exists": raw.pop("exists"),
+        "bytes": raw.pop("bytes"),
+        "pending": raw.pop("pending"),
+        "revision": raw.pop("revision"),
+        "saturated": raw.pop("saturated"),
+        "capacity": raw.pop("capacity"),
+        "encoding": "json" if raw.pop("encoding") == 2 else "raw",
+        "bloom": {
+            "bits": raw.pop("bits"),
+            "k": raw.pop("probes"),
+            "fill": raw.pop("fill"),
+            "fp_at_capacity": raw.pop("false_positive_rate"),
+            "membership_error": raw.pop("membership_error"),
+        },
+        "hll": {
+            "p": raw.pop("precision"),
+            "m": raw.pop("registers"),
+            "error": raw.pop("count_error"),
+            "estimate": raw.pop("estimate"),
+        },
+    }
+
+
+class AsyncBeaverSketch:
+    """One approximate set: a filter, registers, or both."""
+
+    def __init__(
+        self,
+        name: str,
+        db: "AsyncBeaverDB",
+        *,
+        capacity: int | None = None,
+        membership: float | None = None,
+        count: float | None = None,
+        encoding: str = "raw",
+        flush_every: int | None = None,
+    ):
+        if not isinstance(name, str):
+            raise TypeError("name must be a string")
+        if not name:
+            raise ValueError("sketch name must be nonempty")
+        if encoding not in ("raw", "json"):
+            raise ValueError(f"unknown sketch encoding {encoding!r}: use raw or json")
+        self._name = name
+        self._db = db
+        self.encoding = encoding
+        self._options = dict(
+            capacity=capacity,
+            membership=membership,
+            count=count,
+            encoding=encoding,
+            flush_every=flush_every,
+        )
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    def _handle(self):
+        if self._db._scopes.get(asyncio.current_task()) is not None:
+            raise RuntimeError(
+                "a sketch is not part of a transaction yet; call it outside the with block"
+            )
+        return self._db._connected().sketch(self._name, **self._options)
+
+    def _encode(self, item) -> bytes:
+        if isinstance(item, bytes):
+            return item
+        if isinstance(item, str):
+            return item.encode("utf-8")
+        if hasattr(item, "model_dump"):
+            item = item.model_dump()
+        if self.encoding == "json":
+            return _canonical(item)
+        raise TypeError(
+            f"sketch {self.name!r} hashes raw bytes; create it with encoding='json' "
+            f"to add {type(item).__name__}"
+        )
+
+    async def add(self, item) -> None:
+        await self._handle().add(self._encode(item))
+
+    async def add_many(self, items: Iterable) -> None:
+        await self._handle().add_many([self._encode(item) for item in items])
+
+    async def contains(self, item, *, cached: bool = False) -> bool:
+        return await self._handle().contains(self._encode(item), cached=cached)
+
+    async def contains_many(self, items: Iterable, *, cached: bool = False) -> list[bool]:
+        return await self._handle().contains_many(
+            [self._encode(item) for item in items], cached=cached
+        )
+
+    async def count(self) -> int:
+        return await self._handle().count()
+
+    async def stats(self) -> dict:
+        return _stats(await self._handle().stats())
+
+    async def merge(self, other: "AsyncBeaverSketch") -> None:
+        other._same_database(self._db)
+        await self._handle().merge(other._handle())
+
+    async def flush(self) -> None:
+        await self._handle().flush()
+
+    async def clear(self) -> None:
+        await self._handle().clear()
+
+    async def to_bytes(self) -> bytes:
+        return await self._handle().to_bytes()
+
+    def _same_database(self, db) -> None:
+        if self._db is not db:
+            raise ValueError("two sketches from different databases cannot be merged")
