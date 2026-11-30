@@ -13,10 +13,7 @@ TARGET=${CARGO_TARGET_DIR:-$ROOT/.cargo-target}
 sanitize() {
   sed -e "s#${PY25}#<PY25>#g" \
       -e "s#${PY30}#<PY30>#g" \
-      -e "s#${ROOT}-venv25#<PY25>#g" \
-      -e "s#${ROOT}-venv30#<PY30>#g" \
-      -e "s#beaver-3-inventory-venv25#<PY25>#g" \
-      -e "s#beaver-3-inventory-venv30#<PY30>#g" \
+      -E -e "s#[^ ]*/lib/python3\.[0-9]+/site-packages#<SITE>/lib/python/site-packages#g" \
       -e "s#${ROOT}#<worktree>#g" \
       -e "s#${TARGET}#<target>#g"
 }
