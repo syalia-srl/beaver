@@ -27,7 +27,16 @@ def _stats(pairs) -> dict:
     raw = dict(pairs)
     for key in ("exists", "saturated"):
         raw[key] = bool(raw.get(key, 0))
-    for key in ("bytes", "pending", "revision", "capacity", "bits", "probes", "registers", "estimate"):
+    for key in (
+        "bytes",
+        "pending",
+        "revision",
+        "capacity",
+        "bits",
+        "probes",
+        "registers",
+        "estimate",
+    ):
         raw[key] = int(raw[key])
     for key in ("precision", "encoding"):
         raw[key] = int(raw[key])
@@ -120,7 +129,9 @@ class AsyncBeaverSketch:
     async def contains(self, item, *, cached: bool = False) -> bool:
         return await self._handle().contains(self._encode(item), cached=cached)
 
-    async def contains_many(self, items: Iterable, *, cached: bool = False) -> list[bool]:
+    async def contains_many(
+        self, items: Iterable, *, cached: bool = False
+    ) -> list[bool]:
         return await self._handle().contains_many(
             [self._encode(item) for item in items], cached=cached
         )
