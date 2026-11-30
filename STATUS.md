@@ -33,8 +33,9 @@ Builder's decisions, all recorded in the spec's as-built section:
   16,384 registers, so there is nothing worth caching.
 - A sketch with only `capacity` named keeps both parts at the 1% default;
   naming `membership` or `count` turns the other part off.
-- A sketch is not part of a transaction yet: calling it inside a `with`
-  block raises instead of writing outside it in silence.
+- A sketch joins a transaction: its writes go through the session, and a
+  rollback puts the arena back as it was, pending addends included, so a later
+  add cannot resurrect what the transaction discarded.
 - The Python binding returns a flat `stats()` dictionary and the wrapper
   rebuilds the nested `bloom` and `hll` blocks.
 - The spec's `error_rate` alias is not implemented in the 3.0 binding yet;
@@ -55,8 +56,8 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 | blob at 1M/1% | 1,214,581 B | 1,214,581 B |
 | a million addends end to end | 2.2 s, 100 commits | ≤ 5 s |
 
-Tests: `cargo test --lib` **330 pass, 1 ignored**; the wheel suite **94
-pass**, including eight sketch tests. The shared-core coverage gate now
+Tests: `cargo test --lib` **337 pass, 1 ignored**; the wheel suite **95
+pass**, including nine sketch tests. The shared-core coverage gate now
 includes the four sketch modules and the WASM probe exercises them; the union
 is **7,596/7,596 lines and 1,198/1,198 branches**, pinned in
 `coverage/log_core.sh` and `coverage/README.md`.
