@@ -107,6 +107,14 @@ registers cannot answer `count`; the call is an error rather than a guess.
 The full sketch at a million ids and 1% is 1,214,581 bytes: 64 of header,
 16,384 of registers and 1,198,133 of filter bits.
 
+## From the CLI and over HTTP
+
+The sketch manager is also reachable as `beaver sketch <name> ...` and through
+the server under `/sketches/<name>`. The capacity and error rate are options of
+the CLI group and query parameters on every HTTP call, so a remote sketch opens
+with the shape you asked for instead of the server's defaults. A stored sketch
+with a different shape is refused, not reused.
+
 ## When the writes reach the file
 
 An `add` hashes the item, sets bits and increments a counter in memory. The
