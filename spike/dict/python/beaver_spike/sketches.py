@@ -100,11 +100,11 @@ class AsyncBeaverSketch:
         return self._name
 
     def _handle(self):
-        if self._db._scopes.get(asyncio.current_task()) is not None:
-            raise RuntimeError(
-                "a sketch is not part of a transaction yet; call it outside the with block"
-            )
-        return self._db._connected().sketch(self._name, **self._options)
+        native = self._db._connected()
+        scope = self._db._scopes.get(asyncio.current_task())
+        return (native if scope is None else scope.tx).sketch(
+            self._name, **self._options
+        )
 
     def _encode(self, item) -> bytes:
         if isinstance(item, bytes):

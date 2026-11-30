@@ -189,9 +189,7 @@ class Scope {
 
     log(name, options) { return log(this.#context, name, options); }
 
-    sketch() {
-        throw invalid("a sketch is not part of a transaction yet; call it outside the transaction");
-    }
+    sketch(name, options) { return sketch(this.#context, name, options); }
 
     use(manager) {
         const source = queues.get(manager) ?? lists.get(manager) ?? dictionaries.get(manager) ?? logs.get(manager) ?? blobs.get(manager) ?? documents.get(manager);

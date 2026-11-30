@@ -135,27 +135,7 @@ impl Db {
         encoding: String,
         flush_every: Option<f64>,
     ) -> WebResult<WebSketch> {
-        let mut options = SketchOptions::default();
-        options.explicit = capacity.is_some() || membership.is_some() || count.is_some();
-        if membership.is_some() || count.is_some() {
-            options.membership = membership;
-            options.count = count;
-        }
-        if let Some(capacity) = sketch_size(capacity, "capacity").map_err(error)? {
-            options.capacity = capacity;
-        }
-        match encoding.as_str() {
-            "raw" => {}
-            "json" => options.encoding = crate::sketch_format::ENCODING_JSON,
-            other => {
-                return Err(error(Error::Invalid(format!(
-                    "unknown sketch encoding {other:?}: use raw or json"
-                ))));
-            }
-        }
-        if let Some(addends) = sketch_size(flush_every, "flush_every").map_err(error)? {
-            options.flush_every = addends.max(1);
-        }
+        let options = sketch_options(capacity, membership, count, encoding, flush_every)?;
         self.0.sketch(name, options).map(WebSketch).map_err(error)
     }
 
@@ -208,6 +188,19 @@ impl Tx {
 
     pub fn docs(&self, name: &str) -> WebResult<WebDocs> {
         self.0.docs(name).map(WebDocs).map_err(error)
+    }
+
+    pub fn sketch(
+        &self,
+        name: &str,
+        capacity: Option<f64>,
+        membership: Option<f32>,
+        count: Option<f32>,
+        encoding: String,
+        flush_every: Option<f64>,
+    ) -> WebResult<WebSketch> {
+        let options = sketch_options(capacity, membership, count, encoding, flush_every)?;
+        self.0.sketch(name, options).map(WebSketch).map_err(error)
     }
 
     pub async fn encrypted_dict(
@@ -907,6 +900,37 @@ fn doc_sort(sort: &str) -> Result<Vec<(String, Order)>> {
         .into_iter()
         .map(|(field, order)| Ok((field, Order::parse(&order)?)))
         .collect()
+}
+
+fn sketch_options(
+    capacity: Option<f64>,
+    membership: Option<f32>,
+    count: Option<f32>,
+    encoding: String,
+    flush_every: Option<f64>,
+) -> WebResult<SketchOptions> {
+    let mut options = SketchOptions::default();
+    options.explicit = capacity.is_some() || membership.is_some() || count.is_some();
+    if membership.is_some() || count.is_some() {
+        options.membership = membership;
+        options.count = count;
+    }
+    if let Some(capacity) = sketch_size(capacity, "capacity").map_err(error)? {
+        options.capacity = capacity;
+    }
+    match encoding.as_str() {
+        "raw" => {}
+        "json" => options.encoding = crate::sketch_format::ENCODING_JSON,
+        other => {
+            return Err(error(Error::Invalid(format!(
+                "unknown sketch encoding {other:?}: use raw or json"
+            ))));
+        }
+    }
+    if let Some(addends) = sketch_size(flush_every, "flush_every").map_err(error)? {
+        options.flush_every = addends.max(1);
+    }
+    Ok(options)
 }
 
 fn sketch_size(value: Option<f64>, label: &str) -> Result<Option<u64>> {

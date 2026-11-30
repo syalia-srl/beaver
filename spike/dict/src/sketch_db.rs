@@ -61,6 +61,71 @@ impl Arena {
     }
 }
 
+/// What a sketch looked like before a transaction first touched it.
+struct Snapshot {
+    value: Sketch,
+    pending: u64,
+    first_pending: Option<Instant>,
+    revision: i64,
+    exists: bool,
+}
+
+/// The sketches one root transaction has written. Nested scopes share it, and
+/// a rollback puts every arena back as it was, pending addends included.
+pub(crate) struct SketchJournal {
+    snapshots: Mutex<HashMap<String, Snapshot>>,
+}
+
+impl SketchJournal {
+    pub(crate) fn new() -> Self {
+        Self {
+            snapshots: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn record(&self, name: &str, state: &State) {
+        let mut snapshots = self
+            .snapshots
+            .lock()
+            .expect("the sketch journal is not poisoned");
+        snapshots.entry(name.to_string()).or_insert_with(|| Snapshot {
+            value: state.value.clone(),
+            pending: state.pending,
+            first_pending: state.first_pending,
+            revision: state.revision,
+            exists: state.exists,
+        });
+    }
+
+    /// Put every arena a rolled-back transaction touched back as it was.
+    pub(crate) fn restore(&self, arenas: &HashMap<String, Arc<Arena>>) {
+        let snapshots = std::mem::take(
+            &mut *self
+                .snapshots
+                .lock()
+                .expect("the sketch journal is not poisoned"),
+        );
+        for (name, snapshot) in snapshots {
+            let Some(arena) = arenas.get(&name) else {
+                continue;
+            };
+            let mut state = arena.lock();
+            state.value = snapshot.value;
+            state.pending = snapshot.pending;
+            state.first_pending = snapshot.first_pending;
+            state.revision = snapshot.revision;
+            state.exists = snapshot.exists;
+        }
+    }
+
+    pub(crate) fn clear(&self) {
+        self.snapshots
+            .lock()
+            .expect("the sketch journal is not poisoned")
+            .clear();
+    }
+}
+
 /// What `stats()` reports: the shape, the filter's fill, the estimate and what
 /// is still only in memory.
 #[derive(Debug, Clone)]
@@ -87,6 +152,7 @@ pub struct SketchStats {
 #[derive(Clone)]
 pub struct SketchStore {
     db: Database,
+    owner: Owner,
     name: String,
     options: SketchOptions,
 }
@@ -95,14 +161,7 @@ impl Database {
     /// Open (or plan) one sketch. Reads never create a row; the first write
     /// does. Explicit options that disagree with the stored shape are refused.
     pub fn sketch(&self, name: &str, options: SketchOptions) -> Result<SketchStore> {
-        if name.is_empty() {
-            return Err(Error::Invalid("sketch name must not be empty".into()));
-        }
-        Ok(SketchStore {
-            db: self.clone(),
-            name: name.to_string(),
-            options,
-        })
+        SketchStore::open(self.clone(), Owner::Database(self.clone()), name, options)
     }
 
     /// Write every sketch that still holds pending addends. The Python facade
@@ -113,11 +172,12 @@ impl Database {
             map.values().cloned().collect()
         };
         for arena in arenas {
-            SketchStore {
-                db: self.clone(),
-                name: arena.name.clone(),
-                options: arena.options,
-            }
+            SketchStore::open(
+                self.clone(),
+                Owner::Database(self.clone()),
+                &arena.name,
+                arena.options,
+            )?
             .flush()
             .await?;
         }
@@ -126,6 +186,37 @@ impl Database {
 }
 
 impl SketchStore {
+    pub(crate) fn open(
+        db: Database,
+        owner: Owner,
+        name: &str,
+        options: SketchOptions,
+    ) -> Result<Self> {
+        if name.is_empty() {
+            return Err(Error::Invalid("sketch name must not be empty".into()));
+        }
+        Ok(Self {
+            db,
+            owner,
+            name: name.to_string(),
+            options,
+        })
+    }
+
+    fn journal(&self) -> Option<&Arc<SketchJournal>> {
+        match &self.owner {
+            Owner::Session(session) => Some(session.journal()),
+            Owner::Database(_) => None,
+        }
+    }
+
+    /// Remember the arena before a transaction's first write to it.
+    fn record(&self, arena: &Arc<Arena>) {
+        if let Some(journal) = self.journal() {
+            journal.record(&self.name, &arena.lock());
+        }
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -137,6 +228,7 @@ impl SketchStore {
     /// Hash one item and fold it into both structures.
     pub async fn add(&self, item: &[u8]) -> Result<()> {
         let arena = self.shared().await?;
+        self.record(&arena);
         let flush_first = arena
             .lock()
             .first_pending
@@ -164,6 +256,7 @@ impl SketchStore {
             return Ok(());
         }
         let arena = self.shared().await?;
+        self.record(&arena);
         let flush_first = arena
             .lock()
             .first_pending
@@ -249,10 +342,17 @@ impl SketchStore {
                 "a sketch cannot be merged into itself".into(),
             ));
         }
+        if matches!(&self.owner, Owner::Session(_)) != matches!(&other.owner, Owner::Session(_))
+        {
+            return Err(Error::Invalid(
+                "a sketch in a transaction cannot merge with one outside it".into(),
+            ));
+        }
         other.flush().await?;
         let theirs = other.bytes().await?;
         let other_value = Sketch::from_bytes(&theirs)?;
         let arena = self.shared().await?;
+        self.record(&arena);
         self.refresh(&arena).await?;
         {
             let mut state = arena.lock();
@@ -267,6 +367,7 @@ impl SketchStore {
     /// Write the blob and bump the revision in one transaction.
     pub async fn flush(&self) -> Result<()> {
         let arena = self.shared().await?;
+        self.record(&arena);
         let (bytes, pending, capacity, error) = {
             let mut state = arena.lock();
             if !state.exists && state.pending == 0 {
@@ -331,6 +432,7 @@ impl SketchStore {
     /// 2.5 got wrong: it emptied a copy and never wrote it.
     pub async fn clear(&self) -> Result<()> {
         let arena = self.shared().await?;
+        self.record(&arena);
         let name = self.name().to_string();
         self.run(true, move |c, _| {
             c.execute("DELETE FROM __beaver_sketches__ WHERE name = ?1", [&name])?;
@@ -450,9 +552,7 @@ impl SketchStore {
         + Send
         + 'static,
     ) -> Result<T> {
-        Owner::Database(self.db.clone())
-            .operate(write, operation)
-            .await
+        self.owner.operate(write, operation).await
     }
 }
 
