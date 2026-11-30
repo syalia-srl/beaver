@@ -69,3 +69,15 @@ async def test_router_has_all_log_routes(db):
     assert ("/logs/{name}/range", ("GET",)) in paths
     assert ("/logs/{name}/count", ("GET",)) in paths
     assert ("/logs/{name}/clear", ("POST",)) in paths
+
+
+@pytest.mark.asyncio
+async def test_router_has_all_sketch_routes(db):
+    app = create_app(db)
+    paths = {
+        (r.path, tuple(sorted(r.methods))) for r in app.routes if hasattr(r, "methods")
+    }
+    assert ("/sketches/{name}/item/add", ("POST",)) in paths
+    assert ("/sketches/{name}/item/contains", ("GET",)) in paths
+    assert ("/sketches/{name}/count", ("GET",)) in paths
+    assert ("/sketches/{name}/clear", ("POST",)) in paths
