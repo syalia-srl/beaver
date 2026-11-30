@@ -26,7 +26,8 @@ QUEUE_SOURCES = {
 LOG_SOURCES = {"field_index.rs", "log.rs", "log_schema.rs"}
 BLOB_SOURCES = {"blob.rs", "blob_schema.rs"}
 DOCS_SOURCES = {"docs.rs", "docs_schema.rs"}
-ALL_SOURCES = QUEUE_SOURCES | LOG_SOURCES | BLOB_SOURCES | DOCS_SOURCES
+VECTOR_SOURCES = {"vectors.rs", "vectors_schema.rs", "vector_graph.rs"}
+ALL_SOURCES = QUEUE_SOURCES | LOG_SOURCES | BLOB_SOURCES | DOCS_SOURCES | VECTOR_SOURCES
 EXCLUDED = {
     "python.rs",
     "python_runtime.rs",
@@ -38,6 +39,7 @@ EXCLUDED = {
     "log_schema_coverage_tests.rs",
     "blob_coverage_tests.rs",
     "docs_coverage_tests.rs",
+    "vectors_coverage_tests.rs",
     "durability_tests.rs",
 }
 
