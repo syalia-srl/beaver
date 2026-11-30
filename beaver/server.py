@@ -17,6 +17,7 @@ from .dicts import AsyncBeaverDict
 from .lists import AsyncBeaverList
 from .logs import AsyncBeaverLog
 from .queues import AsyncBeaverQueue
+from .sketches import AsyncBeaverSketch
 from .errors import ErrorEnvelope, envelope_from_exception, http_code_for
 
 if TYPE_CHECKING:
@@ -79,10 +80,15 @@ def _jsonify_result(result):
     return result
 
 
-def _router_for_manager(manager_cls, db_accessor: Callable) -> APIRouter:
+def _router_for_manager(
+    manager_cls, db_accessor: Callable, factory_params: tuple[str, ...] = ()
+) -> APIRouter:
     """Walk @expose'd methods on manager_cls; mount each as a route.
 
-    `db_accessor(db, name)` returns a fresh manager instance bound to that name.
+    `db_accessor(db, name, **factory)` returns a fresh manager instance bound
+    to that name. `factory_params` names the query parameters that configure
+    the manager itself (a sketch's capacity and error rate) rather than the
+    call; they reach the accessor and stay out of the method's kwargs.
     """
     router = APIRouter()
 
@@ -99,7 +105,12 @@ def _router_for_manager(manager_cls, db_accessor: Callable) -> APIRouter:
             path_params = dict(request.path_params)
             name = path_params.pop("name")
             path_params = _coerce_path_params(_method, path_params)
-            manager = db_accessor(db, name)
+            factory = {
+                key: json.loads(request.query_params[key])
+                for key in factory_params
+                if key in request.query_params
+            }
+            manager = db_accessor(db, name, **factory)
             kwargs = dict(path_params)
 
             if _meta.method in ("PUT", "POST"):
@@ -111,6 +122,8 @@ def _router_for_manager(manager_cls, db_accessor: Callable) -> APIRouter:
                             kwargs[k] = v
             elif _meta.method == "GET":
                 for k, v in request.query_params.items():
+                    if k in factory_params:
+                        continue
                     kwargs[k] = json.loads(v)
 
             target = getattr(manager, _mn)
@@ -135,23 +148,34 @@ def create_app(db: "AsyncBeaverDB", *, api_key: str | None = None) -> FastAPI:
         app.add_middleware(BearerAuthMiddleware, expected=api_key)
     app.add_exception_handler(Exception, _to_error_envelope)
     app.include_router(
-        _router_for_manager(AsyncBeaverDict, lambda db, name: db.dict(name)),
+        _router_for_manager(AsyncBeaverDict, lambda db, name, **_: db.dict(name)),
         prefix="/dicts",
         tags=["dicts"],
     )
     app.include_router(
-        _router_for_manager(AsyncBeaverList, lambda db, name: db.list(name)),
+        _router_for_manager(AsyncBeaverList, lambda db, name, **_: db.list(name)),
         prefix="/lists",
         tags=["lists"],
     )
     app.include_router(
-        _router_for_manager(AsyncBeaverQueue, lambda db, name: db.queue(name)),
+        _router_for_manager(AsyncBeaverQueue, lambda db, name, **_: db.queue(name)),
         prefix="/queues",
         tags=["queues"],
     )
     app.include_router(
-        _router_for_manager(AsyncBeaverLog, lambda db, name: db.log(name)),
+        _router_for_manager(AsyncBeaverLog, lambda db, name, **_: db.log(name)),
         prefix="/logs",
         tags=["logs"],
+    )
+    app.include_router(
+        _router_for_manager(
+            AsyncBeaverSketch,
+            # A fresh manager per request: the 2.5 singleton cache keys on the
+            # name alone and would ignore the shape the caller asked for (#43).
+            lambda db, name, **factory: AsyncBeaverSketch(name, db, **factory),
+            factory_params=("capacity", "error_rate"),
+        ),
+        prefix="/sketches",
+        tags=["sketches"],
     )
     return app

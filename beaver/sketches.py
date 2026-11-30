@@ -8,6 +8,7 @@ from typing import (
 
 from pydantic import BaseModel
 
+from .api import expose, local_only
 from .manager import AsyncBeaverBase, atomic
 from .interfaces import IAsyncBeaverSketch, ISketchBatch
 
@@ -227,7 +228,9 @@ class AsyncBeaverSketch[T: BaseModel](AsyncBeaverBase[T], IAsyncBeaverSketch[T])
 
     async def _save(self):
         """Persists the current in-memory sketch to the database."""
-        if self._sketch:
+        # An empty sketch is falsy because __len__ is the estimate, so the
+        # check must be against None: clear() writes an empty blob.
+        if self._sketch is not None:
             await self.connection.execute(
                 """
                 INSERT OR REPLACE INTO __beaver_sketches__ (name, type, capacity, error_rate, data)
@@ -236,6 +239,13 @@ class AsyncBeaverSketch[T: BaseModel](AsyncBeaverBase[T], IAsyncBeaverSketch[T])
                 (self._name, self._capacity, self._error_rate, self._sketch.to_bytes()),
             )
 
+    @expose(
+        path="/item/add",
+        method="POST",
+        cli_name="add",
+        cli_help="Add an item to the sketch.",
+        body_param="item",
+    )
     @atomic
     async def add(self, item: T):
         """
@@ -251,6 +261,12 @@ class AsyncBeaverSketch[T: BaseModel](AsyncBeaverBase[T], IAsyncBeaverSketch[T])
         self._sketch.add(item_bytes)
         await self._save()
 
+    @expose(
+        path="/item/contains",
+        method="GET",
+        cli_name="contains",
+        cli_help="Check whether an item was added.",
+    )
     async def contains(self, item: T) -> bool:
         """
         Checks membership using the local cached state.
@@ -263,6 +279,12 @@ class AsyncBeaverSketch[T: BaseModel](AsyncBeaverBase[T], IAsyncBeaverSketch[T])
         item_bytes = serialized_item.encode("utf-8")
         return item_bytes in self._sketch
 
+    @expose(
+        path="/count",
+        method="GET",
+        cli_name="count",
+        cli_help="Show the approximate number of distinct items.",
+    )
     async def count(self) -> int:
         """Returns approximate cardinality using local cached state."""
         if self._sketch is None:
@@ -270,6 +292,7 @@ class AsyncBeaverSketch[T: BaseModel](AsyncBeaverBase[T], IAsyncBeaverSketch[T])
 
         return len(self._sketch)
 
+    @local_only("batched writes stay in one process")
     def batched(self) -> AsyncSketchBatch[T]:
         """Returns an async context manager for batched updates."""
         # Initialize lazily if needed
@@ -279,6 +302,12 @@ class AsyncBeaverSketch[T: BaseModel](AsyncBeaverBase[T], IAsyncBeaverSketch[T])
 
         return AsyncSketchBatch(self)
 
+    @expose(
+        path="/clear",
+        method="POST",
+        cli_name="clear",
+        cli_help="Delete every item from the sketch.",
+    )
     async def clear(self):
         """Resets the sketch to empty."""
         if self._sketch is None:
