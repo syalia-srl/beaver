@@ -71,6 +71,29 @@ pub async fn exercise_list() {
     assert!(!found.stats.exact);
     assert_eq!(vectors.stats().await.unwrap().indexed, 3);
 
+    let sketch = database
+        .sketch(
+            "seen",
+            beaver_dict::SketchOptions {
+                capacity: 1_000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    sketch.add(b"a").await.unwrap();
+    sketch
+        .add_many(&[b"b".to_vec(), b"c".to_vec()])
+        .await
+        .unwrap();
+    assert!(sketch.contains(b"a", false).await.unwrap());
+    assert!(!sketch.contains(b"z", false).await.unwrap());
+    assert!(sketch.count().await.unwrap() >= 3);
+    assert_eq!(sketch.stats().await.unwrap().pending, 3);
+    sketch.flush().await.unwrap();
+    assert_eq!(sketch.stats().await.unwrap().pending, 0);
+    sketch.clear().await.unwrap();
+    assert_eq!(sketch.count().await.unwrap(), 0);
+
     let sqlite = rusqlite::Connection::open_in_memory().unwrap();
     sqlite
         .execute_batch("CREATE TABLE t (n); INSERT INTO t VALUES (1), (2)")
