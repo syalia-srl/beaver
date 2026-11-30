@@ -113,3 +113,28 @@ async def test_pending_is_reported_and_flush_writes(tmp_path):
         assert stats["exists"] is True
         assert stats["revision"] == 1
         assert stats["bytes"] > 64
+
+
+@pytest.mark.asyncio
+async def test_a_sketch_joins_a_transaction_and_a_rollback_discards_it(tmp_path):
+    path = tmp_path / "tx.db"
+    async with AsyncBeaverDB(path) as db:
+        async with db.transaction():
+            seen = db.sketch("seen", capacity=10_000)
+            await seen.add("committed")
+            await seen.flush()
+            assert await seen.contains("committed")
+
+        with pytest.raises(RuntimeError, match="roll back"):
+            async with db.transaction():
+                seen = db.sketch("seen", capacity=10_000)
+                await seen.add("discarded")
+                await seen.flush()
+                assert await seen.contains("discarded")
+                raise RuntimeError("roll back")
+
+    async with AsyncBeaverDB(path) as db:
+        seen = db.sketch("seen", capacity=10_000)
+        assert await seen.contains("committed")
+        assert not await seen.contains("discarded")
+        assert 1 <= await seen.count() <= 2

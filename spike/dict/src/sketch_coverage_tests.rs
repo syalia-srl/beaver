@@ -1376,3 +1376,127 @@ mod store {
         assert!(seen.flush().await.is_err());
     }
 }
+
+mod transactions {
+    use crate::{Database, SketchOptions};
+
+    fn path(file: &tempfile::NamedTempFile) -> String {
+        file.path().to_string_lossy().into_owned()
+    }
+
+    fn opts() -> SketchOptions {
+        SketchOptions {
+            capacity: 1_000,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_flush_inside_a_committed_transaction_is_visible() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let tx = db.session(Some(true)).await.unwrap();
+        let seen = tx.sketch("seen", opts()).unwrap();
+        seen.add(b"a").await.unwrap();
+        seen.flush().await.unwrap();
+        tx.finish(true).await.unwrap();
+        assert!(
+            db.sketch("seen", opts())
+                .unwrap()
+                .contains(b"a", false)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rolled_back_add_never_appears() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let tx = db.session(Some(true)).await.unwrap();
+        let seen = tx.sketch("seen", opts()).unwrap();
+        seen.add(b"a").await.unwrap();
+        tx.finish(false).await.unwrap();
+        let after = db.sketch("seen", opts()).unwrap();
+        assert!(!after.contains(b"a", false).await.unwrap());
+        assert_eq!(after.count().await.unwrap(), 0);
+        assert_eq!(after.stats().await.unwrap().pending, 0);
+    }
+
+    #[tokio::test]
+    async fn a_rolled_back_flush_restores_the_arena() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let tx = db.session(Some(true)).await.unwrap();
+        let seen = tx.sketch("seen", opts()).unwrap();
+        seen.add(b"a").await.unwrap();
+        seen.flush().await.unwrap();
+        assert!(seen.contains(b"a", false).await.unwrap());
+        tx.finish(false).await.unwrap();
+        let after = db.sketch("seen", opts()).unwrap();
+        assert!(!after.contains(b"a", false).await.unwrap());
+        assert_eq!(after.stats().await.unwrap().pending, 0);
+    }
+
+    #[tokio::test]
+    async fn a_rolled_back_clear_restores_the_sketch() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let seen = db.sketch("seen", opts()).unwrap();
+        seen.add(b"a").await.unwrap();
+        seen.flush().await.unwrap();
+        let tx = db.session(Some(true)).await.unwrap();
+        let scoped = tx.sketch("seen", opts()).unwrap();
+        scoped.clear().await.unwrap();
+        tx.finish(false).await.unwrap();
+        assert!(seen.contains(b"a", false).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_rolled_back_merge_leaves_both_sides() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let left = db.sketch("left", opts()).unwrap();
+        let right = db.sketch("right", opts()).unwrap();
+        left.add(b"l").await.unwrap();
+        right.add(b"r").await.unwrap();
+        left.flush().await.unwrap();
+        right.flush().await.unwrap();
+        let tx = db.session(Some(true)).await.unwrap();
+        let scoped = tx.sketch("left", opts()).unwrap();
+        let other = tx.sketch("right", opts()).unwrap();
+        scoped.merge(&other).await.unwrap();
+        tx.finish(false).await.unwrap();
+        assert!(left.contains(b"l", false).await.unwrap());
+        assert!(!left.contains(b"r", false).await.unwrap());
+        assert!(right.contains(b"r", false).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_commit_keeps_pending_addends_for_the_next_flush() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let tx = db.session(Some(true)).await.unwrap();
+        let seen = tx.sketch("seen", opts()).unwrap();
+        seen.add(b"a").await.unwrap();
+        tx.finish(true).await.unwrap();
+        let after = db.sketch("seen", opts()).unwrap();
+        let stats = after.stats().await.unwrap();
+        assert_eq!(stats.pending, 1);
+        assert!(!stats.exists, "a pending addend is not on disk yet");
+        assert!(after.contains(b"a", false).await.unwrap());
+        after.flush().await.unwrap();
+        assert!(after.stats().await.unwrap().exists);
+    }
+
+    #[tokio::test]
+    async fn a_transaction_cannot_merge_a_sketch_from_outside() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let tx = db.session(Some(true)).await.unwrap();
+        let inside = tx.sketch("inside", opts()).unwrap();
+        let outside = db.sketch("outside", opts()).unwrap();
+        assert!(inside.merge(&outside).await.is_err());
+        tx.finish(false).await.unwrap();
+    }
+}

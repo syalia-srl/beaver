@@ -67,13 +67,15 @@ def verify(result):
     assert result["rawObject"] == "INVALID_DATA", result
     assert result["cleared"] == [False, 0], result["cleared"]
     assert result["mismatch"] == "INVALID_DATA", result
-    assert result["inTransaction"] == "INVALID_DATA", result
+    assert result["committed"] is True, result
+    assert result["insideTransaction"] is True, result
+    assert result["rolledBack"] is False, result
     assert result["blankName"] == "INVALID_DATA", result
     assert result["badEncoding"] == "INVALID_DATA", result
     assert result["cancelled"] == "CANCELLED", result
     assert result["bytes"] > 64, result["bytes"]
     assert result["persisted"] is True, result
-    return 23
+    return 25
 
 
 if __name__ == "__main__":
