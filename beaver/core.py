@@ -47,6 +47,17 @@ BEAVER_DB_VERSION = 1
 _log = logging.getLogger("beaver")
 
 
+def _freeze(value):
+    """A hashable shape of a factory argument, for the manager cache key."""
+    if isinstance(value, dict):
+        return tuple(sorted((k, _freeze(v)) for k, v in value.items()))
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze(v) for v in value)
+    if isinstance(value, (set, frozenset)):
+        return tuple(sorted(_freeze(v) for v in value))
+    return value
+
+
 class BeaverIncompatibleSchemaError(RuntimeError):
     """Raised when opening a database whose schema is incompatible with this
     version of beaver. The user must dump-and-reload to migrate.
@@ -358,7 +369,7 @@ class AsyncBeaverDB:
         self._pending_rollbacks: set[asyncio.Task] = set()
 
         # Manager Singleton Cache
-        self._manager_cache: dict[tuple[type, str], Any] = {}
+        self._manager_cache: dict[tuple[Any, ...], Any] = {}
 
         self._read_only = read_only
 
@@ -951,9 +962,14 @@ class AsyncBeaverDB:
     def singleton[T: AsyncBeaverBase](self, cls: type[T], name, **kwargs) -> T:
         """
         Factory method to get a singleton manager.
-        Since this runs on the event loop, no locks are needed.
+
+        The cache key carries the factory arguments, not just the name. Two
+        calls that ask for different shapes (a dict with a secret, a log with
+        declared fields) get their own manager instead of silently receiving
+        the first one (issue #43). Since this runs on the event loop, no locks
+        are needed.
         """
-        cache_key = (cls, name)
+        cache_key = (cls, name, _freeze(kwargs))
 
         if cache_key not in self._manager_cache:
             # We pass 'self' (AsyncBeaverDB) as the db interface
@@ -1012,10 +1028,9 @@ class AsyncBeaverDB:
         """Open a log.
 
         `indexed` declares the fields whose values are maintained in the field
-        index. **Declare on first use:** `singleton()` keys its cache on
-        `(cls, name)` only, so after a bare `db.log("audit")` a later
-        `db.log("audit", indexed=[...])` returns the already-cached, undeclared
-        manager and the declaration is silently dropped.
+        index. The declaration is part of the manager's identity, so a bare
+        `db.log("audit")` and a later `db.log("audit", indexed=[...])` are two
+        handles with their own shape instead of the first one winning (#43).
         """
         return self.singleton(AsyncBeaverLog, name, model=model, indexed=indexed)
 

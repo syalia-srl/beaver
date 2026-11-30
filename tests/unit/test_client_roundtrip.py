@@ -77,3 +77,25 @@ async def test_clear(setup):
     await d.set("b", {"v": 2})
     await d.clear()
     assert await d.count() == 0
+
+
+@pytest.mark.asyncio
+async def test_encrypted_dict_round_trip_and_plain_read_refused(setup):
+    db, client = setup
+    vault = client.dict("vault", secret="s3")
+    await vault.set("k", {"v": 1})
+    assert await vault.get("k") == {"v": 1}
+
+    plain = client.dict("vault")
+    with pytest.raises(ValueError, match="is encrypted"):
+        await plain.get("k")
+
+
+@pytest.mark.asyncio
+async def test_missing_key_is_not_quoted_twice(setup):
+    db, client = setup
+    with pytest.raises(KeyError) as exc:
+        await client.dict("u").get("missing")
+    message = str(exc.value)
+    assert "Key 'missing' not found in dictionary 'u'" in message
+    assert '\\"' not in message

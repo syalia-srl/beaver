@@ -5,6 +5,7 @@ from httpx import ASGITransport
 from beaver.server import create_app
 from beaver.core import AsyncBeaverDB
 from beaver.client import AsyncBeaverClient
+from beaver.interfaces import QueueItem
 
 
 @pytest.fixture
@@ -26,8 +27,9 @@ async def test_put_then_peek(setup):
     q = client.queue("u")
     await q.put({"task": "a"}, priority=1.0)
     peeked = await q.peek()
-    assert peeked["data"] == {"task": "a"}
-    assert peeked["priority"] == 1.0
+    assert isinstance(peeked, QueueItem)
+    assert peeked.data == {"task": "a"}
+    assert peeked.priority == 1.0
     assert await q.count() == 1  # peek doesn't remove
 
 
@@ -38,7 +40,8 @@ async def test_put_then_get_pops_highest_priority(setup):
     await q.put({"task": "low"}, priority=10.0)
     await q.put({"task": "high"}, priority=1.0)
     item = await q.get(block=False)
-    assert item["data"] == {"task": "high"}
+    assert isinstance(item, QueueItem)
+    assert item.data == {"task": "high"}
     assert await q.count() == 1
 
 
