@@ -65,6 +65,16 @@ self.onmessage = async ({data: {path}}) => {
                 }
             });
 
+            const legacy = db.sketch("legacy", {capacity: 1_000, errorRate: 0.02});
+            await legacy.add("old");
+            const legacyStats = await legacy.stats();
+            let bothDials;
+            try {
+                db.sketch("both", {membership: 0.01, errorRate: 0.02});
+            } catch (error) {
+                bothDials = error.code;
+            }
+
             let blankName;
             let badEncoding;
             try {
@@ -111,6 +121,11 @@ self.onmessage = async ({data: {path}}) => {
                 cleared,
                 mismatch,
                 inTransaction,
+                legacy: {
+                    membership: legacyStats.bloom.membership_error,
+                    count: legacyStats.hll.error,
+                },
+                bothDials,
                 blankName,
                 badEncoding,
                 cancelled,

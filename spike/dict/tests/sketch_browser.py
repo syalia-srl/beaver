@@ -68,12 +68,15 @@ def verify(result):
     assert result["cleared"] == [False, 0], result["cleared"]
     assert result["mismatch"] == "INVALID_DATA", result
     assert result["inTransaction"] == "INVALID_DATA", result
+    assert abs(result["legacy"]["membership"] - 0.02) < 1e-6, result["legacy"]
+    assert abs(result["legacy"]["count"] - 0.02) < 1e-6, result["legacy"]
+    assert result["bothDials"] == "INVALID_DATA", result
     assert result["blankName"] == "INVALID_DATA", result
     assert result["badEncoding"] == "INVALID_DATA", result
     assert result["cancelled"] == "CANCELLED", result
     assert result["bytes"] > 64, result["bytes"]
     assert result["persisted"] is True, result
-    return 23
+    return 26
 
 
 if __name__ == "__main__":
