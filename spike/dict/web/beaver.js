@@ -1047,15 +1047,25 @@ function sketchOptions(options = {}) {
     if (options === null || typeof options !== "object" || Array.isArray(options)) {
         throw invalid("sketch options must be an object");
     }
-    const {capacity, membership, count, encoding = "raw", flushEvery} = options;
+    const {capacity, membership, count, errorRate, encoding = "raw", flushEvery} = options;
     if (encoding !== "raw" && encoding !== "json") {
         throw invalid(`unknown sketch encoding ${JSON.stringify(encoding)}: use raw or json`);
+    }
+    let dials = {
+        membership: membership === undefined ? undefined : probability(membership, "membership"),
+        count: count === undefined ? undefined : probability(count, "count"),
+    };
+    if (errorRate !== undefined) {
+        if (membership !== undefined || count !== undefined) {
+            throw invalid("pass either errorRate or membership and count, not both");
+        }
+        const both = probability(errorRate, "errorRate");
+        dials = {membership: both, count: both};
     }
     return {
         capacity: capacity === undefined ? undefined
             : integer(capacity, 1, Number.MAX_SAFE_INTEGER, "capacity"),
-        membership: membership === undefined ? undefined : probability(membership, "membership"),
-        count: count === undefined ? undefined : probability(count, "count"),
+        ...dials,
         encoding,
         flushEvery: flushEvery === undefined ? undefined
             : integer(flushEvery, 1, Number.MAX_SAFE_INTEGER, "flushEvery"),

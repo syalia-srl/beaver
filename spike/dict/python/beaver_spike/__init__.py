@@ -153,6 +153,7 @@ class AsyncBeaverDB:
         capacity: int | None = None,
         membership: float | None = None,
         count: float | None = None,
+        error_rate: float | None = None,
         encoding: str = "raw",
         flush_every: int | None = None,
     ) -> AsyncBeaverSketch:
@@ -162,6 +163,7 @@ class AsyncBeaverDB:
             capacity=capacity,
             membership=membership,
             count=count,
+            error_rate=error_rate,
             encoding=encoding,
             flush_every=flush_every,
         )
