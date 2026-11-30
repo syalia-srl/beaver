@@ -14,6 +14,7 @@ from .dicts import AsyncBeaverDict
 from .lists import AsyncBeaverList
 from .logs import AsyncBeaverLog
 from .queues import AsyncBeaverQueue
+from .sketches import AsyncBeaverSketch
 from .errors import ErrorEnvelope, LocalOnlyError, raise_from_envelope
 
 
@@ -30,7 +31,9 @@ def _build_remote_dispatchers(manager_cls, mount_prefix: str) -> dict[str, Calla
         if meta is None:
             continue
 
-        async def _dispatch(http, name, _meta=meta, _prefix=mount_prefix, **kwargs):
+        async def _dispatch(
+            http, name, _meta=meta, _prefix=mount_prefix, _factory=None, **kwargs
+        ):
             path = "/{name}" + _meta.path
             format_kwargs = {"name": name}
             for k in list(kwargs.keys()):
@@ -38,14 +41,18 @@ def _build_remote_dispatchers(manager_cls, mount_prefix: str) -> dict[str, Calla
                 if placeholder in path:
                     format_kwargs[k] = kwargs.pop(k)
             url = _prefix + path.format(**format_kwargs)
+            factory = {k: json.dumps(v) for k, v in (_factory or {}).items()}
 
             if _meta.method == "GET":
                 params = {k: json.dumps(v) for k, v in kwargs.items()}
+                params.update(factory)
                 response = await http.request("GET", url, params=params)
             elif _meta.method == "DELETE":
-                response = await http.request("DELETE", url)
+                response = await http.request("DELETE", url, params=factory)
             else:
-                response = await http.request(_meta.method, url, json=kwargs)
+                response = await http.request(
+                    _meta.method, url, params=factory, json=kwargs
+                )
 
             if response.status_code >= 400:
                 env = ErrorEnvelope.model_validate(response.json())
@@ -297,6 +304,55 @@ class RemoteLog:
         raise LocalOnlyError(AsyncBeaverLog.batched.__beaver_local_only__)
 
 
+class RemoteSketch:
+    """Remote proxy for AsyncBeaverSketch.
+
+    The capacity and error rate travel as query parameters on every call, so
+    the server opens the sketch with the shape the caller asked for instead of
+    its defaults. A stored sketch with another shape is refused by name.
+    """
+
+    _BUILDERS: ClassVar[dict[str, Callable]] = _build_remote_dispatchers(
+        AsyncBeaverSketch, "/sketches"
+    )
+
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        name: str,
+        capacity: int = 1_000_000,
+        error_rate: float = 0.01,
+        model=None,
+    ):
+        self._http = http
+        self._name = name
+        self._model = model
+        self._factory = {"capacity": capacity, "error_rate": error_rate}
+
+    async def add(self, item):
+        return await self._BUILDERS["add"](
+            self._http, self._name, _factory=self._factory, item=item
+        )
+
+    async def contains(self, item) -> bool:
+        return await self._BUILDERS["contains"](
+            self._http, self._name, _factory=self._factory, item=item
+        )
+
+    async def count(self) -> int:
+        return await self._BUILDERS["count"](
+            self._http, self._name, _factory=self._factory
+        )
+
+    async def clear(self):
+        return await self._BUILDERS["clear"](
+            self._http, self._name, _factory=self._factory
+        )
+
+    def batched(self):
+        raise LocalOnlyError(AsyncBeaverSketch.batched.__beaver_local_only__)
+
+
 class AsyncBeaverClient:
     """Remote-DB equivalent of AsyncBeaverDB. Use beaver.connect(url) instead of instantiating directly."""
 
@@ -315,6 +371,15 @@ class AsyncBeaverClient:
 
     def log(self, name: str, model=None) -> RemoteLog:
         return RemoteLog(self._http, name, model)
+
+    def sketch(
+        self,
+        name: str,
+        capacity: int = 1_000_000,
+        error_rate: float = 0.01,
+        model=None,
+    ) -> RemoteSketch:
+        return RemoteSketch(self._http, name, capacity, error_rate, model)
 
     async def close(self):
         await self._http.aclose()
@@ -367,6 +432,17 @@ class BeaverClient:
 
     def log(self, name: str, model=None):
         return self._bridged(lambda: self._async.log(name, model))
+
+    def sketch(
+        self,
+        name: str,
+        capacity: int = 1_000_000,
+        error_rate: float = 0.01,
+        model=None,
+    ):
+        return self._bridged(
+            lambda: self._async.sketch(name, capacity, error_rate, model)
+        )
 
     def _bridged(self, factory_sync):
         from .bridge import BeaverBridge

@@ -245,3 +245,34 @@ def test_cli_log_remote(remote_server):
     assert result.exit_code == 0, result.output
     result = runner.invoke(app, ["--url", "http://test", "log", "events", "count"])
     assert json.loads(result.output) == 1
+
+
+def test_cli_sketch_add_count_and_contains(tmp_path):
+    db_path = str(tmp_path / "sketch.db")
+    base = [
+        "--db",
+        db_path,
+        "sketch",
+        "--capacity",
+        "10000",
+        "--error-rate",
+        "0.02",
+        "seen",
+    ]
+
+    result = runner.invoke(app, base + ["add", '"a"'])
+    assert result.exit_code == 0, result.output
+
+    result = runner.invoke(app, base + ["count"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == 1
+
+    result = runner.invoke(app, base + ["contains", '"a"'])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) is True
+
+    result = runner.invoke(app, base + ["clear"])
+    assert result.exit_code == 0, result.output
+
+    result = runner.invoke(app, base + ["count"])
+    assert json.loads(result.output) == 0
