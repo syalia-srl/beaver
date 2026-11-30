@@ -1,4 +1,4 @@
-"""Async Python client for the Beaver dictionary, list, queue, log, blob and document engines."""
+"""Async Python client for the Beaver dictionary, list, queue, log, blob, document and vector engines."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from ._streams import _ImportReader
 from .blobs import AsyncBeaverBlob, AsyncBlobBatch, BlobItem
+from .vectors import AsyncBeaverVectors, VectorHit
 from .docs import (
     AsyncBeaverDocuments,
     AsyncDocumentsBatch,
@@ -142,6 +143,18 @@ class AsyncBeaverDB:
         self, name: str, model: type[T] | None = None
     ) -> AsyncBeaverDocuments[T]:
         return AsyncBeaverDocuments(name, self, model)
+
+    def vectors(
+        self,
+        name: str,
+        *,
+        dim: int | None = None,
+        metric: str | None = None,
+        exact_bytes: int | None = None,
+    ) -> AsyncBeaverVectors:
+        return AsyncBeaverVectors(
+            name, self, dim=dim, metric=metric, exact_bytes=exact_bytes
+        )
 
     def log[T: BaseModel](
         self,

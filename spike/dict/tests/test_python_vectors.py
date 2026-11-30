@@ -1,0 +1,87 @@
+"""Public vector adapter against the installed wheel."""
+
+import pytest
+
+from beaver_spike import AsyncBeaverDB, VectorHit
+
+
+def test_factory_shape_and_validation(tmp_path):
+    db = AsyncBeaverDB(tmp_path / "shape.db")
+    with pytest.raises(TypeError, match="name"):
+        db.vectors(1)
+    with pytest.raises(ValueError, match="nonempty"):
+        db.vectors("")
+    with pytest.raises(ValueError, match="metric"):
+        db.vectors("emb", metric="hamming")
+    hit = VectorHit("a", 0.5, {"n": 1})
+    assert hit._fields == ("id", "distance", "metadata")
+
+
+@pytest.mark.asyncio
+async def test_store_round_trip_and_metadata():
+    async with AsyncBeaverDB(":memory:") as db:
+        collection = db.vectors("emb")
+        await collection.set("a", [1.0, 0.0], {"kind": "a"})
+        await collection.set("b", [0.0, 1.0])
+        await collection.set("c", [0.5, 0.5], {"kind": "c"})
+        assert await collection.count() == 3
+        assert await collection.get("a") == [1.0, 0.0]
+        hits, stats = await collection.near([1.0, 0.0], k=2)
+        assert [hit.id for hit in hits] == ["a", "c"]
+        assert hits[0].metadata == {"kind": "a"}
+        assert stats["exact"] is True
+        assert stats["recall"] == 1.0
+        await collection.delete("a")
+        assert await collection.count() == 2
+        with pytest.raises(KeyError):
+            await collection.get("a")
+        await collection.clear()
+        assert await collection.count() == 0
+
+
+@pytest.mark.asyncio
+async def test_dimension_and_metric_are_enforced():
+    async with AsyncBeaverDB(":memory:") as db:
+        collection = db.vectors("emb", dim=2, metric="euclid")
+        await collection.set("a", [1.0, 2.0])
+        with pytest.raises(ValueError, match="2 dimensions"):
+            await collection.set("b", [1.0, 2.0, 3.0])
+        config = await collection.config()
+        assert config["dim"] == 2
+        assert config["metric"] == "euclid"
+
+
+@pytest.mark.asyncio
+async def test_the_graph_answers_above_the_budget(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "graph.db") as db:
+        collection = db.vectors("emb", dim=4, exact_bytes=8)
+        for index in range(200):
+            await collection.set(
+                f"v{index:03}",
+                [
+                    float(index) / 200.0,
+                    float(200 - index) / 200.0,
+                    float(index % 7) / 7.0,
+                    1.0,
+                ],
+            )
+        report = await collection.create_index()
+        assert report["nodes"] == 200
+        hits, stats = await collection.near([0.5, 0.5, 0.5, 1.0], k=3)
+        assert len(hits) == 3
+        assert stats["exact"] is False
+        assert stats["ef"] >= 64
+        assert stats["visited"] > 0
+        # A recall target needs the measured curve first.
+        with pytest.raises(KeyError, match="calibrate"):
+            await collection.near([0.5, 0.5, 0.5, 1.0], k=3, recall=0.9)
+        curve = await collection.calibrate(k=3, samples=8)
+        assert len(curve) == 13
+        assert curve[-1]["recall"] >= 0.9
+        hits, stats = await collection.near([0.5, 0.5, 0.5, 1.0], k=3, recall=0.9)
+        assert stats["recall"] is not None
+        assert stats["saturated"] is False
+        summary = await collection.stats()
+        assert summary["calibrated"] is True
+        assert summary["stale"] is False
+        assert summary["indexed"] == 200
