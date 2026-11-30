@@ -2,6 +2,28 @@
 
 All notable changes to beaver-db will be recorded here.
 
+## Unreleased
+
+### Added
+
+- **Encrypted dictionaries and indexed logs over the wire (#36).**
+  `connect(url).dict(name, secret=...)` sends the secret in an
+  `X-Beaver-Secret` header, never a URL, and `connect(url).log(name,
+  indexed=[...])` forwards the declaration, so both shapes reach the server.
+- **Remote results keep their local types (#50).** `queue.get()` and
+  `queue.peek()` return `QueueItem`, and `log.range()` returns `LogEntry`,
+  instead of bare dictionaries.
+
+### Fixed
+
+- **Factory arguments select a distinct manager (#43, #45).** The cache key
+  includes them, so `db.dict("vault", secret="s3")` and `db.dict("vault")` are
+  two handles instead of the first one silently winning, and a log keeps its
+  `indexed` declaration. A dictionary opened without its secret now raises
+  `ValueError: Dictionary ... is encrypted` instead of failing inside
+  `json.loads`.
+- **A remote `KeyError` is no longer quoted twice.**
+
 ## 2.5.0 — 2026-11-11
 
 ### Added

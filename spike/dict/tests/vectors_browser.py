@@ -1,0 +1,90 @@
+"""Exercise the browser vector client in Chromium.
+
+The shared core and the Python binding have their own suites; this checks the
+surface the JavaScript wrapper adds: options, exact search, metadata, delete,
+the transaction scope (including a manager reused through `tx.use`) and a
+reopen over OPFS.
+"""
+
+import asyncio
+import os
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+from playwright.async_api import async_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+async def run():
+    handler = partial(SimpleHTTPRequestHandler, directory=ROOT)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+            try:
+                page = await browser.new_page()
+                await page.goto(f"http://127.0.0.1:{server.server_port}")
+                result = await asyncio.wait_for(
+                    page.evaluate(
+                        """path => new Promise((resolve, reject) => {
+                    const w = new Worker('/tests/vectors_worker.js', {type: 'module'});
+                    w.onmessage = e => {w.terminate(); resolve(e.data);};
+                    w.onerror = e => {w.terminate(); reject(Error(e.message));};
+                    w.postMessage({path});
+                })""",
+                        "/vectors-ops.db",
+                    ),
+                    timeout=60,
+                )
+            finally:
+                await browser.close()
+    finally:
+        server.shutdown()
+    if "error" in result:
+        raise AssertionError(result["error"])
+    return result
+
+
+def verify(result):
+    assert result["count"] == 3, result
+    assert result["got"] == [1.0, 0.0], result
+    assert result["hitIds"] == ["a", "c"], result
+    assert result["firstDistance"] == 0.0, result
+    assert result["firstMetadata"] == {"kind": "a"}, result
+    assert result["nearExact"] is True, result
+    assert result["config"]["dim"] == 2, result["config"]
+    assert result["config"]["metric"] == "euclid", result["config"]
+    assert result["config"]["exact_bytes"] == 1024, result["config"]
+    assert result["stats"] == {
+        "count": 3,
+        "dim": 2,
+        "metric": "euclid",
+        "tier": "scan",
+    }, result["stats"]
+    assert result["afterDelete"] == 2, result
+    assert result["missing"] == "MISSING_KEY", result
+    assert result["blankName"] == "INVALID_DATA", result
+    assert result["badMetric"] == "INVALID_DATA", result
+    assert result["badVector"] == "INVALID_DATA", result
+    assert result["cancelled"] == "CANCELLED", result
+    assert result["committed"] == 1, result
+    assert result["insideTransaction"] == 1, result
+    assert result["rolledBack"] == 0, result
+    assert result["scopedSurvives"] == [0.25, 0.75], result
+    assert result["scopedRolledBack"] == 3, result
+    assert result["cleared"] == 0, result
+    assert result["persisted"] == [1.0, 2.0, 3.0], result
+    assert result["persistedMetadata"] == {"note": "kept"}, result
+    return 24
+
+
+if __name__ == "__main__":
+    checked = verify(asyncio.run(run()))
+    print(
+        f"browser vector client: {checked} assertions over search, metadata, "
+        "transactions and reopen"
+    )

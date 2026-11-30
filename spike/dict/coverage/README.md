@@ -33,10 +33,11 @@ python3 coverage/list_rows.py "$output/linux/native.lcov" "$output/wasm/wasm.lco
   --rows "$output/rows.tsv"
 ```
 
-The queue slice uses the checked-in gate directly. The log slice has no gate
-script yet: `coverage/log_core.sh` was referenced by earlier drafts and never
-existed. Measure it by passing the three sources to the same collector, or run
-the native lane by hand as `LOG-VALIDATION.html` documents:
+The queue slice uses the checked-in gate directly. `coverage/log_core.sh` is
+the shared-core gate, not a log-only one: it builds the native and WASM lanes
+and enforces the union pin below. To measure the three log sources alone, pass
+them to the same collector, or run the native lane by hand as
+`LOG-VALIDATION.html` documents:
 
 ```bash
 LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh

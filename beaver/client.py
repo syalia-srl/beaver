@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-from typing import Any, Callable, ClassVar
+from typing import Any, Callable, ClassVar, Sequence
 
 import httpx
 
@@ -16,6 +16,30 @@ from .logs import AsyncBeaverLog
 from .queues import AsyncBeaverQueue
 from .sketches import AsyncBeaverSketch
 from .errors import ErrorEnvelope, LocalOnlyError, raise_from_envelope
+from .interfaces import LogEntry, QueueItem
+
+
+def _model_value(model, value):
+    """Rebuild a payload as the model the local manager would return."""
+    if model is None or value is None:
+        return value
+    if isinstance(value, model):
+        return value
+    return model.model_validate(value)
+
+
+def _queue_item(payload, model):
+    if payload is None:
+        return None
+    return QueueItem(
+        payload["priority"],
+        payload["timestamp"],
+        _model_value(model, payload["data"]),
+    )
+
+
+def _log_entry(payload, model):
+    return LogEntry(payload["timestamp"], _model_value(model, payload["data"]))
 
 
 def _build_remote_dispatchers(manager_cls, mount_prefix: str) -> dict[str, Callable]:
@@ -32,7 +56,13 @@ def _build_remote_dispatchers(manager_cls, mount_prefix: str) -> dict[str, Calla
             continue
 
         async def _dispatch(
-            http, name, _meta=meta, _prefix=mount_prefix, _factory=None, **kwargs
+            http,
+            name,
+            _meta=meta,
+            _prefix=mount_prefix,
+            _factory=None,
+            _headers=None,
+            **kwargs,
         ):
             path = "/{name}" + _meta.path
             format_kwargs = {"name": name}
@@ -46,12 +76,16 @@ def _build_remote_dispatchers(manager_cls, mount_prefix: str) -> dict[str, Calla
             if _meta.method == "GET":
                 params = {k: json.dumps(v) for k, v in kwargs.items()}
                 params.update(factory)
-                response = await http.request("GET", url, params=params)
+                response = await http.request(
+                    "GET", url, params=params, headers=_headers
+                )
             elif _meta.method == "DELETE":
-                response = await http.request("DELETE", url, params=factory)
+                response = await http.request(
+                    "DELETE", url, params=factory, headers=_headers
+                )
             else:
                 response = await http.request(
-                    _meta.method, url, params=factory, json=kwargs
+                    _meta.method, url, params=factory, json=kwargs, headers=_headers
                 )
 
             if response.status_code >= 400:
@@ -77,42 +111,45 @@ class RemoteDict:
         AsyncBeaverDict, "/dicts"
     )
 
-    def __init__(self, http: httpx.AsyncClient, name: str, model=None):
+    def __init__(
+        self, http: httpx.AsyncClient, name: str, model=None, secret: str | None = None
+    ):
         self._http = http
         self._name = name
         self._model = model
+        # A secret never travels in a URL; the server reads this header.
+        self._headers = {"X-Beaver-Secret": secret} if secret else None
+
+    async def _call(self, method: str, **kwargs):
+        return await self._BUILDERS[method](
+            self._http, self._name, _headers=self._headers, **kwargs
+        )
 
     # --- @expose'd methods ---
 
     async def set(self, key: str, value, ttl_seconds: float | None = None):
-        return await self._BUILDERS["set"](
-            self._http, self._name, key=key, value=value, ttl_seconds=ttl_seconds
-        )
+        return await self._call("set", key=key, value=value, ttl_seconds=ttl_seconds)
 
     async def get(self, key: str):
-        return await self._BUILDERS["get"](self._http, self._name, key=key)
+        return await self._call("get", key=key)
 
     async def delete(self, key: str):
-        return await self._BUILDERS["delete"](self._http, self._name, key=key)
+        return await self._call("delete", key=key)
 
     async def fetch(self, key: str, default=None):
-        return await self._BUILDERS["fetch"](
-            self._http, self._name, key=key, default=default
-        )
+        return await self._call("fetch", key=key, default=default)
 
     async def pop(self, key: str, default=None):
-        return await self._BUILDERS["pop"](
-            self._http, self._name, key=key, default=default
-        )
+        return await self._call("pop", key=key, default=default)
 
     async def count(self) -> int:
-        return await self._BUILDERS["count"](self._http, self._name)
+        return await self._call("count")
 
     async def contains(self, key: str) -> bool:
-        return await self._BUILDERS["contains"](self._http, self._name, key=key)
+        return await self._call("contains", key=key)
 
     async def clear(self):
-        return await self._BUILDERS["clear"](self._http, self._name)
+        return await self._call("clear")
 
     # --- @local_only methods ---
 
@@ -222,17 +259,18 @@ class RemoteQueue:
 
     # --- @expose'd methods ---
 
+    def _call(self, method: str, **kwargs):
+        return self._BUILDERS[method](self._http, self._name, **kwargs)
+
     async def put(self, data, priority: float):
-        return await self._BUILDERS["put"](
-            self._http, self._name, data=data, priority=priority
-        )
+        return await self._call("put", data=data, priority=priority)
 
     async def peek(self):
-        return await self._BUILDERS["peek"](self._http, self._name)
+        return _queue_item(await self._call("peek"), self._model)
 
     async def get(self, block: bool = True, timeout: float | None = None):
-        return await self._BUILDERS["get"](
-            self._http, self._name, block=block, timeout=timeout
+        return _queue_item(
+            await self._call("get", block=block, timeout=timeout), self._model
         )
 
     async def count(self) -> int:
@@ -260,33 +298,52 @@ class RemoteLog:
         AsyncBeaverLog, "/logs"
     )
 
-    def __init__(self, http: httpx.AsyncClient, name: str, model=None):
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        name: str,
+        model=None,
+        indexed: Sequence[str] | None = None,
+    ):
         self._http = http
         self._name = name
         self._model = model
+        self._factory = {"indexed": list(indexed)} if indexed is not None else None
+
+    def _call(self, method: str, **kwargs):
+        return self._BUILDERS[method](
+            self._http, self._name, _factory=self._factory, **kwargs
+        )
 
     # --- @expose'd methods ---
 
     async def log(self, data, timestamp: float | None = None):
-        return await self._BUILDERS["log"](
-            self._http, self._name, data=data, timestamp=timestamp
-        )
+        return await self._call("log", data=data, timestamp=timestamp)
 
     async def range(
         self,
         start: float | None = None,
         end: float | None = None,
         limit: int | None = None,
+        order: str = "ASC",
+        offset: int | None = None,
     ):
-        return await self._BUILDERS["range"](
-            self._http, self._name, start=start, end=end, limit=limit
+        # `where` stays local: filters have no wire encoding yet (#44).
+        entries = await self._call(
+            "range",
+            start=start,
+            end=end,
+            limit=limit,
+            order=order,
+            offset=offset,
         )
+        return [_log_entry(entry, self._model) for entry in entries]
 
     async def count(self) -> int:
-        return await self._BUILDERS["count"](self._http, self._name)
+        return await self._call("count")
 
     async def clear(self):
-        return await self._BUILDERS["clear"](self._http, self._name)
+        return await self._call("clear")
 
     # --- @local_only methods ---
 
@@ -360,8 +417,8 @@ class AsyncBeaverClient:
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._http = httpx.AsyncClient(base_url=base_url, headers=headers, timeout=30.0)
 
-    def dict(self, name: str, model=None) -> RemoteDict:
-        return RemoteDict(self._http, name, model)
+    def dict(self, name: str, model=None, secret: str | None = None) -> RemoteDict:
+        return RemoteDict(self._http, name, model, secret)
 
     def list(self, name: str, model=None) -> RemoteList:
         return RemoteList(self._http, name, model)
@@ -369,8 +426,10 @@ class AsyncBeaverClient:
     def queue(self, name: str, model=None) -> RemoteQueue:
         return RemoteQueue(self._http, name, model)
 
-    def log(self, name: str, model=None) -> RemoteLog:
-        return RemoteLog(self._http, name, model)
+    def log(
+        self, name: str, model=None, indexed: Sequence[str] | None = None
+    ) -> RemoteLog:
+        return RemoteLog(self._http, name, model, indexed)
 
     def sketch(
         self,
@@ -421,8 +480,8 @@ class BeaverClient:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()
 
-    def dict(self, name: str, model=None):
-        return self._bridged(lambda: self._async.dict(name, model))
+    def dict(self, name: str, model=None, secret: str | None = None):
+        return self._bridged(lambda: self._async.dict(name, model, secret))
 
     def list(self, name: str, model=None):
         return self._bridged(lambda: self._async.list(name, model))
@@ -430,8 +489,8 @@ class BeaverClient:
     def queue(self, name: str, model=None):
         return self._bridged(lambda: self._async.queue(name, model))
 
-    def log(self, name: str, model=None):
-        return self._bridged(lambda: self._async.log(name, model))
+    def log(self, name: str, model=None, indexed: Sequence[str] | None = None):
+        return self._bridged(lambda: self._async.log(name, model, indexed))
 
     def sketch(
         self,

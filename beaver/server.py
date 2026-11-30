@@ -81,14 +81,18 @@ def _jsonify_result(result):
 
 
 def _router_for_manager(
-    manager_cls, db_accessor: Callable, factory_params: tuple[str, ...] = ()
+    manager_cls,
+    db_accessor: Callable,
+    factory_params: tuple[str, ...] = (),
+    header_params: tuple[str, ...] = (),
 ) -> APIRouter:
     """Walk @expose'd methods on manager_cls; mount each as a route.
 
-    `db_accessor(db, name, **factory)` returns a fresh manager instance bound
-    to that name. `factory_params` names the query parameters that configure
-    the manager itself (a sketch's capacity and error rate) rather than the
-    call; they reach the accessor and stay out of the method's kwargs.
+    `db_accessor(db, name, **factory)` returns a manager bound to that name.
+    `factory_params` names the query parameters that configure the manager
+    itself (a sketch's capacity and error rate, a log's indexed fields) rather
+    than the call. `header_params` does the same for values that must not
+    appear in a URL, such as a dictionary's secret.
     """
     router = APIRouter()
 
@@ -110,6 +114,10 @@ def _router_for_manager(
                 for key in factory_params
                 if key in request.query_params
             }
+            for key in header_params:
+                value = request.headers.get(f"x-beaver-{key}")
+                if value is not None:
+                    factory[key] = value
             manager = db_accessor(db, name, **factory)
             kwargs = dict(path_params)
 
@@ -148,7 +156,11 @@ def create_app(db: "AsyncBeaverDB", *, api_key: str | None = None) -> FastAPI:
         app.add_middleware(BearerAuthMiddleware, expected=api_key)
     app.add_exception_handler(Exception, _to_error_envelope)
     app.include_router(
-        _router_for_manager(AsyncBeaverDict, lambda db, name, **_: db.dict(name)),
+        _router_for_manager(
+            AsyncBeaverDict,
+            lambda db, name, **factory: db.dict(name, **factory),
+            header_params=("secret",),
+        ),
         prefix="/dicts",
         tags=["dicts"],
     )
@@ -163,7 +175,11 @@ def create_app(db: "AsyncBeaverDB", *, api_key: str | None = None) -> FastAPI:
         tags=["queues"],
     )
     app.include_router(
-        _router_for_manager(AsyncBeaverLog, lambda db, name, **_: db.log(name)),
+        _router_for_manager(
+            AsyncBeaverLog,
+            lambda db, name, **factory: db.log(name, **factory),
+            factory_params=("indexed",),
+        ),
         prefix="/logs",
         tags=["logs"],
     )

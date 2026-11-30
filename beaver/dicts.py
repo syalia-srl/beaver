@@ -43,8 +43,7 @@ class AsyncDictBatch[T: BaseModel]:
         self.set(key, value)
 
     async def __aenter__(self) -> "AsyncDictBatch[T]":
-        if self._manager._secret_arg and not self._manager._cipher:
-            await self._manager._setup_security(self._manager._secret_arg)
+        await self._manager._ensure_security()
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
@@ -79,11 +78,23 @@ class AsyncBeaverDict[T: BaseModel](AsyncBeaverBase[T], IAsyncBeaverDict[T]):
         super().__init__(name, db, model)
         self._cipher: Cipher | None = None
         self._secret_arg = secret
+        self._security_checked = False
 
     async def _init(self):
         """Async initialization hook."""
-        if self._secret_arg or not self.is_system():
-            await self._setup_security(self._secret_arg)
+        await self._ensure_security()
+
+    async def _ensure_security(self):
+        """Read the security metadata once and load the cipher, if any.
+
+        The check runs even when no secret was given, so reading an encrypted
+        dictionary without one raises the named error instead of handing
+        ciphertext to ``json.loads`` (issue #45).
+        """
+        if self._security_checked:
+            return
+        await self._setup_security(self._secret_arg)
+        self._security_checked = True
 
     def is_system(self):
         return self._name in [
@@ -187,8 +198,7 @@ class AsyncBeaverDict[T: BaseModel](AsyncBeaverBase[T], IAsyncBeaverDict[T]):
     @atomic
     async def set(self, key: str, value: T, ttl_seconds: float | None = None):
         """Sets a value for a key."""
-        if self._secret_arg and not self._cipher:
-            await self._setup_security(self._secret_arg)
+        await self._ensure_security()
 
         expires_at = None
         if ttl_seconds is not None:
@@ -212,8 +222,7 @@ class AsyncBeaverDict[T: BaseModel](AsyncBeaverBase[T], IAsyncBeaverDict[T]):
     )
     async def get(self, key: str) -> T:
         """Retrieves a value for a key. Raises KeyError if missing or expired."""
-        if self._secret_arg and not self._cipher:
-            await self._setup_security(self._secret_arg)
+        await self._ensure_security()
 
         async with self._db.transaction(write=False):
             cursor = await self.connection.execute(
@@ -340,8 +349,7 @@ class AsyncBeaverDict[T: BaseModel](AsyncBeaverBase[T], IAsyncBeaverDict[T]):
 
     @local_only("dict.values() is only available on local databases")
     async def values(self):
-        if self._secret_arg and not self._cipher:
-            await self._setup_security(self._secret_arg)
+        await self._ensure_security()
         cursor = await self.connection.execute(
             "SELECT value FROM __beaver_dicts__ WHERE dict_name = ?", (self._name,)
         )
@@ -350,8 +358,7 @@ class AsyncBeaverDict[T: BaseModel](AsyncBeaverBase[T], IAsyncBeaverDict[T]):
 
     @local_only("dict.items() is only available on local databases")
     async def items(self):
-        if self._secret_arg and not self._cipher:
-            await self._setup_security(self._secret_arg)
+        await self._ensure_security()
         cursor = await self.connection.execute(
             "SELECT key, value FROM __beaver_dicts__ WHERE dict_name = ?", (self._name,)
         )

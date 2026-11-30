@@ -8,6 +8,7 @@ const logs = new WeakMap();
 const blobs = new WeakMap();
 const documents = new WeakMap();
 const sketches = new WeakMap();
+const vectorManagers = new WeakMap();
 
 function failure(code, message) {
     return Object.assign(new Error(message), {name: "BeaverError", code});
@@ -191,8 +192,10 @@ class Scope {
 
     sketch(name, options) { return sketch(this.#context, name, options); }
 
+    vectors(name, options) { return vectors(this.#context, name, options); }
+
     use(manager) {
-        const source = queues.get(manager) ?? lists.get(manager) ?? dictionaries.get(manager) ?? logs.get(manager) ?? blobs.get(manager) ?? documents.get(manager);
+        const source = queues.get(manager) ?? lists.get(manager) ?? dictionaries.get(manager) ?? logs.get(manager) ?? blobs.get(manager) ?? documents.get(manager) ?? sketches.get(manager) ?? vectorManagers.get(manager);
         const context = this.#context;
         let ancestor = context;
         while (ancestor && ancestor !== source?.context) ancestor = ancestor.parent;
@@ -203,6 +206,8 @@ class Scope {
         if (logs.has(manager)) return log(context, source.name, {indexed: source.indexed});
         if (blobs.has(manager)) return blob(context, source.name);
         if (documents.has(manager)) return docs(context, source.name);
+        if (sketches.has(manager)) return sketch(context, source.name, source.options);
+        if (vectorManagers.has(manager)) return vectors(context, source.name, source.options);
         const handle = source.handle && context.life.retain(source.handle.in_session(context.handle));
         return dictionary(context, source.name, handle);
     }
@@ -323,6 +328,7 @@ export class AsyncBeaverDB {
     docs(name) { return docs(this.#current(), name); }
     log(name, options) { return log(this.#current(), name, options); }
     sketch(name, options) { return sketch(this.#current(), name, options); }
+    vectors(name, options) { return vectors(this.#current(), name, options); }
     async encryptedDict(name, secret, options) { return encrypted(this.#current(), name, secret, options); }
     async transaction(callback, options) { return transaction(this.#current(), callback, options); }
 }
@@ -780,6 +786,31 @@ function bytes(value, label) {
 }
 
 class BeaverBlob {
+    async batched(callback, {signal} = {}) {
+        if (typeof callback !== "function") throw invalid("batched requires a callback");
+        return onBlob(this, signal, async (native, active) => {
+            const rows = [];
+            let collecting = true;
+            try {
+                await beforeAbort(active, () => callback(Object.freeze({
+                    put(key, data, metadata) {
+                        if (!collecting) throw closed();
+                        rows.push([
+                            string(key, "key"),
+                            bytes(data, "data"),
+                            metadata === undefined || metadata === null ? undefined : encode(metadata, true),
+                        ]);
+                    },
+                })));
+            } finally {
+                collecting = false;
+            }
+            if (rows.length > 0) {
+                await abortable(active, cancel => native.put_many(rows, cancel, active));
+            }
+        });
+    }
+
     async put(key, data, metadata, {signal} = {}) {
         const name = string(key, "key");
         const payload = bytes(data, "data");
@@ -925,6 +956,32 @@ function documentSort(sort) {
 }
 
 class BeaverDocs {
+    async batched(callback, {signal} = {}) {
+        if (typeof callback !== "function") throw invalid("batched requires a callback");
+        return onDocs(this, signal, async (native, active) => {
+            const rows = [];
+            let collecting = true;
+            try {
+                await beforeAbort(active, () => callback(Object.freeze({
+                    index(body, {id, fts = true, fuzzy = false} = {}) {
+                        if (!collecting) throw closed();
+                        if (typeof fts !== "boolean" || typeof fuzzy !== "boolean") {
+                            throw invalid("fts and fuzzy must be booleans");
+                        }
+                        const key = id === undefined ? documentId() : string(id, "id");
+                        rows.push([key, encode(body), fts, fuzzy]);
+                        return {id: key, body};
+                    },
+                })));
+            } finally {
+                collecting = false;
+            }
+            if (rows.length > 0) {
+                await abortable(active, cancel => native.index_many(encode(rows), cancel, active));
+            }
+        });
+    }
+
     async index(body, {id, fts = true, fuzzy = false, signal} = {}) {
         if (typeof fts !== "boolean" || typeof fuzzy !== "boolean") {
             throw invalid("fts and fuzzy must be booleans");
@@ -1126,6 +1183,28 @@ function sketchStats(raw) {
 }
 
 class BeaverSketch {
+    async batched(callback, {signal} = {}) {
+        if (typeof callback !== "function") throw invalid("batched requires a callback");
+        const manager = this;
+        return onSketch(this, signal, async (native, active) => {
+            const items = [];
+            let collecting = true;
+            try {
+                await beforeAbort(active, () => callback(Object.freeze({
+                    add(item) {
+                        if (!collecting) throw closed();
+                        items.push(sketchItem(manager, item));
+                    },
+                })));
+            } finally {
+                collecting = false;
+            }
+            if (items.length > 0) {
+                await abortable(active, cancel => native.add_many(items, cancel, active));
+            }
+        });
+    }
+
     async add(item, {signal} = {}) {
         const payload = sketchItem(this, item);
         await onSketch(this, signal, (native, active) =>
@@ -1197,6 +1276,133 @@ class BeaverSketch {
     async toBytes({signal} = {}) {
         return onSketch(this, signal, (native, active) =>
             abortable(active, cancel => native.bytes(cancel, active)));
+    }
+}
+
+function vectorName(name) {
+    const value = string(name, "name");
+    if (value.length === 0) throw invalid("vector collection name must be nonempty");
+    return value;
+}
+
+function vectorOptions(options = {}) {
+    if (options === null || typeof options !== "object" || Array.isArray(options)) {
+        throw invalid("vector options must be an object");
+    }
+    const {dim, metric, exactBytes} = options;
+    if (metric !== undefined) {
+        string(metric, "metric");
+        const known = ["euclid", "euclidean", "l2", "cosine", "cos", "ip", "inner", "dot"];
+        if (!known.includes(metric)) throw invalid(`unknown vector metric ${JSON.stringify(metric)}`);
+    }
+    return {
+        dim: dim === undefined ? undefined : integer(dim, 1, 1_000_000, "dim"),
+        metric,
+        exactBytes: exactBytes === undefined ? undefined : integer(exactBytes, 0, Number.MAX_SAFE_INTEGER, "exactBytes"),
+    };
+}
+
+function vectorValues(value, label) {
+    if (!Array.isArray(value) && !ArrayBuffer.isView(value)) {
+        throw invalid(`${label} must be an array of numbers`);
+    }
+    const values = Float32Array.from(value);
+    for (const item of values) {
+        if (!Number.isFinite(item)) throw invalid(`${label} must contain finite numbers`);
+    }
+    return values;
+}
+
+function vectors(context, name, options) {
+    const result = new BeaverVectors();
+    vectorManagers.set(result, {context, name: vectorName(name), options: vectorOptions(options)});
+    return result;
+}
+
+function onVectors(manager, signal, operation) {
+    const {context, name, options} = vectorManagers.get(manager);
+    return context.life.run(async () => {
+        const active = combine(context.signal, signal);
+        checkAbort(active);
+        const native = context.handle.vectors(name, options.dim, options.metric, options.exactBytes);
+        try { return await operation(native, active); }
+        finally { native.free(); }
+    });
+}
+
+class BeaverVectors {
+    async set(id, vector, metadata, {signal} = {}) {
+        const key = string(id, "id");
+        if (key.length === 0) throw invalid("id must be nonempty");
+        const values = vectorValues(vector, "vector");
+        const meta = metadata === undefined || metadata === null ? undefined : encode(metadata, true);
+        await onVectors(this, signal, (native, active) =>
+            abortable(active, cancel => native.set(key, values, meta, cancel, active)));
+    }
+
+    async get(id, {signal} = {}) {
+        const values = await onVectors(this, signal, (native, active) =>
+            abortable(active, cancel => native.get(string(id, "id"), cancel, active)));
+        return Array.from(values);
+    }
+
+    async delete(id, {signal} = {}) {
+        await onVectors(this, signal, (native, active) =>
+            abortable(active, cancel => native.delete(string(id, "id"), cancel, active)));
+    }
+
+    async count({signal} = {}) {
+        return onVectors(this, signal, (native, active) =>
+            abortable(active, cancel => native.count(cancel, active)));
+    }
+
+    async clear({signal} = {}) {
+        await onVectors(this, signal, (native, active) =>
+            abortable(active, cancel => native.clear(cancel, active)));
+    }
+
+    async near(query, {k = 10, recall, exact = false, signal} = {}) {
+        const values = vectorValues(query, "query");
+        const count = integer(k, 1, 1_000_000, "k");
+        if (recall !== undefined && (typeof recall !== "number" || !(recall > 0 && recall <= 1))) {
+            throw invalid("recall must be in (0, 1]");
+        }
+        if (typeof exact !== "boolean") throw invalid("exact must be a boolean");
+        const raw = await onVectors(this, signal, (native, active) =>
+            abortable(active, cancel => native.near(values, count, recall, exact, cancel, active)));
+        return JSON.parse(raw);
+    }
+
+    async calibrate({k = 10, samples = 32, signal} = {}) {
+        const count = integer(k, 1, 1_000_000, "k");
+        const measured = integer(samples, 1, 1_000_000, "samples");
+        const raw = await onVectors(this, signal, (native, active) =>
+            abortable(active, cancel => native.calibrate(count, measured, cancel, active)));
+        return JSON.parse(raw);
+    }
+
+    async createIndex({signal} = {}) {
+        const raw = await onVectors(this, signal, (native, active) =>
+            abortable(active, cancel => native.create_index(cancel, active)));
+        return JSON.parse(raw);
+    }
+
+    async rebuild({signal} = {}) {
+        const raw = await onVectors(this, signal, (native, active) =>
+            abortable(active, cancel => native.rebuild(cancel, active)));
+        return JSON.parse(raw);
+    }
+
+    async config({signal} = {}) {
+        const raw = await onVectors(this, signal, (native, active) =>
+            abortable(active, cancel => native.config(cancel, active)));
+        return JSON.parse(raw);
+    }
+
+    async stats({signal} = {}) {
+        const raw = await onVectors(this, signal, (native, active) =>
+            abortable(active, cancel => native.stats(cancel, active)));
+        return JSON.parse(raw);
     }
 }
 

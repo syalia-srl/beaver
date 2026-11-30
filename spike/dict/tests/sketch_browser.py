@@ -2,7 +2,7 @@
 
 The shared core and the Python binding have their own suites; this checks the
 surface the JavaScript wrapper adds: byte and canonical-JSON items, the two
-dials, merge, clear and the refusal to join a transaction.
+dials, merge, clear and the transaction scope.
 """
 
 import asyncio
@@ -76,9 +76,10 @@ def verify(result):
     assert result["blankName"] == "INVALID_DATA", result
     assert result["badEncoding"] == "INVALID_DATA", result
     assert result["cancelled"] == "CANCELLED", result
+    assert result["scopeUsed"] is True, result
     assert result["bytes"] > 64, result["bytes"]
     assert result["persisted"] is True, result
-    return 28
+    return 29
 
 
 if __name__ == "__main__":

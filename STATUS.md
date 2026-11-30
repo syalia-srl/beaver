@@ -15,6 +15,17 @@ package, not inside it, and does not change what `pip install beaver-db`
 ships today. Modalities ported so far, in order: dict, list, queue, log, blob,
 docs, vectors, sketches. Specs live in `plans/`.
 
+### Modality parity — 2026-11-30
+
+All eight ported modalities now have the same surfaces: the Rust core, the
+Python wheel, a browser manager, transaction support and the coverage pin.
+Vectors gained the browser manager and a transaction scope, and `tx.use()`
+adapts a manager created outside a transaction for every modality, sketches
+included. `.batched()` covers dict, list, log, blob, docs and sketches in
+Python and in the browser. Of the 2.5 consumer surface (#36), dict, list,
+queue, log and sketch are exposed; blob, docs and vectors are the next three.
+`dump`/`load` stay out of scope for vectors and sketches, as they were in 2.5.
+
 ### Sketches — ✅ six slices, on `main`
 
 One 64-byte header and one fixed-size blob per sketch in the same SQLite
@@ -56,18 +67,33 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 | blob at 1M/1% | 1,214,581 B | 1,214,581 B |
 | a million addends end to end | 2.2 s, 100 commits | ≤ 5 s |
 
-Tests: `cargo test --lib` **337 pass, 1 ignored**; the wheel suite **95
-pass**, including nine sketch tests. The shared-core coverage gate now
+Tests: `cargo test --lib` **337 pass, 1 ignored**; the wheel suite **98
+pass**, twelve of them sketch tests. The shared-core coverage gate now
 includes the four sketch modules and the WASM probe exercises them; the union
 is **7,705/7,705 lines and 1,204/1,204 branches**, pinned in
 `coverage/log_core.sh` and `coverage/README.md`.
 
 The browser binding landed as `db.sketch()` in `web/beaver.js` over
 `WebSketch` in `src/web.rs`; `tests/sketch_browser.py` exercises it in
-Chromium. The CLI, server and remote client landed as the 2.5 consumer slice
-(part of #36), and the `error_rate` alias and transactions are in. Nothing else
-is open for sketches; the guide's chapter 12 documents the 3.0 surface beside
-the 2.5 calls the published package still runs.
+Chromium, including `tx.use()` over a sketch created outside the transaction.
+The CLI, server and remote client landed as the 2.5 consumer slice (part of
+#36), and the `error_rate` alias, transactions and `batched()` are in. Nothing
+else is open for sketches; the guide's chapter 12 documents the 3.0 surface
+beside the 2.5 calls the published package still runs.
+
+### Vectors — ✅ on `main`
+
+Four tables in the same file: the released `__beaver_vectors__` rows, a
+configuration row, the graph nodes and the measured recall curve. Exact while
+the values fit `exact_bytes` (48 MiB by default), the graph above it, a
+`recall` target only after `calibrate`. Python and the browser share the
+options and the errors, and a collection joins a transaction. The browser
+binding is `db.vectors()` and `tx.vectors()` in `web/beaver.js` over
+`WebVectors` in `src/web.rs`; `tests/vectors_browser.py` checks 24 assertions
+in Chromium and `tests/batched_browser.py` checks the batch callbacks for
+blobs, docs and sketches. [`VECTORS-GUIDE.html`](spike/dict/VECTORS-GUIDE.html)
+documents both bindings; the coverage gate includes `vectors.rs`,
+`vectors_schema.rs` and `vector_graph.rs`.
 
 ## Engine — Phase 1 of design doc
 
@@ -96,7 +122,7 @@ the 2.5 calls the published package still runs.
 | JSONL streaming dump+load | #18 | ✅ on six primary managers | Both directions stream; dump via async generator, load line-by-line. Blob JSONL always carries the payload. Smoke: 1k log entries round-trip. |
 | YAML dump+load | #18 | ⏸ deferred to 2.1 | JSON + JSONL satisfy the ETL story; YAML is a human-readable nicety, parked unless requested. |
 | HNSW vector strategy | #28 | ⏸ deferred indefinitely | Numpy-only constraint: no `hnswlib` / `faiss` / compiled-wheel deps. Unfreezes only if/when we design a pure-numpy ANN beating LSH on >100k. Linear + LSH are the only vector strategies 2.0 ships. |
-| SID consumers (CLI / Server / Client) | #36 | ✅ slice 4 (dict + list + queue + log + sketch) | Slice 1: 8 dict methods. Slice 2: generalized `_router_for_manager` with path-param coercion (`int`, `float`, `Union[int, slice]`); NamedTuple results serialized as dicts; 11 list + 5 queue methods. Slice 3: 4 log methods (log/range/count/clear), recursive NamedTuple serialization for `range()` returning `list[LogEntry]`. Slice 4: 4 sketch methods (add/contains/count/clear); `capacity` and `error_rate` travel as factory query parameters and the server builds a fresh manager per request, because the 2.5 cache keys on the name alone (#43). Round-trip end-to-end via CLI `beaver {dict,list,queue,log,sketch} ...`. Remaining managers: blob, docs, vectors, channels, graphs, events. |
+| SID consumers (CLI / Server / Client) | #36 | ✅ slice 4 (dict + list + queue + log + sketch) | Slice 1: 8 dict methods. Slice 2: generalized `_router_for_manager` with path-param coercion (`int`, `float`, `Union[int, slice]`); NamedTuple results serialized as dicts; 11 list + 5 queue methods. Slice 3: 4 log methods (log/range/count/clear), recursive NamedTuple serialization for `range()` returning `list[LogEntry]`. Slice 4: 4 sketch methods (add/contains/count/clear); `capacity` and `error_rate` travel as factory query parameters. The manager cache now keys on the factory arguments (#43), so the server no longer needs a fresh manager per request. Dict secrets travel in an `X-Beaver-Secret` header and logs accept `indexed`, and remote `queue.get()`/`log.range()` rebuild `QueueItem`/`LogEntry` (#50). Round-trip end-to-end via CLI `beaver {dict,list,queue,log,sketch} ...`. Remaining managers: blob, docs, vectors, channels, graphs, events. |
 | CLI admin commands | #15 | ❌ none | Layered on top of #36. Phase 2 work. |
 | Concurrency tests | #19 Phase 3 | ✅ | `tests/concurrency/` covers cross-process lock mutual exclusion, list-push contention, log reader/writer race, and `.batched()` transactional isolation. 4 tests, ~16s wall-clock. `make test-concurrency` runs the suite. |
 | API/CLI tests | #19 Phase 4 | ❌ none | Blocked on #36. Phase 2 work. |
@@ -105,7 +131,7 @@ the 2.5 calls the published package still runs.
 
 | Metric | Value |
 |---|---|
-| Unit tests | 259 passing |
+| Unit tests | 376 passing |
 | Integration tests | 2 passing (`test_sync.py`, `test_server_subprocess.py`) |
 | Concurrency tests | 4 passing (`tests/concurrency/`) |
 | Total coverage | 88% |

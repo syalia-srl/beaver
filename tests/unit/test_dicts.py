@@ -252,3 +252,24 @@ async def test_encrypted_dict_iteration_as_first_op_decrypts(db_path):
     items = sorted([(k, v["v"]) async for k, v in d3.items()])
     assert items == [("k1", 1), ("k2", 2)]
     await db3.close()
+
+
+@pytest.mark.asyncio
+async def test_factory_arguments_select_a_distinct_manager(tmp_path):
+    db = AsyncBeaverDB(str(tmp_path / "shapes.db"))
+    await db.connect()
+    plain = db.dict("vault")
+    vault = db.dict("vault", secret="s3")
+    assert plain is not vault
+    assert db.dict("vault", secret="s3") is vault
+
+    await vault.set("k", {"v": 1})
+    with pytest.raises(ValueError, match="is encrypted"):
+        await plain.get("k")
+
+    audit = db.log("audit", indexed=["actor"])
+    bare = db.log("audit")
+    assert audit is not bare
+    assert audit._indexed == ["actor"]
+    assert bare._indexed == []
+    await db.close()

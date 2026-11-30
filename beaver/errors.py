@@ -46,7 +46,13 @@ _HTTP_CODES: dict[type[Exception], int] = {
 
 def envelope_from_exception(exc: BaseException) -> ErrorEnvelope:
     """Build a wire envelope from any exception. Class name is taken from type(exc)."""
-    return ErrorEnvelope(error=type(exc).__name__, message=str(exc), detail=None)
+    # str(KeyError("x")) is "'x'", and the client's KeyError would quote it
+    # again. The key message travels as the argument, unquoted.
+    if isinstance(exc, KeyError) and exc.args:
+        message = str(exc.args[0])
+    else:
+        message = str(exc)
+    return ErrorEnvelope(error=type(exc).__name__, message=message, detail=None)
 
 
 def http_code_for(exc: BaseException) -> int:

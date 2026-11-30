@@ -64,6 +64,29 @@ def _stats(pairs) -> dict:
     }
 
 
+class AsyncSketchBatch:
+    """Buffer adds and send them in one ``add_many`` call on exit."""
+
+    def __init__(self, manager: "AsyncBeaverSketch"):
+        self._manager = manager
+        self._pending: list[bytes] = []
+
+    def add(self, item) -> None:
+        self._pending.append(self._manager._encode(item))
+
+    def __len__(self) -> int:
+        return len(self._pending)
+
+    async def __aenter__(self) -> "AsyncSketchBatch":
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        if exc_type is not None or not self._pending:
+            return
+        pending, self._pending = self._pending, []
+        await self._manager.add_many(pending)
+
+
 class AsyncBeaverSketch:
     """One approximate set: a filter, registers, or both.
 
@@ -135,6 +158,10 @@ class AsyncBeaverSketch:
 
     async def add_many(self, items: Iterable) -> None:
         await self._handle().add_many([self._encode(item) for item in items])
+
+    def batched(self) -> "AsyncSketchBatch":
+        """Buffer adds and flush them in one call on exit."""
+        return AsyncSketchBatch(self)
 
     async def contains(self, item, *, cached: bool = False) -> bool:
         return await self._handle().contains(self._encode(item), cached=cached)
