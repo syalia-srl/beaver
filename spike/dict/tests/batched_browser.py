@@ -49,15 +49,19 @@ async def run():
 
 
 def verify(result):
-    assert result["blobCount"] == 2, result
-    assert result["blobData"] == [1, 2, 3], result
-    assert result["blobMetadata"] == {"kind": "a"}, result
-    assert result["docCount"] == 2, result
-    assert result["docTitle"] == "alpha", result
-    assert result["seenHits"] == [True, True, False], result
-    assert result["stopped"] == "stop", result
-    assert result["discardedHits"] is False, result
-    return 9
+    checks = [
+        (result["blobCount"], 2),
+        (result["blobData"], [1, 2, 3]),
+        (result["blobMetadata"], {"kind": "a"}),
+        (result["docCount"], 2),
+        (result["docTitle"], "alpha"),
+        (result["seenHits"], [True, True, False]),
+        (result["stopped"], "stop"),
+        (result["discardedHits"], False),
+    ]
+    for actual, expected in checks:
+        assert actual == expected, (actual, expected, result)
+    return len(checks)
 
 
 if __name__ == "__main__":
