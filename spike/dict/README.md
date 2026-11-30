@@ -74,6 +74,9 @@ wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/debug/
 playwright install chromium
 python tests/browser.py
 python tests/browser_exchange.py
+python tests/sketch_browser.py
+python tests/vectors_browser.py
+python tests/batched_browser.py
 ```
 
 Set CHROMIUM to use an existing Chromium executable. To compare against the
@@ -100,8 +103,9 @@ log.append_at(serde_json::json!({"actor": "reader"}), Some(1.0)).await?;
 let page = log.range(beaver_dict::LogRange::new().limit(10)).await?;
 ```
 
-The log slice has no gate script yet; measure its three modules by hand as
-[LOG-VALIDATION.html](LOG-VALIDATION.html) documents:
+The log slice has no gate of its own: the shared-core gate covers its modules
+inside the 7,705-line pin. To measure the three sources alone, run the native
+lane by hand as [LOG-VALIDATION.html](LOG-VALIDATION.html) documents:
 
 ```bash
 # instrumented `cargo test --test log --test log_process -- --include-ignored`,
@@ -152,6 +156,33 @@ fuzzy search counts matching trigrams. Filters compile to `json_extract` and are
 a full scan, as in 2.5. Load rebuilds the full-text index only, because a dump
 carries documents and not their trigrams. The browser compiles FTS5 into its
 WASM SQLite, so both indexes work offline.
+
+## Vector collections
+
+`Database::vectors(name)` opens or creates a collection in the released
+`__beaver_vectors__` table, with a configuration row, a graph of nodes and a
+measured recall curve beside it. Below `exact_bytes` (48 MiB by default) a
+search scans; above it the graph answers. The [vector guide](VECTORS-GUIDE.html)
+covers the options, both bindings, transactions, the error mapping and the
+validation commands.
+
+```rust
+let emb = db.vectors_with("emb", beaver_dict::VectorOptions {
+    dim: Some(4),
+    ..Default::default()
+})?;
+emb.set_with("a", vec![1.0, 0.0, 0.0, 0.0], Some(r#"{"kind":"a"}"#.into())).await?;
+let found = emb.near(vec![1.0, 0.0, 0.0, 0.0], beaver_dict::Near::k(2)).await?;
+assert_eq!(found.hits[0].id, "a");
+```
+
+## Sketches
+
+`Database::sketch(name, SketchOptions::default())` stores one 64-byte header and
+one fixed-size payload in the same file, with separate membership and count
+dials, a flush window and `merge`. The design and its measured numbers are in
+[the spec](../../plans/2026-11-30-sketches-design.html); chapter 12 of the
+guide documents the 3.0 surface beside the 2.5 calls.
 
 ## Dictionary contract and verification
 

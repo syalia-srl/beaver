@@ -149,3 +149,33 @@ async def test_error_rate_is_the_alias_for_both_dials(tmp_path):
         assert stats["hll"]["error"] == pytest.approx(0.02)
         with pytest.raises(ValueError, match="either error_rate"):
             db.sketch("both", membership=0.01, error_rate=0.02)
+
+
+@pytest.mark.asyncio
+async def test_batched_flushes_in_one_call(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "batch.db") as db:
+        seen = db.sketch("batched", capacity=10_000)
+        async with seen.batched() as batch:
+            for index in range(500):
+                batch.add(f"id-{index}")
+            assert len(batch) == 500
+        await seen.flush()
+        assert await seen.contains("id-0")
+        assert await seen.contains("id-499")
+        assert 400 <= await seen.count() <= 600
+
+        lost = db.sketch("lost", capacity=10_000)
+        with pytest.raises(RuntimeError):
+            async with lost.batched() as batch:
+                batch.add("never-written")
+                raise RuntimeError("roll back")
+        assert not await lost.contains("never-written")
+
+
+@pytest.mark.asyncio
+async def test_batched_rejects_an_item_the_sketch_cannot_hash(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "batch-raw.db") as db:
+        raw = db.sketch("raw", capacity=10_000)
+        with pytest.raises(TypeError, match="encoding='json'"):
+            async with raw.batched() as batch:
+                batch.add({"a": 1})

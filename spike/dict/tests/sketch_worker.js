@@ -104,6 +104,12 @@ self.onmessage = async ({data: {path}}) => {
                 cancelled = error.code;
             }
 
+            const reused = db.sketch("reused", {capacity: 1_000, membership: 0.01});
+            await db.transaction(async tx => {
+                await tx.use(reused).add("via-scope");
+            });
+            const scopeUsed = await reused.contains("via-scope");
+
             const durable = db.sketch("durable", {capacity: 1_000, membership: 0.01});
             await durable.add("kept");
             const bytes = await durable.toBytes();
@@ -139,6 +145,7 @@ self.onmessage = async ({data: {path}}) => {
                 blankName,
                 badEncoding,
                 cancelled,
+                scopeUsed,
                 bytes: bytes.length,
             };
         } finally {

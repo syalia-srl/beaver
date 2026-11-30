@@ -139,6 +139,22 @@ impl Db {
         self.0.sketch(name, options).map(WebSketch).map_err(error)
     }
 
+    pub fn vectors(
+        &self,
+        name: &str,
+        dim: Option<f64>,
+        metric: Option<String>,
+        exact_bytes: Option<f64>,
+    ) -> WebResult<WebVectors> {
+        let options = vector_options(dim, metric, exact_bytes)?;
+        let collection = if options.explicit {
+            self.0.vectors_with(name, options)
+        } else {
+            self.0.vectors(name)
+        };
+        collection.map(WebVectors).map_err(error)
+    }
+
     pub fn log(&self, name: &str, indexed: Vec<String>) -> WebResult<WebLog> {
         let log = if indexed.is_empty() {
             self.0.log(name)
@@ -201,6 +217,22 @@ impl Tx {
     ) -> WebResult<WebSketch> {
         let options = sketch_options(capacity, membership, count, encoding, flush_every)?;
         self.0.sketch(name, options).map(WebSketch).map_err(error)
+    }
+
+    pub fn vectors(
+        &self,
+        name: &str,
+        dim: Option<f64>,
+        metric: Option<String>,
+        exact_bytes: Option<f64>,
+    ) -> WebResult<WebVectors> {
+        let options = vector_options(dim, metric, exact_bytes)?;
+        let collection = if options.explicit {
+            self.0.vectors_with(name, options)
+        } else {
+            self.0.vectors(name)
+        };
+        collection.map(WebVectors).map_err(error)
     }
 
     pub async fn encrypted_dict(
@@ -617,6 +649,30 @@ impl WebBlob {
         cancellable(cancel, signal, async { self.0.set_raw(key, data).await }).await
     }
 
+    pub async fn put_many(
+        &self,
+        rows: js_sys::Array,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        let mut items = Vec::with_capacity(rows.length() as usize);
+        for row in rows.iter() {
+            let row = js_sys::Array::from(&row);
+            let key = row
+                .get(0)
+                .as_string()
+                .ok_or_else(|| error(Error::Invalid("blob key must be a string".into())))?;
+            let data = js_sys::Uint8Array::new(&row.get(1)).to_vec();
+            let metadata = row.get(2).as_string();
+            items.push((key, data, metadata));
+        }
+        let blob = self.0.clone();
+        cancellable(cancel, signal, async move {
+            blob.load_raw(LoadStrategy::Append, items).await
+        })
+        .await
+    }
+
     pub async fn delete(
         &self,
         key: String,
@@ -721,6 +777,23 @@ impl WebDocs {
             let id = id.unwrap_or_default();
             self.0.index_raw(id.clone(), body, fts, fuzzy).await?;
             Ok(id)
+        })
+        .await
+    }
+
+    pub async fn index_many(
+        &self,
+        rows: String,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        let docs = self.0.clone();
+        cancellable(cancel, signal, async move {
+            let items: Vec<(String, String, bool, bool)> = serde_json::from_str(&rows)?;
+            for (_, body, _, _) in &items {
+                validate_portable_json(body.as_bytes())?;
+            }
+            docs.index_many_raw(items).await
         })
         .await
     }
@@ -902,6 +975,51 @@ fn doc_sort(sort: &str) -> Result<Vec<(String, Order)>> {
         .collect()
 }
 
+fn vector_options(
+    dim: Option<f64>,
+    metric: Option<String>,
+    exact_bytes: Option<f64>,
+) -> WebResult<VectorOptions> {
+    let mut options = VectorOptions::default();
+    if let Some(dim) = dim {
+        if !dim.is_finite() || dim <= 0.0 || dim.fract() != 0.0 {
+            return Err(error(Error::Invalid(
+                "vector dim must be a positive integer".into(),
+            )));
+        }
+        options.dim = Some(dim as usize);
+    }
+    if let Some(metric) = metric.as_deref() {
+        options.metric = Metric::parse(metric).map_err(error)?;
+    }
+    if let Some(exact_bytes) = exact_bytes {
+        if !exact_bytes.is_finite() || exact_bytes < 0.0 || exact_bytes.fract() != 0.0 {
+            return Err(error(Error::Invalid(
+                "vector exact_bytes must be a nonnegative integer".into(),
+            )));
+        }
+        options.exact_bytes = exact_bytes as usize;
+    }
+    options.explicit = dim.is_some() || metric.is_some() || exact_bytes.is_some();
+    Ok(options)
+}
+
+fn vector_count(value: f64, label: &str) -> Result<usize> {
+    if !value.is_finite() || value < 1.0 || value.fract() != 0.0 || value > 1_000_000.0 {
+        return Err(Error::Invalid(format!(
+            "vector {label} must be a positive integer"
+        )));
+    }
+    Ok(value as usize)
+}
+
+fn metadata_value(text: Option<String>) -> serde_json::Value {
+    match text {
+        Some(text) => serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)),
+        None => serde_json::Value::Null,
+    }
+}
+
 fn sketch_options(
     capacity: Option<f64>,
     membership: Option<f32>,
@@ -1071,6 +1189,224 @@ impl WebSketch {
     pub async fn bytes(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<Vec<u8>> {
         let sketch = self.0.clone();
         cancellable(cancel, signal, async move { sketch.bytes().await }).await
+    }
+}
+
+#[wasm_bindgen]
+pub struct WebVectors(Vectors);
+
+#[wasm_bindgen]
+impl WebVectors {
+    pub async fn set(
+        &self,
+        id: String,
+        vector: Vec<f32>,
+        metadata: Option<String>,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        let collection = self.0.clone();
+        cancellable(cancel, signal, async move {
+            collection.set_with(&id, vector, metadata).await
+        })
+        .await
+    }
+
+    pub async fn get(
+        &self,
+        id: String,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<Vec<f32>> {
+        let collection = self.0.clone();
+        cancellable(cancel, signal, async move {
+            collection.get(&id).await
+        })
+        .await
+    }
+
+    pub async fn delete(
+        &self,
+        id: String,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        let collection = self.0.clone();
+        cancellable(cancel, signal, async move {
+            collection.delete(&id).await
+        })
+        .await
+    }
+
+    pub async fn count(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<f64> {
+        let collection = self.0.clone();
+        cancellable(cancel, signal, async move {
+            Ok(collection.count().await? as f64)
+        })
+        .await
+    }
+
+    pub async fn clear(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<()> {
+        let collection = self.0.clone();
+        cancellable(cancel, signal, async move {
+            collection.clear().await
+        })
+        .await
+    }
+
+    pub async fn near(
+        &self,
+        query: Vec<f32>,
+        k: f64,
+        recall: Option<f32>,
+        exact: bool,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<String> {
+        let collection = self.0.clone();
+        cancellable(cancel, signal, async move {
+            let k = vector_count(k, "k")?;
+            let options = if exact {
+                Near::exact(k)
+            } else if let Some(recall) = recall {
+                Near::recall(k, recall)
+            } else {
+                Near::k(k)
+            };
+            let found = collection.near(query, options).await?;
+            let hits = found
+                .hits
+                .into_iter()
+                .map(|hit| {
+                    serde_json::json!({
+                        "id": hit.id,
+                        "distance": hit.distance,
+                        "metadata": metadata_value(hit.metadata),
+                    })
+                })
+                .collect::<Vec<_>>();
+            Ok(serde_json::json!({
+                "hits": hits,
+                "stats": {
+                    "exact": found.stats.exact,
+                    "ef": found.stats.ef,
+                    "visited": found.stats.visited,
+                    "recall": found.stats.recall_estimate,
+                    "saturated": found.stats.saturated,
+                    "filter_walk": found.stats.filter_walk,
+                    "millis": found.stats.millis,
+                },
+            })
+            .to_string())
+        })
+        .await
+    }
+
+    pub async fn calibrate(
+        &self,
+        k: f64,
+        samples: f64,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<String> {
+        let collection = self.0.clone();
+        cancellable(cancel, signal, async move {
+            let curve = collection
+                .calibrate(vector_count(k, "k")?, vector_count(samples, "samples")?)
+                .await?;
+            let points = curve
+                .points
+                .into_iter()
+                .map(|point| {
+                    serde_json::json!({
+                        "ef": point.ef,
+                        "recall": point.recall,
+                        "sd": point.sd,
+                        "p95_us": point.p95_us,
+                        "samples": point.samples,
+                    })
+                })
+                .collect::<Vec<_>>();
+            Ok(serde_json::json!({
+                "k": curve.k,
+                "samples": curve.samples,
+                "points": points,
+                "millis": curve.millis,
+            })
+            .to_string())
+        })
+        .await
+    }
+
+    pub async fn create_index(
+        &self,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<String> {
+        let collection = self.0.clone();
+        cancellable(cancel, signal, async move {
+            let report = collection.create_index().await?;
+            Ok(serde_json::json!({
+                "nodes": report.nodes,
+                "scale": report.scale,
+                "millis": report.millis,
+            })
+            .to_string())
+        })
+        .await
+    }
+
+    pub async fn rebuild(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<String> {
+        let collection = self.0.clone();
+        cancellable(cancel, signal, async move {
+            let report = collection.rebuild().await?;
+            Ok(serde_json::json!({
+                "nodes": report.nodes,
+                "scale": report.scale,
+                "millis": report.millis,
+            })
+            .to_string())
+        })
+        .await
+    }
+
+    pub async fn config(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<String> {
+        let collection = self.0.clone();
+        cancellable(cancel, signal, async move {
+            let config = collection.config().await?;
+            Ok(serde_json::json!({
+                "dim": config.dim,
+                "metric": config.metric.as_str(),
+                "m": config.m,
+                "ef_construction": config.ef_construction,
+                "exact_bytes": config.exact_bytes,
+            })
+            .to_string())
+        })
+        .await
+    }
+
+    pub async fn stats(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<String> {
+        let collection = self.0.clone();
+        cancellable(cancel, signal, async move {
+            let stats = collection.stats().await?;
+            Ok(serde_json::json!({
+                "collection": stats.collection,
+                "dim": stats.dim,
+                "metric": stats.metric,
+                "count": stats.count,
+                "tier": stats.tier,
+                "exact_bytes": stats.exact_bytes,
+                "indexed": stats.indexed,
+                "tombstones": stats.tombstones,
+                "legacy_lsh": stats.legacy_lsh,
+                "arena_bytes": stats.arena_bytes,
+                "calibrated": stats.calibrated,
+                "stale": stats.stale,
+            })
+            .to_string())
+        })
+        .await
     }
 }
 

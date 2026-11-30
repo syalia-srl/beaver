@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vector collections in the 3.0 core</title>
+<style>
+  :root { color-scheme: light dark; --ink: #1d1b18; --paper: #faf8f4; --muted: #6f6b62; --rule: #d9d4ca; --accent: #8a3b12; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #e9e4da; --paper: #171614; --muted: #a49e92; --rule: #3a3731; --accent: #e08a5a; } }
+  body { max-width: 46rem; margin: 3rem auto; padding: 0 1.2rem 4rem; background: var(--paper); color: var(--ink);
+         font: 17px/1.6 Charter, "Iowan Old Style", Georgia, serif; }
+  h1 { font-size: 2rem; line-height: 1.15; margin-bottom: .3rem; }
+  h2 { font-size: 1.2rem; margin-top: 2.2rem; border-bottom: 1px solid var(--rule); padding-bottom: .3rem; }
+  p, li { max-width: 42rem; }
+  .sub { color: var(--muted); margin-top: 0; }
+  code { font: .88em/1.4 "SFMono-Regular", Consolas, monospace; background: color-mix(in srgb, var(--rule) 35%, transparent); padding: .1em .3em; border-radius: .2em; }
+  pre { background: color-mix(in srgb, var(--rule) 22%, transparent); padding: .9rem 1rem; overflow-x: auto; border-radius: .35rem; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .95rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--rule); padding: .45rem .5rem; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .note { border-left: 3px solid var(--accent); padding-left: .9rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<h1>Vector collections in the 3.0 core</h1>
+<p class="sub">Exact while it fits, a graph when it does not, and the same four tables in the SQLite file. This guide covers the Rust, Python and browser surfaces that run beside the 2.5 package.</p>
+
+<h2>What is stored</h2>
+<p>A collection keeps its rows in the released <code>__beaver_vectors__</code> table, so a 2.5 file opens and its vectors are readable. Three side tables are created on a writable open and merely checked on a read-only one: <code>__beaver_vector_config__</code> (dimension, metric, graph parameters, precision), <code>__beaver_vector_nodes__</code> (the graph, one row per node) and <code>__beaver_vector_calibration__</code> (the measured recall curve per <code>k</code> and <code>ef</code>). The 2.5 LSH tables are left untouched and are not used.</p>
+<p>The collection is created with the first write. Options apply then; an existing collection keeps its dimension and metric, and asks for <code>dim</code> or <code>metric</code> that disagree are refused by name instead of being reinterpreted.</p>
+
+<h2>Opening a collection</h2>
+<table>
+  <tr><th>Option</th><th>Meaning</th></tr>
+  <tr><td><code>dim</code></td><td>Vector length. Fixed by the first vector when omitted.</td></tr>
+  <tr><td><code>metric</code></td><td><code>euclid</code>, <code>cosine</code> (default) or <code>ip</code>. The aliases <code>l2</code>, <code>cos</code>, <code>inner</code> and <code>dot</code> are accepted.</td></tr>
+  <tr><td><code>exactBytes</code> / <code>exact_bytes</code></td><td>How many bytes of values are scanned exactly before the graph answers. 48 MiB by default.</td></tr>
+</table>
+
+<h2>Python</h2>
+<pre><code>from beaver_spike import AsyncBeaverDB
+
+async with AsyncBeaverDB("app.db") as db:
+    emb = db.vectors("emb", dim=4, metric="cosine", exact_bytes=8 * 1024 * 1024)
+    await emb.set("a", [1, 0, 0, 0], {"kind": "a"})
+    await emb.set("b", [0, 1, 0, 0])
+    hits, stats = await emb.near([1, 0, 0, 0], k=2)
+    print(hits[0].id, hits[0].distance, hits[0].metadata, stats["exact"])</code></pre>
+<p>The surface is <code>set</code>, <code>get</code>, <code>delete</code>, <code>count</code>, <code>clear</code>, <code>near</code>, <code>calibrate</code>, <code>create_index</code>, <code>rebuild</code>, <code>config</code> and <code>stats</code>. <code>near</code> takes <code>k</code>, <code>recall</code> (needs <code>calibrate</code> first) and <code>exact=True</code>. It returns a list of <code>VectorHit(id, distance, metadata)</code> and a stats dictionary.</p>
+<p>Inside <code>async with db.transaction():</code> the same <code>db.vectors(...)</code> call joins the transaction. A rollback removes the vectors, the graph rows and the configuration written in that scope.</p>
+
+<h2>JavaScript</h2>
+<pre><code>import {AsyncBeaverDB} from "./web/beaver.js";
+
+const db = await new AsyncBeaverDB("/app.db").connect();
+const emb = db.vectors("emb", {dim: 4, metric: "cosine", exactBytes: 8 * 1024 * 1024});
+await emb.set("a", [1, 0, 0, 0], {kind: "a"});
+const {hits, stats} = await emb.near([1, 0, 0, 0], {k: 2});
+console.log(hits[0].id, hits[0].distance, hits[0].metadata, stats.exact);</code></pre>
+<p>The wrapper exposes <code>set</code>, <code>get</code>, <code>delete</code>, <code>count</code>, <code>clear</code>, <code>near</code>, <code>calibrate</code>, <code>createIndex</code>, <code>rebuild</code>, <code>config</code> and <code>stats</code>. <code>near</code> and <code>stats</code> return plain objects; metadata is parsed JSON or <code>null</code>.</p>
+<pre><code>await db.transaction(async tx =&gt; {
+    await tx.vectors("emb", {dim: 4}).set("c", [0, 0, 1, 0]);
+    const reused = tx.use(emb);
+    await reused.set("d", [0, 0, 0, 1]);
+});</code></pre>
+<p><code>tx.vectors(...)</code> opens a collection on the transaction. <code>tx.use(manager)</code> adapts a collection created outside the transaction, for every modality, and keeps its options.</p>
+
+<h2>Search semantics</h2>
+<ul>
+  <li>Below <code>exactBytes</code>, <code>near</code> scans every vector and <code>stats.exact</code> is true.</li>
+  <li>Above it, the graph answers and <code>stats</code> reports <code>ef</code>, <code>visited</code>, <code>saturated</code> and the measured <code>recall</code> when one exists.</li>
+  <li><code>exact: true</code> forces the scan at any size. <code>recall</code> asks the engine for a measured share of the true top <code>k</code> and fails with a <code>KeyError</code> until <code>calibrate</code> has stored a curve.</li>
+  <li><code>create_index</code> builds the graph from the stored values; <code>rebuild</code> drops tombstones and renumbers nodes.</li>
+</ul>
+
+<h2>Batches</h2>
+<p>Blobs, documents and sketches accept the 2.5 <code>.batched()</code> scope in Python and JavaScript. The callback collects writes and the manager applies them in one call; a callback that raises writes nothing.</p>
+<pre><code>await notes.batched(batch =&gt; {
+    batch.index({title: "alpha"}, {id: "a"});
+    batch.index({title: "beta"}, {id: "b", fuzzy: true});
+});</code></pre>
+
+<h2>Errors</h2>
+<table>
+  <tr><th>Code</th><th>When</th></tr>
+  <tr><td><code>INVALID_DATA</code></td><td>An unknown metric, a nonpositive dimension, a vector with a bad length, or a value that is not finite.</td></tr>
+  <tr><td><code>MISSING_KEY</code></td><td><code>get</code> on an absent id.</td></tr>
+  <tr><td><code>CANCELLED</code></td><td>The signal was aborted before the call finished.</td></tr>
+  <tr><td><code>UNSUPPORTED_SCHEMA</code></td><td>A side table or index exists with another shape.</td></tr>
+</table>
+
+<h2>Validation</h2>
+<pre><code>cargo test --lib
+python -m pytest -q -o asyncio_mode=auto tests/test_python_vectors.py
+CHROMIUM=/path/to/chrome python tests/vectors_browser.py</code></pre>
+<p>The browser test covers options, exact search, metadata, delete, the transaction scope, <code>tx.use</code> and a reopen over OPFS. The core coverage gate includes <code>vectors.rs</code>, <code>vectors_schema.rs</code> and <code>vector_graph.rs</code>; the web binding is out of scope, as for the other modalities.</p>
+</body>
+</html>
