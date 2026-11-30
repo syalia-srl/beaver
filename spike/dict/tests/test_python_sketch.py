@@ -138,3 +138,14 @@ async def test_a_sketch_joins_a_transaction_and_a_rollback_discards_it(tmp_path)
         assert await seen.contains("committed")
         assert not await seen.contains("discarded")
         assert 1 <= await seen.count() <= 2
+
+
+async def test_error_rate_is_the_alias_for_both_dials(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "alias.db") as db:
+        old = db.sketch("old", capacity=10_000, error_rate=0.02)
+        await old.add("a")
+        stats = await old.stats()
+        assert stats["bloom"]["membership_error"] == pytest.approx(0.02)
+        assert stats["hll"]["error"] == pytest.approx(0.02)
+        with pytest.raises(ValueError, match="either error_rate"):
+            db.sketch("both", membership=0.01, error_rate=0.02)
