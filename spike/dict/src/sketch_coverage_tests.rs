@@ -231,3 +231,139 @@ fn the_sizing_formulas_hold_their_bounds() {
     assert!(Sketch::new(SketchOptions::membership_only(10, 0.0)).is_err());
     assert!(Sketch::new(SketchOptions::count_only(1.5)).is_err());
 }
+
+mod schema {
+    use crate::{Database, Sketch, SketchOptions};
+
+    fn path(file: &tempfile::NamedTempFile) -> String {
+        file.path().display().to_string()
+    }
+
+    fn raw(path: &str) -> rusqlite::Connection {
+        rusqlite::Connection::open(path).unwrap()
+    }
+
+    fn tables(path: &str) -> Vec<String> {
+        let connection = raw(path);
+        let mut statement = connection
+            .prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
+            .unwrap();
+        statement
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn opening_a_file_creates_both_tables() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let names = tables(&path(&file));
+        assert!(names.contains(&"__beaver_sketches__".to_string()), "{names:?}");
+        assert!(
+            names.contains(&"__beaver_sketch_state__".to_string()),
+            "{names:?}"
+        );
+        assert!(db.legacy_sketches().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_stored_sketch_loads_back() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut sketch = Sketch::new(SketchOptions::default()).unwrap();
+        sketch.add(b"<1@mail.example>");
+        let bytes = sketch.to_bytes();
+
+        let db = Database::open(path(&file)).await.unwrap();
+        drop(db);
+        raw(&path(&file))
+            .execute(
+                "INSERT INTO __beaver_sketches__(name,type,capacity,error_rate,data)
+                 VALUES ('seen','approx_set',1000000,0.01,?1)",
+                [&bytes],
+            )
+            .unwrap();
+
+        let db = Database::open(path(&file)).await.unwrap();
+        let loaded = db.sketch_value("seen").await.unwrap().unwrap();
+        assert!(loaded.contains(b"<1@mail.example>").unwrap());
+        assert_eq!(loaded.to_bytes(), bytes);
+        assert!(db.sketch_value("absent").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_two_five_payload_is_moved_aside_not_read() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        drop(db);
+        let old = vec![0xABu8; 1_000];
+        raw(&path(&file))
+            .execute(
+                "INSERT INTO __beaver_sketches__(name,type,capacity,error_rate,data)
+                 VALUES ('legacy','approx_set',1000,0.01,?1)",
+                [&old],
+            )
+            .unwrap();
+
+        let db = Database::open(path(&file)).await.unwrap();
+        assert!(db.sketch_value("legacy").await.unwrap().is_none());
+        let moved = db.legacy_sketches().await.unwrap();
+        assert_eq!(moved, vec![("legacy".to_string(), 1_000)]);
+        let live: i64 = raw(&path(&file))
+            .query_row("SELECT count(*) FROM __beaver_sketches__", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(live, 0);
+    }
+
+    #[tokio::test]
+    async fn a_payload_that_was_not_moved_is_refused_by_name() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        raw(&path(&file))
+            .execute(
+                "INSERT INTO __beaver_sketches__(name,type,capacity,error_rate,data)
+                 VALUES ('late','approx_set',1000,0.01,?1)",
+                [vec![0u8; 64]],
+            )
+            .unwrap();
+        let error = db.sketch_value("late").await.unwrap_err().to_string();
+        assert!(error.contains("3.0 upgrade"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_foreign_table_is_refused_instead_of_read() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        raw(&path(&file))
+            .execute_batch("CREATE TABLE __beaver_sketches__(name TEXT, other TEXT)")
+            .unwrap();
+        let error = Database::open(path(&file)).await.err().expect("the file opened").to_string();
+        assert!(error.contains("unexpected columns"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_view_in_place_of_the_table_is_refused() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        raw(&path(&file))
+            .execute_batch(
+                "CREATE VIEW __beaver_sketches__ AS SELECT 'a' AS name, 'b' AS type,
+                 0 AS capacity, 0.0 AS error_rate, x'' AS data",
+            )
+            .unwrap();
+        let error = Database::open(path(&file)).await.err().expect("the file opened").to_string();
+        assert!(error.contains("expected a table"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_foreign_state_table_is_refused() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        drop(Database::open(path(&file)).await.unwrap());
+        raw(&path(&file))
+            .execute_batch("DROP TABLE __beaver_sketch_state__; CREATE TABLE __beaver_sketch_state__(name TEXT, nope TEXT)")
+            .unwrap();
+        let error = Database::open(path(&file)).await.err().expect("the file opened").to_string();
+        assert!(error.contains("__beaver_sketch_state__"), "{error}");
+    }
+}

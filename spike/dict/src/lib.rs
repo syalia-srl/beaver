@@ -19,6 +19,7 @@ mod queue_schema;
 mod security;
 mod sketch;
 mod sketch_format;
+mod sketch_schema;
 mod vector_graph;
 mod vectors;
 mod vectors_schema;
@@ -192,6 +193,21 @@ impl Database {
     pub async fn synchronous(&self) -> Result<i64> {
         let connection = self.connection.lock().await;
         Ok(connection.pragma_query_value(None, "synchronous", |row| row.get(0))?)
+    }
+
+    /// One stored sketch, parsed from its blob; `None` when the name has no
+    /// row. A 2.5 payload is refused here, naming the upgrade, rather than
+    /// read as if it had a header.
+    pub async fn sketch_value(&self, name: &str) -> Result<Option<Sketch>> {
+        let connection = self.connection.lock().await;
+        sketch_schema::load(&connection, name)
+    }
+
+    /// The sketches a 2.5 file left behind, moved aside by the upgrade: the
+    /// name and the payload size. Empty when the file had none.
+    pub async fn legacy_sketches(&self) -> Result<Vec<(String, i64)>> {
+        let connection = self.connection.lock().await;
+        sketch_schema::legacy(&connection)
     }
 
     /// None reserves the connection without opening a long-lived transaction.
@@ -602,6 +618,7 @@ fn initialize(connection: &Connection, write: bool) -> Result<bool> {
         || !blob_schema::initialize(&transaction, write)?
         || !docs_schema::initialize(&transaction, write)?
         || !vectors_schema::initialize(&transaction, write)?
+        || !sketch_schema::initialize(&transaction, write)?
     {
         return Ok(false);
     }
