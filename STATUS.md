@@ -1,13 +1,69 @@
-# beaver v2.0 — current status
+# beaver — current status
 
-Living inventory of what's real vs missing through the v2.0 release cycle.
-Deletes itself at `2.0.0`. Last refreshed: 2026-05-30 (slice 3 of #36 landed:
-`AsyncBeaverLog` joins the SID surface — `@expose` on log/range/count/clear,
-`@local_only` on live/dump/load/batched, `RemoteLog`, CLI group `log`;
-nested NamedTuple serialization for `range()` returning `list[LogEntry]`;
-265 tests green).
+Living inventory of what's real versus missing. The v2 tables below were last
+refreshed during the v2.0 cycle and are kept for the shipped 2.5 package; the
+3.0 core section is current as of 2026-11-30, when sketches became its eighth
+modality. The package on PyPI is still 2.5.0.
 
 Full release plan: `vault/Atlas/Architecture/2026-05-15-beaver-v2-release-plan.md` in the workspace.
+
+## The 3.0 core (Rust, `spike/dict`)
+
+The next engine is one Rust crate under `spike/dict`, with SQLite and the
+shared core compiled for native, Python and WASM. It is built beside the 2.5
+package, not inside it, and does not change what `pip install beaver-db`
+ships today. Modalities ported so far, in order: dict, list, queue, log, blob,
+docs, vectors, sketches. Specs live in `plans/`.
+
+### Sketches — ✅ six slices, on `main`
+
+One 64-byte header and one fixed-size blob per sketch in the same SQLite
+file, in `sketch_format.rs`, `sketch.rs`, `sketch_schema.rs`,
+`sketch_db.rs` and the `python/sketches.rs` binding. Two error dials
+(`membership`, `count`, each off by name), raw bytes by default and canonical
+JSON on request, a flush window of 10,000 addends or one second (whichever
+comes first, checked at call start), a revision row so a second process sees
+the first's flush, `merge` as OR over the filter and max per register, and a
+3.0 upgrade that moves 2.5 rows to `__beaver_sketches_v2__` by name and size.
+
+Builder's decisions, all recorded in the spec's as-built section:
+
+- `count()` is not cached: the core recomputes it in 31 to 33 µs over
+  16,384 registers, so there is nothing worth caching.
+- A sketch with only `capacity` named keeps both parts at the 1% default;
+  naming `membership` or `count` turns the other part off.
+- A sketch is not part of a transaction yet: calling it inside a `with`
+  block raises instead of writing outside it in silence.
+- The Python binding returns a flat `stats()` dictionary and the wrapper
+  rebuilds the nested `bloom` and `hll` blocks.
+- The spec's `error_rate` alias is not implemented in the 3.0 binding yet;
+  pass `membership` and `count`.
+
+Measured on one host, a million ids at 1% (`examples/sketches_bench.rs`, raw
+runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
+
+| Case | Measured | Target |
+|---|---|---|
+| add, hashing and bits | 0.96–1.01 µs | ≤ 1 µs |
+| add through the manager, 10,000 per flush | 2.16–2.22 µs | ≤ 6 µs amortised |
+| add through the file, one commit per add (2.5) | 23 ms | the cost `flush_every=1` brings back |
+| contains, with the revision check | 0.85–1.11 µs | ≤ 2 µs |
+| false positives at capacity | 1.011% | 1.00% |
+| count over 16,384 registers | 31–33 µs | ≤ 100 µs |
+| merge of two half-million sketches | 284–440 µs | ≤ 2 ms |
+| blob at 1M/1% | 1,214,581 B | 1,214,581 B |
+| a million addends end to end | 2.2 s, 100 commits | ≤ 5 s |
+
+Tests: `cargo test --lib` **330 pass, 1 ignored**; the wheel suite **94
+pass**, including eight sketch tests. The shared-core coverage gate now
+includes the four sketch modules and the WASM probe exercises them; the union
+is **7,596/7,596 lines and 1,198/1,198 branches**, pinned in
+`coverage/log_core.sh` and `coverage/README.md`.
+
+Still open for sketches: the browser binding (`WebSketches`), the CLI,
+server and remote client (part of #36), transactions, and the `error_rate`
+alias in the binding. The guide's chapter 12 documents the 3.0 surface beside
+the 2.5 calls the published package still runs.
 
 ## Engine — Phase 1 of design doc
 
@@ -25,7 +81,7 @@ Full release plan: `vault/Atlas/Architecture/2026-05-15-beaver-v2-release-plan.m
 |---|---|---|---|
 | LSH hybrid vector search | #24 | ⚠️ wired, low recall on small/uniform data | Schema in core.py, `_ensure_lsh_hyperplanes` + `near(method="lsh")` work. **Smoke (2k random unit vectors, k=10): exact=10 results 13.7ms; lsh=1 result 3.8ms; overlap=1/10.** Worth tuning before 2.0; may be expected on small N below the documented 10k crossover. |
 | `.batched()` API | #27 | ✅ on 6/7 managers | dict, list, log, blob, docs, sketch. Queues excluded per #27 §5 (batch consumption is `acquire()`'s job). Each batch buffers writes and flushes via one `executemany` per table inside one transaction. |
-| Probabilistic sketches | #30 | ✅ | `ApproximateSet` (HLL + Bloom packed). **Smoke (10k items): 0.9% cardinality error; membership round-trips correctly.** |
+| Probabilistic sketches | #30 | ✅ in 2.5, reworked in the 3.0 core | 2.5: `ApproximateSet` (HLL + Bloom packed), one `error_rate`, one blob rewrite per add. 3.0: the Rust core, two dials, a flush window, a revision and `merge` — see "The 3.0 core" above. |
 
 ## Stability + client parity — Phase 3
 
