@@ -37,8 +37,8 @@ Builder's decisions, all recorded in the spec's as-built section:
   block raises instead of writing outside it in silence.
 - The Python binding returns a flat `stats()` dictionary and the wrapper
   rebuilds the nested `bloom` and `hll` blocks.
-- The spec's `error_rate` alias is not implemented in the 3.0 binding yet;
-  pass `membership` and `count`.
+- The spec's `error_rate` alias sets both dials in the Python and browser
+  wrappers; naming it together with `membership` or `count` is refused.
 
 Measured on one host, a million ids at 1% (`examples/sketches_bench.rs`, raw
 runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
@@ -64,9 +64,8 @@ is **7,596/7,596 lines and 1,198/1,198 branches**, pinned in
 The browser binding landed as `db.sketch()` in `web/beaver.js` over
 `WebSketch` in `src/web.rs`; `tests/sketch_browser.py` exercises it in
 Chromium. Still open for sketches: the CLI, server and remote client (part of
-#36), transactions, and the `error_rate` alias in the binding. The guide's
-chapter 12 documents the 3.0 surface beside the 2.5 calls the published
-package still runs.
+#36) and transactions. The guide's chapter 12 documents the 3.0 surface beside
+the 2.5 calls the published package still runs.
 
 ## Engine — Phase 1 of design doc
 

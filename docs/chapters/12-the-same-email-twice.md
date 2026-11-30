@@ -92,7 +92,9 @@ The one `error_rate` of 2.5 sets two different things: the false-positive rate
 of the filter and the standard error of the count. It also forces every sketch
 to carry both structures, so a counter pays for a megabyte of filter bits it
 never reads. Beaver 3.0 separates the dials, `membership` and `count`, and
-turns off the part you do not name. Naming neither keeps both at 1%.
+turns off the part you do not name. Naming neither keeps both at 1%. The 2.5
+`error_rate` still works as an alias that names both dials at once, so an old
+call reads the same as `membership=error_rate, count=error_rate`.
 
 ```python
 seen = db.sketch("seen-ids", capacity=1_000_000, membership=0.01, count=0.01)
