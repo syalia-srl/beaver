@@ -2,8 +2,8 @@ from beaver import BeaverDB
 
 
 def read_mailbox(db: BeaverDB, emails: list[dict]) -> list[str]:
-    seen = db.sketch("seen-ids", capacity=1_000_000, error_rate=0.01)
-    senders = db.sketch("senders", capacity=100_000, error_rate=0.01)
+    seen = db.sketch("seen-ids", capacity=1_000_000)
+    senders = db.sketch("senders", capacity=100_000)
     new_tickets = []
     for email in emails:
         if email["message_id"] in seen:
@@ -16,8 +16,8 @@ def read_mailbox(db: BeaverDB, emails: list[dict]) -> list[str]:
 
 def main():
     with BeaverDB("helpdesk.db") as db:
-        db.sketch("seen-ids", capacity=1_000_000, error_rate=0.01).clear()
-        db.sketch("senders", capacity=100_000, error_rate=0.01).clear()
+        db.sketch("seen-ids", capacity=1_000_000).clear()
+        db.sketch("senders", capacity=100_000).clear()
         inbox = [
             {
                 "message_id": "<1@mail.example>",
@@ -38,7 +38,7 @@ def main():
         print("new tickets:", read_mailbox(db, inbox))
         print(
             "distinct senders:",
-            len(db.sketch("senders", capacity=100_000, error_rate=0.01)),
+            len(db.sketch("senders", capacity=100_000)),
         )
 
 
