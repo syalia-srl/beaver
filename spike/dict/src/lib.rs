@@ -17,6 +17,8 @@ mod operation;
 mod queue;
 mod queue_schema;
 mod security;
+mod sketch;
+mod sketch_format;
 mod vector_graph;
 mod vectors;
 mod vectors_schema;
@@ -31,6 +33,7 @@ pub use log::{
     CancelToken, FieldIndex, Filter, Log, LogCursor, LogItem, LogRange, Operator, Order, QueryPlan,
 };
 pub use queue::{Queue, QueueItem};
+pub use sketch::{Sketch, SketchOptions};
 pub use vectors::{
     Hit, Metric, Near, Search, SearchStats, Stats, VectorItem, VectorOptions, Vectors,
 };
@@ -808,4 +811,6 @@ mod web;
 mod durability_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod list_coverage_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod sketch_coverage_tests;
 mod vector_graph_tests;
