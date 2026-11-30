@@ -115,15 +115,15 @@ for attempt in (lambda: list(desk.dict("settings").keys()), lambda: next(iter(de
         print("LocalOnlyError:", e)
 ```
 
-Documents, vectors, graphs, blobs, locks, channels, sketches and events are
-not served in 2.4: the client has no `docs()`, `lock()` and so on. A program
-that needs them runs where the file is, and the other machines reach it
-through the queue and the dictionaries, or through an API of your own.
+Blobs, documents, vectors, graphs, locks, channels and events are not served
+in 2.5: the client has no `blob()`, `docs()`, `vectors()`, `lock()` and so on.
+A program that needs them runs where the file is, and the other machines reach
+it through the queue, the dictionaries, the logs or the sketches, or through an
+API of your own.
 
-Some results also come back in another shape than locally. In 2.4, a remote
-queue's `get()` returns a plain dictionary rather than a `QueueItem`, and a
-remote log's `range()` a list of dictionaries rather than `LogEntry` tuples
-(issue #50):
+Results keep their local shape. A remote queue's `get()` returns a
+`QueueItem`, and a remote log's `range()` a list of `LogEntry` tuples, so
+`item.data` works in both places (issue #50):
 
 ```{python continue}
 print(desk.queue("tickets").get(timeout=1))
@@ -139,8 +139,8 @@ client. `KeyError`, `ValueError`, `TimeoutError`, pydantic's
 16 come back as themselves, so the same `except` clauses work locally and
 remotely. Any other exception arrives as `BeaverRemoteError`, and so does a
 missing or wrong API key, which the server's `BearerAuthMiddleware` rejects
-before any collection is touched. In 2.4 a remote `KeyError` carries its
-message quoted twice (issue #50).
+before any collection is touched. A remote `KeyError` carries the same message
+as a local one; 2.4 quoted it twice (issue #50).
 
 ```{python continue}
 from beaver import BeaverRemoteError
