@@ -1,4 +1,6 @@
-use crate::vector_graph::{Graph, Node, decode_links, encode_links, quantize};
+use crate::vector_graph::{
+    Graph, Node, Precision, Sampled, decode_links, encode_links, exact_distance,
+};
 use crate::{Database, Error, Result, Session, check_cancel, operation::Owner};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
@@ -78,6 +80,7 @@ pub struct Config {
     pub next_node: u64,
     pub exact_bytes: usize,
     pub code_scale: f32,
+    pub precision: Precision,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -217,12 +220,12 @@ const ROW: &str = "SELECT vector, metadata FROM __beaver_vectors__
 const INSERT: &str = "INSERT OR REPLACE INTO __beaver_vectors__
                       (collection, item_id, vector, metadata) VALUES (?,?,?,?)";
 const CONFIG: &str = "SELECT dim, metric, m, ef_construction, seed, next_node, exact_bytes,
-                             code_scale
+                             code_scale, precision
                       FROM __beaver_vector_config__ WHERE collection COLLATE BINARY=?";
 const CREATE_CONFIG: &str = "INSERT INTO __beaver_vector_config__
                       (collection, dim, metric, m, ef_construction, seed, next_node,
-                       exact_bytes, code_scale)
-                      VALUES (?,?,?,?,?,?,?,?,?)";
+                       exact_bytes, code_scale, precision)
+                      VALUES (?,?,?,?,?,?,?,?,?,?)";
 
 impl Vectors {
     fn new(owner: Owner, name: &str, options: VectorOptions) -> Result<Self> {
@@ -275,6 +278,70 @@ impl Vectors {
             let config = effective_config(c, name, options.metric)?
                 .ok_or_else(|| Error::Missing(format!("vector collection {name:?}")))?;
             maintain_insert(c, name, &config, &id, &vector)
+        })
+        .await
+    }
+
+    /// Store many vectors in one transaction. The dimension is validated once
+    /// and the rows go through one prepared statement, which is the path a bulk
+    /// load should take. An existing index is maintained row by row.
+    pub async fn set_many(&self, rows: Vec<(String, Vec<f32>)>) -> Result<usize> {
+        let options = self.options.clone();
+        self.operate(true, move |c, name, _| {
+            let config = match effective_config(c, name, options.metric)? {
+                Some(config) => config,
+                None => {
+                    let Some((_, first)) = rows.first() else {
+                        return Ok(0);
+                    };
+                    validate(first, options.metric)?;
+                    if let Some(dim) = options.dim {
+                        if dim != first.len() {
+                            return Err(Error::Invalid(format!(
+                                "collection {name:?} was opened with {dim} dimensions, got {}",
+                                first.len()
+                            )));
+                        }
+                    }
+                    let config = Config {
+                        dim: first.len(),
+                        metric: options.metric,
+                        m: options.m,
+                        ef_construction: options.ef_construction,
+                        seed: seed_of(name),
+                        next_node: 1,
+                        exact_bytes: options.exact_bytes,
+                        code_scale: 0.0,
+                        precision: Precision::I8,
+                    };
+                    insert_config(c, name, &config)?;
+                    config
+                }
+            };
+            let indexed = nodes(c, name, false)? + nodes(c, name, true)? > 0;
+            let mut statement = {
+                let mut statement = c.prepare_cached(INSERT)?;
+                for (id, vector) in &rows {
+                    if vector.len() != config.dim {
+                        return Err(Error::Invalid(format!(
+                            "collection {name:?} holds {} dimensions, got {}",
+                            config.dim,
+                            vector.len()
+                        )));
+                    }
+                    validate(vector, config.metric)?;
+                    statement.execute(params![name, id, encode(vector), Option::<String>::None])?;
+                }
+                statement
+            };
+            let _ = &mut statement;
+            forget(c, name);
+            if indexed {
+                for (id, vector) in &rows {
+                    maintain_insert(c, name, &config, id, vector)?;
+                }
+            }
+            Ok(rows.len())
         })
         .await
     }
@@ -513,6 +580,7 @@ fn build_index(
             next_node: 1,
             exact_bytes: options.exact_bytes,
             code_scale: 0.0,
+            precision: Precision::I8,
         };
         insert_config(c, name, &config)?;
         return Ok(IndexReport {
@@ -522,12 +590,19 @@ fn build_index(
             millis: ((now() - started) * 1000.0) as f32,
         });
     };
-    let scale = code_scale(c, name, &config)?;
+    let total = count(c, name)?;
+    let precision = precision_for(total as usize, config.dim);
+    let scale = if precision == Precision::I8 {
+        code_scale(c, name, &config)?
+    } else {
+        0.0
+    };
     let mut graph = Graph::new(
         config.dim,
         config.metric,
         config.m,
         config.ef_construction,
+        precision,
         scale,
         config.seed,
     )
@@ -552,8 +627,8 @@ fn build_index(
                     config.dim * 4
                 )));
             }
-            let coded = quantize(&normalize(config.metric, &decode(&bytes)?), scale);
-            graph.insert(&coded, id)?;
+            let vector = normalize(config.metric, &decode(&bytes)?);
+            graph.insert(&vector, id)?;
         }
     }
     write_nodes(c, name, &graph)?;
@@ -570,9 +645,9 @@ fn build_index(
 /// The int8 step of the collection. Cosine normalises first, so the scale is
 /// always 1/127; the other metrics pay one pass over the values.
 fn code_scale(c: &Connection, name: &str, config: &Config) -> Result<f32> {
-    if config.metric == Metric::Cosine {
-        return Ok(1.0 / 127.0);
-    }
+    // Always from the data: a normalised vector has components far below 1,
+    // and a fixed 1/127 would spend five of the eight code bits on values that
+    // never occur, which is enough noise to lose near-ties.
     let mut statement = c.prepare_cached(
         "SELECT vector FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?",
     )?;
@@ -580,7 +655,7 @@ fn code_scale(c: &Connection, name: &str, config: &Config) -> Result<f32> {
     let mut worst = 0.0f32;
     while let Some(row) = rows.next()? {
         let bytes: Vec<u8> = row.get(0)?;
-        for value in decode(&bytes)? {
+        for value in normalize(config.metric, &decode(&bytes)?) {
             worst = worst.max(value.abs());
         }
     }
@@ -601,29 +676,6 @@ fn normalize(metric: Metric, vector: &[f32]) -> Vec<f32> {
     vector.iter().map(|value| value / length).collect()
 }
 
-fn exact_distance(metric: Metric, a: &[f32], b: &[f32]) -> f32 {
-    match metric {
-        Metric::Euclid => {
-            let mut sum = 0.0;
-            for (x, y) in a.iter().zip(b) {
-                let d = x - y;
-                sum += d * d;
-            }
-            sum.sqrt()
-        }
-        Metric::Cosine => {
-            let dot = dot(a, b);
-            let length = norm(a) * norm(b);
-            if length <= 1e-10 {
-                1.0
-            } else {
-                1.0 - dot / length
-            }
-        }
-        Metric::InnerProduct => -dot(a, b),
-    }
-}
-
 fn write_nodes(c: &Connection, name: &str, graph: &Graph) -> Result<()> {
     let mut statement = c.prepare_cached(
         "INSERT OR REPLACE INTO __beaver_vector_nodes__
@@ -631,11 +683,7 @@ fn write_nodes(c: &Connection, name: &str, graph: &Graph) -> Result<()> {
     )?;
     for (index, node) in graph.nodes.iter().enumerate() {
         let links = encode_links(node);
-        let code: Vec<u8> = graph
-            .codes_of(index as u32)
-            .iter()
-            .map(|v| *v as u8)
-            .collect();
+        let code = graph.bytes_of(index as u32);
         statement.execute(params![
             name,
             index as i64,
@@ -648,13 +696,30 @@ fn write_nodes(c: &Connection, name: &str, graph: &Graph) -> Result<()> {
     Ok(())
 }
 
-fn save_progress(c: &Connection, name: &str, graph: &Graph, scale: f32) -> Result<()> {
+fn save_progress(c: &Connection, name: &str, graph: &Graph, _scale: f32) -> Result<()> {
     c.execute(
         "UPDATE __beaver_vector_config__
-         SET next_node=?, code_scale=? WHERE collection COLLATE BINARY=?",
-        params![graph.len() as i64, f64::from(scale), name],
+         SET next_node=?, code_scale=?, precision=? WHERE collection COLLATE BINARY=?",
+        params![
+            graph.len() as i64,
+            f64::from(graph.scale()),
+            graph.precision().as_str(),
+            name
+        ],
     )?;
     Ok(())
+}
+
+/// Float32 for a collection whose values fit the arena budget; int8 when they
+/// do not. The walk is exact in ranking below the line and approximate above it.
+const F32_ARENA_BUDGET: usize = 512 * 1024 * 1024;
+
+fn precision_for(count: usize, dim: usize) -> Precision {
+    if count * dim * 4 <= F32_ARENA_BUDGET {
+        Precision::F32
+    } else {
+        Precision::I8
+    }
 }
 
 fn put_graph(c: &Connection, name: &str, graph: Graph, scale: f32) -> Result<()> {
@@ -705,7 +770,11 @@ fn load_graph(c: &Connection, name: &str, config: &Config) -> Result<Graph> {
     let mut rows = statement.query([name])?;
     let mut nodes = Vec::new();
     let mut items = Vec::new();
-    let mut codes: Vec<i8> = Vec::new();
+    let mut vectors = Sampled::new(
+        config.precision,
+        config.dim,
+        config.code_scale.max(f32::MIN_POSITIVE),
+    );
     let mut live = Vec::new();
     while let Some(row) = rows.next()? {
         let node: i64 = row.get(0)?;
@@ -720,11 +789,14 @@ fn load_graph(c: &Connection, name: &str, config: &Config) -> Result<Graph> {
         let links: Vec<u8> = row.get(3)?;
         let code: Vec<u8> = row.get(4)?;
         let deleted: i64 = row.get(5)?;
-        if code.len() != config.dim {
+        let expected = match config.precision {
+            Precision::F32 => config.dim * 4,
+            Precision::I8 => config.dim,
+        };
+        if code.len() != expected {
             return Err(Error::UnsupportedSchema(format!(
-                "vectors: node {node} holds {} code bytes, expected {}",
-                code.len(),
-                config.dim
+                "vectors: node {node} holds {} bytes, expected {expected}",
+                code.len()
             )));
         }
         let (packed_level, links) = decode_links(&links)?;
@@ -738,9 +810,7 @@ fn load_graph(c: &Connection, name: &str, config: &Config) -> Result<Graph> {
             links,
         });
         items.push(item);
-        for byte in code {
-            codes.push(byte as i8);
-        }
+        vectors.push_bytes(&code);
         live.push(deleted == 0);
     }
     Graph::restore(
@@ -748,10 +818,11 @@ fn load_graph(c: &Connection, name: &str, config: &Config) -> Result<Graph> {
         config.metric,
         config.m,
         config.ef_construction,
+        config.precision,
         config.code_scale.max(f32::MIN_POSITIVE),
         config.seed,
         nodes,
-        codes,
+        vectors,
         items,
         live,
     )
@@ -769,16 +840,10 @@ fn maintain_insert(
     if nodes(c, name, false)? + nodes(c, name, true)? == 0 {
         return Ok(());
     }
-    let scale = if config.code_scale > 0.0 {
-        config.code_scale
-    } else {
-        1.0 / 127.0
-    };
     let graph = graph_for(c, name, config)?;
     let mut graph = graph.lock().unwrap_or_else(|error| error.into_inner());
     retire(c, name, &mut graph, id)?;
-    let coded = quantize(&normalize(config.metric, vector), scale);
-    graph.insert(&coded, id.to_owned())?;
+    graph.insert(&normalize(config.metric, vector), id.to_owned())?;
     // The insert rewrote its neighbours' link lists too; a row that is not
     // written now would come back without the reverse edge and strand the node.
     let mut touched = graph.touched().to_vec();
@@ -791,7 +856,7 @@ fn maintain_insert(
     for node in touched {
         let level = graph.nodes[node as usize].level;
         let links = encode_links(&graph.nodes[node as usize]);
-        let code: Vec<u8> = graph.codes_of(node).iter().map(|v| *v as u8).collect();
+        let code = graph.bytes_of(node);
         statement.execute(params![
             name,
             node as i64,
@@ -956,6 +1021,7 @@ fn write_vector(
                     next_node: 1,
                     exact_bytes: options.exact_bytes,
                     code_scale: 0.0,
+                    precision: Precision::I8,
                 },
             )?;
         }
@@ -990,7 +1056,10 @@ fn search(
         )));
     }
     validate(query, config.metric)?;
-    let total = count(c, name)?;
+    let total = match cached_len(c, name)? {
+        Some(len) => len,
+        None => count(c, name)?,
+    };
     let bytes = total as usize * config.dim * 4;
     if !options.exact && bytes > config.exact_bytes {
         return graph_search(c, name, &config, query, options, started);
@@ -1082,10 +1151,9 @@ fn calibrate(
     let queries = sample_queries(c, name, &config, samples, flag)?;
     let truth = ground_truth(c, name, &config, &queries, k, flag)?;
     let graph = graph_for(c, name, &config)?;
-    let scale = config.code_scale.max(1.0 / 127.0);
-    let coded: Vec<Vec<i8>> = queries
+    let coded: Vec<Vec<f32>> = queries
         .iter()
-        .map(|query| quantize(&normalize(config.metric, query), scale))
+        .map(|query| normalize(config.metric, query))
         .collect();
     let mut points = Vec::with_capacity(LADDER.len());
     for ef in LADDER {
@@ -1312,7 +1380,7 @@ fn graph_search(
         // rows it keeps than as a walk that rejects most of what it visits.
         // The same byte rule as the tier: four MiB of filtered values scans.
         if share < 0.01 || matched as usize * config.dim * 4 <= 4 * 1024 * 1024 {
-            return filtered_scan(c, name, config, query, &options, started);
+            return filtered_scan(c, name, config, &query, &options, started);
         }
     }
     let graph = graph_for(c, name, config)?;
@@ -1325,11 +1393,8 @@ fn graph_search(
             .min(ef * 8)
             .min(4096)
     };
-    let coded = quantize(
-        &normalize(config.metric, query),
-        config.code_scale.max(1.0 / 127.0),
-    );
-    let probe = (options.k * 4).max(64).min(ef.max(options.k));
+    let query = normalize(config.metric, query);
+    let probe = (options.k * 16).max(64).min(ef.max(options.k));
     let (candidates, visited) = {
         let mut graph = graph.lock().unwrap_or_else(|error| error.into_inner());
         if graph.live() == 0 {
@@ -1337,7 +1402,7 @@ fn graph_search(
                 "vector index for {name:?} has no live node; call create_index()"
             )));
         }
-        let Some(found) = graph.search(&coded, ef, probe) else {
+        let Some(found) = graph.search(&query, ef, probe) else {
             return Err(Error::Missing(format!(
                 "vector index for {name:?} has no entry point; call create_index()"
             )));
@@ -1358,26 +1423,30 @@ fn graph_search(
             .filter(|id| kept.contains(id))
             .collect();
         if filtered.len() < options.k {
-            return filtered_scan(c, name, config, query, &options, started);
+            return filtered_scan(c, name, config, &query, &options, started);
         }
         filtered
     };
-    // The answer comes from the float32 values, never from the int8 codes.
+    // The answer comes from the float32 values, never from the int8 codes, in
+    // one query for the whole candidate set.
     let mut scored: Vec<(f32, String)> = Vec::with_capacity(candidates.len());
-    {
-        let mut statement = c.prepare_cached(
-            "SELECT vector FROM __beaver_vectors__
-             WHERE collection COLLATE BINARY=? AND item_id COLLATE BINARY=?",
-        )?;
-        for id in candidates {
-            let bytes: Option<Vec<u8>> = statement
-                .query_row(params![name, id], |row| row.get(0))
-                .optional()?;
-            let Some(bytes) = bytes else {
-                continue;
-            };
-            let vector = decode(&bytes)?;
-            scored.push((exact_distance(config.metric, query, &vector), id));
+    for chunk in candidates.chunks(400) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT item_id, vector FROM __beaver_vectors__
+             WHERE collection COLLATE BINARY=? AND item_id IN ({placeholders})"
+        );
+        let mut statement = c.prepare(&sql)?;
+        let mut values: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 1);
+        values.push(&name);
+        for id in chunk {
+            values.push(id);
+        }
+        let mut rows = statement.query(values.as_slice())?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let vector = decode(&row.get::<_, Vec<u8>>(1)?)?;
+            scored.push((exact_distance(config.metric, &query, &vector), id));
         }
     }
     scored.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
@@ -1629,6 +1698,7 @@ fn effective_config(c: &Connection, name: &str, fallback: Metric) -> Result<Opti
         next_node: 1,
         exact_bytes: DEFAULT_EXACT_BYTES,
         code_scale: 0.0,
+        precision: Precision::I8,
     }))
 }
 
@@ -1664,6 +1734,7 @@ fn insert_config(c: &Connection, name: &str, config: &Config) -> Result<()> {
         config.next_node as i64,
         config.exact_bytes as i64,
         f64::from(config.code_scale),
+        config.precision.as_str(),
     ])?;
     Ok(())
 }
@@ -1684,10 +1755,21 @@ fn load_config(c: &Connection, name: &str) -> Result<Option<Config>> {
                 row.get::<_, i64>(5)? as u64,
                 row.get::<_, i64>(6)? as usize,
                 row.get::<_, f64>(7)? as f32,
+                row.get::<_, String>(8)?,
             ))
         })
         .optional()?;
-    let Some((dim, metric, m, ef_construction, seed, next_node, exact_bytes, code_scale)) = row
+    let Some((
+        dim,
+        metric,
+        m,
+        ef_construction,
+        seed,
+        next_node,
+        exact_bytes,
+        code_scale,
+        precision,
+    )) = row
     else {
         return Ok(None);
     };
@@ -1700,6 +1782,7 @@ fn load_config(c: &Connection, name: &str) -> Result<Option<Config>> {
         next_node,
         exact_bytes,
         code_scale,
+        precision: Precision::parse(&precision),
     }))
 }
 
@@ -1858,6 +1941,27 @@ fn forget(c: &Connection, name: &str) {
     }
 }
 
+/// The number of live values, from the arena when it is already in memory. The
+/// alternative is a `count(*)` over the collection, which at a million rows
+/// costs more than the query it guards.
+fn cached_len(c: &Connection, name: &str) -> Result<Option<u64>> {
+    let path = database_path(c)?;
+    if path.is_empty() {
+        return Ok(None);
+    }
+    let version = data_version(c)?;
+    let guard = cache().lock().unwrap_or_else(|error| error.into_inner());
+    let key = (path, name.to_owned());
+    if let Some(arena) = guard.get_values(&key, version) {
+        return Ok(Some(arena.ids.len() as u64));
+    }
+    let Some(graph) = guard.get_graph(&key, version) else {
+        return Ok(None);
+    };
+    let graph = graph.lock().unwrap_or_else(|error| error.into_inner());
+    Ok(Some(graph.len() as u64))
+}
+
 fn arena_bytes(c: &Connection, name: &str) -> Result<usize> {
     let path = database_path(c)?;
     if path.is_empty() {
@@ -1982,16 +2086,21 @@ impl<'a> TopK<'a> {
         if self.k == 0 {
             return;
         }
-        let candidate = Candidate { distance, id };
         if self.inner.len() < self.k {
-            self.inner.push(candidate);
+            self.inner.push(Candidate { distance, id });
             return;
         }
+        // The common case is a candidate worse than the whole heap: reject it
+        // on one float compare, before any ordering or tie-breaking work.
         let worst = self.inner.peek().expect("heap is nonempty");
-        if candidate.cmp(worst) == Ordering::Less {
-            self.inner.pop();
-            self.inner.push(candidate);
+        if distance > worst.distance {
+            return;
         }
+        if distance == worst.distance && id >= worst.id {
+            return;
+        }
+        self.inner.pop();
+        self.inner.push(Candidate { distance, id });
     }
 
     fn into_sorted(self) -> Vec<(f32, String)> {
