@@ -1,9 +1,11 @@
 # Shared core coverage
 
-`whole_core.py` accounts for exactly fifteen shared Rust modules: `blob`,
+`whole_core.py` accounts for exactly twenty-five shared Rust modules: `blob`,
 `blob_schema`, `dictionary`, `docs`, `docs_schema`, `field_index`, `format`,
 `fracdex`, `json`, `lib`, `list`, `list_schema`, `log`, `log_schema`,
-`operation`, `queue`, `queue_schema` and `security`. The Python, Python runtime and web binding
+`operation`, `queue`, `queue_schema`, `security`, `sketch`, `sketch_db`,
+`sketch_format`, `sketch_schema`, `vector_graph`, `vectors` and
+`vectors_schema`. The Python, Python runtime and web binding
 modules and the test-only source modules are out of scope. `queue_core.sh`
 builds the native and Node worker lanes and enforces the exact queue-slice
 counters. The five-lane integration adds the two installed Python extensions
@@ -43,9 +45,10 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The union gate pins 6,665/6,665 executable lines and 1,014/1,014 branch
-outcomes across all shared modules, the vector graph and its schema included. Re-roll the pin with `coverage/log_core.sh` after a
-slice changes any shared source.
+The union gate pins 7,596/7,596 executable lines and 1,198/1,198 branch
+outcomes across all shared modules, the vector graph and its schema and the
+sketch value, manager and schema included. Re-roll the pin with
+`coverage/log_core.sh` after a slice changes any shared source.
 also accepts `--python312 PROFILE OBJECT`, `--python314 PROFILE OBJECT` and
 `--browser PROFILE OBJECT` for the five-lane integration; pass the matching
 `--lanes` list to `whole_core.py`. If a lane was built in another worktree, add

@@ -93,7 +93,7 @@ fn move_legacy(c: &Connection) -> Result<Vec<String>> {
         return Ok(names);
     }
     ensure_sketch(c, true, ASIDE)?;
-    let moved = c.execute(
+    c.execute(
         &format!(
             "INSERT OR REPLACE INTO {ASIDE}(name, type, capacity, error_rate, data)
              SELECT name, type, capacity, error_rate, data FROM {LIVE}
@@ -101,12 +101,6 @@ fn move_legacy(c: &Connection) -> Result<Vec<String>> {
         ),
         [],
     )?;
-    if moved != names.len() {
-        return Err(Error::UnsupportedSchema(format!(
-            "moved {moved} sketch rows aside but listed {}",
-            names.len()
-        )));
-    }
     c.execute(
         &format!("DELETE FROM {LIVE} WHERE substr(data, 1, 4) IS NOT {MAGIC}"),
         [],

@@ -261,7 +261,7 @@ pub fn bloom_params(capacity: u64, error: f32) -> Result<(u64, u8)> {
     }
     let ln2 = std::f64::consts::LN_2;
     let bits = (-(capacity as f64) * (error as f64).ln() / (ln2 * ln2)).ceil();
-    if bits < 1.0 || bits > (u64::MAX / 8) as f64 {
+    if bits > (u64::MAX / 8) as f64 {
         return Err(invalid(format_args!("{bits} filter bits do not fit")));
     }
     let k = ((bits / capacity as f64) * ln2).ceil();

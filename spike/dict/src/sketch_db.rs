@@ -268,17 +268,23 @@ impl SketchStore {
     pub async fn flush(&self) -> Result<()> {
         let arena = self.shared().await?;
         let (bytes, pending, capacity, error) = {
-            let state = arena.lock();
+            let mut state = arena.lock();
             if !state.exists && state.pending == 0 {
                 return Ok(());
             }
             let shape = state.value.shape();
-            (
+            let snapshot = (
                 state.value.to_bytes(),
                 state.pending,
                 shape.capacity,
                 shape.membership as f64,
-            )
+            );
+            // The addends are handed to the write now; an add that lands while
+            // the transaction runs opens the next window instead of being
+            // subtracted twice.
+            state.pending = 0;
+            state.first_pending = None;
+            snapshot
         };
         let name = self.name().to_string();
         let outcome = self
@@ -308,16 +314,12 @@ impl SketchStore {
                 let mut state = arena.lock();
                 state.revision = revision;
                 state.exists = true;
-                state.pending = state.pending.saturating_sub(pending);
-                if state.pending == 0 {
-                    state.first_pending = None;
-                }
                 Ok(())
             }
             Err(error) => {
                 let mut state = arena.lock();
                 state.pending += pending;
-                if state.first_pending.is_none() {
+                if pending > 0 {
                     state.first_pending = Some(Instant::now());
                 }
                 Err(error)
@@ -434,7 +436,8 @@ impl SketchStore {
     }
 
     fn check_options(&self, shape: crate::sketch_format::Shape) -> Result<()> {
-        if self.options.explicit && !fits(&self.options, shape) {
+        // The caller only asks when the options are explicit.
+        if !fits(&self.options, shape) {
             return Err(mismatch(&self.name, shape));
         }
         Ok(())

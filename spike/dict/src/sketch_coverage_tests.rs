@@ -2,7 +2,7 @@
 //! module because the gate refuses inline `#[cfg(test)]` blocks in the
 //! instrumented sources.
 
-use crate::sketch::{Sketch, SketchOptions};
+use crate::sketch::{Sketch, SketchOptions, rank_of};
 use crate::sketch_format::{
     ENCODING_JSON, HEADER_BYTES, bloom_params, bloom_rate, decode, hll_precision,
 };
@@ -127,6 +127,13 @@ fn the_header_refuses_what_does_not_parse() {
         .contains("kind 9"));
 
     let mut bad = good.clone();
+    bad[6] = 0;
+    assert!(Sketch::from_bytes(&bad)
+        .unwrap_err()
+        .to_string()
+        .contains("flags"));
+
+    let mut bad = good.clone();
     bad[6] = 0x40;
     assert!(Sketch::from_bytes(&bad)
         .unwrap_err()
@@ -142,6 +149,20 @@ fn the_header_refuses_what_does_not_parse() {
 
     let mut bad = good.clone();
     bad[9] = 1;
+    assert!(Sketch::from_bytes(&bad)
+        .unwrap_err()
+        .to_string()
+        .contains("reserved"));
+
+    let mut bad = good.clone();
+    bad[29] = 1;
+    assert!(Sketch::from_bytes(&bad)
+        .unwrap_err()
+        .to_string()
+        .contains("reserved"));
+
+    let mut bad = good.clone();
+    bad[50] = 1;
     assert!(Sketch::from_bytes(&bad)
         .unwrap_err()
         .to_string()
@@ -232,8 +253,167 @@ fn the_sizing_formulas_hold_their_bounds() {
     assert!(Sketch::new(SketchOptions::count_only(1.5)).is_err());
 }
 
+#[test]
+fn a_sketch_reports_which_parts_it_carries() {
+    let filter = Sketch::new(SketchOptions::membership_only(1_000, 0.01)).unwrap();
+    assert!(filter.has_filter());
+    assert!(!filter.has_registers());
+
+    let counter = Sketch::new(SketchOptions::count_only(0.01)).unwrap();
+    assert!(!counter.has_filter());
+    assert!(counter.has_registers());
+    assert_eq!(counter.fill(), 0.0);
+}
+
+#[test]
+fn a_zero_tail_takes_the_cap_the_word_allows() {
+    assert_eq!(rank_of(&[0u8; 16], 14).1, 64 - 14 + 1);
+    let mut one = [0u8; 16];
+    one[..8].copy_from_slice(&(1u64 << 14).to_le_bytes());
+    assert_eq!(rank_of(&one, 14), (0, 1));
+}
+
+#[test]
+fn the_small_register_counts_use_their_own_alpha() {
+    for (error, registers) in [(0.9f32, 16u64), (0.2, 32), (0.15, 64)] {
+        let mut sketch = Sketch::new(SketchOptions::count_only(error)).unwrap();
+        for n in 0..8 {
+            sketch.add(format!("item-{n}").as_bytes());
+        }
+        assert_eq!(sketch.shape().m, registers, "error {error}");
+        assert!(sketch.count().unwrap() >= 1);
+    }
+}
+
+#[test]
+fn a_full_counter_stops_using_linear_counting() {
+    let mut sketch = Sketch::new(SketchOptions::count_only(0.9)).unwrap();
+    add_range(&mut sketch, "item", 0, 1_000);
+    assert_eq!(sketch.shape().m, 16);
+    assert!(sketch.count().unwrap() as f64 > 2.5 * sketch.shape().m as f64);
+}
+
+#[test]
+fn a_merge_of_a_filter_and_a_counter_names_both_sides() {
+    let mut filter = Sketch::new(SketchOptions::membership_only(1_000, 0.01)).unwrap();
+    let counter = Sketch::new(SketchOptions::count_only(0.01)).unwrap();
+    let (bits, k) = bloom_params(1_000, 0.01).unwrap();
+    let error = filter.merge(&counter).unwrap_err().to_string();
+    assert!(
+        error.contains(&format!("16384 registers, 0 bits, k=0")),
+        "{error}"
+    );
+    assert!(
+        error.contains(&format!("0 registers, {bits} bits, k={k}")),
+        "{error}"
+    );
+}
+
+#[test]
+fn the_header_refuses_the_shape_fields_by_name() {
+    let good = Sketch::new(SketchOptions::default()).unwrap().to_bytes();
+
+    let mut bad = good.clone();
+    bad[8] = 9;
+    assert!(Sketch::from_bytes(&bad)
+        .unwrap_err()
+        .to_string()
+        .contains("encoding 9"));
+
+    let mut bad = good.clone();
+    bad[12..20].copy_from_slice(&12_345u64.to_le_bytes());
+    assert!(Sketch::from_bytes(&bad)
+        .unwrap_err()
+        .to_string()
+        .contains("12345 registers"));
+
+    let mut bad = good.clone();
+    bad[12..20].copy_from_slice(&12u64.to_le_bytes());
+    assert!(Sketch::from_bytes(&bad)
+        .unwrap_err()
+        .to_string()
+        .contains("12 registers"));
+
+    let mut bad = good.clone();
+    bad[12..20].copy_from_slice(&48u64.to_le_bytes());
+    assert!(Sketch::from_bytes(&bad)
+        .unwrap_err()
+        .to_string()
+        .contains("48 registers"));
+
+    let mut bad = good.clone();
+    bad[20..28].copy_from_slice(&0u64.to_le_bytes());
+    assert!(Sketch::from_bytes(&bad)
+        .unwrap_err()
+        .to_string()
+        .contains("0 filter bits"));
+
+    let only_filter = Sketch::new(SketchOptions::membership_only(1_000, 0.01))
+        .unwrap()
+        .to_bytes();
+    let mut bad = only_filter;
+    bad[12..20].copy_from_slice(&16_384u64.to_le_bytes());
+    assert!(Sketch::from_bytes(&bad)
+        .unwrap_err()
+        .to_string()
+        .contains("registers without the flag"));
+
+    let only_count = Sketch::new(SketchOptions::count_only(0.01))
+        .unwrap()
+        .to_bytes();
+    let mut bad = only_count.clone();
+    bad[20..28].copy_from_slice(&128u64.to_le_bytes());
+    assert!(Sketch::from_bytes(&bad)
+        .unwrap_err()
+        .to_string()
+        .contains("filter bits without the flag"));
+
+    let mut bad = only_count;
+    bad[28] = 5;
+    assert!(Sketch::from_bytes(&bad)
+        .unwrap_err()
+        .to_string()
+        .contains("filter bits without the flag"));
+}
+
+#[test]
+fn a_payload_that_does_not_match_its_shape_is_refused() {
+    let sketch = Sketch::new(SketchOptions::default()).unwrap();
+    let shape = sketch.shape();
+    let error = shape.encode(&[], &[]).unwrap_err().to_string();
+    assert!(error.contains("does not match its shape"), "{error}");
+
+    let bytes = sketch.to_bytes();
+    let registers = &bytes[HEADER_BYTES..HEADER_BYTES + shape.m as usize];
+    let error = shape.encode(registers, &[]).unwrap_err().to_string();
+    assert!(error.contains("does not match its shape"), "{error}");
+}
+
+#[test]
+fn the_sizing_refuses_impossible_budgets() {
+    assert!(bloom_params(0, 0.01)
+        .unwrap_err()
+        .to_string()
+        .contains("capacity 0"));
+    assert!(bloom_params(1, 0.0).is_err());
+    assert!(bloom_params(1, 1.0).is_err());
+    assert!(hll_precision(0.0).is_err());
+    assert!(hll_precision(1.0).is_err());
+    assert!(bloom_params(u64::MAX, f32::MIN_POSITIVE)
+        .unwrap_err()
+        .to_string()
+        .contains("do not fit"));
+    assert_eq!(bloom_rate(0, 7, 100), 0.0);
+    assert_eq!(bloom_rate(100, 1, 0), 0.0);
+}
+
 mod schema {
     use crate::{Database, Sketch, SketchOptions};
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     fn path(file: &tempfile::NamedTempFile) -> String {
         file.path().display().to_string()
@@ -365,6 +545,268 @@ mod schema {
             .unwrap();
         let error = Database::open(path(&file)).await.err().expect("the file opened").to_string();
         assert!(error.contains("__beaver_sketch_state__"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_read_only_open_reports_missing_tables_without_writing() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let connection = raw(&path(&file));
+        assert!(!crate::sketch_schema::initialize(&connection, false).unwrap());
+
+        connection
+            .execute_batch(
+                "CREATE TABLE __beaver_sketches__(
+                     name TEXT PRIMARY KEY, type TEXT NOT NULL,
+                     capacity INTEGER NOT NULL, error_rate REAL NOT NULL,
+                     data BLOB NOT NULL)",
+            )
+            .unwrap();
+        assert!(!crate::sketch_schema::initialize(&connection, false).unwrap());
+        assert!(!tables(&path(&file))
+            .contains(&"__beaver_sketch_state__".to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_case_insensitive_primary_key_is_refused() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        raw(&path(&file))
+            .execute_batch(
+                "CREATE TABLE __beaver_sketches__(
+                     name TEXT PRIMARY KEY COLLATE NOCASE, type TEXT NOT NULL,
+                     capacity INTEGER NOT NULL, error_rate REAL NOT NULL,
+                     data BLOB NOT NULL)",
+            )
+            .unwrap();
+        let error = Database::open(path(&file))
+            .await
+            .err()
+            .expect("a case-insensitive key is refused")
+            .to_string();
+        assert!(error.contains("unexpected key or trigger"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_malformed_live_table_is_reported() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        raw(&path(&file))
+            .execute_batch(
+                "PRAGMA writable_schema=ON;
+                 CREATE TABLE __beaver_sketches__(
+                     name TEXT PRIMARY KEY, type TEXT NOT NULL,
+                     capacity INTEGER NOT NULL, error_rate REAL NOT NULL,
+                     data BLOB NOT NULL);
+                 UPDATE sqlite_schema SET sql = 'CREATE TABLE broken('
+                 WHERE name = '__beaver_sketches__';",
+            )
+            .unwrap();
+        assert!(Database::open(path(&file)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_malformed_state_table_is_reported() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        raw(&path(&file))
+            .execute_batch(
+                "PRAGMA writable_schema=ON;
+                 CREATE TABLE __beaver_sketches__(
+                     name TEXT PRIMARY KEY, type TEXT NOT NULL,
+                     capacity INTEGER NOT NULL, error_rate REAL NOT NULL,
+                     data BLOB NOT NULL);
+                 CREATE TABLE __beaver_sketch_state__(
+                     name TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+                 UPDATE sqlite_schema SET sql = 'CREATE TABLE broken('
+                 WHERE name = '__beaver_sketch_state__';",
+            )
+            .unwrap();
+        assert!(Database::open(path(&file)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_side_table_that_rejects_the_move_is_an_error() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        raw(&path(&file))
+            .execute_batch(
+                "CREATE TABLE __beaver_sketches__(
+                     name TEXT PRIMARY KEY, type TEXT NOT NULL,
+                     capacity INTEGER NOT NULL, error_rate REAL NOT NULL,
+                     data BLOB NOT NULL);
+                 CREATE TABLE __beaver_sketches_v2__(
+                     name TEXT PRIMARY KEY, type TEXT NOT NULL,
+                     capacity INTEGER NOT NULL CHECK (capacity < 0),
+                     error_rate REAL NOT NULL, data BLOB NOT NULL);
+                 INSERT INTO __beaver_sketches__ VALUES
+                     ('legacy', 'approx_set', 1000, 0.01, x'AB');",
+            )
+            .unwrap();
+        assert!(Database::open(path(&file)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_trigger_on_the_live_table_is_refused() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        drop(Database::open(path(&file)).await.unwrap());
+        raw(&path(&file))
+            .execute_batch(
+                "CREATE TRIGGER guard AFTER INSERT ON __beaver_sketches__
+                 BEGIN SELECT 1; END;",
+            )
+            .unwrap();
+        let error = Database::open(path(&file))
+            .await
+            .err()
+            .expect("the trigger is refused")
+            .to_string();
+        assert!(error.contains("unexpected key or trigger"), "{error}");
+    }
+
+    #[test]
+    fn a_denied_columns_probe_is_an_error() {
+        let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+        crate::sketch_schema::initialize(&connection, true).unwrap();
+        connection
+            .authorizer(Some(|context: AuthContext<'_>| match context.action {
+                AuthAction::Pragma {
+                    pragma_name: "table_xinfo",
+                    ..
+                } => Authorization::Deny,
+                _ => Authorization::Allow,
+            }))
+            .unwrap();
+        assert!(crate::sketch_schema::initialize(&connection, false).is_err());
+    }
+
+    #[test]
+    fn a_denied_key_probe_is_an_error() {
+        let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+        crate::sketch_schema::initialize(&connection, true).unwrap();
+        connection
+            .authorizer(Some(|context: AuthContext<'_>| match context.action {
+                AuthAction::Pragma {
+                    pragma_name: "index_list",
+                    ..
+                } => Authorization::Deny,
+                _ => Authorization::Allow,
+            }))
+            .unwrap();
+        assert!(crate::sketch_schema::initialize(&connection, false).is_err());
+    }
+
+    #[test]
+    fn a_denied_trigger_probe_is_an_error() {
+        let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+        crate::sketch_schema::initialize(&connection, true).unwrap();
+        connection
+            .authorizer(Some(|context: AuthContext<'_>| match context.action {
+                AuthAction::Read {
+                    table_name,
+                    column_name: "tbl_name",
+                } if table_name == "sqlite_schema" || table_name == "sqlite_master" => {
+                    Authorization::Deny
+                }
+                _ => Authorization::Allow,
+            }))
+            .unwrap();
+        assert!(crate::sketch_schema::initialize(&connection, false).is_err());
+    }
+
+    #[test]
+    fn a_denied_state_probe_is_an_error() {
+        let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+        crate::sketch_schema::initialize(&connection, true).unwrap();
+        let probes = Arc::new(AtomicUsize::new(0));
+        let seen = probes.clone();
+        connection
+            .authorizer(Some(move |context: AuthContext<'_>| match context.action {
+                AuthAction::Pragma {
+                    pragma_name: "table_xinfo",
+                    ..
+                } => {
+                    if seen.fetch_add(1, Ordering::Relaxed) == 0 {
+                        Authorization::Allow
+                    } else {
+                        Authorization::Deny
+                    }
+                }
+                _ => Authorization::Allow,
+            }))
+            .unwrap();
+        assert!(crate::sketch_schema::initialize(&connection, false).is_err());
+    }
+
+    #[test]
+    fn a_denied_legacy_probe_is_an_error() {
+        let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+        crate::sketch_schema::initialize(&connection, true).unwrap();
+        connection
+            .authorizer(Some(|context: AuthContext<'_>| match context.action {
+                AuthAction::Read {
+                    table_name,
+                    column_name: "type",
+                } if table_name == "sqlite_schema" || table_name == "sqlite_master" => {
+                    Authorization::Deny
+                }
+                _ => Authorization::Allow,
+            }))
+            .unwrap();
+        assert!(crate::sketch_schema::legacy(&connection).is_err());
+    }
+
+    #[test]
+    fn a_denied_pending_probe_is_an_error() {
+        let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+        crate::sketch_schema::initialize(&connection, true).unwrap();
+        connection
+            .authorizer(Some(|context: AuthContext<'_>| match context.action {
+                AuthAction::Read {
+                    table_name,
+                    column_name: "data",
+                } if table_name == "__beaver_sketches__" => Authorization::Deny,
+                _ => Authorization::Allow,
+            }))
+            .unwrap();
+        assert!(crate::sketch_schema::initialize(&connection, false).is_err());
+    }
+
+    #[test]
+    fn a_denied_delete_leaves_the_legacy_row_in_place() {
+        let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+        crate::sketch_schema::initialize(&connection, true).unwrap();
+        connection
+            .execute(
+                "INSERT INTO __beaver_sketches__(name, type, capacity, error_rate, data)
+                 VALUES ('legacy', 'approx_set', 1000, 0.01, x'AB')",
+                [],
+            )
+            .unwrap();
+        connection
+            .authorizer(Some(|context: AuthContext<'_>| match context.action {
+                AuthAction::Delete {
+                    table_name: "__beaver_sketches__",
+                } => Authorization::Deny,
+                _ => Authorization::Allow,
+            }))
+            .unwrap();
+        assert!(crate::sketch_schema::initialize(&connection, true).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_view_in_place_of_the_state_table_is_refused() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        drop(Database::open(path(&file)).await.unwrap());
+        raw(&path(&file))
+            .execute_batch(
+                "DROP TABLE __beaver_sketch_state__;
+                 CREATE VIEW __beaver_sketch_state__ AS
+                 SELECT 'a' AS name, 1 AS revision",
+            )
+            .unwrap();
+        let error = Database::open(path(&file))
+            .await
+            .err()
+            .expect("the view is refused")
+            .to_string();
+        assert!(error.contains("__beaver_sketch_state__"), "{error}");
+        assert!(error.contains("expected a table"), "{error}");
     }
 }
 
@@ -595,5 +1037,342 @@ mod store {
         assert!(seen.contains(b"early", false).await.unwrap());
         assert!(seen.contains(b"late", false).await.unwrap());
         seen.flush().await.unwrap();
+    }
+
+    fn raw(path: &str) -> rusqlite::Connection {
+        rusqlite::Connection::open(path).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_name_must_not_be_empty() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let error = db
+            .sketch("", opts())
+            .err()
+            .expect("an empty name is refused")
+            .to_string();
+        assert!(error.contains("must not be empty"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_store_reports_its_name_and_options() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let store = db.sketch("seen", opts().flushing_every(7)).unwrap();
+        assert_eq!(store.name(), "seen");
+        assert_eq!(store.options().flush_every, 7);
+    }
+
+    #[tokio::test]
+    async fn add_many_handles_an_empty_list_and_closes_the_window() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let seen = db.sketch("seen", opts()).unwrap();
+        seen.add_many(&[]).await.unwrap();
+        seen.add(b"first").await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        seen.add_many(&[b"second".to_vec()]).await.unwrap();
+        let stored = db.sketch_value("seen").await.unwrap().expect("the window");
+        assert!(stored.contains(b"first").unwrap());
+        assert!(!stored.contains(b"second").unwrap());
+
+        let quick = db.sketch("quick", opts().flushing_every(2)).unwrap();
+        quick
+            .add_many(&[b"a".to_vec(), b"b".to_vec()])
+            .await
+            .unwrap();
+        assert!(db.sketch_value("quick").await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn add_many_keeps_an_open_window() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let seen = db.sketch("seen", opts()).unwrap();
+        seen.add(b"a").await.unwrap();
+        seen.add_many(&[b"b".to_vec()]).await.unwrap();
+        assert_eq!(seen.stats().await.unwrap().pending, 2);
+    }
+
+    #[tokio::test]
+    async fn a_count_only_shape_is_accepted_when_the_options_agree() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let options = SketchOptions::count_only(0.01).explicit();
+        let stored = db.sketch("seen", options).unwrap();
+        stored.add(b"a").await.unwrap();
+        stored.flush().await.unwrap();
+        assert_eq!(
+            db.sketch("seen", options)
+                .unwrap()
+                .count()
+                .await
+                .unwrap(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_full_shape_is_refused_against_a_filter_only_one() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let filter = SketchOptions::membership_only(1_000, 0.01).explicit();
+        let stored = db.sketch("seen", filter).unwrap();
+        stored.add(b"a").await.unwrap();
+        stored.flush().await.unwrap();
+
+        let full = SketchOptions {
+            capacity: 1_000,
+            membership: Some(0.01),
+            count: Some(0.01),
+            ..Default::default()
+        }
+        .explicit();
+        let error = Database::open(path(&file))
+            .await
+            .unwrap()
+            .sketch("seen", full)
+            .unwrap()
+            .contains(b"a", false)
+            .await
+            .expect_err("the stored sketch has no registers")
+            .to_string();
+        assert!(error.contains("different options"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn contains_many_answers_with_and_without_the_revision() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let seen = db.sketch("seen", opts()).unwrap();
+        seen.add(b"a").await.unwrap();
+        let items = vec![b"a".to_vec(), b"b".to_vec()];
+        assert_eq!(
+            seen.contains_many(&items, false).await.unwrap(),
+            vec![true, false]
+        );
+        assert_eq!(
+            seen.contains_many(&items, true).await.unwrap(),
+            vec![true, false]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_flush_with_nothing_pending_writes_nothing() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        db.sketch("absent", opts()).unwrap().flush().await.unwrap();
+        assert!(db.sketch_value("absent").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_merge_into_a_fresh_sketch_opens_its_window() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let target = db.sketch("target", opts()).unwrap();
+        let source = db.sketch("source", opts()).unwrap();
+        source.add(b"a").await.unwrap();
+        target.merge(&source).await.unwrap();
+        assert!(target.contains(b"a", false).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_late_write_is_picked_up_on_the_next_read() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let writer = Database::open(path(&file)).await.unwrap();
+        let one = writer.sketch("seen", opts()).unwrap();
+        one.add(b"early").await.unwrap();
+        one.flush().await.unwrap();
+
+        let reader = Database::open(path(&file)).await.unwrap();
+        let two = reader.sketch("seen", opts()).unwrap();
+        assert!(two.contains(b"early", false).await.unwrap());
+
+        one.add(b"late").await.unwrap();
+        one.flush().await.unwrap();
+        assert!(two.contains(b"late", false).await.unwrap());
+
+        two.add(b"pending").await.unwrap();
+        one.add(b"other").await.unwrap();
+        one.flush().await.unwrap();
+        assert!(two.contains(b"other", false).await.unwrap());
+        assert!(two.contains(b"pending", true).await.unwrap());
+
+        one.clear().await.unwrap();
+        assert!(!two.contains(b"early", false).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_corrupt_stored_payload_is_refused_on_refresh() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let writer = Database::open(path(&file)).await.unwrap();
+        let one = writer.sketch("seen", opts()).unwrap();
+        one.add(b"early").await.unwrap();
+        one.flush().await.unwrap();
+
+        let reader = Database::open(path(&file)).await.unwrap();
+        let two = reader.sketch("seen", opts()).unwrap();
+        assert!(two.contains(b"early", false).await.unwrap());
+
+        one.add(b"late").await.unwrap();
+        one.flush().await.unwrap();
+        raw(&path(&file))
+            .execute("UPDATE __beaver_sketches__ SET data = x'00' WHERE name='seen'", [])
+            .unwrap();
+        let error = two
+            .contains(b"late", false)
+            .await
+            .expect_err("a payload without a header")
+            .to_string();
+        assert!(error.contains("64-byte header"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn explicit_options_that_agree_are_accepted() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let options = SketchOptions::membership_only(1_000, 0.01).explicit();
+        let first = db.sketch("seen", options).unwrap();
+        first.add(b"a").await.unwrap();
+        first.flush().await.unwrap();
+        assert!(db
+            .sketch("seen", options)
+            .unwrap()
+            .contains(b"a", false)
+            .await
+            .unwrap());
+
+        let fresh = Database::open(path(&file)).await.unwrap();
+        assert!(fresh
+            .sketch("seen", options)
+            .unwrap()
+            .contains(b"a", false)
+            .await
+            .unwrap());
+    }
+
+    #[tokio::test]
+    async fn every_part_of_the_shape_is_compared() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let filter = SketchOptions::membership_only(1_000, 0.01).explicit();
+        let stored = db.sketch("seen", filter).unwrap();
+        stored.add(b"a").await.unwrap();
+        stored.flush().await.unwrap();
+
+        let counter = SketchOptions {
+            capacity: 1_000,
+            membership: None,
+            count: Some(0.01),
+            ..Default::default()
+        }
+        .explicit();
+        let error = Database::open(path(&file))
+            .await
+            .unwrap()
+            .sketch("seen", counter)
+            .unwrap()
+            .contains(b"a", false)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("different options"), "{error}");
+
+        let encoded = SketchOptions::membership_only(1_000, 0.01)
+            .json()
+            .explicit();
+        let error = Database::open(path(&file))
+            .await
+            .unwrap()
+            .sketch("seen", encoded)
+            .unwrap()
+            .contains(b"a", false)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("different options"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_new_manager_refuses_a_stored_shape_that_differs() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let small = db
+            .sketch(
+                "seen",
+                SketchOptions::membership_only(1_000, 0.01).explicit(),
+            )
+            .unwrap();
+        small.add(b"a").await.unwrap();
+        small.flush().await.unwrap();
+
+        let other = Database::open(path(&file)).await.unwrap();
+        let error = other
+            .sketch(
+                "seen",
+                SketchOptions::membership_only(2_000, 0.01).explicit(),
+            )
+            .unwrap()
+            .contains(b"a", false)
+            .await
+            .expect_err("the stored shape differs")
+            .to_string();
+        assert!(error.contains("different options"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_flush_with_nothing_pending_keeps_the_window() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let seen = db.sketch("seen", opts()).unwrap();
+        seen.add(b"a").await.unwrap();
+        seen.flush().await.unwrap();
+        raw(&path(&file))
+            .execute_batch("DROP TABLE __beaver_sketch_state__")
+            .unwrap();
+        assert!(seen.flush().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_failed_flush_keeps_the_addends_for_the_next_try() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let seen = db.sketch("seen", opts()).unwrap();
+        seen.add(b"a").await.unwrap();
+        raw(&path(&file))
+            .execute_batch("DROP TABLE __beaver_sketch_state__")
+            .unwrap();
+        assert!(seen.flush().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_flush_that_cannot_write_the_blob_is_an_error() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let seen = db.sketch("seen", opts()).unwrap();
+        seen.add(b"a").await.unwrap();
+        raw(&path(&file))
+            .execute_batch("DROP TABLE __beaver_sketches__")
+            .unwrap();
+        assert!(seen.flush().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_flush_whose_revision_cannot_be_read_is_an_error() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let seen = db.sketch("seen", opts()).unwrap();
+        seen.add(b"a").await.unwrap();
+        raw(&path(&file))
+            .execute_batch(
+                "DROP TABLE __beaver_sketch_state__;
+                 CREATE TABLE __beaver_sketch_state__(
+                     name TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+                 CREATE TRIGGER wipe AFTER INSERT ON __beaver_sketch_state__
+                 BEGIN DELETE FROM __beaver_sketch_state__ WHERE name = NEW.name; END;",
+            )
+            .unwrap();
+        assert!(seen.flush().await.is_err());
     }
 }

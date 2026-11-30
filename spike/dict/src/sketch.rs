@@ -184,7 +184,7 @@ impl Sketch {
             sum += table[(*rank as usize).min(table.len() - 1)];
         }
         let mut estimate = alpha(self.shape.m) * m * m / sum;
-        if estimate <= 2.5 * m && zeros > 0 {
+        if zeros > 0 && estimate <= 2.5 * m {
             estimate = m * (m / zeros as f64).ln();
         }
         Ok(estimate.round() as u64)
@@ -226,9 +226,9 @@ impl Sketch {
             != (b.flags, b.hash, b.encoding, b.m, b.bits, b.k)
         {
             return Err(Error::Invalid(format!(
-                "cannot merge sketches of different shapes: {} against {}",
-                describe(&a),
-                describe(&b)
+                "cannot merge sketches of different shapes: {} registers, {} bits, k={}, \
+                 encoding {} against {} registers, {} bits, k={}, encoding {}",
+                a.m, a.bits, a.k, a.encoding, b.m, b.bits, b.k, b.encoding
             )));
         }
         for (slot, value) in self.registers.iter_mut().zip(&other.registers) {
@@ -270,7 +270,7 @@ fn probe_bit(h1: u64, h2: u64, probe: u64, bits: u64) -> u64 {
 
 /// The register an item falls in and its leading-zero rank, capped at what a
 /// 64-bit word can carry.
-fn rank_of(digest: &[u8; 16], precision: u8) -> (usize, u8) {
+pub(crate) fn rank_of(digest: &[u8; 16], precision: u8) -> (usize, u8) {
     let mut word = [0u8; 8];
     word.copy_from_slice(&digest[..8]);
     let x = u64::from_le_bytes(word);
@@ -304,19 +304,6 @@ fn inverse_powers() -> &'static [f64; 66] {
         }
         table
     })
-}
-
-fn describe(shape: &Shape) -> String {
-    let parts = match (shape.has_filter(), shape.has_registers()) {
-        (true, true) => "filter+count",
-        (true, false) => "filter",
-        (false, true) => "count",
-        (false, false) => "empty",
-    };
-    format!(
-        "{parts}, {} bits, k={}, {} registers, encoding {}",
-        shape.bits, shape.k, shape.m, shape.encoding
-    )
 }
 
 fn no_part(part: &str) -> Error {
