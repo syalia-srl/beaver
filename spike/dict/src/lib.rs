@@ -18,6 +18,7 @@ mod queue;
 mod queue_schema;
 mod security;
 mod sketch;
+mod sketch_db;
 mod sketch_format;
 mod sketch_schema;
 mod vector_graph;
@@ -35,6 +36,7 @@ pub use log::{
 };
 pub use queue::{Queue, QueueItem};
 pub use sketch::{Sketch, SketchOptions};
+pub use sketch_db::{SketchStats, SketchStore};
 pub use vectors::{
     Hit, Metric, Near, Search, SearchStats, Stats, VectorItem, VectorOptions, Vectors,
 };
@@ -139,6 +141,7 @@ async fn work<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
 pub struct Database {
     connection: Arc<AsyncMutex<Connection>>,
     timeout: Option<Duration>,
+    sketches: Arc<sketch_db::ArenaMap>,
 }
 
 impl Database {
@@ -186,6 +189,7 @@ impl Database {
         Ok(Self {
             connection: Arc::new(AsyncMutex::new(connection)),
             timeout,
+            sketches: Arc::new(sketch_db::arena_map()),
         })
     }
 
@@ -193,6 +197,10 @@ impl Database {
     pub async fn synchronous(&self) -> Result<i64> {
         let connection = self.connection.lock().await;
         Ok(connection.pragma_query_value(None, "synchronous", |row| row.get(0))?)
+    }
+
+    pub(crate) fn sketches(&self) -> &Arc<sketch_db::ArenaMap> {
+        &self.sketches
     }
 
     /// One stored sketch, parsed from its blob; `None` when the name has no
