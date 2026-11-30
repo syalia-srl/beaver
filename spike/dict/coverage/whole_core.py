@@ -40,6 +40,7 @@ EXCLUDED = {
     "blob_coverage_tests.rs",
     "docs_coverage_tests.rs",
     "vectors_coverage_tests.rs",
+    "vector_graph_tests.rs",
     "durability_tests.rs",
 }
 

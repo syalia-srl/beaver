@@ -808,3 +808,4 @@ mod web;
 mod durability_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod list_coverage_tests;
+mod vector_graph_tests;
