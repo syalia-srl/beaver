@@ -94,6 +94,19 @@ def _build_command(method_name: str, meta: EndpointMeta, manager_accessor: Calla
             decoded = _read_json_value(value)
             _run(ctx, manager_accessor, method_name, value=decoded)
 
+    # --- sketch shapes (the item is one JSON value) ---
+    elif method_name == "add" and meta.path == "/item/add":
+
+        def cmd(ctx: typer.Context, item: str = typer.Argument(None)):
+            decoded = _read_json_value(item)
+            _run(ctx, manager_accessor, method_name, item=decoded)
+
+    elif method_name == "contains" and meta.path == "/item/contains":
+
+        def cmd(ctx: typer.Context, item: str = typer.Argument(None)):
+            decoded = _read_json_value(item)
+            _run(ctx, manager_accessor, method_name, item=decoded)
+
     elif method_name in ("push", "prepend"):
 
         def cmd(ctx: typer.Context, value: str = typer.Argument(None)):
@@ -188,7 +201,8 @@ def _run(ctx: typer.Context, manager_accessor: Callable, method_name: str, **kwa
     conn = ctx.obj["conn"]
     name = ctx.obj["instance_name"]
     raw = ctx.obj.get("raw", False)
-    mgr = manager_accessor(conn, name)
+    factory = ctx.obj.get("factory") or {}
+    mgr = manager_accessor(conn, name, **factory)
     _invoke_and_print(mgr, method_name, raw, **kwargs)
 
 
@@ -219,22 +233,31 @@ def _invoke_and_print(manager, method_name: str, raw: bool, **kwargs):
 
 
 def build_typer_for(
-    manager_cls, manager_accessor: Callable, context_key: str
+    manager_cls,
+    manager_accessor: Callable,
+    context_key: str,
+    group_callback: Callable | None = None,
 ) -> typer.Typer:
     """Walk @expose'd methods on manager_cls; register one typer command per method.
 
     The returned Typer group's callback takes a positional `name` argument (the
     manager instance name, e.g. dict/list/queue name) and stashes it in
-    ctx.obj["instance_name"]. Commands read it from ctx.obj.
+    ctx.obj["instance_name"]. Commands read it from ctx.obj. Pass
+    `group_callback` when the manager also needs options of its own, such as a
+    sketch's capacity and error rate.
     """
     app = typer.Typer(no_args_is_help=True)
 
-    @app.callback()
-    def _group(ctx: typer.Context, name: str):
-        if ctx.obj is None:
-            ctx.obj = {}
-        ctx.obj["instance_name"] = name
-        ctx.obj[context_key] = name
+    if group_callback is not None:
+        app.callback()(group_callback)
+    else:
+
+        @app.callback()
+        def _group(ctx: typer.Context, name: str):
+            if ctx.obj is None:
+                ctx.obj = {}
+            ctx.obj["instance_name"] = name
+            ctx.obj[context_key] = name
 
     for method_name in dir(manager_cls):
         method = getattr(manager_cls, method_name, None)

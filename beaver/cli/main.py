@@ -9,6 +9,7 @@ from beaver.dicts import AsyncBeaverDict
 from beaver.lists import AsyncBeaverList
 from beaver.logs import AsyncBeaverLog
 from beaver.queues import AsyncBeaverQueue
+from beaver.sketches import AsyncBeaverSketch
 from .discovery import build_typer_for
 
 
@@ -136,6 +137,34 @@ app.add_typer(
         context_key="log_name",
     ),
     name="log",
+)
+
+
+def _sketch_group(
+    ctx: typer.Context,
+    name: str,
+    capacity: int = typer.Option(
+        1_000_000, "--capacity", help="Items the filter is sized for."
+    ),
+    error_rate: float = typer.Option(
+        0.01, "--error-rate", help="False-positive and count error, both at once."
+    ),
+):
+    if ctx.obj is None:
+        ctx.obj = {}
+    ctx.obj["instance_name"] = name
+    ctx.obj["sketch_name"] = name
+    ctx.obj["factory"] = {"capacity": capacity, "error_rate": error_rate}
+
+
+app.add_typer(
+    build_typer_for(
+        AsyncBeaverSketch,
+        manager_accessor=lambda conn, name, **factory: conn.sketch(name, **factory),
+        context_key="sketch_name",
+        group_callback=_sketch_group,
+    ),
+    name="sketch",
 )
 
 
