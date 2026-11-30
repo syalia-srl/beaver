@@ -1,4 +1,4 @@
-use crate::vector_graph::{Graph, Node, decode_links, encode_links, quantize, scale_of};
+use crate::vector_graph::{Graph, Node, decode_links, encode_links, quantize};
 use crate::{Database, Error, Result, Session, check_cancel, operation::Owner};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
@@ -155,6 +155,8 @@ pub struct Stats {
     pub tombstones: u64,
     pub legacy_lsh: bool,
     pub arena_bytes: usize,
+    pub calibrated: bool,
+    pub stale: bool,
 }
 
 #[derive(Clone)]
@@ -387,6 +389,20 @@ impl Vectors {
         self.create_index().await
     }
 
+    /// Measure what the graph actually retrieves at each search width, on
+    /// sampled queries whose true neighbours come from one pass over the
+    /// values. The curve is what `near(recall=..)` promises against.
+    pub async fn calibrate(&self, k: usize, samples: usize) -> Result<Calibration> {
+        let started = now();
+        let options = self.options.clone();
+        let samples = samples.clamp(2, 512);
+        let k = k.max(1);
+        self.operate(false, move |c, name, flag| {
+            calibrate(c, name, &options, k, samples, flag, started)
+        })
+        .await
+    }
+
     pub async fn config(&self) -> Result<Config> {
         self.operate(false, |c, name, _| {
             load_config(c, name)?
@@ -413,6 +429,15 @@ impl Vectors {
                 .as_ref()
                 .map(|config| count as usize * config.dim * 4)
                 .unwrap_or(0);
+            let calibrated_at: Option<i64> = c
+                .query_row(
+                    "SELECT max(count_at) FROM __beaver_vector_calibration__
+                     WHERE collection COLLATE BINARY=?",
+                    [&name],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
             let exact_bytes = config
                 .as_ref()
                 .map(|config| config.exact_bytes)
@@ -435,6 +460,10 @@ impl Vectors {
                 tombstones,
                 legacy_lsh: crate::vectors_schema::legacy_lsh(c)?,
                 arena_bytes: arena,
+                calibrated: calibrated_at.is_some(),
+                stale: calibrated_at
+                    .map(|at| (count as f64 - at as f64).abs() > 0.05 * at.max(1) as f64)
+                    .unwrap_or(false),
             })
         })
         .await
@@ -982,11 +1011,256 @@ fn search(
             exact: true,
             ef: 0,
             visited: arena.ids.len() as u32,
-            recall_estimate: None,
+            recall_estimate: Some(1.0),
             saturated: false,
             millis: ((now() - started) * 1000.0) as f32,
         },
     })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalibrationPoint {
+    pub ef: usize,
+    pub recall: f32,
+    pub sd: f32,
+    pub p95_us: u64,
+    pub samples: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Calibration {
+    pub k: usize,
+    pub samples: usize,
+    pub points: Vec<CalibrationPoint>,
+    pub millis: f32,
+}
+
+/// The search widths the curve is drawn at.
+const LADDER: [usize; 13] = [16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024];
+
+fn calibrate(
+    c: &Connection,
+    name: &str,
+    options: &VectorOptions,
+    k: usize,
+    samples: usize,
+    flag: &AtomicFlag,
+    started: f64,
+) -> Result<Calibration> {
+    let Some(config) = effective_config(c, name, options.metric)? else {
+        return Err(Error::Missing(format!("vector collection {name:?}")));
+    };
+    let total = count(c, name)?;
+    if total as usize * config.dim * 4 <= config.exact_bytes {
+        return Err(Error::Invalid(format!(
+            "collection {name:?} is below the exact budget: every answer is already exact"
+        )));
+    }
+    if total as usize <= k {
+        return Err(Error::Invalid(format!(
+            "collection {name:?} has {total} vectors, fewer than k={k}"
+        )));
+    }
+    let queries = sample_queries(c, name, &config, samples, flag)?;
+    let truth = ground_truth(c, name, &config, &queries, k, flag)?;
+    let graph = graph_for(c, name, &config)?;
+    let scale = config.code_scale.max(1.0 / 127.0);
+    let coded: Vec<Vec<i8>> = queries
+        .iter()
+        .map(|query| quantize(&normalize(config.metric, query), scale))
+        .collect();
+    let mut points = Vec::with_capacity(LADDER.len());
+    for ef in LADDER {
+        let mut recalls = Vec::with_capacity(queries.len());
+        let mut timings = Vec::with_capacity(queries.len());
+        for (index, query) in coded.iter().enumerate() {
+            check_cancel(flag)?;
+            let at = now();
+            let ids: Vec<String> = {
+                let mut graph = graph.lock().unwrap_or_else(|error| error.into_inner());
+                graph
+                    .search(query, ef, k.max(1))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(_, node)| graph.items[node as usize].clone())
+                    .collect()
+            };
+            timings.push(((now() - at) * 1_000_000.0) as u64);
+            let hits = ids
+                .iter()
+                .filter(|id| truth[index].iter().any(|wanted| wanted == *id))
+                .count();
+            recalls.push(hits as f32 / k as f32);
+        }
+        let mean = recalls.iter().sum::<f32>() / recalls.len() as f32;
+        let variance = recalls
+            .iter()
+            .map(|value| (value - mean) * (value - mean))
+            .sum::<f32>()
+            / recalls.len().max(1) as f32;
+        timings.sort_unstable();
+        let p95 = timings[(timings.len() * 95 / 100).min(timings.len() - 1)];
+        points.push(CalibrationPoint {
+            ef,
+            recall: mean,
+            sd: variance.sqrt(),
+            p95_us: p95,
+            samples: recalls.len(),
+        });
+    }
+    save_calibration(c, name, k, &points, total)?;
+    Ok(Calibration {
+        k,
+        samples: queries.len(),
+        points,
+        millis: ((now() - started) * 1000.0) as f32,
+    })
+}
+
+fn sample_queries(
+    c: &Connection,
+    name: &str,
+    config: &Config,
+    samples: usize,
+    flag: &AtomicFlag,
+) -> Result<Vec<Vec<f32>>> {
+    let mut statement = c.prepare_cached(
+        "SELECT vector FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?
+         ORDER BY item_id LIMIT 1 OFFSET ?",
+    )?;
+    let mut queries = Vec::with_capacity(samples);
+    let total = count(c, name)? as usize;
+    for index in 0..samples {
+        check_cancel(flag)?;
+        let offset = index * total / samples;
+        let bytes: Vec<u8> = statement.query_row(params![name, offset as i64], |row| row.get(0))?;
+        queries.push(decode(&bytes)?);
+    }
+    let _ = config;
+    Ok(queries)
+}
+
+/// One pass over the values, scoring every sampled query against every row.
+fn ground_truth(
+    c: &Connection,
+    name: &str,
+    config: &Config,
+    queries: &[Vec<f32>],
+    k: usize,
+    flag: &AtomicFlag,
+) -> Result<Vec<Vec<String>>> {
+    let mut best: Vec<Vec<(f32, String)>> = vec![Vec::with_capacity(k + 1); queries.len()];
+    let mut statement = c.prepare_cached(
+        "SELECT item_id, vector FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?",
+    )?;
+    let mut rows = statement.query([name])?;
+    while let Some(row) = rows.next()? {
+        check_cancel(flag)?;
+        let id: String = row.get(0)?;
+        let bytes: Vec<u8> = row.get(1)?;
+        let vector = decode(&bytes)?;
+        for (index, query) in queries.iter().enumerate() {
+            let distance = exact_distance(config.metric, query, &vector);
+            push_bounded(&mut best[index], k, distance, &id);
+        }
+    }
+    Ok(best
+        .into_iter()
+        .map(|kept| kept.into_iter().map(|(_, id)| id).collect())
+        .collect())
+}
+
+fn push_bounded(kept: &mut Vec<(f32, String)>, k: usize, distance: f32, id: &str) {
+    let position = kept
+        .iter()
+        .position(|(other, other_id)| {
+            distance.total_cmp(other) == std::cmp::Ordering::Less
+                || (distance == *other && id < other_id.as_str())
+        })
+        .unwrap_or(kept.len());
+    if position < k {
+        kept.insert(position, (distance, id.to_owned()));
+        kept.truncate(k);
+    }
+}
+
+fn save_calibration(
+    c: &Connection,
+    name: &str,
+    k: usize,
+    points: &[CalibrationPoint],
+    count_at: u64,
+) -> Result<()> {
+    c.execute(
+        "DELETE FROM __beaver_vector_calibration__
+         WHERE collection COLLATE BINARY=? AND k=?",
+        params![name, k as i64],
+    )?;
+    let mut statement = c.prepare_cached(
+        "INSERT INTO __beaver_vector_calibration__
+         (collection, k, ef, recall, recall_sd, p95_us, samples, measured_at, count_at)
+         VALUES (?,?,?,?,?,?,?,?,?)",
+    )?;
+    for point in points {
+        statement.execute(params![
+            name,
+            k as i64,
+            point.ef as i64,
+            f64::from(point.recall),
+            f64::from(point.sd),
+            point.p95_us as i64,
+            point.samples as i64,
+            format!("{}", now() as i64),
+            count_at as i64,
+        ])?;
+    }
+    Ok(())
+}
+
+/// The smallest width whose lower confidence bound clears the target. Sampling
+/// error therefore cannot sell a 0.93 as a 0.95. With no measured curve the
+/// caller's target maps onto the analytic ladder instead, and the result says
+/// the recall is an estimate of nothing (`recall_estimate: None`).
+fn width_for(
+    c: &Connection,
+    name: &str,
+    k: usize,
+    target: Option<f32>,
+) -> Result<(usize, Option<f32>, bool)> {
+    let Some(target) = target else {
+        return Ok((search_width(&Near::k(k), k), None, false));
+    };
+    let mut statement = c.prepare_cached(
+        "SELECT ef, recall, recall_sd, samples FROM __beaver_vector_calibration__
+         WHERE collection COLLATE BINARY=? AND k=? ORDER BY ef",
+    )?;
+    let mut rows = statement.query(params![name, k as i64]).map_err(|_| {
+        Error::Missing(format!(
+            "vector calibration: call calibrate(k={k}) on {name:?} first"
+        ))
+    })?;
+    let mut measured: Vec<(usize, f32, f32, usize)> = Vec::new();
+    while let Some(row) = rows.next()? {
+        measured.push((
+            row.get::<_, i64>(0)? as usize,
+            row.get::<_, f64>(1)? as f32,
+            row.get::<_, f64>(2)? as f32,
+            row.get::<_, i64>(3)? as usize,
+        ));
+    }
+    if measured.is_empty() {
+        return Err(Error::Missing(format!(
+            "vector calibration: call calibrate(k={k}) on {name:?} first"
+        )));
+    }
+    for (ef, recall, sd, samples) in &measured {
+        let bound = recall - 1.96 * sd / (*samples as f32).sqrt();
+        if bound >= target {
+            return Ok((*ef, Some(*recall), false));
+        }
+    }
+    let (ef, recall, _, _) = *measured.last().expect("the curve is nonempty");
+    Ok((ef, Some(recall), true))
 }
 
 /// The width a caller's recall target asks for, before any measurement. The
@@ -1012,7 +1286,7 @@ fn graph_search(
     started: f64,
 ) -> Result<Search> {
     let graph = graph_for(c, name, config)?;
-    let ef = search_width(&options, options.k);
+    let (ef, estimate, saturated) = width_for(c, name, options.k, options.recall)?;
     let coded = quantize(
         &normalize(config.metric, query),
         config.code_scale.max(1.0 / 127.0),
@@ -1073,8 +1347,8 @@ fn graph_search(
             exact: false,
             ef: ef as u32,
             visited: visited as u32,
-            recall_estimate: None,
-            saturated: false,
+            recall_estimate: estimate,
+            saturated,
             millis: ((now() - started) * 1000.0) as f32,
         },
     })

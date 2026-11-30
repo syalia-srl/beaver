@@ -641,3 +641,97 @@ async fn a_second_index_build_replaces_the_first() {
     assert_eq!(second.nodes, 101);
     assert_eq!(v.stats().await.unwrap().tombstones, 0);
 }
+
+// --- the recall contract ----------------------------------------------------
+
+#[tokio::test]
+async fn calibration_measures_the_graph_and_near_honours_it() {
+    let (_db, v) = indexed(1500, 12).await;
+    let curve = v.calibrate(10, 16).await.unwrap();
+    assert_eq!(curve.k, 10);
+    assert_eq!(curve.samples, 16);
+    assert_eq!(curve.points.len(), 13);
+    let last = curve.points.last().unwrap();
+    assert!(last.recall >= 0.9, "top rung recall {}", last.recall);
+    assert!(curve.points.iter().any(|point| point.recall > 0.5));
+    assert!(curve.points.iter().all(|point| point.p95_us < 60_000_000));
+    assert!(v.stats().await.unwrap().calibrated);
+    assert!(!v.stats().await.unwrap().stale);
+
+    let found = v
+        .near(vec![0.1f32; 12], Near::recall(10, 0.9))
+        .await
+        .unwrap();
+    assert_eq!(found.hits.len(), 10);
+    assert!(!found.stats.exact);
+    assert!(found.stats.recall_estimate.is_some());
+    assert!(!found.stats.saturated);
+    assert!(found.stats.ef >= 16);
+}
+
+#[tokio::test]
+async fn a_recall_target_without_a_curve_names_the_fix() {
+    let (_db, v) = indexed(300, 6).await;
+    let error = v
+        .near(vec![0.2f32; 6], Near::recall(5, 0.99))
+        .await
+        .unwrap_err();
+    assert!(format!("{error}").contains("call calibrate"));
+}
+
+#[tokio::test]
+async fn an_unreachable_target_reports_saturation_instead_of_pretending() {
+    let (db, v) = indexed(300, 6).await;
+    {
+        let guard = db.connection.lock().await;
+        guard
+            .execute("DELETE FROM __beaver_vector_calibration__", [])
+            .unwrap();
+        for ef in [16, 32, 64, 128, 256, 512, 1024] {
+            guard
+                .execute(
+                    "INSERT INTO __beaver_vector_calibration__
+                     (collection,k,ef,recall,recall_sd,p95_us,samples,measured_at,count_at)
+                     VALUES ('emb', 5, ?1, 0.40, 0.0, 900, 16, '0', 300)",
+                    [ef],
+                )
+                .unwrap();
+        }
+    }
+    let found = v
+        .near(vec![0.2f32; 6], Near::recall(5, 0.99))
+        .await
+        .unwrap();
+    assert!(found.stats.saturated);
+    assert_eq!(found.stats.ef, 1024);
+    assert_eq!(found.stats.recall_estimate, Some(0.4));
+}
+
+#[tokio::test]
+async fn a_curve_goes_stale_when_the_collection_moves() {
+    let (_db, v) = indexed(400, 6).await;
+    v.calibrate(5, 8).await.unwrap();
+    assert!(!v.stats().await.unwrap().stale);
+    for index in 0..60 {
+        v.set(&format!("late{index}"), vec![0.3f32; 6])
+            .await
+            .unwrap();
+    }
+    assert!(v.stats().await.unwrap().stale);
+}
+
+#[tokio::test]
+async fn calibrating_the_exact_tier_is_refused() {
+    let db = database().await;
+    let v = db.vectors("small").unwrap();
+    v.set("a", vec![1.0f32, 0.0]).await.unwrap();
+    let error = v.calibrate(1, 4).await.unwrap_err();
+    assert!(format!("{error}").contains("already exact"));
+    // Below the budget the scan is exact, so a recall target is already met.
+    let found = v
+        .near(vec![1.0f32, 0.0], Near::recall(1, 0.99))
+        .await
+        .unwrap();
+    assert!(found.stats.exact);
+    assert_eq!(found.stats.recall_estimate, Some(1.0));
+}

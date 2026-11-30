@@ -23,7 +23,7 @@ const CALIBRATION_TABLE: &str = "CREATE TABLE __beaver_vector_calibration__(
     collection TEXT NOT NULL, k INTEGER NOT NULL, ef INTEGER NOT NULL,
     recall REAL NOT NULL, recall_sd REAL NOT NULL, p95_us INTEGER NOT NULL,
     samples INTEGER NOT NULL, measured_at TEXT NOT NULL,
-    PRIMARY KEY (collection, k, ef)
+    count_at INTEGER NOT NULL, PRIMARY KEY (collection, k, ef)
 )";
 
 const NODE_ITEM_EXISTS: &str = "SELECT EXISTS(SELECT 1 FROM sqlite_schema
@@ -113,7 +113,7 @@ const NODE_ITEM_PARTIAL: &str =
     "SELECT \"partial\" FROM pragma_index_list('__beaver_vector_nodes__')
      WHERE name='idx_vector_node_item'";
 
-const CALIBRATION_COLUMNS: &str = "SELECT count(*)=8 AND count(CASE WHEN
+const CALIBRATION_COLUMNS: &str = "SELECT count(*)=9 AND count(CASE WHEN
         (cid=0 AND name='collection' AND upper(type)='TEXT'
             AND \"notnull\"=1 AND pk=1)
      OR (cid=1 AND name='k' AND upper(type)='INTEGER'
@@ -130,7 +130,9 @@ const CALIBRATION_COLUMNS: &str = "SELECT count(*)=8 AND count(CASE WHEN
             AND \"notnull\"=1 AND pk=0)
      OR (cid=7 AND name='measured_at' AND upper(type)='TEXT'
             AND \"notnull\"=1 AND pk=0)
-     THEN 1 END)=8
+     OR (cid=8 AND name='count_at' AND upper(type)='INTEGER'
+            AND \"notnull\"=1 AND pk=0)
+     THEN 1 END)=9
      FROM pragma_table_xinfo('__beaver_vector_calibration__') WHERE hidden=0";
 const CALIBRATION_PRIMARY: &str =
     "SELECT count(*)=3 AND count(CASE WHEN entry.coll='BINARY' AND entry.desc=0
