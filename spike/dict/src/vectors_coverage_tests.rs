@@ -735,3 +735,154 @@ async fn calibrating_the_exact_tier_is_refused() {
     assert!(found.stats.exact);
     assert_eq!(found.stats.recall_estimate, Some(1.0));
 }
+
+// --- filters ---------------------------------------------------------------
+
+use crate::field_index::{Filter, Operator};
+use serde_json::json;
+
+fn eq(path: &str, value: serde_json::Value) -> Filter {
+    Filter {
+        path: path.to_owned(),
+        operator: Operator::Eq,
+        value,
+    }
+}
+
+#[tokio::test]
+async fn a_filter_restricts_an_exact_scan() {
+    let db = database().await;
+    let v = db.vectors("emb").unwrap();
+    for (id, tag, vector) in [
+        ("a", "alpha", vec![1.0f32, 0.0]),
+        ("b", "beta", vec![0.9, 0.1]),
+        ("c", "alpha", vec![0.5, 0.5]),
+    ] {
+        v.set_with(id, vector, Some(format!("{{\"tag\":\"{tag}\"}}")))
+            .await
+            .unwrap();
+    }
+    let found = v
+        .near(
+            vec![1.0f32, 0.0],
+            Near::filtered(10, vec![eq("tag", json!("alpha"))]),
+        )
+        .await
+        .unwrap();
+    let ids: Vec<&str> = found.hits.iter().map(|hit| hit.id.as_str()).collect();
+    assert_eq!(ids, vec!["a", "c"]);
+    assert!(found.stats.exact);
+    assert!(!found.stats.filter_walk);
+
+    let none = v
+        .near(
+            vec![1.0f32, 0.0],
+            Near::filtered(10, vec![eq("tag", json!("nope"))]),
+        )
+        .await
+        .unwrap();
+    assert!(none.hits.is_empty());
+}
+
+#[tokio::test]
+async fn a_broad_filter_walks_and_a_selective_one_scans() {
+    let db = database().await;
+    let v = db
+        .vectors_with(
+            "emb",
+            VectorOptions {
+                dim: Some(16_384),
+                exact_bytes: 8,
+                m: 4,
+                ef_construction: 24,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut rng = SplitMix64::new(77);
+    for index in 0..100 {
+        // 70 matching values are 4.6 MiB, above the 4 MiB scan budget.
+        let tag = if index % 10 < 3 { "odd" } else { "even" };
+        let vector = (0..16_384)
+            .map(|_| (rng.next_f64() * 2.0 - 1.0) as f32)
+            .collect::<Vec<f32>>();
+        v.set_with(
+            &format!("v{index:05}"),
+            vector,
+            Some(format!("{{\"tag\":\"{tag}\"}}")),
+        )
+        .await
+        .unwrap();
+    }
+    v.create_index().await.unwrap();
+    let query: Vec<f32> = (0..16_384).map(|index| 0.0001 * index as f32).collect();
+    let broad = v
+        .near(query, Near::filtered(5, vec![eq("tag", json!("even"))]))
+        .await
+        .unwrap();
+    assert_eq!(broad.hits.len(), 5);
+    assert!(broad.stats.filter_walk);
+    assert!(!broad.stats.exact);
+
+    // 30 matching values are 2 MiB: the filtered scan answers instead.
+    let query: Vec<f32> = (0..16_384).map(|index| 0.0001 * index as f32).collect();
+    let narrow = v
+        .near(query, Near::filtered(5, vec![eq("tag", json!("odd"))]))
+        .await
+        .unwrap();
+    assert_eq!(narrow.hits.len(), 5);
+    assert!(!narrow.stats.filter_walk);
+    assert!(narrow.stats.exact);
+}
+
+#[tokio::test]
+async fn a_walk_that_keeps_too_few_falls_back_to_the_scan() {
+    let db = database().await;
+    let v = db
+        .vectors_with(
+            "emb",
+            VectorOptions {
+                dim: Some(16_384),
+                metric: Metric::Euclid,
+                exact_bytes: 8,
+                m: 4,
+                ef_construction: 24,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    // Two camps: "far" at the first component -1, "near" at +1. A query at +1
+    // filtered to "far" walks a region with no match, so the scan answers.
+    let camp = |first: f32, index: usize| {
+        let mut vector = vec![0.0f32; 16_384];
+        vector[0] = first;
+        vector[1] = index as f32 / 10_000.0;
+        vector
+    };
+    for index in 0..35 {
+        v.set_with(
+            &format!("far{index:05}"),
+            camp(-1.0, index),
+            Some("{\"camp\":\"far\"}".to_owned()),
+        )
+        .await
+        .unwrap();
+        v.set_with(
+            &format!("near{index:05}"),
+            camp(1.0, index),
+            Some("{\"camp\":\"near\"}".to_owned()),
+        )
+        .await
+        .unwrap();
+    }
+    v.create_index().await.unwrap();
+    let mut query = vec![0.0f32; 16_384];
+    query[0] = 1.0;
+    let found = v
+        .near(query, Near::filtered(5, vec![eq("camp", json!("far"))]))
+        .await
+        .unwrap();
+    assert_eq!(found.hits.len(), 5);
+    assert!(found.hits.iter().all(|hit| hit.id.starts_with("far")));
+    assert!(!found.stats.filter_walk);
+}

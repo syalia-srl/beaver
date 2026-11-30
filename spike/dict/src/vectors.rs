@@ -101,6 +101,7 @@ pub struct SearchStats {
     pub visited: u32,
     pub recall_estimate: Option<f32>,
     pub saturated: bool,
+    pub filter_walk: bool,
     pub millis: f32,
 }
 
@@ -110,11 +111,12 @@ pub struct Search {
     pub stats: SearchStats,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Near {
     pub k: usize,
     pub recall: Option<f32>,
     pub exact: bool,
+    pub filters: Vec<crate::field_index::Filter>,
 }
 
 impl Near {
@@ -123,6 +125,7 @@ impl Near {
             k,
             recall: None,
             exact: false,
+            filters: Vec::new(),
         }
     }
 
@@ -131,6 +134,7 @@ impl Near {
             k,
             recall: Some(recall),
             exact: false,
+            filters: Vec::new(),
         }
     }
 
@@ -139,6 +143,16 @@ impl Near {
             k,
             recall: None,
             exact: true,
+            filters: Vec::new(),
+        }
+    }
+
+    pub fn filtered(k: usize, filters: Vec<crate::field_index::Filter>) -> Self {
+        Self {
+            k,
+            recall: None,
+            exact: false,
+            filters,
         }
     }
 }
@@ -364,7 +378,7 @@ impl Vectors {
             return Err(Error::Invalid("query vector must be nonempty".into()));
         }
         let started = now();
-        let options_copy = options;
+        let options_copy = options.clone();
         let fallback = self.options.metric;
         self.operate(false, move |c, name, flag| {
             search(c, name, &query, options_copy, fallback, flag, started)
@@ -981,6 +995,9 @@ fn search(
     if !options.exact && bytes > config.exact_bytes {
         return graph_search(c, name, &config, query, options, started);
     }
+    if !options.filters.is_empty() {
+        return filtered_scan(c, name, &config, query, &options, started);
+    }
     let arena = arena_for(c, name, &config)?;
     let k = options.k.min(arena.ids.len());
     let qnorm = if config.metric == Metric::Cosine {
@@ -1013,6 +1030,7 @@ fn search(
             visited: arena.ids.len() as u32,
             recall_estimate: Some(1.0),
             saturated: false,
+            filter_walk: false,
             millis: ((now() - started) * 1000.0) as f32,
         },
     })
@@ -1285,8 +1303,28 @@ fn graph_search(
     options: Near,
     started: f64,
 ) -> Result<Search> {
+    if !options.filters.is_empty() {
+        let (matched, share) = selectivity(c, name, &options.filters)?;
+        if matched == 0 {
+            return Ok(empty_search(started, false));
+        }
+        // A selective filter is cheaper and more accurate as a scan of the
+        // rows it keeps than as a walk that rejects most of what it visits.
+        // The same byte rule as the tier: four MiB of filtered values scans.
+        if share < 0.01 || matched as usize * config.dim * 4 <= 4 * 1024 * 1024 {
+            return filtered_scan(c, name, config, query, &options, started);
+        }
+    }
     let graph = graph_for(c, name, config)?;
     let (ef, estimate, saturated) = width_for(c, name, options.k, options.recall)?;
+    let ef = if options.filters.is_empty() {
+        ef
+    } else {
+        let (_, share) = selectivity(c, name, &options.filters)?;
+        ((ef as f64 / share.max(0.01)).round() as usize)
+            .min(ef * 8)
+            .min(4096)
+    };
     let coded = quantize(
         &normalize(config.metric, query),
         config.code_scale.max(1.0 / 127.0),
@@ -1310,6 +1348,19 @@ fn graph_search(
             .map(|(_, node)| graph.items[*node as usize].clone())
             .collect::<Vec<String>>();
         (items, visited)
+    };
+    let candidates = if options.filters.is_empty() {
+        candidates
+    } else {
+        let kept = matching_ids(c, name, &options.filters, &candidates)?;
+        let filtered: Vec<String> = candidates
+            .into_iter()
+            .filter(|id| kept.contains(id))
+            .collect();
+        if filtered.len() < options.k {
+            return filtered_scan(c, name, config, query, &options, started);
+        }
+        filtered
     };
     // The answer comes from the float32 values, never from the int8 codes.
     let mut scored: Vec<(f32, String)> = Vec::with_capacity(candidates.len());
@@ -1349,6 +1400,169 @@ fn graph_search(
             visited: visited as u32,
             recall_estimate: estimate,
             saturated,
+            filter_walk: !options.filters.is_empty(),
+            millis: ((now() - started) * 1000.0) as f32,
+        },
+    })
+}
+
+fn predicate(
+    filters: &[crate::field_index::Filter],
+) -> Result<(String, Vec<rusqlite::types::Value>)> {
+    use rusqlite::types::Value as SqlValue;
+    let mut clauses = Vec::with_capacity(filters.len());
+    let mut parameters = Vec::with_capacity(filters.len() * 2);
+    for filter in filters {
+        clauses.push(format!(
+            "json_extract(metadata, ?) {} ?",
+            filter.operator.sql()
+        ));
+        parameters.push(SqlValue::Text(format!("$.{}", filter.path)));
+        parameters.push(crate::docs::sql_value(&filter.value)?);
+    }
+    Ok((clauses.join(" AND "), parameters))
+}
+
+fn value_parameters<'a>(
+    name: &'a String,
+    parameters: &'a [rusqlite::types::Value],
+) -> Vec<&'a dyn rusqlite::ToSql> {
+    let mut all: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(parameters.len() + 1);
+    all.push(name);
+    for parameter in parameters {
+        all.push(parameter);
+    }
+    all
+}
+
+fn selectivity(
+    c: &Connection,
+    name: &str,
+    filters: &[crate::field_index::Filter],
+) -> Result<(u64, f64)> {
+    let (clause, parameters) = predicate(filters)?;
+    let sql = format!(
+        "SELECT count(*) FROM __beaver_vectors__
+         WHERE collection COLLATE BINARY=? AND {clause}"
+    );
+    let owned = name.to_owned();
+    let all = value_parameters(&owned, &parameters);
+    let matched: i64 = c.query_row(&sql, all.as_slice(), |row| row.get(0))?;
+    let total = count(c, name)?.max(1);
+    Ok((matched as u64, matched as f64 / total as f64))
+}
+
+fn matching_ids(
+    c: &Connection,
+    name: &str,
+    filters: &[crate::field_index::Filter],
+    candidates: &[String],
+) -> Result<std::collections::HashSet<String>> {
+    let (clause, parameters) = predicate(filters)?;
+    let mut kept = std::collections::HashSet::with_capacity(candidates.len());
+    for chunk in candidates.chunks(400) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT item_id FROM __beaver_vectors__
+             WHERE collection COLLATE BINARY=? AND item_id IN ({placeholders}) AND {clause}"
+        );
+        let mut statement = c.prepare(&sql)?;
+        let mut values: Vec<&dyn rusqlite::ToSql> =
+            Vec::with_capacity(chunk.len() + parameters.len() + 1);
+        values.push(&name);
+        for id in chunk {
+            values.push(id);
+        }
+        for parameter in &parameters {
+            values.push(parameter);
+        }
+        let mut rows = statement.query(values.as_slice())?;
+        while let Some(row) = rows.next()? {
+            kept.insert(row.get::<_, String>(0)?);
+        }
+    }
+    Ok(kept)
+}
+
+fn empty_search(started: f64, exact: bool) -> Search {
+    Search {
+        hits: Vec::new(),
+        stats: SearchStats {
+            exact,
+            ef: 0,
+            visited: 0,
+            recall_estimate: Some(1.0),
+            saturated: false,
+            filter_walk: false,
+            millis: ((now() - started) * 1000.0) as f32,
+        },
+    }
+}
+
+/// Rank only the rows the filter keeps, straight from SQL. This is the exact
+/// answer for a selective filter, and the fallback when a walk finds too few.
+fn filtered_scan(
+    c: &Connection,
+    name: &str,
+    config: &Config,
+    query: &[f32],
+    options: &Near,
+    started: f64,
+) -> Result<Search> {
+    let (clause, parameters) = predicate(&options.filters)?;
+    let sql = format!(
+        "SELECT item_id, vector FROM __beaver_vectors__
+         WHERE collection COLLATE BINARY=? AND {clause}"
+    );
+    let mut statement = c.prepare(&sql)?;
+    let owned = name.to_owned();
+    let all = value_parameters(&owned, &parameters);
+    let mut rows = statement.query(all.as_slice())?;
+    let qnorm = if config.metric == Metric::Cosine {
+        norm(query)
+    } else {
+        1.0
+    };
+    let mut best: Vec<(f32, String)> = Vec::new();
+    let mut visited = 0u32;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let vector = decode(&row.get::<_, Vec<u8>>(1)?)?;
+        if vector.len() != config.dim {
+            return Err(Error::Invalid(format!(
+                "vector {id:?} has {} dimensions, expected {}",
+                vector.len(),
+                config.dim
+            )));
+        }
+        visited += 1;
+        push_bounded(
+            &mut best,
+            options.k,
+            score(config.metric, query, &vector, qnorm),
+            &id,
+        );
+    }
+    let ranked = best;
+    let ids: Vec<String> = ranked.iter().map(|(_, id)| id.clone()).collect();
+    let mut metadata = metadata_for(c, name, &ids)?;
+    let mut hits = Vec::with_capacity(ranked.len());
+    for (index, (distance, id)) in ranked.into_iter().enumerate() {
+        hits.push(Hit {
+            id,
+            distance,
+            metadata: metadata[index].take(),
+        });
+    }
+    Ok(Search {
+        hits,
+        stats: SearchStats {
+            exact: true,
+            ef: 0,
+            visited,
+            recall_estimate: Some(1.0),
+            saturated: false,
+            filter_walk: false,
             millis: ((now() - started) * 1000.0) as f32,
         },
     })

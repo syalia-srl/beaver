@@ -552,7 +552,7 @@ fn trigram_list(text: &str) -> Vec<String> {
     chars.windows(3).map(|w| w.iter().collect()).collect()
 }
 
-fn sql_value(value: &Value) -> Result<SqlValue> {
+pub(crate) fn sql_value(value: &Value) -> Result<SqlValue> {
     match value {
         Value::Null => Ok(SqlValue::Null),
         Value::Bool(value) => Ok(SqlValue::Integer(i64::from(*value))),
