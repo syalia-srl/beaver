@@ -4,10 +4,11 @@
 //!     cargo run --release --example sketches_bench -- --all
 //!     cargo run --release --example sketches_bench -- --n 200000
 
-use beaver_dict::{Sketch, SketchOptions};
+use beaver_dict::{Database, Sketch, SketchOptions};
 use std::time::Instant;
 
-fn main() {
+#[tokio::main]
+async fn main() {
     let args: Vec<String> = std::env::args().collect();
     let value = |name: &str, default: usize| {
         args.iter()
@@ -61,6 +62,33 @@ fn main() {
     let started = Instant::now();
     month.merge(&daily).unwrap();
     let merge_seconds = started.elapsed().as_secs_f64();
+
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let db = Database::open(file.path().display().to_string())
+        .await
+        .unwrap();
+    let store = db.sketch("bench", SketchOptions::default()).unwrap();
+    let started = Instant::now();
+    for item in 0..n {
+        store
+            .add(format!("<{item}.support@mail.example>").as_bytes())
+            .await
+            .unwrap();
+    }
+    let store_seconds = started.elapsed().as_secs_f64();
+    store.flush().await.unwrap();
+    let flushes = n / 10_000;
+    let stored = store.count().await.unwrap();
+
+    println!(
+        r#"{{"case":"store","n":{},"add_us":{:.3},"add_per_s":{:.0},"flushes":{},"count":{},"bytes":{}}}"#,
+        n,
+        store_seconds * 1e6 / n as f64,
+        n as f64 / store_seconds,
+        flushes,
+        stored,
+        std::fs::metadata(file.path()).unwrap().len(),
+    );
 
     println!(
         r#"{{"case":"million-ids","n":{},"add_us":{:.3},"add_per_s":{:.0},"absent_probes":{},"absent_fp":{:.5},"contains_absent_us":{:.3},"contains_present_us":{:.3},"count":{},"count_us":{:.1},"merge_two_half":true,"merge_us":{:.1},"bytes":{},"encode_us":{:.1},"saturated":{}}}"#,

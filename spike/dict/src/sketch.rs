@@ -19,6 +19,11 @@ pub struct SketchOptions {
     pub membership: Option<f32>,
     pub count: Option<f32>,
     pub encoding: u8,
+    /// How many pending addends may wait for the file before a flush.
+    pub flush_every: u64,
+    /// True when the caller named the shape, so opening a sketch that already
+    /// exists with other parameters is refused instead of silently reused.
+    pub explicit: bool,
 }
 
 impl Default for SketchOptions {
@@ -28,6 +33,8 @@ impl Default for SketchOptions {
             membership: Some(0.01),
             count: Some(0.01),
             encoding: ENCODING_RAW,
+            flush_every: 10_000,
+            explicit: false,
         }
     }
 }
@@ -52,6 +59,19 @@ impl SketchOptions {
 
     pub fn json(mut self) -> Self {
         self.encoding = ENCODING_JSON;
+        self
+    }
+
+    /// The caller named the shape, so an existing sketch with other parameters
+    /// is an error rather than a silent reuse.
+    pub fn explicit(mut self) -> Self {
+        self.explicit = true;
+        self
+    }
+
+    /// How many pending addends may wait for the file before a flush.
+    pub fn flushing_every(mut self, addends: u64) -> Self {
+        self.flush_every = addends.max(1);
         self
     }
 }

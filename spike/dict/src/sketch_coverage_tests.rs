@@ -367,3 +367,233 @@ mod schema {
         assert!(error.contains("__beaver_sketch_state__"), "{error}");
     }
 }
+
+mod store {
+    use crate::{Database, SketchOptions};
+
+    fn path(file: &tempfile::NamedTempFile) -> String {
+        file.path().display().to_string()
+    }
+
+    fn opts() -> SketchOptions {
+        SketchOptions {
+            capacity: 100_000,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn an_add_does_not_touch_the_file_until_a_flush() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let seen = db.sketch("seen", opts()).unwrap();
+        seen.add(b"a").await.unwrap();
+        assert!(seen.contains(b"a", false).await.unwrap());
+        assert!(db.sketch_value("seen").await.unwrap().is_none());
+
+        let stats = seen.stats().await.unwrap();
+        assert_eq!(stats.pending, 1);
+        assert!(!stats.exists);
+
+        seen.flush().await.unwrap();
+        let stored = db.sketch_value("seen").await.unwrap().unwrap();
+        assert!(stored.contains(b"a").unwrap());
+        let stats = seen.stats().await.unwrap();
+        assert_eq!(stats.pending, 0);
+        assert!(stats.exists);
+        assert_eq!(stats.revision, 1);
+    }
+
+    #[tokio::test]
+    async fn flush_every_writes_without_an_explicit_flush() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let seen = db
+            .sketch("seen", opts().flushing_every(2))
+            .unwrap();
+        seen.add(b"a").await.unwrap();
+        assert!(db.sketch_value("seen").await.unwrap().is_none());
+        seen.add(b"b").await.unwrap();
+        assert!(db.sketch_value("seen").await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_second_process_sees_a_flush() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let writer = Database::open(path(&file)).await.unwrap();
+        writer
+            .sketch("seen", opts())
+            .unwrap()
+            .add(b"<1@mail.example>")
+            .await
+            .unwrap();
+        writer.flush_sketches().await.unwrap();
+
+        let reader = Database::open(path(&file)).await.unwrap();
+        let seen = reader.sketch("seen", opts()).unwrap();
+        assert!(seen.contains(b"<1@mail.example>", false).await.unwrap());
+        assert!(!seen.contains(b"<2@mail.example>", false).await.unwrap());
+        assert_eq!(seen.count().await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_second_writer_keeps_both_sides_of_a_union() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let first = Database::open(path(&file)).await.unwrap();
+        let one = first.sketch("seen", opts()).unwrap();
+        one.add(b"left").await.unwrap();
+        one.flush().await.unwrap();
+
+        let second = Database::open(path(&file)).await.unwrap();
+        let two = second.sketch("seen", opts()).unwrap();
+        two.add(b"right").await.unwrap();
+        assert!(two.contains(b"left", false).await.unwrap());
+        assert!(two.contains(b"right", false).await.unwrap());
+        two.flush().await.unwrap();
+
+        let reopened = Database::open(path(&file)).await.unwrap();
+        let stored = reopened
+            .sketch_value("seen")
+            .await
+            .unwrap()
+            .expect("a flushed sketch");
+        assert!(stored.contains(b"left").unwrap());
+        assert!(stored.contains(b"right").unwrap());
+    }
+
+    #[tokio::test]
+    async fn clear_deletes_the_row_and_the_arena() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let seen = db.sketch("seen", opts()).unwrap();
+        seen.add(b"a").await.unwrap();
+        seen.flush().await.unwrap();
+        assert!(db.sketch_value("seen").await.unwrap().is_some());
+
+        seen.clear().await.unwrap();
+        assert!(db.sketch_value("seen").await.unwrap().is_none());
+        assert!(!seen.contains(b"a", false).await.unwrap());
+        assert_eq!(seen.count().await.unwrap(), 0);
+        assert_eq!(seen.stats().await.unwrap().revision, 0);
+
+        let reopened = Database::open(path(&file)).await.unwrap();
+        assert!(reopened.sketch_value("seen").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn explicit_options_that_differ_are_refused() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let small = db
+            .sketch("seen", SketchOptions::membership_only(1_000, 0.01).explicit())
+            .unwrap();
+        small.add(b"a").await.unwrap();
+        small.flush().await.unwrap();
+
+        let other = db
+            .sketch("seen", SketchOptions::membership_only(2_000, 0.01).explicit())
+            .unwrap();
+        let error = other.contains(b"a", false).await.err().expect("the size differs");
+        assert!(error.to_string().contains("different options"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn two_managers_share_one_arena() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let one = db.sketch("seen", opts()).unwrap();
+        let two = db.sketch("seen", opts()).unwrap();
+        one.add(b"a").await.unwrap();
+        assert!(two.contains(b"a", false).await.unwrap());
+        two.add(b"b").await.unwrap();
+        assert_eq!(one.stats().await.unwrap().pending, 2);
+        one.flush().await.unwrap();
+        let stored = db.sketch_value("seen").await.unwrap().unwrap();
+        assert!(stored.contains(b"a").unwrap());
+        assert!(stored.contains(b"b").unwrap());
+    }
+
+    #[tokio::test]
+    async fn merge_through_the_manager_is_the_union() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let left = db.sketch("left", opts()).unwrap();
+        let right = db.sketch("right", opts()).unwrap();
+        for n in 0..2_000 {
+            left.add(format!("left-{n}").as_bytes()).await.unwrap();
+            right.add(format!("right-{n}").as_bytes()).await.unwrap();
+        }
+        left.merge(&right).await.unwrap();
+        assert!(left.contains(b"left-7", false).await.unwrap());
+        assert!(left.contains(b"right-7", false).await.unwrap());
+        assert!(db.sketch_value("right").await.unwrap().is_some());
+        let error = left.merge(&left).await.err().expect("a self merge");
+        assert!(error.to_string().contains("itself"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_different_shape_cannot_be_merged() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let small = db
+            .sketch("small", SketchOptions::membership_only(10_000, 0.01))
+            .unwrap();
+        let large = db
+            .sketch("large", SketchOptions::membership_only(20_000, 0.01))
+            .unwrap();
+        small.add(b"a").await.unwrap();
+        large.add(b"b").await.unwrap();
+        let error = small.merge(&large).await.err().expect("different shapes");
+        assert!(error.to_string().contains("different shapes"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_second_of_pending_work_is_flushed_on_the_next_add() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let seen = db.sketch("seen", opts()).unwrap();
+        seen.add(b"early").await.unwrap();
+        assert!(db.sketch_value("seen").await.unwrap().is_none());
+        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        seen.add(b"late").await.unwrap();
+        let stored = db.sketch_value("seen").await.unwrap().expect("the window");
+        assert!(stored.contains(b"early").unwrap());
+        // The window closed before this add, so the new one opens the next.
+        assert!(!stored.contains(b"late").unwrap());
+        assert_eq!(seen.stats().await.unwrap().pending, 1);
+        assert!(seen.contains(b"late", true).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn flush_sketches_writes_every_arena() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        db.sketch("one", opts()).unwrap().add(b"a").await.unwrap();
+        db.sketch("two", opts()).unwrap().add(b"b").await.unwrap();
+        db.flush_sketches().await.unwrap();
+
+        let reopened = Database::open(path(&file)).await.unwrap();
+        assert!(reopened.sketch_value("one").await.unwrap().is_some());
+        assert!(reopened.sketch_value("two").await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_member_arriving_while_pending_is_not_lost() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let writer = Database::open(path(&file)).await.unwrap();
+        writer
+            .sketch("seen", opts())
+            .unwrap()
+            .add(b"early")
+            .await
+            .unwrap();
+        writer.flush_sketches().await.unwrap();
+
+        let late = Database::open(path(&file)).await.unwrap();
+        let seen = late.sketch("seen", opts()).unwrap();
+        seen.add(b"late").await.unwrap();
+        assert!(seen.contains(b"early", false).await.unwrap());
+        assert!(seen.contains(b"late", false).await.unwrap());
+        seen.flush().await.unwrap();
+    }
+}
