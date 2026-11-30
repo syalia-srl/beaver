@@ -65,7 +65,10 @@ def _stats(pairs) -> dict:
 
 
 class AsyncBeaverSketch:
-    """One approximate set: a filter, registers, or both."""
+    """One approximate set: a filter, registers, or both.
+
+    `error_rate` is the 2.5 alias for naming both dials at once.
+    """
 
     def __init__(
         self,
@@ -75,6 +78,7 @@ class AsyncBeaverSketch:
         capacity: int | None = None,
         membership: float | None = None,
         count: float | None = None,
+        error_rate: float | None = None,
         encoding: str = "raw",
         flush_every: int | None = None,
     ):
@@ -84,6 +88,12 @@ class AsyncBeaverSketch:
             raise ValueError("sketch name must be nonempty")
         if encoding not in ("raw", "json"):
             raise ValueError(f"unknown sketch encoding {encoding!r}: use raw or json")
+        if error_rate is not None:
+            if membership is not None or count is not None:
+                raise ValueError(
+                    "pass either error_rate or membership and count, not both"
+                )
+            membership = count = error_rate
         self._name = name
         self._db = db
         self.encoding = encoding
