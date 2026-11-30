@@ -1,0 +1,496 @@
+<body>
+<div class="chrome">
+  <div class="tab">beaver / 3.0 release contract</div>
+  <div class="st">
+    <span class="pill acc">all Python 2.5</span>
+    <span class="pill">103 manager ops</span>
+    <span class="pill">383 rows</span>
+    <span class="pill">PR 76 review</span>
+    <span class="pill">no release implementation</span>
+  </div>
+</div>
+<div class="wrap">
+<nav class="toc">
+  <a href="#s1">01 · Method and versions</a>
+  <a href="#s2">02 · Counts and reconciliation</a>
+  <a href="#s3">03 · Manager operations</a>
+  <a href="#s4">04 · Facade, helpers, exports</a>
+  <a href="#s5">05 · Protocols and nested types</a>
+  <a href="#s6">06 · Server, CLI, remote</a>
+  <a href="#s7">07 · Sync, async, reachability</a>
+  <a href="#s8">08 · Transactions and cancellation</a>
+  <a href="#s9">09 · Files and migration</a>
+  <a href="#s10">10 · Security</a>
+  <a href="#s11">11 · Evidence and test IDs</a>
+  <a href="#s12">12 · Coverage and omissions</a>
+  <a href="#s13">13 · Discrepancies</a>
+  <a href="#s14">14 · Decisions</a>
+  <a href="#s15">15 · Unverified lanes</a>
+  <a href="#s16">16 · Non-goals</a>
+</nav>
+<main>
+<h1>Beaver 3.0 release contract</h1>
+<p class="meta"><span>status: acceptance contract, not a release</span><span>producer: beaver-db 2.5.0</span><span>target: 3.0.0</span><span>base 09c3c19 · review 8e977b8</span></p>
+<p class="lede">The complete Python 2.5 surface, row by row: 103 manager operations across twelve managers, then the facade, client, server, CLI, protocols and nested types counted separately. Every row has a stable ID, an explicit source path and a test ID. Rows marked executed were run in this worktree; rows marked source or planned say so. The page records design decisions and compatibility limits instead of smoothing them into a parity claim.</p>
+<div class="stats">
+  <div class="stat"><div class="n">103</div><div class="l">manager operations</div><div class="s">15/14/7/11/13/11/6/5 + 9/5/4/3</div></div>
+  <div class="stat"><div class="n">383</div><div class="l">contract rows</div><div class="s">every public Python declaration</div></div>
+  <div class="stat"><div class="n">103 + 96</div><div class="l">executed probes</div><div class="s">2.5 local; 3.0 Python wheel</div></div>
+  <div class="stat"><div class="n">33 / 29</div><div class="l">wire operations</div><div class="s">main / installed 2.5.0</div></div>
+  <div class="stat"><div class="n">486 + 339</div><div class="l">Rust tests</div><div class="s">integration; library</div></div>
+</div>
+<div class="callout ok"><div class="ct">Review resolution</div><p>R1–R13 are addressed in place. The unported managers now have rows and a recorded drop decision; helpers and lifecycle are counted; the 1.x migration chain has a fixture that opens in 3.0; counts are derived from source; manual evidence rows are replaced by committed probes; cancellation has a per-modality matrix; <code>load</code> is marked as a contract change; file rules are split into shared and 3.0-only; consumer evidence is a synthetic fixture; the three missing discrepancies are D18–D19; server and CLI have row-level appendices; coverage is per adapter with omissions.</p></div>
+
+<section id="s1">
+<h2><span class="n">01</span>Method, versions and reproducibility</h2>
+<p>This is an acceptance contract for a Python 2.5 user moving to 3.0. It does not add a runtime feature, a server, a CLI or a sync facade. It says what 2.5 exposes, what 3.0 currently provides, which file pairs are safe, and which lanes are still unverified. The release gate is the Python public surface; Rust, browser and remote are recorded as implementation lanes, not as substitutes for it.</p>
+<h3>Versions are explicit</h3>
+<table><thead><tr><th>Layer</th><th>Producer</th><th>Reader</th><th>How identified</th></tr></thead><tbody>
+<tr><td data-label="Layer">2.5.0 installed</td><td data-label="Producer"><code>beaver-db==2.5.0</code> from PyPI</td><td data-label="Reader">isolated Python 3.12 venv</td><td data-label="How"><code>beaver.__version__ == "2.5.0"</code></td></tr>
+<tr><td data-label="Layer">2.5 main</td><td data-label="Producer">source at <code>09c3c19</code></td><td data-label="Reader">same venv, <code>PYTHONPATH</code> at the worktree</td><td data-label="How">eight files differ from the wheel; listed in D1</td></tr>
+<tr><td data-label="Layer">3.0</td><td data-label="Producer"><code>beaver_dict_spike 0.1.0</code> wheel</td><td data-label="Reader">separate Python 3.12 venv</td><td data-label="How">native module plus <code>beaver_spike</code></td></tr>
+<tr><td data-label="Layer">Database file</td><td data-label="Producer">2.5 or 3.0</td><td data-label="Reader">either, under the rules in 09</td><td data-label="How"><code>user_version</code> 0 or 1; <code>application_id</code> 0</td></tr>
+</tbody></table>
+<p>The 3.0 wheel was built from the runtime at <code>8e977b8</code>; this revision adds documents, probes and checks only, so the wheel remains the runtime witness. The 2.5 wheels are the published artifact, not the source tree: where they differ, both are named.</p>
+<h3>Sources read</h3>
+<ul class="tight">
+<li><code>AGENTS.md</code>, <code>design.md</code> and <code>STATUS.md</code>: repo conventions, the SQLite promise, schema rules.</li>
+<li><code>beaver/*.py</code>, <code>beaver/cli/</code>, <code>beaver/server.py</code>, <code>beaver/migrate.py</code>: every row is taken from this source by AST, not from memory.</li>
+<li><code>spike/dict/MIGRATION-ACCEPTANCE.md</code>: the five acceptance obligations, mapped in 12.</li>
+<li><code>spike/dict/BINDING-CONTRACT.md</code> and the per-modality contracts: transaction, value and interchange rules.</li>
+<li><code>plans/2026-11-30-sketches-design.html</code> and <code>plans/2026-11-30-vectors-ann-design.html</code>: promised designs and as-built notes.</li>
+<li>The independent review of PR 76 at <code>8e977b8</code>: findings R1–R13 and the minor list.</li>
+</ul>
+<h3>Reproduce every count</h3>
+<pre><code># 1. The manifest and the page-row check (no imports, no optional deps)
+python3 plans/contract/inventory.py
+python3 plans/contract/inventory.py --check-html \
+  plans/2026-11-30-beaver-3.0-contract-inventory.html
+
+# 2. Every 2.5 manager operation, on a temporary synthetic database
+$PY25 plans/contract/probe_25.py --json plans/contract/evidence/probe_25.json
+
+# 3. Every 3.0 Python manager operation
+$PY30 plans/contract/probe_30.py --json plans/contract/evidence/probe_30.json
+
+# 4. Files, migrations, encrypted dicts and the sanitized consumer fixture
+$PY25 plans/contract/probe_files.py --json plans/contract/evidence/probe_files.json
+
+# 5. Suites and browser probes
+bash plans/contract/run_evidence.sh
+</code></pre>
+<p><code>PY25</code> and <code>PY30</code> are the two interpreters described above. The evidence files are committed under <code>plans/contract/evidence/</code> with absolute worktree paths rewritten to <code>&lt;worktree&gt;</code>; the scripts themselves contain no machine path.</p>
+<h3>Sanitization</h3>
+<p>Every fixture is synthetic. The people in it are <code>ana</code>, <code>ben</code> and <code>cara</code>; the application tables are <code>orders</code> and <code>audit</code>. No downstream repository, operator, host, account or private database is named, copied or uploaded. The consumer census in 13 is reported as an aggregate with a parameterized command; the private checkout identity is withheld because this repository is public. Probes create a temporary database under the system temporary directory and delete it before exit. A real user database is never part of the evidence.</p>
+</section>
+
+<section id="s2">
+<h2><span class="n">02</span>Counts, denominators and reconciliation</h2>
+<p>The headline is not one number. A manager operation is one public method on one of the twelve 2.5 manager classes. The facade, client, exports, protocols, nested types, server routes and CLI commands are separate surfaces and are counted separately. The manifest asserts the manager split, so a silent addition or rename fails the check.</p>
+<table><thead><tr><th>Surface</th><th>Count</th><th>Basis</th></tr></thead><tbody>
+<tr><td data-label="Surface">2.5 manager operations</td><td data-label="Count"><strong>103</strong></td><td data-label="Basis">15 dict, 14 list, 7 queue, 11 log, 13 blob, 11 docs, 6 vectors, 5 sketch, 9 graph, 5 channel, 4 lock, 3 events. Eight modalities alone: 82.</td></tr>
+<tr><td data-label="Surface"><code>AsyncBeaverDB</code></td><td data-label="Count">22</td><td data-label="Basis">factories, lifecycle, transaction, singleton, cache, indexes, connection properties</td></tr>
+<tr><td data-label="Surface"><code>BeaverDB</code> sync facade</td><td data-label="Count">13</td><td data-label="Basis">close plus twelve factories; every call is bridged to the async engine</td></tr>
+<tr><td data-label="Surface">Client surface</td><td data-label="Count">60</td><td data-label="Basis">12 facade methods plus 48 remote manager methods (dict 14, list 14, queue 7, log 8, sketch 5)</td></tr>
+<tr><td data-label="Surface">Package exports</td><td data-label="Count">13</td><td data-label="Basis"><code>beaver.__all__</code></td></tr>
+<tr><td data-label="Surface">Protocols</td><td data-label="Count">34 / 232</td><td data-label="Basis">protocol classes / method declarations in <code>beaver/interfaces.py</code></td></tr>
+<tr><td data-label="Surface">Nested public types</td><td data-label="Count">65</td><td data-label="Basis">value types, batch scopes, caches, query and security types, errors</td></tr>
+<tr><td data-label="Surface">Module helpers</td><td data-label="Count">5</td><td data-label="Basis">migration, server factory and query constructor not covered above</td></tr>
+<tr><td data-label="Surface">Wire operations</td><td data-label="Count">33 / 29 paths</td><td data-label="Basis">2.5 main; installed 2.5.0 is 29 operations / 25 paths</td></tr>
+<tr><td data-label="Surface">CLI commands</td><td data-label="Count">35</td><td data-label="Basis">33 generated endpoint commands plus <code>serve</code> and <code>migrate</code>; four root options</td></tr>
+<tr><td data-label="Surface">3.0 Python manager operations</td><td data-label="Count">96</td><td data-label="Basis">14/15/8/11/13/11/12/12</td></tr>
+<tr><td data-label="Surface">3.0 browser manager methods</td><td data-label="Count">96</td><td data-label="Basis">15/16/8/13/11/11/11/11, including generators and <code>setBatch</code></td></tr>
+<tr><td data-label="Surface">3.0 Rust manager methods</td><td data-label="Count">135</td><td data-label="Basis">inside the eight manager impl blocks; 186 public functions in those modules including factories and helper types</td></tr>
+<tr><td data-label="Surface">Stable page rows</td><td data-label="Count"><strong>383</strong></td><td data-label="Basis">every row carries <code>data-op</code>; checked in both directions</td></tr>
+</tbody></table>
+<h3>What the previous revision got wrong</h3>
+<table><thead><tr><th>Claim at <code>8e977b8</code></th><th>This contract</th><th>Cause</th></tr></thead><tbody>
+<tr><td data-label="Claim">81 baseline operations</td><td data-label="Contract">82 for the eight ported modalities; <strong>103</strong> for all managers</td><td data-label="Cause"><code>dict.is_system</code> is public, and graphs, channels, locks and events were excluded</td></tr>
+<tr><td data-label="Claim">3.0 Python 81 + 16</td><td data-label="Contract">96 = 81 + 15 manager additions + <code>AsyncBeaverDB.synchronous</code></td><td data-label="Cause">the sixteenth is a database method, not a manager operation; the additions are listed below</td></tr>
+<tr><td data-label="Claim">Browser 80 + 16</td><td data-label="Contract">96 methods, no addition arithmetic</td><td data-label="Cause">2.5 has no browser surface to subtract from; the claim could not be derived</td></tr>
+<tr><td data-label="Claim">Rust 81 primitives + 35 additions</td><td data-label="Contract">135 manager methods; 186 public functions in the same modules</td><td data-label="Cause">typed and raw variants, factories and helper types were not enumerated</td></tr>
+<tr><td data-label="Claim">Wire 33 / 81</td><td data-label="Contract">33 / 103 all managers; 33 / 82 eight modalities; installed 29 / 103</td><td data-label="Cause">the denominator omitted both <code>is_system</code> and the four unported managers</td></tr>
+<tr><td data-label="Claim">205 browser assertions</td><td data-label="Contract">per-script counts below; no single total</td><td data-label="Cause">the total omitted list and queue and the log/blob/docs probes</td></tr>
+</tbody></table>
+<h3>Browser evidence, per script</h3>
+<table><thead><tr><th>Probe</th><th>Counted by</th><th>Count</th></tr></thead><tbody>
+<tr><td data-label="Probe"><code>browser.py</code></td><td data-label="Counted by">worker phases</td><td data-label="Count">143 (135 write, 2 interrupt, 6 reopen)</td></tr>
+<tr><td data-label="Probe"><code>list_browser.py</code></td><td data-label="Counted by">worker counters</td><td data-label="Count">2,501 (contract 2,464; pool 1; reopen 5; json 2; jsonl 2; sqlite 27)</td></tr>
+<tr><td data-label="Probe"><code>queue_client_browser.py</code></td><td data-label="Counted by">worker counters</td><td data-label="Count">275 (contract 176; sqlite 90; json 2; jsonl 2; reopen 3; pool 1; window 1)</td></tr>
+<tr><td data-label="Probe"><code>sketch_browser.py</code></td><td data-label="Counted by">script counter</td><td data-label="Count">29</td></tr>
+<tr><td data-label="Probe"><code>vectors_browser.py</code></td><td data-label="Counted by">script counter</td><td data-label="Count">24</td></tr>
+<tr><td data-label="Probe"><code>batched_browser.py</code></td><td data-label="Counted by">verified checks</td><td data-label="Count">8 (previously reported 9)</td></tr>
+<tr><td data-label="Probe"><code>log_browser.py</code></td><td data-label="Counted by">Python asserts</td><td data-label="Count">8, plus 3 entries and a live cursor</td></tr>
+<tr><td data-label="Probe"><code>blob_browser.py</code></td><td data-label="Counted by">Python asserts</td><td data-label="Count">10, write/terminate/reopen</td></tr>
+<tr><td data-label="Probe"><code>docs_browser.py</code></td><td data-label="Counted by">Python asserts</td><td data-label="Count">13, write/terminate/reopen</td></tr>
+</tbody></table>
+<h3>3.0 Python additions over the 81-operation baseline</h3>
+<table><thead><tr><th>Manager</th><th>Additions</th><th>Names</th></tr></thead><tbody>
+{{ADDITIONS}}
+</tbody></table>
+<p><code>dict.is_system</code> is a public method returning <code>bool</code>; it is included, which is why the eight-modality baseline is 82, not 81. It has no 3.0 Python counterpart: the decision in 14 keeps it as a required compatibility shim. <code>AsyncBeaverDB.synchronous</code> is counted on the database surface, not as a manager addition.</p>
+<p>The two denominators the release should quote are therefore: <strong>103 / 103</strong> public manager operations contract-covered, and <strong>96 / 103</strong> present in the 3.0 Python wheel, with the missing seven (nine graph, five channel, four lock and three events operations net of the four factories) covered by a written drop decision rather than by silence.</p>
+</section>
+
+<section id="s3">
+<h2><span class="n">03</span>Manager operations, 103 rows</h2>
+<p>Each row is one public 2.5 manager method. <span class="tag e">E</span> means the operation ran in <code>probe_25.py</code> on a synthetic database in this worktree; every one of the 103 did. <span class="st local">local only</span> is a recorded decorator; <span class="st no">none</span> means no decorator at all, which is local-only by accident and needs a decision. The 3.0 columns say whether the same operation exists; <span class="st part">part</span> marks a changed contract. Rust names are the implementation methods, not a promise that the Rust API is the Python API.</p>
+<div class="callout"><div class="ct">How to read the transaction column</div><p><code>R</code> is a read, <code>W</code> a write, <code>W (tx)</code> a write that opens a transaction, <code>W (batch tx)</code> a buffered batch that commits once, and <code>R (stream)</code> an iterator that holds a cursor. The per-modality matrix in 08 carries the cancellation and crash evidence; this column is the operation’s own contract.</p></div>
+{{MANAGER_ROWS}}
+<div class="callout warn"><div class="ct">Unported managers</div><p>The 21 graph, channel, lock and event operations have rows and executed probes, but no 3.0 Python or browser counterpart and no <code>@expose</code> decorator. They are local-only by accident today. The release decision in 14 is to keep them public and local in 3.0 Python, or to drop them with a written consumer impact; silence is not an option.</p></div>
+</section>
+
+<section id="s4">
+<h2><span class="n">04</span>Facade, lifecycle, client and helpers</h2>
+<p>The manager rows above are not the whole public Python surface. <code>AsyncBeaverDB</code> owns the transaction, the singleton cache and the factories; <code>BeaverDB</code> is the synchronous portal; the client mirrors the local factory names for remote use; and thirteen names are exported from the package. Each is a row below.</p>
+<h3>Database facade</h3>
+{{DB_ROWS}}
+<p><code>read_only=True</code> is the only 2.5 consumer mode that does not mutate a 3.0 file. A writable 2.5 open adds six tables and makes a later 3.0 vector report a false legacy index; the probe is in 09. <code>singleton</code> keys its cache on the manager name and kwargs; issue #43 records the stale-hit risk. <code>pubsub_engine</code> is what makes <code>channel.listen()</code> work; it is absent from 3.0 Python.</p>
+<h3>Client and remote managers</h3>
+{{CLIENT_ROWS}}
+<p>The client surface is not the manager surface: <code>RemoteLog</code> has 8 of the 11 log operations, <code>RemoteDict</code> has 14 of 15, and <code>RemoteSketch</code> has 5 of 5. <code>BeaverClient</code> and <code>AsyncBeaverClient</code> expose only six factories each: dict, list, queue, log, sketch and close. Blob, docs, vectors and the four unported managers cannot cross the 2.5 wire at all. Main adds <code>secret=</code> to <code>AsyncBeaverClient.dict</code> and the <code>X-Beaver-Secret</code> header; installed 2.5.0 does not (D18).</p>
+<h3>Package exports</h3>
+{{EXPORT_ROWS}}
+<h3>Module-level helpers</h3>
+{{HELPER_ROWS}}
+<p><code>Secret</code> is a one-way PBKDF2 password value, not the encrypted-dict <code>Cipher</code>. It is imported by downstream Pydantic models and must remain in 3.0 Python. <code>Cipher</code> is Fernet with PBKDF2-SHA256 at 100,000 iterations and a per-value random salt; <code>encrypted_dict</code> is the 3.0 Python replacement for the 2.5 <code>dict(secret=...)</code> path, and a wrong secret raises <code>CredentialError</code> in 3.0 instead of the 2.5 <code>ValueError</code>.</p>
+<div class="callout"><div class="ct">Secrets are values, not keys at rest</div><p><code>Secret("password")</code> stores <code>{hash,salt}</code> as base64 strings and compares by re-deriving the hash. It is JSON-safe in a dict, a document or a Pydantic model. The 3.0 Python surface must export it unchanged; the Rust core has no equivalent and does not need one for file compatibility.</p></div>
+</section>
+
+<section id="s5">
+<h2><span class="n">05</span>Protocols and nested public types</h2>
+<p>The protocols are the typed contracts the SID consumers target. They are not additional runtime operations, but they are public declarations: 34 protocols with 232 method declarations. The nested types are the values that cross a manager boundary, plus the batch scopes, caches, query objects and errors.</p>
+<h3>Protocols</h3>
+{{PROTOCOL_ROWS}}
+<p>Twenty-one protocol declarations have no 2.5 wire counterpart (the <code>IBeaver*</code> sync protocols and the batch scopes). <code>IBeaverChannel.subscribe</code> exists only on the sync protocol; the async channel exposes <code>listen</code>. The protocols are a compatibility surface for typing, not a second implementation.</p>
+<h3>Nested public types</h3>
+{{NESTED_ROWS}}
+<p>Counted separately from manager operations: 65 classes. The nine value types in <code>interfaces.py</code> are <code>BlobItem</code>, <code>ChannelMessage</code>, <code>Document</code>, <code>ScoredDocument</code>, <code>Event</code>, <code>Edge</code>, <code>QueueItem</code>, <code>LogEntry</code> and <code>VectorItem</code>. The batch scopes are six plus the sketch scope; <code>ApproximateSet</code> is the pure-Python sketch value. <code>MigrationReport</code>, <code>CacheStats</code>, <code>ErrorEnvelope</code>, <code>EndpointMeta</code> and the six error types complete the list.</p>
+</section>
+
+<section id="s6">
+<h2><span class="n">06</span>Server, CLI and the remote contract</h2>
+<p>The server and CLI are generated from <code>@expose</code> metadata. That makes the operation list exact but also explains the gaps: a manager with no decorated methods has no route and no CLI group. On 2.5 main the wire carries 33 operations over 29 paths; installed 2.5.0 carries 29 over 25. The difference is the log <code>indexes</code> route and the sketch manager, plus four dict/list operations that main adds.</p>
+<h3>The 33 wire operations on 2.5 main</h3>
+{{WIRE_ROWS}}
+<p>The server mounts five routers: dict, list, queue, log and sketch. Blobs, documents, vectors, graphs, channels, locks and events have no route. The path prefix is the manager plural, the manager name is a path parameter, and the operation path follows. A GET reads query parameters as JSON; PUT and POST read a JSON body and merge its keys into keyword arguments. A sketch is constructed per request, not through the singleton cache, to avoid issue #43. The dict router reads <code>X-Beaver-Secret</code> as a header, not a URL parameter.</p>
+<h3>The 35 CLI commands</h3>
+{{CLI_ROWS}}
+<p>The root callback takes exactly one of <code>--db</code> or <code>--url</code> (except for <code>serve</code> and <code>migrate</code>), plus <code>--api-key</code> and <code>--raw</code>. A JSON argument of <code>-</code> reads stdin. The endpoint commands are generated; a method without a CLI shape raises <code>NotImplementedError</code> at build time rather than disappearing. That is why the CLI count equals the wire count plus two admin commands.</p>
+<h3>Server lifecycle and authentication</h3>
+<table><thead><tr><th>Symbol</th><th>Signature / option</th><th>Contract</th></tr></thead><tbody>
+<tr><td data-label="Symbol"><code>create_app</code></td><td data-label="Signature"><code>create_app(db, *, api_key=None)</code></td><td data-label="Contract">builds the FastAPI app, stores the async DB on <code>app.state</code>, installs the exception envelope</td></tr>
+<tr><td data-label="Symbol"><code>BearerAuthMiddleware</code></td><td data-label="Signature"><code>expected: str</code></td><td data-label="Contract">requires <code>Authorization: Bearer &lt;key&gt;</code>; returns a 401 envelope otherwise</td></tr>
+<tr><td data-label="Symbol"><code>beaver serve</code></td><td data-label="Signature"><code>--db --host --port --api-key</code></td><td data-label="Contract">opens the file, builds the app, runs uvicorn; defaults 127.0.0.1:8000</td></tr>
+<tr><td data-label="Symbol"><code>beaver migrate</code></td><td data-label="Signature"><code>source --output/-o --dry-run</code></td><td data-label="Contract">reads the source read-only, writes a new file, refuses an existing destination</td></tr>
+<tr><td data-label="Symbol">Error envelope</td><td data-label="Signature"><code>ErrorEnvelope(error, message)</code></td><td data-label="Contract">maps exception class to HTTP status; no traceback crosses the wire</td></tr>
+</tbody></table>
+<h3>Rust factories, complete</h3>
+<table><thead><tr><th>Manager</th><th><code>Database</code></th><th><code>Session</code></th><th>Options</th></tr></thead><tbody>
+<tr><td data-label="Manager">dict</td><td data-label="Database"><code>dict(name)</code>, <code>encrypted_dict(name, secret)</code></td><td data-label="Session">same</td><td data-label="Options">secret is required for encrypted dicts</td></tr>
+<tr><td data-label="Manager">list</td><td data-label="Database"><code>list(name)</code></td><td data-label="Session">same</td><td data-label="Options">none</td></tr>
+<tr><td data-label="Manager">queue</td><td data-label="Database"><code>queue(name)</code></td><td data-label="Session">same</td><td data-label="Options">none</td></tr>
+<tr><td data-label="Manager">log</td><td data-label="Database"><code>log(name)</code>, <code>indexed_log(name, indexed)</code></td><td data-label="Session">same</td><td data-label="Options">2.5 <code>log(name, indexed=...)</code> maps to <code>indexed_log</code></td></tr>
+<tr><td data-label="Manager">blob</td><td data-label="Database"><code>blob(name)</code></td><td data-label="Session">same</td><td data-label="Options">none</td></tr>
+<tr><td data-label="Manager">docs</td><td data-label="Database"><code>docs(name)</code></td><td data-label="Session">same</td><td data-label="Options">none</td></tr>
+<tr><td data-label="Manager">vectors</td><td data-label="Database"><code>vectors(name)</code>, <code>vectors_with(name, options)</code></td><td data-label="Session">same</td><td data-label="Options">dim, metric, exact budget</td></tr>
+<tr><td data-label="Manager">sketch</td><td data-label="Database"><code>sketch(name, options)</code></td><td data-label="Session">n/a</td><td data-label="Options">capacity, membership, count, encoding, flush</td></tr>
+</tbody></table>
+<p>There is no Rust factory for graph, channel, lock or events. A 3.0 Rust user cannot reach those four managers at all. That is a product decision in 14, not an implementation detail to discover later.</p>
+</section>
+
+<section id="s7">
+<h2><span class="n">07</span>Sync, async, remote, CLI, browser and Rust reachability</h2>
+<p>The same operation can exist on one lane and not another. This table is a census, not a promise of identical behaviour: a count says the name exists, the row in 03 says whether the contract changed.</p>
+<table><thead><tr><th>Manager</th><th>2.5 async</th><th>2.5 sync facade</th><th>2.5 remote</th><th>2.5 CLI</th><th>3.0 Python</th><th>3.0 browser</th><th>Rust mapped</th></tr></thead><tbody>
+<tr><td data-label="Manager">dict</td><td data-label="2.5 async">15</td><td data-label="2.5 sync">bridged</td><td data-label="2.5 remote">8</td><td data-label="2.5 CLI">8</td><td data-label="3.0 Python">14</td><td data-label="3.0 browser">15</td><td data-label="Rust">12</td></tr>
+<tr><td data-label="Manager">list</td><td data-label="2.5 async">14</td><td data-label="2.5 sync">bridged</td><td data-label="2.5 remote">11</td><td data-label="2.5 CLI">11</td><td data-label="3.0 Python">15</td><td data-label="3.0 browser">16</td><td data-label="Rust">15</td></tr>
+<tr><td data-label="Manager">queue</td><td data-label="2.5 async">7</td><td data-label="2.5 sync">bridged</td><td data-label="2.5 remote">5</td><td data-label="2.5 CLI">5</td><td data-label="3.0 Python">8</td><td data-label="3.0 browser">8</td><td data-label="Rust">7</td></tr>
+<tr><td data-label="Manager">log</td><td data-label="2.5 async">11</td><td data-label="2.5 sync">bridged</td><td data-label="2.5 remote">5</td><td data-label="2.5 CLI">5</td><td data-label="3.0 Python">11</td><td data-label="3.0 browser">11</td><td data-label="Rust">10</td></tr>
+<tr><td data-label="Manager">blob</td><td data-label="2.5 async">13</td><td data-label="2.5 sync">bridged</td><td data-label="2.5 remote">0</td><td data-label="2.5 CLI">0</td><td data-label="3.0 Python">13</td><td data-label="3.0 browser">13</td><td data-label="Rust">13</td></tr>
+<tr><td data-label="Manager">docs</td><td data-label="2.5 async">11</td><td data-label="2.5 sync">bridged</td><td data-label="2.5 remote">0</td><td data-label="2.5 CLI">0</td><td data-label="3.0 Python">11</td><td data-label="3.0 browser">11</td><td data-label="Rust">11</td></tr>
+<tr><td data-label="Manager">vectors</td><td data-label="2.5 async">6</td><td data-label="2.5 sync">bridged</td><td data-label="2.5 remote">0</td><td data-label="2.5 CLI">0</td><td data-label="3.0 Python">12</td><td data-label="3.0 browser">11</td><td data-label="Rust">6</td></tr>
+<tr><td data-label="Manager">sketch</td><td data-label="2.5 async">5</td><td data-label="2.5 sync">bridged</td><td data-label="2.5 remote">4</td><td data-label="2.5 CLI">4</td><td data-label="3.0 Python">12</td><td data-label="3.0 browser">11</td><td data-label="Rust">4</td></tr>
+<tr><td data-label="Manager">graph</td><td data-label="2.5 async">9</td><td data-label="2.5 sync">bridged</td><td data-label="2.5 remote">0</td><td data-label="2.5 CLI">0</td><td data-label="3.0 Python">0</td><td data-label="3.0 browser">0</td><td data-label="Rust">0</td></tr>
+<tr><td data-label="Manager">channel</td><td data-label="2.5 async">5</td><td data-label="2.5 sync">bridged</td><td data-label="2.5 remote">0</td><td data-label="2.5 CLI">0</td><td data-label="3.0 Python">0</td><td data-label="3.0 browser">0</td><td data-label="Rust">0</td></tr>
+<tr><td data-label="Manager">lock</td><td data-label="2.5 async">4</td><td data-label="2.5 sync">bridged</td><td data-label="2.5 remote">0</td><td data-label="2.5 CLI">0</td><td data-label="3.0 Python">0</td><td data-label="3.0 browser">0</td><td data-label="Rust">0</td></tr>
+<tr><td data-label="Manager">events</td><td data-label="2.5 async">3</td><td data-label="2.5 sync">bridged</td><td data-label="2.5 remote">0</td><td data-label="2.5 CLI">0</td><td data-label="3.0 Python">0</td><td data-label="3.0 browser">0</td><td data-label="Rust">0</td></tr>
+<tr><td data-label="Manager"><strong>total</strong></td><td data-label="2.5 async"><strong>103</strong></td><td data-label="2.5 sync">all calls</td><td data-label="2.5 remote"><strong>33</strong></td><td data-label="2.5 CLI"><strong>33</strong></td><td data-label="3.0 Python"><strong>96</strong></td><td data-label="3.0 browser"><strong>96</strong></td><td data-label="Rust"><strong>78</strong></td></tr>
+</tbody></table>
+<p>The synchronous facade is a bridge, not a second API: every call runs the same async method through the portal. It is the stated migration gate for downstream code, so it is tested at <code>tests/integration/test_sync.py</code> and <code>tests/unit/test_bridge.py</code>, not re-inventoried as 103 extra rows. A sync caller that uses <code>with db.dict(...) as d</code>, <code>len()</code>, iteration, indexing, <code>batched()</code> or exception propagation is the population the fixture in 09 represents.</p>
+<p>Remote and CLI are the narrowest lanes: five managers, 33 operations. The 2.5 client cannot reach blobs, documents, vectors or the four unported managers; a 3.0 server/CLI that claims parity must either add them or say they are out of scope. The 3.0 Python lane has 96 names but 22 old operations absent and 15 new ones; the browser lane has 96 names but no fluent document query.</p>
+</section>
+
+<section id="s8">
+<h2><span class="n">08</span>Transactions, lifecycle, cancellation and contention</h2>
+<p>The previous revision said almost nothing was covered. That was wrong: the repository has per-modality cancellation, process and crash tests. The matrix below names them and keeps <span class="tag p">P</span> only where there is genuinely no test: vectors and sketches, and Python-side blob/docs cancellation.</p>
+<table><thead><tr><th>Modality</th><th>Transaction</th><th>Python cancellation</th><th>Process or crash</th><th>Contention</th><th>Evidence</th></tr></thead><tbody>
+<tr><td data-label="Modality">dict</td><td data-label="Transaction">write set; atomic per call</td><td data-label="Cancellation"><span class="tag e">E</span></td><td data-label="Process"><span class="tag e">E</span> multiprocess.rs</td><td data-label="Contention"><span class="tag e">E</span> concurrent writers</td><td data-label="Evidence"><code>tests/test_python_adapter.py:185</code>; <code>tests/multiprocess.rs:259,299</code></td></tr>
+<tr><td data-label="Modality">list</td><td data-label="Transaction">push/prepend/insert; batch commits once</td><td data-label="Cancellation"><span class="tag e">E</span></td><td data-label="Process"><span class="tag e">E</span> multiprocess.rs</td><td data-label="Contention"><span class="tag e">E</span> mixed race</td><td data-label="Evidence"><code>tests/test_python_list.py:238,264,286</code>; <code>tests/list_mixed_race.py</code></td></tr>
+<tr><td data-label="Modality">queue</td><td data-label="Transaction">put/get; get removes</td><td data-label="Cancellation"><span class="tag e">E</span></td><td data-label="Process"><span class="tag e">E</span> queue matrix</td><td data-label="Contention"><span class="tag e">E</span></td><td data-label="Evidence"><code>tests/test_python_queue.py:193,382</code>; <code>tests/queue_process_matrix.py</code></td></tr>
+<tr><td data-label="Modality">log</td><td data-label="Transaction">append; batch monotonic</td><td data-label="Cancellation"><span class="tag e">E</span></td><td data-label="Process"><span class="tag e">E</span> log_process.rs</td><td data-label="Contention"><span class="tag e">E</span></td><td data-label="Evidence"><code>tests/test_python_log.py:214,429,483,568,610</code>; <code>tests/log_process.rs:155,229,289</code></td></tr>
+<tr><td data-label="Modality">blob</td><td data-label="Transaction">put/set/delete; batch commits once</td><td data-label="Cancellation"><span class="tag p">P</span> Python lane</td><td data-label="Process"><span class="tag e">E</span> blob_process.rs</td><td data-label="Contention"><span class="tag e">E</span></td><td data-label="Evidence"><code>tests/blob_process.rs:142,172,198</code></td></tr>
+<tr><td data-label="Modality">docs</td><td data-label="Transaction">index/drop; batch commits once</td><td data-label="Cancellation"><span class="tag p">P</span> Python lane</td><td data-label="Process"><span class="tag e">E</span> docs_process.rs</td><td data-label="Contention"><span class="tag e">E</span></td><td data-label="Evidence"><code>tests/docs_process.rs:148,191,228</code></td></tr>
+<tr><td data-label="Modality">vectors</td><td data-label="Transaction">set/delete; near read</td><td data-label="Cancellation"><span class="tag p">P</span></td><td data-label="Process"><span class="tag p">P</span></td><td data-label="Contention"><span class="tag p">P</span></td><td data-label="Evidence">no per-modality process test</td></tr>
+<tr><td data-label="Modality">sketch</td><td data-label="Transaction">add/flush; batch scope</td><td data-label="Cancellation"><span class="tag p">P</span></td><td data-label="Process"><span class="tag p">P</span></td><td data-label="Contention"><span class="tag p">P</span></td><td data-label="Evidence">no per-modality process test</td></tr>
+</tbody></table>
+<h3>Lifecycle rules</h3>
+<table><thead><tr><th>Situation</th><th>2.5 behaviour</th><th>3.0 behaviour</th><th>Target</th></tr></thead><tbody>
+<tr><td data-label="Situation">close with an active transaction</td><td data-label="2.5">raises; caller must finish</td><td data-label="3.0">raises <code>RuntimeError</code>; same intent</td><td data-label="Target">keep the refusal; test the sync facade’s <code>__exit__</code> too</td></tr>
+<tr><td data-label="Situation">writer task cancelled mid-transaction</td><td data-label="2.5">transaction rolls back</td><td data-label="3.0">orphan rollback is shielded and awaited at close</td><td data-label="Target">same visible state: zero rows</td></tr>
+<tr><td data-label="Situation">manager handle moves to another task</td><td data-label="2.5">scope keyed on <code>current_task()</code></td><td data-label="3.0">same rule</td><td data-label="Target">raise the documented error, not a silent write</td></tr>
+<tr><td data-label="Situation">SIGKILL while holding a write</td><td data-label="2.5">WAL recovers on next open</td><td data-label="3.0">same; integration tests reopen</td><td data-label="Target">per-modality, vectors and sketches still open</td></tr>
+<tr><td data-label="Situation">two browser tabs, one OPFS path</td><td data-label="2.5">no browser lane</td><td data-label="3.0">worker-local OPEN map only</td><td data-label="Target"><span class="tag p">P</span> two-tab rejection probe; unverified today</td></tr>
+</tbody></table>
+<p>The batch shape is a real contract change: 2.5 <code>batched()</code> is an async context manager in Python and JS; 3.0 JS <code>batched(callback, {signal})</code> is a callback. The page marks that <code>part</code> rather than calling it equal. Rust list has <code>batched()</code>; the other Rust batch paths are raw batch calls, also <code>part</code>.</p>
+</section>
+
+<section id="s9">
+<h2><span class="n">09</span>Files, migration and compatibility targets</h2>
+<p>Both lines write one standard SQLite file. The promise is not that every pair is writable: it is that every pair is either proven or refused before a write. This section separates rules that are shared from rules that are 3.0-only, gives the ordered producer/reader matrix, and records a copy-first migration decision.</p>
+<h3>Shared and 3.0-only file rules</h3>
+<table><thead><tr><th>Rule</th><th>2.5</th><th>3.0</th><th>Status</th></tr></thead><tbody>
+<tr><td data-label="Rule"><code>user_version</code> 0 or 1</td><td data-label="2.5">accepts 0 or 1; refuses above 1</td><td data-label="3.0">accepts 0 or 1; refuses above 1; stamps 1</td><td data-label="Status">shared</td></tr>
+<tr><td data-label="Rule"><code>application_id == 0</code></td><td data-label="2.5">never checks; a file with 42 opens</td><td data-label="3.0">refuses <code>application_id 42</code></td><td data-label="Status"><strong>3.0-only</strong>; not shared</td></tr>
+<tr><td data-label="Rule">dunder table names</td><td data-label="2.5">writes <code>__beaver_*__</code>; refuses 1.x names</td><td data-label="3.0">writes and validates the same family</td><td data-label="Status">shared</td></tr>
+<tr><td data-label="Rule">additive side tables</td><td data-label="2.5">creates its own on open</td><td data-label="3.0">creates its own on open</td><td data-label="Status">shared pattern, different tables</td></tr>
+<tr><td data-label="Rule">3.0 open mode</td><td data-label="2.5"><code>read_only=True</code> exists</td><td data-label="3.0">no read-only mode; every open creates side tables</td><td data-label="Status"><strong>3.0-only</strong>; a 3.0 open is a writer</td></tr>
+<tr><td data-label="Rule">sketch payload size</td><td data-label="2.5">1,214,517 bytes at 1e6 capacity</td><td data-label="3.0">1,214,581 bytes; 2.5 fails late</td><td data-label="Status"><strong>incompatible</strong>; needs a copy migration or a marker</td></tr>
+<tr><td data-label="Rule">3.0 vector legacy flag</td><td data-label="2.5">creates <code>__beaver_lsh_index__</code> on a writable open</td><td data-label="3.0">reports <code>legacy_lsh</code> from table existence</td><td data-label="Status">false positive after a 2.5 writable round trip</td></tr>
+</tbody></table>
+<div class="callout warn"><div class="ct">The shared-rule claim was false</div><p><code>application_id</code> is a 3.0-only gate. Probe: a 2.5 file with <code>application_id=42</code> reopens in 2.5, read-only or writable, and 3.0 raises <code>BeaverIncompatibleSchemaError: unsupported database format: application_id 42</code>. A 3.0 file that stamps a nonzero application id would therefore be unreadable to 2.5. The release decision is to leave the stamp at 0 on shared files and use a side table for 3.0-only format markers.</p></div>
+<h3>What a writable 2.5 open does to a 3.0 file</h3>
+<p>Probe on a 22-table 3.0 file: a 2.5 <code>read_only=True</code> open leaves 22 tables; a writable open leaves 28, adding <code>__beaver_edges__</code>, <code>__beaver_lock_waiters__</code>, <code>__beaver_manager_versions__</code>, <code>__beaver_pubsub_log__</code>, <code>__beaver_lsh_config__</code> and <code>__beaver_lsh_index__</code>. A writable 2.5 open is a writer, not a consumer. Every 3.0-to-2.5 evidence row must say which mode it used; this contract uses <code>read_only=True</code> for consumer rows.</p>
+<h3>Ordered producer / reader matrix</h3>
+<table><thead><tr><th>Producer</th><th>Reader</th><th>Transport</th><th>Result</th><th>Evidence</th></tr></thead><tbody>
+<tr><td data-label="Producer">2.5.0</td><td data-label="Reader">2.5.0</td><td data-label="Transport">same file</td><td data-label="Result"><span class="tag e">E</span> pass</td><td data-label="Evidence"><code>probe_25.py</code>, 103 operations</td></tr>
+<tr><td data-label="Producer">2.5.0</td><td data-label="Reader">3.0</td><td data-label="Transport">same file</td><td data-label="Result"><span class="tag e">E</span> seven modalities read; sketch moved aside, not read; 23 → 29 tables</td><td data-label="Evidence"><code>tests/exchange.py</code>, <code>probe_files.py</code></td></tr>
+<tr><td data-label="Producer">3.0</td><td data-label="Reader">2.5.0 read-only</td><td data-label="Transport">same file, checkpointed</td><td data-label="Result"><span class="tag e">E</span> pass for seven modalities; sketch refuses late</td><td data-label="Evidence"><code>probe_files.py</code>; Rust reference tests</td></tr>
+<tr><td data-label="Producer">3.0</td><td data-label="Reader">2.5.0 writable</td><td data-label="Transport">same file</td><td data-label="Result"><span class="st part">writer</span> mutates 22 → 28 tables</td><td data-label="Evidence"><code>probe_files.py</code>; not a consumer row</td></tr>
+<tr><td data-label="Producer">1.x</td><td data-label="Reader">2.5.0</td><td data-label="Transport">copy migration</td><td data-label="Result"><span class="tag e">E</span> 13 migration tests</td><td data-label="Evidence"><code>tests/unit/test_migrate.py</code></td></tr>
+<tr><td data-label="Producer">1.x</td><td data-label="Reader">3.0</td><td data-label="Transport">1.x → 2.5 copy → 3.0 open</td><td data-label="Result"><span class="tag e">E</span> dict, list, log and blob read</td><td data-label="Evidence"><code>probe_files.py</code></td></tr>
+<tr><td data-label="Producer">2.5</td><td data-label="Reader">3.0</td><td data-label="Transport">JSON dump</td><td data-label="Result"><span class="st part">separate</span></td><td data-label="Evidence">a dump proves serialization, not file transparency</td></tr>
+</tbody></table>
+<h3>Consumer evidence without a private checkout</h3>
+<p>The previous revision quoted import counts with no checkout, commit or command, so they could not be reproduced. This contract does not repeat a downstream number. It gives the command, and it exercises a synthetic file shaped like a consumer: app tables beside beaver’s tables, a <code>Secret</code> value, the sync facade, a raw-SQL shim table and a 2.5 read-only reopen.</p>
+<pre><code># Aggregate census, run against any checkout. The private checkout's
+# identity is withheld because this repository is public.
+grep -rlE '^(from|import) +beaver' --include='*.py' "$CHECKOUT" | wc -l
+grep -rlE '^(from|import) +beaver.*\bBeaverDB\b' --include='*.py' "$CHECKOUT" | wc -l
+grep -rlE '^(from|import) +beaver.*\bSecret\b' --include='*.py' "$CHECKOUT" | wc -l
+
+# Sync idioms the fixture covers: subscription, len(), iteration, indexing,
+# batched(), context-managed lock, KeyError propagation.
+$PY25 plans/contract/probe_files.py
+</code></pre>
+<p>The fixture is deliberately small and synthetic: <code>orders</code>, <code>audit</code> and <code>graph_edges</code> are app tables; <code>ana</code>, <code>ben</code> and <code>cara</code> are the people; the secret is a test string. It is not a copy of any user’s database.</p>
+<h3>The 1.x chain, with a real fixture</h3>
+<p>The fixture builds a 1.x database with <code>sqlite3</code> directly, runs <code>beaver.migrate.migrate_database</code> under 2.5, then opens the migrated copy with 3.0 and reads the dict, list, log and blob rows. The migrated file keeps <code>user_version</code> at 0/1 and contains no 1.x table. The source file is byte-identical after the run; the destination is a new path and the migrator refuses to overwrite it.</p>
+<pre><code># build, migrate, then open the copy with the other interpreter
+$PY25 plans/contract/probe_files.py --json plans/contract/evidence/probe_files.json
+# expected reported keys:
+#   migration.source_unchanged: true
+#   migration.migrated_opens_30: true
+#   migration.tables_after: 28
+</code></pre>
+<h3>Compatibility targets</h3>
+<ul class="tight">
+<li><strong>2.5 reads a 3.0 file:</strong> read-only after a WAL checkpoint, seven modalities; sketch is a documented refusal until a copy migration exists. A hot WAL is invisible to 2.5’s <code>immutable=1</code> open (D20).</li>
+<li><strong>3.0 reads a 2.5 file:</strong> it opens writable, validates columns, keys, collation and triggers, adds side tables, and moves 2.5 sketches aside to <code>__beaver_sketches_v2__</code>; seven modalities are readable, the sketches are not. Unknown extra columns and triggers are refused before a write.</li>
+<li><strong>3.0 writes a 2.5 file:</strong> additive side tables only; no <code>user_version</code> bump; no <code>application_id</code> stamp.</li>
+<li><strong>1.x:</strong> never opened; migrate a copy through 2.5, then open the copy with 3.0. A direct 1.x → 3.0 migrator is a product option, not an implicit behaviour.</li>
+<li><strong>Encrypted dict:</strong> 2.5 and 3.0 read each other’s values when the same secret is supplied; a wrong secret raises in both, with different classes (<code>ValueError</code> vs <code>CredentialError</code>).</li>
+</ul>
+</section>
+
+<section id="s10">
+<h2><span class="n">10</span>Security contract</h2>
+<table><thead><tr><th>Surface</th><th>2.5</th><th>3.0 Python</th><th>Decision</th></tr></thead><tbody>
+<tr><td data-label="Surface"><code>Secret</code></td><td data-label="2.5">PBKDF2-SHA256, 100k iterations, 16-byte salt, <code>{hash,salt}</code> base64, constant-time compare via <code>kdf.verify</code></td><td data-label="3.0">absent</td><td data-label="Decision">must ship unchanged; a downstream Pydantic model that stores it cannot move otherwise</td></tr>
+<tr><td data-label="Surface"><code>Cipher</code></td><td data-label="2.5">Fernet (AES-128-CBC + HMAC-SHA256), PBKDF2-SHA256 100k, random salt</td><td data-label="3.0">native encrypted dict with <code>CredentialError</code></td><td data-label="Decision">same at-rest guarantee; document the error-class change</td></tr>
+<tr><td data-label="Surface">Encrypted dict</td><td data-label="2.5"><code>db.dict(name, secret=...)</code>; wrong secret <code>ValueError</code></td><td data-label="3.0"><code>db.dict(name, secret=...)</code>; wrong secret <code>CredentialError</code></td><td data-label="Decision">keep the parameter; make the error a subclass of <code>ValueError</code> or document the break</td></tr>
+<tr><td data-label="Surface">Remote encrypted dict</td><td data-label="2.5">installed client has no <code>secret</code>; main adds it and <code>X-Beaver-Secret</code></td><td data-label="3.0">no remote client</td><td data-label="Decision">the header must be HTTPS-only; never a URL parameter</td></tr>
+<tr><td data-label="Surface">Server auth</td><td data-label="2.5">optional bearer token; one key for every route</td><td data-label="3.0">no server</td><td data-label="Decision">keep one key until per-route scopes exist; document the absence</td></tr>
+<tr><td data-label="Surface">Transport</td><td data-label="2.5">plain HTTP; TLS is the deployment’s job</td><td data-label="3.0">n/a</td><td data-label="Decision">never claim confidentiality without TLS; the CLI warns nowhere today</td></tr>
+</tbody></table>
+<div class="callout"><div class="ct">Evidence handling</div><p>The probes use the literal secret <code>correct horse battery staple</code> only inside a temporary synthetic database. No credential, token or user database is committed. The evidence files contain operation names and counts, not values. The public page never names a private consumer, host, account or path.</p></div>
+<p>A wrong secret must not return ciphertext or a plaintext fallback. The 2.5 path raises <code>ValueError</code> from <code>Cipher.decrypt</code>; the 3.0 path raises <code>CredentialError</code> before any row is returned. The release test must assert the refusal, not just the absence of a crash. <code>Secret.__repr__</code> shows eight hash characters and <code>__str__</code> shows eight asterisks; neither leaks the salt.</p>
+</section>
+
+<section id="s11">
+<h2><span class="n">11</span>Evidence catalogue and test IDs</h2>
+<p>An <span class="tag e">E</span> row was run in this worktree at the stated commit; a <span class="tag p">P</span> row is a specified check that was not run; <span class="tag m">S</span> is source-verified only. The committed evidence is in <code>plans/contract/evidence/</code>; absolute worktree paths are rewritten to <code>&lt;worktree&gt;</code>.</p>
+<table><thead><tr><th>ID</th><th>Proves</th><th>Command or path</th><th>Result</th></tr></thead><tbody>
+<tr><td data-label="ID">B3-E01</td><td data-label="Proves">Every 2.5 manager operation runs on a synthetic file</td><td data-label="Command"><code>$PY25 plans/contract/probe_25.py</code></td><td data-label="Result"><span class="tag e">E</span> 103 / 103</td></tr>
+<tr><td data-label="ID">B3-E02</td><td data-label="Proves">Every present 3.0 Python manager operation runs</td><td data-label="Command"><code>$PY30 plans/contract/probe_30.py</code></td><td data-label="Result"><span class="tag e">E</span> 96 / 96</td></tr>
+<tr><td data-label="ID">B3-E03</td><td data-label="Proves">The 2.5 unit suite and its coverage denominator</td><td data-label="Command"><code>pytest tests/unit --cov=beaver</code></td><td data-label="Result"><span class="tag e">E</span> 371 passed, 5 failed (FastAPI router shape), 89%</td></tr>
+<tr><td data-label="ID">B3-E04</td><td data-label="Proves">The 3.0 Python adapter suite</td><td data-label="Command"><code>pytest tests/test_python_*.py tests/test_native_runtime.py</code></td><td data-label="Result"><span class="tag e">E</span> 98 passed; 96% adapter coverage</td></tr>
+<tr><td data-label="ID">B3-E05</td><td data-label="Proves">The Rust library suite</td><td data-label="Command"><code>cargo test --locked --lib</code></td><td data-label="Result"><span class="tag e">E</span> 339 passed, 1 ignored</td></tr>
+<tr><td data-label="ID">B3-E06</td><td data-label="Proves">The Rust integration suite, including process tests</td><td data-label="Command"><code>cargo test --locked --tests</code></td><td data-label="Result"><span class="tag e">E</span> 67 suites, 486 passed, 10 ignored</td></tr>
+<tr><td data-label="ID">B3-E07</td><td data-label="Proves">The installed 2.5 reference tests, not just the library</td><td data-label="Command"><code>cargo test --test engine --test list --test queue --test log -- --ignored</code></td><td data-label="Result"><span class="tag e">E</span> 5 passed (engine 1, list 1, queue 1, log 2)</td></tr>
+<tr><td data-label="ID">B3-E08</td><td data-label="Proves">The 3.0 adapter coverage denominator</td><td data-label="Command"><code>pytest ... --cov=beaver_spike</code></td><td data-label="Result"><span class="tag e">E</span> 1,270 statements, 48 missed, 96%</td></tr>
+<tr><td data-label="ID">B3-E09</td><td data-label="Proves">Browser dict write, interrupt and reopen</td><td data-label="Command"><code>tests/browser.py</code></td><td data-label="Result"><span class="tag e">E</span> 143 assertions (135 write, 2 interrupt, 6 reopen)</td></tr>
+<tr><td data-label="ID">B3-E10</td><td data-label="Proves">Browser list contract, pool and reopen</td><td data-label="Command"><code>tests/list_browser.py</code></td><td data-label="Result"><span class="tag e">E</span> 2,501 assertions (contract 2,464, pool 1, interrupt 0, reopen 5, json 2, jsonl 2, sqlite 27)</td></tr>
+<tr><td data-label="ID">B3-E11</td><td data-label="Proves">Browser queue client and peer</td><td data-label="Command"><code>tests/queue_client_browser.py</code></td><td data-label="Result"><span class="tag e">E</span> 275 assertions (contract 176, sqlite 90, json 2, jsonl 2, reopen 3, pool 1, window 1)</td></tr>
+<tr><td data-label="ID">B3-E12</td><td data-label="Proves">Browser sketch items, merge, clear, reopen</td><td data-label="Command"><code>tests/sketch_browser.py</code></td><td data-label="Result"><span class="tag e">E</span> 29 assertions</td></tr>
+<tr><td data-label="ID">B3-E13</td><td data-label="Proves">Browser vectors search, metadata, transactions, reopen</td><td data-label="Command"><code>tests/vectors_browser.py</code></td><td data-label="Result"><span class="tag e">E</span> 24 assertions</td></tr>
+<tr><td data-label="ID">B3-E14</td><td data-label="Proves">Browser batch callbacks for blob, docs and sketch, and rollback</td><td data-label="Command"><code>tests/batched_browser.py</code></td><td data-label="Result"><span class="tag e">E</span> 8 assertions (the script previously returned 9)</td></tr>
+<tr><td data-label="ID">B3-E15</td><td data-label="Proves">Browser log, blob and docs paths</td><td data-label="Command"><code>tests/log_browser.py</code>, <code>blob_browser.py</code>, <code>docs_browser.py</code></td><td data-label="Result"><span class="tag e">E</span> descriptive: log 3 entries, indexes, plan and live cursor; blob and docs write, terminate, reopen</td></tr>
+<tr><td data-label="ID">B3-E16</td><td data-label="Proves">File rules: application_id, user_version, side tables, sketch move-aside, encrypted dict</td><td data-label="Command"><code>plans/contract/probe_files.py</code></td><td data-label="Result"><span class="tag e">E</span> 15 / 15 checks</td></tr>
+<tr><td data-label="ID">B3-E17</td><td data-label="Proves">1.x → 2.5 copy → 3.0 open</td><td data-label="Command"><code>plans/contract/probe_files.py</code></td><td data-label="Result"><span class="tag e">E</span> dict, list, log, blob read; source unchanged; 5 rows</td></tr>
+<tr><td data-label="ID">B3-E18</td><td data-label="Proves">A sanitized consumer-shaped file opens in 3.0, survives raw SQL, reopens read-only in 2.5, and the sync facade covers its idioms</td><td data-label="Command"><code>plans/contract/probe_files.py</code></td><td data-label="Result"><span class="tag e">E</span> 15 / 15 checks; dict, list, batched, lock, graph and KeyError</td></tr>
+<tr><td data-label="ID">B3-E19</td><td data-label="Proves"><code>load</code> atomicity changed for all six load operations</td><td data-label="Command"><code>plans/contract/probe_errors.py</code></td><td data-label="Result"><span class="tag e">E</span> 2.5 keeps 1 of 2 rows in all six; 3.0 keeps 0 in all six</td></tr>
+<tr><td data-label="ID">B3-E20</td><td data-label="Proves">Per-operation return and error shapes, plus the <code>Secret</code> value type</td><td data-label="Command"><code>plans/contract/probe_errors.py</code></td><td data-label="Result"><span class="tag e">E</span> near, get, sketch count/clear, synchronous; Secret hashes, compares and redacts</td></tr>
+<tr><td data-label="ID">B3-E21</td><td data-label="Proves">Surface counts and the installed/main difference</td><td data-label="Command"><code>plans/contract/inventory.py</code>; OpenAPI probe</td><td data-label="Result"><span class="tag e">E</span> 103, 383 rows, 33/29 and 29/25</td></tr>
+<tr><td data-label="ID">B3-E22</td><td data-label="Proves"><code>import *</code> from the 3.0 wheel</td><td data-label="Command"><code>plans/contract/probe_exports.py</code></td><td data-label="Result"><span class="st no">fails</span> three names missing from <code>__all__</code></td></tr>
+<tr><td data-label="ID">B3-E23</td><td data-label="Proves">Alternating 2.5 and 3.0 opens on one file</td><td data-label="Command"><code>tests/exchange.py</code></td><td data-label="Result"><span class="tag e">E</span> 4 opens, commits, integrity check</td></tr>
+<tr><td data-label="ID">B3-E24</td><td data-label="Proves">Two browser tabs on one OPFS path are rejected</td><td data-label="Command">not written</td><td data-label="Result"><span class="tag p">P</span> unverified</td></tr>
+<tr><td data-label="ID">B3-E25</td><td data-label="Proves">Whole-port native/WASM/browser coverage</td><td data-label="Command"><code>coverage/whole_core.py</code> five lanes</td><td data-label="Result"><span class="tag p">P</span> not run in this revision</td></tr>
+</tbody></table>
+<h3>Stable test IDs per operation</h3>
+<p>Every manager row carries a <code>data-test</code> of the form <code>T25-&lt;MANAGER&gt;-&lt;OPERATION&gt;</code> and a matching case in <code>probe_25.py</code>. The 3.0 probe uses the same keys, so <code>T25-DICT-LOAD</code> and <code>T30-DICT-LOAD</code> name the two sides of the same row. The page check verifies <code>data-op</code> against the manifest; the probe JSON holds the per-operation status under the dotted key (<code>dict.load</code>).</p>
+<h3>The five operations that disagree</h3>
+<table><thead><tr><th>Operation</th><th>2.5</th><th>3.0</th><th>Probe</th></tr></thead><tbody>
+<tr><td data-label="Operation"><code>dict.get</code> missing</td><td data-label="2.5"><code>KeyError</code></td><td data-label="3.0"><code>KeyError</code></td><td data-label="Probe">same class, different message</td></tr>
+<tr><td data-label="Operation"><code>vectors.get</code> missing</td><td data-label="2.5"><code>KeyError</code>, returns <code>VectorItem</code></td><td data-label="3.0"><code>KeyError</code>, returns <code>list[float]</code></td><td data-label="Probe">return type is the change</td></tr>
+<tr><td data-label="Operation"><code>vectors.near</code> unknown collection</td><td data-label="2.5"><code>[]</code></td><td data-label="3.0"><code>KeyError</code></td><td data-label="Probe"><code>ValueError</code> on a wrong dimension in both</td></tr>
+<tr><td data-label="Operation"><code>sketch.count</code> / <code>clear</code> missing</td><td data-label="2.5"><code>0</code> / <code>None</code></td><td data-label="3.0"><code>0</code> / <code>None</code></td><td data-label="Probe">no error; the old error cell was wrong</td></tr>
+<tr><td data-label="Operation"><code>load</code> partial failure</td><td data-label="2.5">keeps earlier rows (dict, list, queue, log, blob, docs)</td><td data-label="3.0">keeps none in all six</td><td data-label="Probe">atomicity change, marked <code>diff</code></td></tr>
+</tbody></table>
+<h3>The five server-route failures are an environment lane</h3>
+<p><code>pytest tests/unit</code> reports 371 passed and 5 failed. All five assert that <code>create_app(db).routes</code> is a flat list of <code>APIRoute</code>. The installed FastAPI returns an <code>_IncludedRouter</code> placeholder, so the test’s <code>hasattr(route, "methods")</code> filter sees only the four documentation routes. The app itself is correct: <code>app.openapi()</code> reports 33 operations over 29 paths on main, and 29 over 25 on installed 2.5.0. This is a dependency-drift test defect, not a missing router. It is recorded, not repaired here, because this PR adds no runtime or test implementation.</p>
+</section>
+
+<section id="s12">
+<h2><span class="n">12</span>Coverage, omissions and the five obligations</h2>
+<p>Obligation 4 asks for 100% executable-line coverage for each shipped first-party implementation and adapter, collected separately, with denominators, omissions and uncovered locations, and whole-port reported apart from slice. The table below gives the measurement that exists and marks the lanes that do not. A green shared-core pin is not the whole obligation.</p>
+<table><thead><tr><th>Adapter</th><th>Denominator</th><th>Missed</th><th>Coverage</th><th>Omissions / location</th><th>Status</th></tr></thead><tbody>
+<tr><td data-label="Adapter">Rust shared core</td><td data-label="Denominator">7,705 lines / 1,204 branches</td><td data-label="Missed">0 / 0</td><td data-label="Coverage">100%</td><td data-label="Omissions">25 modules only; Python, Python-runtime, web binding and test-only modules excluded by <code>coverage/README.md</code></td><td data-label="Status"><span class="tag e">E</span> pinned</td></tr>
+<tr><td data-label="Adapter">2.5 Python package</td><td data-label="Denominator">3,761 statements</td><td data-label="Missed">432</td><td data-label="Coverage">89%</td><td data-label="Omissions">cache 100, docs 45, migrate 34, core 30, cli/main 29, vectors 25, lists 18, dicts 17, client 17</td><td data-label="Status"><span class="tag e">E</span> below 100%</td></tr>
+<tr><td data-label="Adapter">3.0 Python adapter</td><td data-label="Denominator">1,270 statements</td><td data-label="Missed">48</td><td data-label="Coverage">96%</td><td data-label="Omissions"><code>__init__.py</code> 25, docs 11, <code>_streams</code> 4, sketches 4, vectors 3, blobs 1; lists, logs, queries, queues 100%</td><td data-label="Status"><span class="tag e">E</span> below 100%</td></tr>
+<tr><td data-label="Adapter">3.0 browser JS/WASM</td><td data-label="Denominator">1,595 JS lines plus WASM glue</td><td data-label="Missed">not measured</td><td data-label="Coverage">—</td><td data-label="Omissions">V8 precise coverage exists in <code>coverage_worker.js</code>; five-lane collector not run</td><td data-label="Status"><span class="tag p">P</span></td></tr>
+<tr><td data-label="Adapter">Rust whole port</td><td data-label="Denominator">native and WASM lanes</td><td data-label="Missed">not measured</td><td data-label="Coverage">—</td><td data-label="Omissions"><code>coverage/whole_core.py --lanes</code> pins each lane separately; not run here</td><td data-label="Status"><span class="tag p">P</span></td></tr>
+</tbody></table>
+<div class="callout warn"><div class="ct">Release decision on coverage</div><p>The release gate is 100% executable-line coverage for the Rust shared core plus the 2.5 and 3.0 Python adapters, each measured separately, with the uncovered locations named. Current figures are 100%, 89% and 96%; the two Python lanes are not yet release-ready. The browser and whole-port lanes must be measured before a release that ships them; this contract does not count them as passing.</p></div>
+<h3>MIGRATION-ACCEPTANCE, obligation by obligation</h3>
+<table><thead><tr><th>Obligation</th><th>What it asks</th><th>Where it is met</th><th>Gap</th></tr></thead><tbody>
+<tr><td data-label="Obligation">1</td><td data-label="What">Inventory each async operation, input, error, representation, transaction</td><td data-label="Where">03 (103 rows), 04–06 (separate surfaces), probes 25/30</td><td data-label="Gap">none for Python; Rust raw/typed variants are an appendix, not a contract</td></tr>
+<tr><td data-label="Obligation">2</td><td data-label="What">Rust, wheel and browser; every ordered file pair; external oracle; dump labelled</td><td data-label="Where">09 matrix; <code>probe_files.py</code>; existing reference tests</td><td data-label="Gap">independent oracle for blob/docs/vector/sketch; browser file pairs only for dict/list</td></tr>
+<tr><td data-label="Obligation">3</td><td data-label="What">Separate processes, contention, timeout/cancel, SIGKILL, worker reload</td><td data-label="Where">08 matrix; multiprocess, log/blob/docs process suites</td><td data-label="Gap">vectors, sketches; two-tab OPFS</td></tr>
+<tr><td data-label="Obligation">4</td><td data-label="What">100% per shipped implementation and adapter, separate lanes, omissions</td><td data-label="Where">12 table</td><td data-label="Gap">2.5 89%, 3.0 96%, browser/whole-port unmeasured</td></tr>
+<tr><td data-label="Obligation">5</td><td data-label="What">Publish tests, commands, packages, matrix, coverage</td><td data-label="Where">this page, <code>plans/contract/evidence/</code>, <code>run_evidence.sh</code></td><td data-label="Gap">none for the lanes marked E</td></tr>
+</tbody></table>
+<p>The five-lane collector is the right instrument for obligation 4, but it is not the same figure as the shared-core pin. A release note must print one row per lane and the collector version; a single “100%” is not acceptable.</p>
+</section>
+
+<section id="s13">
+<h2><span class="n">13</span>Discrepancies, recorded rather than smoothed</h2>
+<table><thead><tr><th>ID</th><th>Disagreement</th><th>Evidence</th><th>Consequence</th></tr></thead><tbody>
+<tr><td data-label="ID">D1</td><td data-label="Disagreement">Installed 2.5.0 and 2.5 main differ in eight files and four observable behaviours</td><td data-label="Evidence"><code>diff -rq beaver &lt;site-packages&gt;/beaver</code>: cli/discovery, cli/main, client, core, dicts, errors, server, sketches</td><td data-label="Consequence">name the artifact in every row; the wheel is not the tree</td></tr>
+<tr><td data-label="ID">D2</td><td data-label="Disagreement">Manager cache identity: installed returns the same object, main returns a new one</td><td data-label="Evidence">probe: <code>db.dict("x") is db.dict("x")</code> True / False</td><td data-label="Consequence">equality-based tests are artifact-specific</td></tr>
+<tr><td data-label="ID">D3</td><td data-label="Disagreement">Sketch clear persistence: installed leaves one sketch after reopen, main zero</td><td data-label="Evidence">probe: clear, close, reopen, count 1 / 0</td><td data-label="Consequence">fix is in main, not in the wheel</td></tr>
+<tr><td data-label="ID">D4</td><td data-label="Disagreement">Encrypted read without a secret: installed <code>JSONDecodeError</code>, main <code>ValueError</code></td><td data-label="Evidence"><code>dict(secret=...)</code> then read without secret</td><td data-label="Consequence">the error class is part of the contract</td></tr>
+<tr><td data-label="ID">D5</td><td data-label="Disagreement">Main adds <code>secret=</code> to the remote dict and <code>X-Beaver-Secret</code>; installed has neither</td><td data-label="Evidence"><code>inspect.signature(AsyncBeaverClient.dict)</code>; <code>server.py</code> <code>header_params=("secret",)</code></td><td data-label="Consequence">remote encrypted dict is a capability gap, not a parity row</td></tr>
+<tr><td data-label="ID">D6</td><td data-label="Disagreement">Sketch payload is two-way incompatible: 3.0 moves 2.5 rows to <code>__beaver_sketches_v2__</code> and does not read them; 2.5 then fails late on a 3.0 payload, 1,214,517 vs 1,214,581 bytes at 1e6 capacity</td><td data-label="Evidence">probe: 2.5 row moved aside, live count 0; 2.5 read of a 3.0 sketch raises <code>ValueError: Corrupted sketch data</code></td><td data-label="Consequence">not a reader pair in either direction; a copy migration must re-add the sketches</td></tr>
+<tr><td data-label="ID">D7</td><td data-label="Disagreement"><code>vectors.get</code> returns <code>VectorItem</code> in 2.5, <code>list[float]</code> in 3.0 Python</td><td data-label="Evidence">probe both lanes</td><td data-label="Consequence">callers that read <code>.metadata</code> break; mark <code>diff</code></td></tr>
+<tr><td data-label="ID">D8</td><td data-label="Disagreement"><code>vectors.near</code> returns a list in 2.5, a tuple plus an info dict in 3.0 Python, and hits in the browser</td><td data-label="Evidence">probe; <code>web/beaver.js</code></td><td data-label="Consequence">unpacking code must change; mark <code>diff</code></td></tr>
+<tr><td data-label="ID">D9</td><td data-label="Disagreement">Python 3.0 <code>stats()</code> omits <code>metric</code>, <code>tier</code>, <code>legacy_lsh</code> and returns floats; the browser includes them</td><td data-label="Evidence">probe <code>stats()</code> both lanes</td><td data-label="Consequence">the Python view hides format warnings</td></tr>
+<tr><td data-label="ID">D10</td><td data-label="Disagreement">Browser docs client has <code>search()</code> but no fluent <code>query()</code></td><td data-label="Evidence"><code>BeaverDocs</code> method list</td><td data-label="Consequence">mark <code>part</code>; do not claim a query builder</td></tr>
+<tr><td data-label="ID">D11</td><td data-label="Disagreement"><code>legacy_lsh</code> is table-existence based; a writable 2.5 open creates the table, so a 3.0-native vector reports a legacy index</td><td data-label="Evidence">22 → 28 tables; <code>src/vectors_schema.rs</code> check</td><td data-label="Consequence">false positive after a round trip; Python hides it</td></tr>
+<tr><td data-label="ID">D12</td><td data-label="Disagreement">A downstream graph shim uses its own table and raw SQL; it is not the 3.0 graph manager</td><td data-label="Evidence">sanitized consumer fixture; no 3.0 graph implementation</td><td data-label="Consequence">the shim survives, but the API is not compatible</td></tr>
+<tr><td data-label="ID">D13</td><td data-label="Disagreement"><code>BINDING-CONTRACT.md</code> says WAL with <code>synchronous=FULL</code>; code and this page say NORMAL by default</td><td data-label="Evidence"><code>src/lib.rs</code> default false; <code>synchronous()</code> returns 1</td><td data-label="Consequence">contract text is stale; default is NORMAL</td></tr>
+<tr><td data-label="ID">D14</td><td data-label="Disagreement">Section 08 of the old page said one active worker per origin and an exclusive OPFS pool; two tabs are untested</td><td data-label="Evidence"><code>src/web/storage.rs</code> checks the current worker’s OPEN map only</td><td data-label="Consequence">mark two-tab rejection <span class="tag p">P</span></td></tr>
+<tr><td data-label="ID">D15</td><td data-label="Disagreement">Pre-2.5 REAL list tables: 3.0 drops an empty one and refuses a nonempty one; no migration command</td><td data-label="Evidence"><code>list_schema.rs</code> validation</td><td data-label="Consequence">decision needed; silence is a data trap</td></tr>
+<tr><td data-label="ID">D16</td><td data-label="Disagreement"><code>application_id</code> is a 3.0-only gate, not a shared rule</td><td data-label="Evidence">2.5 opens 42; 3.0 refuses 42</td><td data-label="Consequence">do not stamp a nonzero id on a shared file</td></tr>
+<tr><td data-label="ID">D17</td><td data-label="Disagreement">A writable 2.5 open adds six tables to a 3.0 file</td><td data-label="Evidence">22 → 28 tables</td><td data-label="Consequence">consumer rows must use <code>read_only=True</code> or be labelled writers</td></tr>
+<tr><td data-label="ID">D18</td><td data-label="Disagreement">Remote encrypted dict and its header exist on main but not in installed 2.5.0</td><td data-label="Evidence">D5 probe</td><td data-label="Consequence">a port must choose one artifact as the baseline</td></tr>
+<tr><td data-label="ID">D19</td><td data-label="Disagreement"><code>Secret</code> is exported and used downstream but absent from 3.0 Python</td><td data-label="Evidence">13 exports; 3.0 <code>__all__</code>; sanitized fixture</td><td data-label="Consequence">release blocker for Pydantic models</td></tr>
+<tr><td data-label="ID">D20</td><td data-label="Disagreement">2.5 <code>read_only=True</code> opens with <code>immutable=1</code>, which ignores an uncheckpointed WAL</td><td data-label="Evidence">probe: the same file reads <code>user_version</code> 2 through a normal connection and 1 through <code>immutable=1</code> until a checkpoint</td><td data-label="Consequence">a consumer must checkpoint first, or it can read stale rows; the fixture now checkpoints explicitly</td></tr>
+</tbody></table>
+</section>
+
+<section id="s14">
+<h2><span class="n">14</span>Decisions</h2>
+<p>These are product decisions this contract records. None is implemented in this PR; each names the row, probe or file that forced it. The tag <code>maintainer</code> means the decision needs the maintainer’s sign-off before a release; <code>contract</code> is derived from the compatibility evidence and can be applied by the implementing agent.</p>
+<ul class="dec">
+<li><span class="tag m">contract</span><strong>C1 · Python public compatibility is the release gate.</strong> The 103 manager operations, 22 database members, 13 sync members, 60 client members, 13 exports, 34 protocols and 65 nested types are the Python contract. Rust, browser, server and CLI are additional lanes; none substitutes for a missing Python row.<span class="res">Forced by: the downstream population uses the sync facade and <code>Secret</code>; a wheel that omits either cannot be adopted.</span></li>
+<li><span class="tag m">maintainer</span><strong>C2 · Keep graph, channel, lock and events public and local-only in 3.0 Python.</strong> They stay importable, keep their 2.5 signatures and are explicitly <code>@local_only</code> rather than accidentally local. They are not added to Rust, browser, server or CLI in 3.0. Dropping them would need a consumer-impact statement that this contract does not have.<span class="res">Forced by: R1; 21 operations and four factories exist and are tested; no recorded drop decision existed.</span></li>
+<li><span class="tag m">maintainer</span><strong>C3 · <code>Secret</code> ships unchanged in 3.0 Python.</strong> Keep PBKDF2-SHA256, the <code>{hash,salt}</code> JSON shape and string comparison. A Pydantic model that stores a <code>Secret</code> must deserialize without a migration.<span class="res">Forced by: R2 and D19; the type is exported and used as a value, not as an encrypted-dict key.</span></li>
+<li><span class="tag m">contract</span><strong>C4 · <code>dict.is_system</code> stays a public method.</strong> It is not a property; callers use <code>d.is_system()</code>. It is included in the 103 and must exist in 3.0 Python.<span class="res">Forced by: R4; the previous 81 denominator was wrong by one.</span></li>
+<li><span class="tag m">maintainer</span><strong>C5 · <code>load</code> is atomic by default in 3.0, and that is documented as a breaking change.</strong> No compatibility flag is added for the 2.5 row-by-row partial state; callers that depended on it must catch the exception and inspect zero rows. The six load rows are marked <code>diff</code>.<span class="res">Forced by: R8; probe 2.5 keeps 1 of 2 rows, 3.0 keeps 0. Atomicity is the safer contract and matches the transaction promise.</span></li>
+<li><span class="tag m">maintainer</span><strong>C6 · Keep <code>user_version</code> at 1 and <code>application_id</code> at 0 on shared files.</strong> A 3.0-only format is recorded in a side table (for example <code>__beaver_format__</code>) with a version; 3.0 refuses a marker newer than it understands before any write. It does not bump the SQLite header, because that would make the file unreadable to 2.5 for every modality, not just the upgraded one.<span class="res">Forced by: R9 and U1; 3.0 accepts only 0/1, so a bump is a two-sided change (gate plus stamp) and a file-wide break.</span></li>
+<li><span class="tag m">maintainer</span><strong>C7 · The sketch format is incompatible in both directions; migrate a copy, never in place.</strong> 3.0 moves 2.5 sketch rows to <code>__beaver_sketches_v2__</code> and does not read them; 2.5 fails late on a 3.0 payload (64 bytes larger at 1e6 capacity). A 3.0 sketch write into a file that 2.5 will consume is refused unless the file carries the 3.0 format marker; the supported path is a copy migration that re-adds the sketches and leaves the source byte-identical.<span class="res">Forced by: D6; “opens then fails on read” is exactly the silence the repo forbids.</span></li>
+<li><span class="tag m">contract</span><strong>C8 · 1.x goes through 2.5.</strong> The 1.x migrator opens the source read-only, writes a new 2.5 file and refuses a split-brain source. The resulting copy opens in 3.0 and the dict, list, log and blob rows are probed; a direct 1.x → 3.0 migrator is a product option, not part of this release.<span class="res">Forced by: R3; the chain is tested end to end and the source stays unchanged.</span></li>
+<li><span class="tag m">contract</span><strong>C9 · A 2.5 consumer of a 3.0 file opens <code>read_only=True</code>.</strong> A writable 2.5 open is a writer: it adds six tables and can create a false legacy vector flag. Every 3.0-to-2.5 evidence row states its mode; only read-only rows count as consumer evidence.<span class="res">Forced by: R9; 22 → 28 tables.</span></li>
+<li><span class="tag m">maintainer</span><strong>C10 · Server and CLI either cover 33 operations or state the gap.</strong> The 2.5 wire exposes five managers and 33 operations; blobs, documents, vectors and the four unported managers are absent. A 3.0 remote/CLI that ships a narrower surface must say so in its own release note, not inherit “all operations” from this page.<span class="res">Forced by: R12; 35 commands = 33 endpoints + serve + migrate.</span></li>
+<li><span class="tag m">contract</span><strong>C11 · Browser batch is a callback, not a context manager.</strong> <code>batched(callback, {signal})</code> is the 3.0 shape; it is marked <code>part</code> against 2.5. A caller that relied on the scope object must change.<span class="res">Forced by: R8; <code>web/beaver.js</code> lines 390, 624, 789, 959, 1186, 1559.</span></li>
+<li><span class="tag m">contract</span><strong>C12 · The 3.0 Python <code>__all__</code> must add <code>AsyncBeaverVectors</code>, <code>AsyncSketchBatch</code> and <code>VectorHit</code>.</strong> They are imported and documented but omitted from <code>import *</code>. The export probe currently fails; the fix is a one-line packaging change, not a new feature.<span class="res">Forced by: R2 and B3-E22.</span></li>
+<li><span class="tag m">maintainer</span><strong>C13 · Release coverage gate: 100% for shared core and both Python adapters; browser and whole-port measured before they ship.</strong> Current 100% / 89% / 96% is not a release. The uncovered locations in 12 are the worklist.<span class="res">Forced by: R13 and obligation 4.</span></li>
+</ul>
+<h3>Open questions</h3>
+<ul class="tight">
+<li>The package name: keep <code>beaver</code> or publish the 3.0 wheel as <code>beaver-db</code>? A rename would break every import and is out of proportion to this port.</li>
+<li>Remote encoding for bytes and float32 vectors: base64 JSON, a binary body, or a multipart transport? The 2.5 wire only carries JSON scalars and arrays.</li>
+<li>A direct 1.x → 3.0 migrator: useful for a user who never ran 2.5, but it doubles the migration surface and needs its own fixtures.</li>
+<li>Per-route auth scopes: one bearer key is the 2.5 contract; anything finer is a new security design.</li>
+<li>Two-tab OPFS policy: reject the second worker, share through a coordinator, or document last-writer-wins. No probe exists.</li>
+<li>Whether <code>legacy_lsh</code> should be content-based rather than table-based, so a writable 2.5 round trip cannot create a false positive.</li>
+</ul>
+</section>
+
+<section id="s15">
+<h2><span class="n">15</span>Genuinely unverified lanes</h2>
+<p>These are not omissions in the page; they are lanes this revision did not execute. Each names the check that would settle it. A release note must not turn any of them into a pass.</p>
+<table><thead><tr><th>Lane</th><th>Why unverified</th><th>What would settle it</th></tr></thead><tbody>
+<tr><td data-label="Lane">Two browser tabs on one OPFS path</td><td data-label="Why">no test; the worker checks only its own OPEN map</td><td data-label="Settle">a Playwright probe opening two workers on one path and asserting a named rejection</td></tr>
+<tr><td data-label="Lane">Every browser operation individually</td><td data-label="Why">manager-level probes pass; the table is source-level for the 96 names</td><td data-label="Settle">per-operation assertions or V8 coverage mapped back to methods</td></tr>
+<tr><td data-label="Lane">Browser dict/list/log batch</td><td data-label="Why">covered inside the dict and list probes and the log probe, not as a separate batch row</td><td data-label="Settle">a batch matrix per manager with a rollback case</td></tr>
+<tr><td data-label="Lane">JS/WASM coverage</td><td data-label="Why">collector exists, not run</td><td data-label="Settle">the five-lane collector with a pinned denominator</td></tr>
+<tr><td data-label="Lane">Rust whole-port coverage</td><td data-label="Why">only the shared-core pin is checked in</td><td data-label="Settle">native and WASM lanes reported separately from the slice</td></tr>
+<tr><td data-label="Lane">Independent oracle for blob/docs/vector/sketch</td><td data-label="Why">file reads are checked, state is compared to the same implementation</td><td data-label="Settle">a separate Python or SQL state model, not a JSON dump</td></tr>
+<tr><td data-label="Lane">Vectors and sketches cancellation/process</td><td data-label="Why">no per-modality test</td><td data-label="Settle">a process test per modality, including SIGKILL while a write is held</td></tr>
+<tr><td data-label="Lane">2.5 unit suite green</td><td data-label="Why">5 server-route tests fail under the installed FastAPI router shape</td><td data-label="Settle">assert on <code>app.openapi()</code>, or pin the FastAPI version</td></tr>
+<tr><td data-label="Lane">Remote per-route execution</td><td data-label="Why">routes counted; per-operation HTTP calls not run</td><td data-label="Settle">one request per route with auth on and off</td></tr>
+<tr><td data-label="Lane">3.0 encrypted dict from Rust and browser</td><td data-label="Why">Python round trip passes; other lanes not exercised</td><td data-label="Settle">a Rust and a browser encrypted read/write pair on one file</td></tr>
+<tr><td data-label="Lane">Dump transport in both directions</td><td data-label="Why">file transport is tested; a JSON dump is a different lane</td><td data-label="Settle">a dump produced by one line, loaded by the other, compared to an oracle</td></tr>
+<tr><td data-label="Lane">3.0 application_id policy</td><td data-label="Why">3.0 refuses nonzero; no 3.0 writer stamps one</td><td data-label="Settle">a written policy and a test that a shared file stays at 0</td></tr>
+</tbody></table>
+</section>
+
+<section id="s16">
+<h2><span class="n">16</span>Non-goals and the next step</h2>
+<p>This PR is a contract and its evidence. It adds no runtime feature, no server route, no CLI command, no migration command and no sync facade. The runtime at <code>8e977b8</code> is unchanged; the 3.0 wheel remains the witness. It does not merge the branch.</p>
+<ul class="tight">
+<li>No release implementation: C1–C13 are the worklist for the next step, not claims that they are done.</li>
+<li>No data upload: every fixture is synthetic and temporary; no user database, credential or downstream checkout is in the repository.</li>
+<li>No claim of parity: the rows say <span class="tag e">E</span>, <span class="tag p">P</span> or <span class="tag m">S</span>; a changed contract is <code>diff</code>, not “same”.</li>
+<li>No count without a command: the manifest, the probes and the evidence files are the source of every number on this page.</li>
+</ul>
+<h3>What a fresh review should check</h3>
+<ol class="tight">
+<li>Run <code>python3 plans/contract/inventory.py --check-html &lt;this page&gt;</code>; it must report 383 rows with no missing, duplicate or unknown ID.</li>
+<li>Run the two probes; they must report 103 / 103 and 96 / 96, with the same dotted keys as the rows.</li>
+<li>Run <code>probe_files.py</code>; check 2.5 opens <code>application_id=42</code>, 3.0 refuses it, the writable 2.5 open adds six tables, and the 1.x copy opens in 3.0.</li>
+<li>Run the Rust library and reference tests; the counts are 339 / 1 ignored and 5 reference passes.</li>
+<li>Read section 12 against the five obligations; the two Python coverage lanes are below 100% and the browser/whole-port lanes are unmeasured. That is the release gap, stated.</li>
+<li>Check that no row names a private consumer, host, account, path or database.</li>
+</ol>
+<div class="callout ok"><div class="ct">Definition of done for this step</div><p>The page is complete against the public 2.5 API, the checks fail on a missing or renamed row, the probes are committed and reproducible, and every unverified lane is labelled. The release itself is the next step.</p></div>
+<div class="foot">Beaver 3.0 release contract · base 09c3c19 · review 8e977b8 · 103 manager operations · 383 checked rows · no release implementation · no merge</div>
+</main>
+</div>
+<script>
+(function(){
+  const links = [...document.querySelectorAll('nav.toc a')];
+  const secs = links.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  const on = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (e.isIntersecting) {
+        links.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + e.target.id));
+      }
+    }
+  }, {rootMargin: '-20% 0px -70% 0px', threshold: 0});
+  secs.forEach(s => on.observe(s));
+})();
+</script>
+</body>

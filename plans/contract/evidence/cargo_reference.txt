@@ -1,0 +1,68 @@
+warning: type `Precision` is more private than the item `vectors::Config::precision`
+   --> src/vectors.rs:83:5
+    |
+ 83 |     pub precision: Precision,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^ field `vectors::Config::precision` is reachable at visibility `pub`
+    |
+note: but type `Precision` is only usable at visibility `pub(crate)`
+   --> src/vector_graph.rs:114:1
+    |
+114 | pub(crate) enum Precision {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_interfaces)]` on by default
+
+warning: methods `len` and `values` are never used
+   --> src/vector_graph.rs:166:19
+    |
+151 | impl Sampled {
+    | ------------ methods in this implementation
+...
+166 |     pub(crate) fn len(&self) -> usize {
+    |                   ^^^
+...
+241 |     pub(crate) fn values(&self, node: u32) -> Vec<f32> {
+    |                   ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `values_of` is never used
+   --> src/vector_graph.rs:435:19
+    |
+340 | impl Graph {
+    | ---------- method in this implementation
+...
+435 |     pub(crate) fn values_of(&self, node: u32) -> Vec<f32> {
+    |                   ^^^^^^^^^
+
+warning: `beaver-dict-spike` (lib) generated 3 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+     Running tests/engine.rs (<target>/debug/deps/engine-3dd969fdad8afcab)
+
+running 1 test
+test released_25_encryption_and_dump_exchange ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 5.42s
+
+     Running tests/list.rs (<target>/debug/deps/list-d387c3c91be72387)
+
+running 1 test
+test installed_beaver_25_lists_exchange_both_directions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 1.29s
+
+     Running tests/log.rs (<target>/debug/deps/log-5e37e31185518ac0)
+
+running 2 tests
+test installed_25_writer_cannot_hide_rows_from_a_rust_index ... ok
+test installed_25_log_files_and_dumps_both_directions ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 1.37s
+
+     Running tests/queue.rs (<target>/debug/deps/queue-e5dad0a3098f46df)
+
+running 1 test
+test installed_25_queue_files_both_directions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1.99s
+
+4 suites, 5 passed, 0 failed, 0 ignored

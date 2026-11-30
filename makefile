@@ -55,8 +55,12 @@ test-concurrency: format-check
 test-all: format-check
 	uv run pytest --cov=beaver
 
+.PHONY: contract-check
+contract-check:
+	python3 plans/contract/inventory.py --check-html plans/2026-11-30-beaver-3.0-contract-inventory.html
+
 .PHONY: ci
-ci: format-check test-unit
+ci: format-check test-unit contract-check
 
 .PHONY: docker-build
 docker-build:

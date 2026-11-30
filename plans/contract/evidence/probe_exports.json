@@ -1,0 +1,93 @@
+{
+ "checks": {
+  "installed_client_has_no_secret": true,
+  "installed_exports_13": true,
+  "main_client_has_secret": true,
+  "main_exports_13": true,
+  "star_matches_all": true,
+  "wheel_omits_three": true
+ },
+ "installed": {
+  "all": [
+   "AsyncBeaverDB",
+   "BeaverDB",
+   "BeaverIncompatibleSchemaError",
+   "BeaverLegacySchemaError",
+   "BeaverReadOnlyError",
+   "TransactionTimeoutError",
+   "Document",
+   "Secret",
+   "Event",
+   "q",
+   "BeaverRemoteError",
+   "LocalOnlyError",
+   "connect"
+  ],
+  "client_dict_has_secret": false,
+  "version": "2.5.0"
+ },
+ "main": {
+  "all": [
+   "AsyncBeaverDB",
+   "BeaverDB",
+   "BeaverIncompatibleSchemaError",
+   "BeaverLegacySchemaError",
+   "BeaverReadOnlyError",
+   "TransactionTimeoutError",
+   "Document",
+   "Secret",
+   "Event",
+   "q",
+   "BeaverRemoteError",
+   "LocalOnlyError",
+   "connect"
+  ],
+  "client_dict_has_secret": true,
+  "version": "2.5.0"
+ },
+ "ok": true,
+ "wheel": {
+  "all": [
+   "AsyncBeaverDB",
+   "AsyncBeaverDict",
+   "AsyncBeaverList",
+   "AsyncBeaverLog",
+   "AsyncBeaverQueue",
+   "AsyncBeaverBlob",
+   "AsyncBeaverSketch",
+   "AsyncBlobBatch",
+   "AsyncBeaverDocuments",
+   "AsyncDocumentsBatch",
+   "Document",
+   "DocumentQuery",
+   "ScoredDocument",
+   "AsyncListBatch",
+   "AsyncLogBatch",
+   "AsyncDictBatch",
+   "BeaverIncompatibleSchemaError",
+   "BlobItem",
+   "CredentialError",
+   "Dictionary",
+   "FieldIndex",
+   "Filter",
+   "LogEntry",
+   "Query",
+   "QueryPlan",
+   "QueueItem",
+   "SessionClosedError",
+   "SnapshotConflictError",
+   "TransactionTimeoutError",
+   "q"
+  ],
+  "missing_from_all": [
+   "AsyncBeaverVectors",
+   "AsyncSketchBatch",
+   "VectorHit"
+  ],
+  "not_imported": [
+   "AsyncSketchBatch"
+  ],
+  "star_missing_from_all": [],
+  "version": null
+ }
+}
