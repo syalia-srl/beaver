@@ -1490,6 +1490,27 @@ mod transactions {
     }
 
     #[tokio::test]
+    async fn flushing_every_sketch_writes_the_pending_addends() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let seen = db.sketch("seen", opts()).unwrap();
+        seen.add(b"a").await.unwrap();
+        db.flush_sketches().await.unwrap();
+        assert!(seen.stats().await.unwrap().exists);
+    }
+
+    #[tokio::test]
+    async fn a_session_with_a_timeout_opens_and_closes() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let tx = db
+            .session_with_timeout(Some(false), std::time::Duration::from_millis(50))
+            .await
+            .unwrap();
+        tx.finish(true).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn a_transaction_cannot_merge_a_sketch_from_outside() {
         let file = tempfile::NamedTempFile::new().unwrap();
         let db = Database::open(path(&file)).await.unwrap();

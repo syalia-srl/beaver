@@ -106,9 +106,10 @@ impl SketchJournal {
                 .expect("the sketch journal is not poisoned"),
         );
         for (name, snapshot) in snapshots {
-            let Some(arena) = arenas.get(&name) else {
-                continue;
-            };
+            // A recorded name came from this map, and it never evicts.
+            let arena = arenas
+                .get(&name)
+                .expect("a recorded sketch always has an arena");
             let mut state = arena.lock();
             state.value = snapshot.value;
             state.pending = snapshot.pending;
@@ -172,12 +173,12 @@ impl Database {
             map.values().cloned().collect()
         };
         for arena in arenas {
-            SketchStore::open(
-                self.clone(),
-                Owner::Database(self.clone()),
-                &arena.name,
-                arena.options,
-            )?
+            SketchStore {
+                db: self.clone(),
+                owner: Owner::Database(self.clone()),
+                name: arena.name.clone(),
+                options: arena.options,
+            }
             .flush()
             .await?;
         }

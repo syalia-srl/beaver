@@ -59,7 +59,7 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 Tests: `cargo test --lib` **337 pass, 1 ignored**; the wheel suite **95
 pass**, including nine sketch tests. The shared-core coverage gate now
 includes the four sketch modules and the WASM probe exercises them; the union
-is **7,596/7,596 lines and 1,198/1,198 branches**, pinned in
+is **7,705/7,705 lines and 1,204/1,204 branches**, pinned in
 `coverage/log_core.sh` and `coverage/README.md`.
 
 The browser binding landed as `db.sketch()` in `web/beaver.js` over
