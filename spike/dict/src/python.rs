@@ -6,6 +6,7 @@ mod lists;
 mod logs;
 mod queues;
 mod sqlite;
+mod vectors;
 use crate::python_runtime::{future_into_py, shutdown};
 use blobs::PyBlob;
 use docs::PyDocs;
@@ -20,6 +21,7 @@ use pyo3::{
     types::PyBytes,
 };
 use queues::PyQueue;
+use vectors::PyVectors;
 use serde_json::Value;
 use std::io::{BufReader, Read};
 
@@ -127,6 +129,17 @@ impl Db {
         self.0.docs(name).map(PyDocs).map_err(error)
     }
 
+    #[pyo3(signature = (name, dim=None, metric=None, exact_bytes=None))]
+    fn vectors(
+        &self,
+        name: &str,
+        dim: Option<usize>,
+        metric: Option<&str>,
+        exact_bytes: Option<usize>,
+    ) -> PyResult<PyVectors> {
+        vectors::open(&self.0, name, dim, metric, exact_bytes).map(PyVectors)
+    }
+
     #[pyo3(signature = (name, indexed=None))]
     fn log(&self, name: &str, indexed: Option<Vec<String>>) -> PyResult<PyLog> {
         match indexed {
@@ -195,6 +208,17 @@ impl Tx {
 
     fn docs(&self, name: &str) -> PyResult<PyDocs> {
         self.0.docs(name).map(PyDocs).map_err(error)
+    }
+
+    #[pyo3(signature = (name, dim=None, metric=None, exact_bytes=None))]
+    fn vectors(
+        &self,
+        name: &str,
+        dim: Option<usize>,
+        metric: Option<&str>,
+        exact_bytes: Option<usize>,
+    ) -> PyResult<PyVectors> {
+        vectors::open_scoped(&self.0, name, dim, metric, exact_bytes).map(PyVectors)
     }
 
     #[pyo3(signature = (name, indexed=None))]

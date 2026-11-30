@@ -94,3 +94,20 @@ The three backend names name a durability policy as well as a library:
 
 Compare `spike` with `release-full` for library overhead and with
 `release-normal` for the behaviour a user gets without opting into FULL.
+
+## Vector search
+
+`examples/vectors_bench.rs` measures the two tiers of `vectors()`: the exact
+scan on a map and the graph on embeddings. Each case reports insert time, build
+time, the first query (which loads the arena), the time inside the engine, and
+p50/p95/p99 for the whole call, plus recall@10 against an exact scan and the
+measured `ef` ladder the recall target is chosen from.
+
+    BEAVER_BENCH_DIR=/mnt/data cargo run --release --example vectors_bench -- --all --queries 100
+    cargo run --release --example vectors_bench -- --n 100000 --dim 128 --budget 1048576
+
+The databases go to `$BEAVER_BENCH_DIR` (or the temp directory) and are deleted
+after each case; results are appended to `benchmarks/results/vectors-*.jsonl`.
+Embedding cases use 200 cluster centres, because uniform random vectors in 128
+dimensions have no neighbour structure and every approximate index degenerates
+on them.

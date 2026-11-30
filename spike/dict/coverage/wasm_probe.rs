@@ -48,6 +48,29 @@ pub async fn exercise_list() {
     held.finish(false).await.unwrap();
     assert_eq!(list.count().await.unwrap(), 1);
 
+    let vectors = database
+        .vectors_with(
+            "emb",
+            beaver_dict::VectorOptions {
+                dim: Some(2),
+                exact_bytes: 8,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    vectors.set("a", vec![1.0, 0.0]).await.unwrap();
+    vectors.set("b", vec![0.0, 1.0]).await.unwrap();
+    vectors.set("c", vec![0.7, 0.7]).await.unwrap();
+    vectors.create_index().await.unwrap();
+    let found = vectors
+        .near(vec![1.0, 0.0], beaver_dict::Near::k(2))
+        .await
+        .unwrap();
+    assert_eq!(found.hits.len(), 2);
+    assert_eq!(found.hits[0].id, "a");
+    assert!(!found.stats.exact);
+    assert_eq!(vectors.stats().await.unwrap().indexed, 3);
+
     let sqlite = rusqlite::Connection::open_in_memory().unwrap();
     sqlite
         .execute_batch("CREATE TABLE t (n); INSERT INTO t VALUES (1), (2)")

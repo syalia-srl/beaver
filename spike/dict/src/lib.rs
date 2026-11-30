@@ -17,6 +17,9 @@ mod operation;
 mod queue;
 mod queue_schema;
 mod security;
+mod vector_graph;
+mod vectors;
+mod vectors_schema;
 
 pub use blob::{Blob, BlobItem};
 pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry};
@@ -28,6 +31,9 @@ pub use log::{
     CancelToken, FieldIndex, Filter, Log, LogCursor, LogItem, LogRange, Operator, Order, QueryPlan,
 };
 pub use queue::{Queue, QueueItem};
+pub use vectors::{
+    Hit, Metric, Near, Search, SearchStats, Stats, VectorItem, VectorOptions, Vectors,
+};
 
 use async_lock::{Mutex as AsyncMutex, MutexGuardArc};
 use futures_lite::future::race;
@@ -592,6 +598,7 @@ fn initialize(connection: &Connection, write: bool) -> Result<bool> {
         || !log_schema::initialize(&transaction, write)?
         || !blob_schema::initialize(&transaction, write)?
         || !docs_schema::initialize(&transaction, write)?
+        || !vectors_schema::initialize(&transaction, write)?
     {
         return Ok(false);
     }
@@ -801,3 +808,4 @@ mod web;
 mod durability_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod list_coverage_tests;
+mod vector_graph_tests;
