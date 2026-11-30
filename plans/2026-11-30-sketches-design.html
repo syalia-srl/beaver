@@ -198,9 +198,9 @@ pre .c{color:var(--faint)} pre .k{color:var(--accent)} pre .s{color:var(--ok)}
 <tr><td>Python dependencies</td><td>Zero numpy. The wheel imports nothing extra for sketches. <span class="who">maintainer</span></td><td>numpy would buy nothing here: there is no matrix, only a byte array and a popcount. Adding it to the module would also load it for callers who never touch a sketch.</td></tr>
 <tr><td>Storage shape</td><td>Keep <code>__beaver_sketches__</code> as 2.5 declared it; one new side table for the revision. <span class="who q">proposed</span></td><td>The four columns still hold everything a reader needs. Changing them is not additive under <code>CREATE TABLE IF NOT EXISTS</code>; a side table is the house pattern and costs one integer per sketch.</td></tr>
 <tr><td>The blob</td><td>Version 1: a 64-byte header followed by the 2.5 payload, with the header as the only description of the shape. <span class="who q">proposed</span></td><td>2.5 trusted the row's <code>capacity</code> and <code>error_rate</code> and a length check. A changed hash or bit order would have been read as valid. The header makes that a refusal.</td></tr>
-<tr><td>Old blobs</td><td>A 2.5 payload is adopted in place: wrapped in a v1 header that records the old hash, and kept on that hash for its whole life. <span class="who q">proposed</span></td><td>A sketch keeps no items, so it cannot be re-hashed. Rewriting the header while switching to SHA-256 would mix two hash spaces in one filter. Keeping hash 0 is the only correct migration.</td></tr>
+<tr><td>Old blobs</td><td>None. The 3.0 upgrade moves a 2.5 sketch table aside as <code>__beaver_sketches_v2__</code>, reports its names and sizes, and starts the new table empty. A payload without the v1 magic is refused with a message naming the upgrade. <span class="who">maintainer</span></td><td>A sketch keeps no items, so its bits cannot be re-hashed; adopting them would either mix two hash spaces or freeze the old hashes forever. 3.0 answers only from v1. Moving the table aside keeps the data inspectable instead of deleting what the file still holds.</td></tr>
 <tr><td>Error parameters</td><td><code>membership</code> and <code>count</code>, each optional; <code>error_rate</code> stays as the alias that sets both. <span class="who">maintainer</span></td><td>They measure different things: false positives at capacity, and the standard error of the estimate. One number forced every counter to carry filter bits and every filter to carry registers.</td></tr>
-<tr><td>Durability</td><td>In-memory until a batch exits, a flush, a close, or 10,000 adds. The window is documented and reported. <span class="who q">proposed</span></td><td>One commit per addend is what costs 23 ms. A bound the user can read and set is better than a per-item guarantee nobody wants to pay for.</td></tr>
+<tr><td>Durability</td><td>In-memory until a batch exits, a flush, a close, 10,000 adds, or one second after the first pending add, whichever comes first. The window is documented and reported. <span class="who">maintainer</span></td><td>One commit per addend is what costs 23 ms. A bound the user can read and set is better than a per-item guarantee nobody wants to pay for.</td></tr>
 <tr><td>Freshness across processes</td><td><code>contains</code> checks the sketch's revision row before answering. <span class="who q">proposed</span></td><td>2.5 answered from a copy loaded when the manager was built, so a second process could miss what the first had written. A stale "not seen" is the double ticket the guide is about.</td></tr>
 <tr><td>Reads</td><td>Opening, <code>contains</code>, <code>count</code> and <code>stats</code> never write; only <code>add</code>, <code>merge</code>, <code>flush</code> and <code>clear</code> do. <span class="who">maintainer</span></td><td>A read-only open must be able to ask a question, and 2.5 created the row on a read.</td></tr>
 <tr><td>Merge</td><td><code>merge</code> folds one sketch into another: OR over the filter, max per register. Refused unless shape, hash and encoding are identical. <span class="who">maintainer</span></td><td>The monthly count of distinct customers is the union of daily counts. It is the operation that makes a sketch a database object instead of a local set, and it is the reason the header records the hash.</td></tr>
@@ -210,15 +210,15 @@ pre .c{color:var(--faint)} pre .k{color:var(--accent)} pre .s{color:var(--ok)}
 </table>
 
 <h2 id="blob"><span class="n">03</span>The blob</h2>
-<p>Every sketch is one BLOB. The first 64 bytes describe the rest, little-endian, and nothing else does: the row's columns are what 2.5 wrote and what an older reader still sees, not what the current code trusts.</p>
+<p>Every sketch is one BLOB. The first 64 bytes describe the rest, little-endian, and nothing else does: the row's columns are what 2.5 wrote, kept so the upgrade can report them, and the current code never trusts them over the header.</p>
 <table class="tbl">
 <thead><tr><th>Offset</th><th>Bytes</th><th>Field</th><th>Meaning</th></tr></thead>
 <tbody>
-<tr><td>0</td><td>4</td><td>magic</td><td><code>"BVSK"</code>. Absent means a 2.5 payload, adopted as version 0.</td></tr>
+<tr><td>0</td><td>4</td><td>magic</td><td><code>"BVSK"</code>. Absent means a payload written by 2.5 that the upgrade did not move; it is refused by name.</td></tr>
 <tr><td>4</td><td>1</td><td>version</td><td>1. Any other value is refused with the number in the message.</td></tr>
 <tr><td>5</td><td>1</td><td>kind</td><td>1 for an approximate set. It mirrors the row's <code>type</code> column and leaves room for a count-min sketch later.</td></tr>
 <tr><td>6</td><td>1</td><td>flags</td><td>Bit 0: registers present. Bit 1: filter bits present. At least one must be set.</td></tr>
-<tr><td>7</td><td>1</td><td>hash</td><td>0: SHA-1 and MD5, as 2.5 hashed. 1: SHA-256 truncated to 128 bits.</td></tr>
+<tr><td>7</td><td>1</td><td>hash</td><td>1: SHA-256 truncated to 128 bits. Any other value is refused with the number; the upgrade is what turns a 2.5 payload into a v1 one, and it moves the old rows aside rather than rewriting them.</td></tr>
 <tr><td>8</td><td>1</td><td>encoding</td><td>1: canonical JSON. 2: raw bytes. It records how items were turned into bytes, not how they are passed today.</td></tr>
 <tr><td>9</td><td>3</td><td>reserved</td><td>Zero. A reader refuses a non-zero reserved byte rather than guess.</td></tr>
 <tr><td>12</td><td>8</td><td>m</td><td>Registers, a power of two from 16 to 262,144. Zero when flags has no register bit.</td></tr>
@@ -233,8 +233,8 @@ pre .c{color:var(--faint)} pre .k{color:var(--accent)} pre .s{color:var(--ok)}
 <tr><td>64+m</td><td>ceil(bits/8)</td><td>filter</td><td>The bit array, little bit order within each byte.</td></tr>
 </tbody>
 </table>
-<p>The header is a 64-byte prefix so the payload starts aligned and stays byte-identical to what 2.5 wrote for the same parameters. A new sketch of a million ids at 1% is 1,214,581 bytes: 64 of header, 16,384 of registers and 1,198,133 of filter bits.</p>
-<p>A payload that is neither v1 nor a 2.5 size is refused with <code>Invalid("sketch 'x': 1214532 bytes match neither the header nor a 2.5 sketch")</code>. A v1 blob read by a 2.5 release fails its own length check and raises; it never answers with the header counted as registers.</p>
+<p>The header is a 64-byte prefix, so a new sketch of a million ids at 1% is 1,214,581 bytes: 64 of header, 16,384 of registers and 1,198,133 of filter bits. The payload after the header keeps the layout 2.5 used for the same parameters, which is why the size is familiar; the reader still takes every field from the header, never from the row.</p>
+<p>Anything that does not parse is refused with the field that failed: <code>Invalid("sketch 'x': k is 0, expected 1 to 32")</code>, <code>Invalid("sketch 'x': no BVSK magic, written by 2.5: run the 3.0 upgrade")</code>. No payload is ever answered by its length alone.</p>
 
 <figure>
 <svg viewBox="0 0 360 200" width="100%" role="img" aria-label="Blob layout: 64-byte header, HyperLogLog registers, Bloom filter bits">
@@ -255,7 +255,7 @@ pre .c{color:var(--faint)} pre .k{color:var(--accent)} pre .s{color:var(--ok)}
     <text x="18" y="130" fill="#8a867b">what the header makes possible</text>
     <text x="18" y="148" fill="#dcd9cf">a payload from another layout is refused, not read</text>
     <text x="18" y="164" fill="#dcd9cf">a merge compares shape, hash and encoding before touching bits</text>
-    <text x="18" y="180" fill="#e0a872">a 2.5 blob keeps hash 0 and is never re-hashed</text>
+    <text x="18" y="180" fill="#e0a872">a payload 2.5 wrote is refused, never reinterpreted</text>
   </g>
 </svg>
 <figcaption>The header is the only description of the payload. The row columns stay for old readers and for <code>stats</code>.</figcaption>
@@ -280,7 +280,7 @@ pre .c{color:var(--faint)} pre .k{color:var(--accent)} pre .s{color:var(--ok)}
 <tr><td>__beaver_sketch_state__</td><td><code>name, revision</code></td><td>One row per sketch that has ever been written. Bumped in the same transaction as the blob, so a reader can tell whether its arena is current with one indexed lookup.</td></tr>
 </tbody>
 </table>
-<p>Each process keeps one arena per sketch, loaded on first use. A writable open creates a missing table; a read-only open checks it and reports the table as missing in its error instead of creating it. The arena holds the header, the registers and the filter bits, and a dirty flag.</p>
+<p>Each process keeps one arena per sketch, loaded on first use. A writable open creates a missing table; a read-only open checks it and reports the table as missing in its error instead of creating it. The arena holds the header, the registers and the filter bits, and a dirty flag. The 3.0 upgrade bumps the file's <code>user_version</code> to 3, so a 2.5 release refuses the file instead of opening it and showing empty sketches.</p>
 <p><code>contains</code> reads the revision row, reloads the blob if it moved, then tests the filter. <code>count</code> does the same and returns the cached estimate. <code>cached=True</code> skips the revision read, for a loop that knows it is the only writer; the guide says when that is true and what it costs. <code>contains_many</code> and <code>add_many</code> check once for the whole batch.</p>
 <p><code>clear</code> deletes the row and the state row in one transaction and empties the arena. A sketch that does not exist reads as an empty one: <code>contains</code> is false, <code>count</code> is zero, <code>stats().exists</code> is false, and nothing is written.</p>
 
@@ -318,15 +318,15 @@ pre .c{color:var(--faint)} pre .k{color:var(--accent)} pre .s{color:var(--ok)}
 </figure>
 
 <h2 id="flush"><span class="n">07</span>When a write reaches the file</h2>
-<p><code>add</code> hashes, sets bits and increments a counter. The blob reaches SQLite when a <code>batched()</code> block exits, on <code>flush()</code>, on close, and on the first <code>add</code> after 10,000 pending items. <code>flush_every</code> is per sketch and can be 1 for the 2.5 write-through behaviour, at 23 ms per addend.</p>
-<p>The window is bounded and reported: <code>stats().pending</code> is how many addends are in memory only, and a kill loses at most that many or the time since the first one. The guide's chapter says it in one sentence, and the benchmark measures the cost of each <code>flush_every</code> rung so the default is a number and not a preference.</p>
+<p><code>add</code> hashes, sets bits and increments a counter. The blob reaches SQLite when a <code>batched()</code> block exits, on <code>flush()</code>, on close, and when either limit is crossed: 10,000 pending addends, or one second after the first pending one. Both limits are per sketch, and <code>flush_every=1</code> gives back the 2.5 write-through behaviour at 23 ms an addend.</p>
+<p>The second limit is checked at the start of every sketch operation rather than by a timer thread, so there is no background task to lose in a fork or to skip in a wasm build. A process that adds one item and then idles holds it in memory until its next call or its close, and <code>stats().pending</code> says so. The window is at most 10,000 addends or one second of work, whichever the process reaches first, and a kill loses no more than that.</p>
 <p>A flush is one <code>BEGIN IMMEDIATE</code> that writes the blob and bumps the revision. At a million items it moves 1.2 MB, so a thousand flushes are 1.2 GB of WAL churn; ten thousand addends per flush make a million addends a hundred commits and 120 MB. That trade is the calculator in <a href="#calc">10</a>.</p>
 
 <h2 id="merge"><span class="n">08</span>Merge</h2>
 <p><code>merge</code> folds another sketch into this one, in place: OR over the filter bytes, maximum per register. Both are the exact union of what the two sketches saw, up to the error each one already carried, and neither needs the items.</p>
 <ul>
-  <li>Shape: identical <code>m</code>, <code>bits</code>, <code>k</code>, flags, kind, hash and encoding. Anything else is refused with both sides named, because a filter built with 7 probes and one built with 5 do not describe the same bit array.</li>
-  <li>A v0 sketch (hash 0) cannot merge with a v1 sketch (hash 1), and no operation can convert one. <code>clear()</code> is the way out, and the error says so.</li>
+  <li>Shape: identical <code>m</code>, <code>bits</code>, <code>k</code>, flags, kind and encoding. Anything else is refused with both sides named, because a filter built with 7 probes and one built with 5 do not describe the same bit array.</li>
+  <li>Only v1 payloads take part. A 2.5 sketch is not an input: the upgrade moved those rows aside, and a merge that meets one names the upgrade in the error.</li>
   <li>The merged revision is bumped on the next flush; the other sketch is untouched and readable.</li>
   <li>A merge of a thousand daily sketches is a thousand ORs of 1.2 MB, about a second. Merging a month into a year is the same operation, so the cost is linear in the number of parts and not in the items.</li>
 </ul>
@@ -374,6 +374,7 @@ seen.flush()
 <tr><td>count</td><td>3.0 ms</td><td>≤ 100 µs, cached</td></tr>
 <tr><td>merge, two 1M/1% sketches</td><td>—</td><td>≤ 2 ms</td></tr>
 <tr><td>a million addends, end to end</td><td>~6.4 hours</td><td>≤ 5 s</td></tr>
+<tr><td>flush at 10,000 adds or one second</td><td>23.1 ms per add</td><td>≤ 15 ms</td></tr>
 <tr><td>blob at 1M/1%</td><td>1,214,517 B</td><td>1,214,581 B</td></tr>
 </tbody>
 </table>
@@ -410,7 +411,7 @@ seen.flush()
 <thead><tr><th>Behaviour</th><th>Reproduced</th><th>Fixed by</th></tr></thead>
 <tbody>
 <tr><td><code>clear()</code> does not persist</td><td>500 ids, then <code>clear()</code>, then reopen: <code>count()</code> is 499 and <code>contains</code> is true. <code>_save</code> tested <code>if self._sketch</code>, and an empty sketch is falsy because <code>__len__</code> is the estimate.</td><td><code>clear</code> is a transaction that deletes the rows; the arena is emptied; no truthiness anywhere.</td></tr>
-<tr><td>The second <code>sketch()</code> ignores its arguments</td><td><code>db.sketch("a", capacity=1_000)</code> then <code>db.sketch("a", capacity=2_000_000)</code> returns the thousand-item manager, silently, while the guide promises an error.</td><td>The core compares explicitly passed options with the stored header and refuses a mismatch; the Python cache stops keying a manager on its name alone.</td></tr>
+<tr><td>The second <code>sketch()</code> ignores its arguments</td><td><code>db.sketch("a", capacity=1_000)</code> then <code>db.sketch("a", capacity=2_000_000)</code> returns the thousand-item manager, silently, while the guide promises an error. This is <a href="../issues/43-singleton-silently-ignores-differing-kwargs-on-a-cache-hit.md">#43</a>, with sketches as a second instance.</td><td>The core compares explicitly passed options with the stored header and refuses a mismatch; the Python cache stops keying a manager on its name alone.</td></tr>
 <tr><td>Reads write</td><td><code>contains</code> on a name that does not exist creates it, in memory and, but for the first bug, on disk.</td><td>Reads return the empty answer and create nothing. A read-only open can ask.</td></tr>
 <tr><td><code>add</code> rewrites the whole blob</td><td>23.1 ms per addend at 1.2 MB, 120 GB of writes for fifty thousand emails.</td><td>The arena and the flush policy in <a href="#flush">07</a>.</td></tr>
 <tr><td>Two hashes per item</td><td>SHA-1 for the registers and MD5 for the filter, 7.5 µs per addend in Python.</td><td>One digest, recorded in the header.</td></tr>
@@ -420,7 +421,7 @@ seen.flush()
 <h2 id="delivery"><span class="n">13</span>Delivery</h2>
 <div class="steps">
   <div class="step"><span class="n"></span><div><h4>The value and the format</h4><p><code>sketch_format.rs</code> with the header, the sizing formulas, the parsers that refuse a bad field by name, and the v0 layout behind a flag. <code>sketch.rs</code> with the arena, SHA-256, both structures and the estimate. No database yet.</p><span class="v">verify: 100k ids at 1% estimate within 1% of the true count on ten seeds; no false negative in 10M probes; bytes round-trip</span></div></div>
-  <div class="step"><span class="n"></span><div><h4>Schema, load and adoption</h4><p><code>sketch_schema.rs</code> with the two tables and their assertions, the read-only check, loading a v1 blob, adopting a 2.5 blob with hash 0, and the refusal of a foreign table.</p><span class="v">verify: a 2.5 file opens, keeps answering, and a 2.5 reader refuses the v1 blob instead of misreading it</span></div></div>
+  <div class="step"><span class="n"></span><div><h4>Schema, load and the upgrade</h4><p><code>sketch_schema.rs</code> with the two tables and their assertions, the read-only check, loading a v1 blob, and the 3.0 upgrade of a 2.5 file: rename the old table, report its rows, create the new one empty.</p><span class="v">verify: a 2.5 file upgrades with its rows in <code>__beaver_sketches_v2__</code>; a 2.5 payload dropped into the new table is refused with the upgrade named</span></div></div>
   <div class="step"><span class="n"></span><div><h4>Writes, flush and revision</h4><p>The dirty counter, the four flush triggers, the transaction that writes blob and revision together, the revision check on reads, <code>cached</code>, and <code>clear</code>.</p><span class="v">verify: kill after nine thousand adds loses nine thousand and reports it; a second process sees the first's flush on its next read</span></div></div>
   <div class="step"><span class="n"></span><div><h4>Merge and stats</h4><p>OR and max under the compatibility rules, the refusals that name both sides, and the full <code>stats</code> dictionary including fill and saturation.</p><span class="v">verify: merging two halves equals adding both sets, for membership and for the estimate, within the error budget; mismatched shapes refused</span></div></div>
   <div class="step"><span class="n"></span><div><h4>The Python binding</h4><p><code>python/sketches.rs</code> with the manager, the batched context, <code>contains_many</code>, the options and the stats dictionary, plus the <code>ApproximateSet</code> shim. No numpy import anywhere in the module.</p><span class="v">verify: the wheel answers the chapter's calls, <code>python -c "import beaver"</code> loads no numpy for sketches, four wheel tests green</span></div></div>
@@ -432,7 +433,7 @@ seen.flush()
   <li>Membership: 10 million probes over a full filter, zero false negatives, false positives within 1.05× of the formula. <span class="b">sketch_coverage_tests.rs</span></li>
   <li>Cardinality: ten seeds at 100k, every estimate within three standard errors; linear counting below 2.5m. <span class="b">the dial is honest</span></li>
   <li>Format: every header field validated, a truncated blob, a wrong magic, a v1 length read as v0, a foreign <code>type</code>. <span class="b">refuse by name</span></li>
-  <li>Adoption: a blob written by the 2.5 formulas loads, answers the same membership, and keeps hash 0 after a flush; a merge with a v1 sketch is refused. <span class="b">no mixed hashes</span></li>
+  <li>Upgrade: a 2.5 file is upgraded, its rows land in <code>__beaver_sketches_v2__</code>, the report names them, the new table is empty, and a 2.5 payload placed there is refused. <span class="b">no silent empty answers</span></li>
   <li>Flush: each trigger fires, <code>pending</code> reports the window, a kill loses at most the window, a close flushes. <span class="b">durability_tests.rs</span></li>
   <li>Revision: two connections on one file, the writer flushes, the reader's next <code>contains</code> sees it; <code>cached=True</code> does not. <span class="b">two processes, one file</span></li>
   <li>Merge: half plus half equals the whole, for a filter and for the estimate; mismatched bits, k, hash and encoding refused. <span class="b">the union is exact</span></li>
@@ -444,7 +445,7 @@ seen.flush()
 
 <h2 id="nongoals"><span class="n">15</span>Non-goals and open questions</h2>
 <p><strong>Not in this design.</strong> Count-min sketches and any frequency estimate: the <code>kind</code> byte and the <code>type</code> column leave room, and the merge rules would be min per cell, but nothing here needs it. Resizing a filter or adding registers to an existing sketch: neither can be done without the items, so the capacity is a decision made once, and <code>stats().saturated</code> is how a user learns it was too small. A decaying or sliding-window sketch. Sparse or compressed filters for very small capacities: at ten thousand ids the filter is 12 KB and there is nothing to win. The remote and CLI surface, which belongs to #36. Encryption of sketch names or contents.</p>
-<p><strong>Open.</strong> Whether the default <code>flush_every</code> should be 10,000 adds or one second, whichever the benchmark says costs less user time. Whether <code>merge</code> should also exist as a database operation across names (<code>db.sketches.merge("month", ["d1", "d2"])</code>) or stay a method on an open sketch. Whether the revision check should be skipped by an option on the manager instead of on each call. And whether a v0 sketch should be reported as legacy in <code>stats()</code> so a caller can decide to rebuild it with a v1 hash.</p>
+<p><strong>Open.</strong> Whether the default <code>flush_every</code> of 10,000 should be lower on slow disks, which the benchmark's per-rung rows will show. Whether <code>merge</code> should also exist as a database operation across names (<code>db.sketches.merge("month", ["d1", "d2"])</code>) or stay a method on an open sketch. Whether the revision check should be skipped by an option on the manager instead of on each call. And how the 3.0 upgrade reports the sketches it moved aside, in the CLI output or in a row of the migration log.</p>
 </main>
 </div>
 
@@ -489,7 +490,7 @@ const $ = (id) => document.getElementById(id);
     $("c-wal").textContent = fmt(wal);
     $("c-time").textContent = secs < 60 ? secs.toFixed(1) + " s"
       : (secs / 60).toFixed(1) + " min";
-    $("c-loss").textContent = num(every) + " adds";
+    $("c-loss").textContent = num(every) + " adds or 1 s";
     const flag = $("c-flag");
     if (every === 1) {
       flag.hidden = false;
