@@ -19,7 +19,8 @@ docs, vectors, sketches. Specs live in `plans/`.
 
 One 64-byte header and one fixed-size blob per sketch in the same SQLite
 file, in `sketch_format.rs`, `sketch.rs`, `sketch_schema.rs`,
-`sketch_db.rs` and the `python/sketches.rs` binding. Two error dials
+`sketch_db.rs`, `python/sketches.rs` and the browser binding in `src/web.rs`
+and `web/beaver.js`. Two error dials
 (`membership`, `count`, each off by name), raw bytes by default and canonical
 JSON on request, a flush window of 10,000 addends or one second (whichever
 comes first, checked at call start), a revision row so a second process sees
@@ -60,10 +61,12 @@ includes the four sketch modules and the WASM probe exercises them; the union
 is **7,596/7,596 lines and 1,198/1,198 branches**, pinned in
 `coverage/log_core.sh` and `coverage/README.md`.
 
-Still open for sketches: the browser binding (`WebSketches`), the CLI,
-server and remote client (part of #36), transactions, and the `error_rate`
-alias in the binding. The guide's chapter 12 documents the 3.0 surface beside
-the 2.5 calls the published package still runs.
+The browser binding landed as `db.sketch()` in `web/beaver.js` over
+`WebSketch` in `src/web.rs`; `tests/sketch_browser.py` exercises it in
+Chromium. Still open for sketches: the CLI, server and remote client (part of
+#36), transactions, and the `error_rate` alias in the binding. The guide's
+chapter 12 documents the 3.0 surface beside the 2.5 calls the published
+package still runs.
 
 ## Engine — Phase 1 of design doc
 

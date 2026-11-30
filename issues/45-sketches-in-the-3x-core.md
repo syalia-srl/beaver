@@ -39,6 +39,7 @@ second `sketch()` on a cached name ignores its arguments (issue #43), and
 | 4 | `stats()` and the merge refusals at the manager level. |
 | 5 | `python/sketches.rs` and the manager surface, no numpy. |
 | 6 | The guide chapter, `STATUS.md`, the benchmark results and the coverage pin. |
+| 7 | The browser binding: `WebSketch` in `src/web.rs`, `db.sketch()` in `web/beaver.js`, and the Chromium test. Landed after the six slices. |
 
 ### 4. Constraints
 

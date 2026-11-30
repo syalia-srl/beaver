@@ -85,6 +85,39 @@ cannot be returned as JS Number values or loaded through the browser API.
   changes. Iterate through a transaction-scoped handle for a single
   snapshot. Breaking iteration releases the page and holds no extra lease.
 
+## Sketches
+
+`db.sketch(name, {capacity, membership, count, encoding, flushEvery})` returns
+an approximate set: a Bloom filter, HyperLogLog registers, or both, in one
+blob. Naming neither error keeps both parts at 1%; naming `membership` or
+`count` turns the other part off, so `db.sketch("senders", {count: 0.005})`
+builds a counter without the filter. The name must be nonempty.
+
+Items are hashed as the bytes they are. A raw sketch accepts strings and
+`Uint8Array`, `ArrayBuffer` or typed arrays; an `encoding: "json"` sketch
+accepts portable JSON values and hashes canonical JSON with sorted keys.
+
+- `add(item, {signal}?)`, `addMany(items, {signal}?)`, `contains(item,
+  {cached, signal}?)` and `containsMany(items, {cached, signal}?)` fold and
+  test items. `cached: true` skips the revision read for a loop that is the
+  only writer.
+- `count({signal}?)` returns the estimate. `stats({signal}?)` returns
+  `exists`, `bytes`, `pending`, `revision`, `saturated`, `capacity`,
+  `encoding`, a `bloom` block (`bits`, `k`, `fill`, `fp_at_capacity`,
+  `membership_error`) and an `hll` block (`p`, `m`, `error`, `estimate`).
+- `merge(other, {signal}?)` folds another sketch of the same shape into this
+  one. `flush({signal}?)` writes the pending addends in one transaction.
+  `clear({signal}?)` deletes the rows, and `toBytes({signal}?)` returns the
+  stored blob after flushing.
+- A read of a name that does not exist answers empty and writes nothing.
+  Only `add`, `addMany`, `merge`, `flush`, `clear` and `toBytes` write.
+- A sketch is not part of a transaction yet: `tx.sketch(...)` throws. Call it
+  on the database outside the callback.
+
+Addends wait for a window of 10,000 or one second, whichever comes first,
+checked at the start of each call. Call `flush()` before closing the worker
+when the last addends must reach the file.
+
 ## Authentication
 
 `await db.encryptedDict(name, secret, {signal}?)` opens an authenticated
