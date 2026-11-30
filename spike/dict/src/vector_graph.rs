@@ -82,12 +82,12 @@ impl Ord for Scored {
 /// node, so a query costs no allocation and does not clear the array.
 #[derive(Debug, Default)]
 pub(crate) struct Visited {
-    marks: Vec<u32>,
-    stamp: u32,
+    pub(crate) marks: Vec<u32>,
+    pub(crate) stamp: u32,
 }
 
 impl Visited {
-    fn start(&mut self, nodes: usize) {
+    pub(crate) fn start(&mut self, nodes: usize) {
         if self.marks.len() < nodes {
             self.marks.resize(nodes, 0);
         }
@@ -98,7 +98,7 @@ impl Visited {
         }
     }
 
-    fn visit(&mut self, node: u32) -> bool {
+    pub(crate) fn visit(&mut self, node: u32) -> bool {
         let slot = &mut self.marks[node as usize];
         if *slot == self.stamp {
             return false;
@@ -135,7 +135,7 @@ impl Precision {
 
 /// A query prepared in the collection's precision, so the walk does not
 /// re-quantise it at every candidate.
-enum Prepared {
+pub(crate) enum Prepared {
     F32(Vec<f32>),
     I8(Vec<i8>),
 }
@@ -206,18 +206,18 @@ impl Sampled {
 
     pub(crate) fn distance(&self, metric: crate::Metric, query: &Prepared, node: u32) -> f32 {
         let start = node as usize * self.dim;
-        match (query, self.precision) {
-            (Prepared::F32(query), Precision::F32) => {
+        // `prepare` is the only way to build a Prepared and it follows this
+        // store's precision, so the variant picks the buffer.
+        match query {
+            Prepared::F32(query) => {
                 exact_distance(metric, query, &self.f32_data[start..start + self.dim])
             }
-            (Prepared::I8(query), Precision::I8) => coded_distance(
+            Prepared::I8(query) => coded_distance(
                 metric,
                 query,
                 &self.i8_data[start..start + self.dim],
                 self.scale,
             ),
-            // A prepared query and the storage always share a precision.
-            _ => f32::INFINITY,
         }
     }
 
@@ -475,9 +475,10 @@ impl Graph {
             for neighbour in chosen {
                 self.add_link(neighbour, layer, node);
             }
-            if let Some(first) = self.nodes[node as usize].links[layer].first() {
-                entry = *first;
-            }
+            entry = self.nodes[node as usize].links[layer]
+                .first()
+                .copied()
+                .unwrap_or(entry);
         }
         if level > self.max_level {
             self.max_level = level;
@@ -516,18 +517,14 @@ impl Graph {
         if found.is_empty() {
             // Every candidate at the entry was deleted; fall back to the best
             // live node the graph holds rather than reporting nothing.
-            found = (0..self.nodes.len())
-                .filter(|index| self.live[*index])
+            found = (0..self.nodes.len() as u32)
+                .filter(|index| self.live[*index as usize])
                 .map(|index| {
-                    let values = self.vectors.values(index as u32);
                     (
-                        self.vectors.distance(self.metric, &query, index as u32),
-                        values,
+                        self.vectors.distance(self.metric, &query, index),
+                        index,
                     )
                 })
-                .map(|(distance, _)| distance)
-                .enumerate()
-                .map(|(index, distance)| (distance, index as u32))
                 .collect();
             found.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
             found.truncate(k);
@@ -555,7 +552,7 @@ impl Graph {
         &self.touched
     }
 
-    fn add_link(&mut self, node: u32, layer: usize, link: u32) {
+    pub(crate) fn add_link(&mut self, node: u32, layer: usize, link: u32) {
         if self.nodes[node as usize].level < layer {
             return;
         }
@@ -621,7 +618,7 @@ impl Graph {
         }
     }
 
-    fn search_layer(
+    pub(crate) fn search_layer(
         &mut self,
         query: &Prepared,
         entries: &[u32],
@@ -653,10 +650,12 @@ impl Graph {
             results.pop();
         }
         while let Some(Reverse(closest)) = candidates.pop() {
-            if let Some(worst) = results.peek()
-                && results.len() >= ef
-                && closest.distance > worst.distance
-            {
+            // Every push into the candidate heap pushes into the results heap,
+            // and the results heap never drops below one element.
+            let worst = results
+                .peek()
+                .expect("results is never empty while candidates are");
+            if results.len() >= ef && closest.distance > worst.distance {
                 break;
             }
             let neighbours = self.nodes[closest.node as usize].links[layer].clone();
