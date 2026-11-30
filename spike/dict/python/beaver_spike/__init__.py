@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from ._streams import _ImportReader
 from .blobs import AsyncBeaverBlob, AsyncBlobBatch, BlobItem
+from .sketches import AsyncBeaverSketch
 from .vectors import AsyncBeaverVectors, VectorHit
 from .docs import (
     AsyncBeaverDocuments,
@@ -44,6 +45,7 @@ __all__ = [
     "AsyncBeaverLog",
     "AsyncBeaverQueue",
     "AsyncBeaverBlob",
+    "AsyncBeaverSketch",
     "AsyncBlobBatch",
     "AsyncBeaverDocuments",
     "AsyncDocumentsBatch",
@@ -143,6 +145,26 @@ class AsyncBeaverDB:
         self, name: str, model: type[T] | None = None
     ) -> AsyncBeaverDocuments[T]:
         return AsyncBeaverDocuments(name, self, model)
+
+    def sketch(
+        self,
+        name: str,
+        *,
+        capacity: int | None = None,
+        membership: float | None = None,
+        count: float | None = None,
+        encoding: str = "raw",
+        flush_every: int | None = None,
+    ) -> AsyncBeaverSketch:
+        return AsyncBeaverSketch(
+            name,
+            self,
+            capacity=capacity,
+            membership=membership,
+            count=count,
+            encoding=encoding,
+            flush_every=flush_every,
+        )
 
     def vectors(
         self,

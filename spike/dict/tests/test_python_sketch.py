@@ -1,0 +1,115 @@
+"""Sketches through the installed wheel."""
+
+import pytest
+
+from beaver_spike import AsyncBeaverDB, AsyncBeaverSketch
+
+
+def test_factory_shape_and_validation(tmp_path):
+    db = AsyncBeaverDB(tmp_path / "shape.db")
+    with pytest.raises(TypeError, match="name"):
+        db.sketch(1)
+    with pytest.raises(ValueError, match="nonempty"):
+        db.sketch("")
+    with pytest.raises(ValueError, match="encoding"):
+        db.sketch("x", encoding="protobuf")
+    sketch = db.sketch("seen")
+    assert isinstance(sketch, AsyncBeaverSketch)
+    assert sketch.name == "seen"
+
+
+@pytest.mark.asyncio
+async def test_membership_and_count_survive_a_reopen(tmp_path):
+    path = tmp_path / "ids.db"
+    async with AsyncBeaverDB(path) as db:
+        seen = db.sketch("seen", capacity=100_000)
+        await seen.add("<1@mail.example>")
+        assert await seen.contains("<1@mail.example>")
+        assert not await seen.contains("<2@mail.example>")
+        await seen.flush()
+
+    async with AsyncBeaverDB(path) as db:
+        seen = db.sketch("seen", capacity=100_000)
+        assert await seen.contains("<1@mail.example>")
+        assert 0 < await seen.count() < 5
+
+
+@pytest.mark.asyncio
+async def test_a_counter_needs_no_filter(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "count.db") as db:
+        senders = db.sketch("senders", count=0.01)
+        await senders.add_many(["ana", "ben", "ana", "cara"])
+        assert 2 <= await senders.count() <= 5
+        with pytest.raises(ValueError, match="no membership"):
+            await senders.contains("ana")
+        stats = await senders.stats()
+        assert stats["bloom"]["bits"] == 0
+        assert stats["hll"]["p"] >= 4
+
+
+@pytest.mark.asyncio
+async def test_canonical_json_is_an_encoding_choice(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "json.db") as db:
+        models = db.sketch("models", capacity=10_000, encoding="json")
+        await models.add({"b": 1, "a": 2})
+        assert await models.contains({"a": 2, "b": 1})
+
+        raw = db.sketch("raw", capacity=10_000)
+        with pytest.raises(TypeError, match="encoding='json'"):
+            await raw.add({"a": 1})
+
+
+@pytest.mark.asyncio
+async def test_clear_deletes_what_it_said_it_would(tmp_path):
+    path = tmp_path / "clear.db"
+    async with AsyncBeaverDB(path) as db:
+        seen = db.sketch("seen", capacity=10_000)
+        await seen.add("a")
+        await seen.flush()
+        await seen.clear()
+        assert not await seen.contains("a")
+        assert await seen.count() == 0
+
+    async with AsyncBeaverDB(path) as db:
+        seen = db.sketch("seen", capacity=10_000)
+        assert not await seen.contains("a")
+
+
+@pytest.mark.asyncio
+async def test_merge_is_the_union(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "merge.db") as db:
+        left = db.sketch("left", capacity=50_000)
+        right = db.sketch("right", capacity=50_000)
+        await left.add("left-item")
+        await right.add("right-item")
+        await left.merge(right)
+        assert await left.contains("left-item")
+        assert await left.contains("right-item")
+        assert await right.contains("right-item")
+
+
+@pytest.mark.asyncio
+async def test_explicit_options_that_differ_are_refused(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "opts.db") as db:
+        small = db.sketch("seen", capacity=1_000)
+        await small.add("a")
+        await small.flush()
+        other = db.sketch("seen", capacity=2_000)
+        with pytest.raises(ValueError, match="different options"):
+            await other.contains("a")
+
+
+@pytest.mark.asyncio
+async def test_pending_is_reported_and_flush_writes(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "pending.db") as db:
+        seen = db.sketch("seen", capacity=10_000)
+        await seen.add("a")
+        stats = await seen.stats()
+        assert stats["pending"] == 1
+        assert stats["exists"] is False
+        await seen.flush()
+        stats = await seen.stats()
+        assert stats["pending"] == 0
+        assert stats["exists"] is True
+        assert stats["revision"] == 1
+        assert stats["bytes"] > 64

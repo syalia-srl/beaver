@@ -5,6 +5,7 @@ mod docs;
 mod lists;
 mod logs;
 mod queues;
+mod sketches;
 mod sqlite;
 mod vectors;
 use crate::python_runtime::{future_into_py, shutdown};
@@ -21,6 +22,7 @@ use pyo3::{
     types::PyBytes,
 };
 use queues::PyQueue;
+use sketches::PySketch;
 use vectors::PyVectors;
 use serde_json::Value;
 use std::io::{BufReader, Read};
@@ -127,6 +129,20 @@ impl Db {
 
     fn docs(&self, name: &str) -> PyResult<PyDocs> {
         self.0.docs(name).map(PyDocs).map_err(error)
+    }
+
+    #[pyo3(signature = (name, capacity=None, membership=None, count=None, encoding=None, flush_every=None))]
+    fn sketch(
+        &self,
+        name: &str,
+        capacity: Option<u64>,
+        membership: Option<f32>,
+        count: Option<f32>,
+        encoding: Option<&str>,
+        flush_every: Option<u64>,
+    ) -> PyResult<PySketch> {
+        let options = sketches::options(capacity, membership, count, encoding, flush_every)?;
+        self.0.sketch(name, options).map(PySketch).map_err(error)
     }
 
     #[pyo3(signature = (name, dim=None, metric=None, exact_bytes=None))]
