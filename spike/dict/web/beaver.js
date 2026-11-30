@@ -7,6 +7,7 @@ const queues = new WeakMap();
 const logs = new WeakMap();
 const blobs = new WeakMap();
 const documents = new WeakMap();
+const sketches = new WeakMap();
 
 function failure(code, message) {
     return Object.assign(new Error(message), {name: "BeaverError", code});
@@ -93,7 +94,7 @@ function queueTimeout(value) {
     return value;
 }
 
-function encode(value) {
+function encode(value, canonical = false) {
     const ancestors = new Set();
     function copy(item) {
         if (item === null || typeof item === "boolean") return item;
@@ -111,6 +112,7 @@ function encode(value) {
         ancestors.add(item);
         const result = array ? [] : Object.create(null);
         const keys = Object.keys(item);
+        if (canonical && !array) keys.sort();
         if (array && keys.length !== item.length) throw invalid("JSON arrays must be dense");
         if (Object.getOwnPropertySymbols(item).length) throw invalid("symbol keys are unsupported");
         for (const [index, key] of keys.entries()) {
@@ -186,6 +188,10 @@ class Scope {
     docs(name) { return docs(this.#context, name); }
 
     log(name, options) { return log(this.#context, name, options); }
+
+    sketch() {
+        throw invalid("a sketch is not part of a transaction yet; call it outside the transaction");
+    }
 
     use(manager) {
         const source = queues.get(manager) ?? lists.get(manager) ?? dictionaries.get(manager) ?? logs.get(manager) ?? blobs.get(manager) ?? documents.get(manager);
@@ -318,6 +324,7 @@ export class AsyncBeaverDB {
     blob(name) { return blob(this.#current(), string(name, "name")); }
     docs(name) { return docs(this.#current(), name); }
     log(name, options) { return log(this.#current(), name, options); }
+    sketch(name, options) { return sketch(this.#current(), name, options); }
     async encryptedDict(name, secret, options) { return encrypted(this.#current(), name, secret, options); }
     async transaction(callback, options) { return transaction(this.#current(), callback, options); }
 }
@@ -1020,6 +1027,168 @@ class BeaverDocs {
             const bytes = await abortable(active, cancel => native.dump(jsonl, cancel, active));
             return publishDump(bytes, sink, active);
         });
+    }
+}
+
+function sketchName(name) {
+    const value = string(name, "name");
+    if (value.length === 0) throw invalid("sketch name must be nonempty");
+    return value;
+}
+
+function probability(value, label) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value >= 1) {
+        throw invalid(`${label} must be a finite probability between 0 and 1`);
+    }
+    return value;
+}
+
+function sketchOptions(options = {}) {
+    if (options === null || typeof options !== "object" || Array.isArray(options)) {
+        throw invalid("sketch options must be an object");
+    }
+    const {capacity, membership, count, encoding = "raw", flushEvery} = options;
+    if (encoding !== "raw" && encoding !== "json") {
+        throw invalid(`unknown sketch encoding ${JSON.stringify(encoding)}: use raw or json`);
+    }
+    return {
+        capacity: capacity === undefined ? undefined
+            : integer(capacity, 1, Number.MAX_SAFE_INTEGER, "capacity"),
+        membership: membership === undefined ? undefined : probability(membership, "membership"),
+        count: count === undefined ? undefined : probability(count, "count"),
+        encoding,
+        flushEvery: flushEvery === undefined ? undefined
+            : integer(flushEvery, 1, Number.MAX_SAFE_INTEGER, "flushEvery"),
+    };
+}
+
+function sketch(context, name, options) {
+    const result = new BeaverSketch();
+    sketches.set(result, {context, name: sketchName(name), options: sketchOptions(options)});
+    return result;
+}
+
+function onSketch(manager, signal, operation) {
+    const {context, name, options} = sketches.get(manager);
+    return context.life.run(async () => {
+        const active = combine(context.signal, signal);
+        checkAbort(active);
+        const native = context.handle.sketch(
+            name, options.capacity, options.membership, options.count, options.encoding,
+            options.flushEvery);
+        try { return await operation(native, active); }
+        finally { native.free(); }
+    });
+}
+
+function sketchItem(manager, item) {
+    const {name, options} = sketches.get(manager);
+    if (options.encoding === "json") return new TextEncoder().encode(encode(item, true));
+    if (typeof item === "string") return new TextEncoder().encode(string(item, "item"));
+    if (item instanceof Uint8Array || item instanceof ArrayBuffer || ArrayBuffer.isView(item)) {
+        return bytes(item, "item");
+    }
+    const type = item === null ? "null" : typeof item;
+    throw invalid(`sketch ${JSON.stringify(name)} hashes raw bytes; create it with encoding "json" to add ${type}`);
+}
+
+function sketchStats(raw) {
+    return {
+        exists: Boolean(raw.exists),
+        bytes: raw.bytes,
+        pending: raw.pending,
+        revision: raw.revision,
+        saturated: Boolean(raw.saturated),
+        capacity: raw.capacity,
+        encoding: raw.encoding === 2 ? "json" : "raw",
+        bloom: {
+            bits: raw.bits,
+            k: raw.probes,
+            fill: raw.fill,
+            fp_at_capacity: raw.false_positive_rate,
+            membership_error: raw.membership_error,
+        },
+        hll: {
+            p: raw.precision,
+            m: raw.registers,
+            error: raw.count_error,
+            estimate: raw.estimate,
+        },
+    };
+}
+
+class BeaverSketch {
+    async add(item, {signal} = {}) {
+        const payload = sketchItem(this, item);
+        await onSketch(this, signal, (native, active) =>
+            abortable(active, cancel => native.add(payload, cancel, active)));
+    }
+
+    async addMany(items, {signal} = {}) {
+        if (!Array.isArray(items)) throw invalid("items must be an array");
+        const payloads = Array.from(items, item => sketchItem(this, item));
+        await onSketch(this, signal, (native, active) =>
+            abortable(active, cancel => native.add_many(payloads, cancel, active)));
+    }
+
+    async contains(item, {cached = false, signal} = {}) {
+        if (typeof cached !== "boolean") throw invalid("cached must be a boolean");
+        const payload = sketchItem(this, item);
+        return onSketch(this, signal, (native, active) =>
+            abortable(active, cancel => native.contains(payload, cached, cancel, active)));
+    }
+
+    async containsMany(items, {cached = false, signal} = {}) {
+        if (!Array.isArray(items)) throw invalid("items must be an array");
+        if (typeof cached !== "boolean") throw invalid("cached must be a boolean");
+        const payloads = Array.from(items, item => sketchItem(this, item));
+        return onSketch(this, signal, (native, active) =>
+            abortable(active, cancel => native.contains_many(payloads, cached, cancel, active)));
+    }
+
+    async count({signal} = {}) {
+        return onSketch(this, signal, (native, active) =>
+            abortable(active, cancel => native.count(cancel, active)));
+    }
+
+    async stats({signal} = {}) {
+        const raw = await onSketch(this, signal, (native, active) =>
+            abortable(active, cancel => native.stats(cancel, active)));
+        return sketchStats(JSON.parse(raw));
+    }
+
+    async merge(other, {signal} = {}) {
+        const target = sketches.get(this);
+        const peer = sketches.get(other);
+        if (peer === undefined) throw invalid("merge requires another sketch");
+        if (peer.context !== target.context) {
+            throw invalid("two sketches from different databases cannot be merged");
+        }
+        await onSketch(this, signal, async (native, active) => {
+            const handle = peer.context.handle.sketch(
+                peer.name, peer.options.capacity, peer.options.membership, peer.options.count,
+                peer.options.encoding, peer.options.flushEvery);
+            try {
+                await abortable(active, cancel => native.merge(handle, cancel, active));
+            } finally {
+                handle.free();
+            }
+        });
+    }
+
+    async flush({signal} = {}) {
+        await onSketch(this, signal, (native, active) =>
+            abortable(active, cancel => native.flush(cancel, active)));
+    }
+
+    async clear({signal} = {}) {
+        await onSketch(this, signal, (native, active) =>
+            abortable(active, cancel => native.clear(cancel, active)));
+    }
+
+    async toBytes({signal} = {}) {
+        return onSketch(this, signal, (native, active) =>
+            abortable(active, cancel => native.bytes(cancel, active)));
     }
 }
 

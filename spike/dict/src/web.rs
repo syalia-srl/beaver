@@ -126,6 +126,39 @@ impl Db {
         self.0.docs(name).map(WebDocs).map_err(error)
     }
 
+    pub fn sketch(
+        &self,
+        name: &str,
+        capacity: Option<f64>,
+        membership: Option<f32>,
+        count: Option<f32>,
+        encoding: String,
+        flush_every: Option<f64>,
+    ) -> WebResult<WebSketch> {
+        let mut options = SketchOptions::default();
+        options.explicit = capacity.is_some() || membership.is_some() || count.is_some();
+        if membership.is_some() || count.is_some() {
+            options.membership = membership;
+            options.count = count;
+        }
+        if let Some(capacity) = sketch_size(capacity, "capacity").map_err(error)? {
+            options.capacity = capacity;
+        }
+        match encoding.as_str() {
+            "raw" => {}
+            "json" => options.encoding = crate::sketch_format::ENCODING_JSON,
+            other => {
+                return Err(error(Error::Invalid(format!(
+                    "unknown sketch encoding {other:?}: use raw or json"
+                ))));
+            }
+        }
+        if let Some(addends) = sketch_size(flush_every, "flush_every").map_err(error)? {
+            options.flush_every = addends.max(1);
+        }
+        self.0.sketch(name, options).map(WebSketch).map_err(error)
+    }
+
     pub fn log(&self, name: &str, indexed: Vec<String>) -> WebResult<WebLog> {
         let log = if indexed.is_empty() {
             self.0.log(name)
@@ -874,6 +907,147 @@ fn doc_sort(sort: &str) -> Result<Vec<(String, Order)>> {
         .into_iter()
         .map(|(field, order)| Ok((field, Order::parse(&order)?)))
         .collect()
+}
+
+fn sketch_size(value: Option<f64>, label: &str) -> Result<Option<u64>> {
+    const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if !value.is_finite() || value < 0.0 || value.fract() != 0.0 || value > MAX_SAFE {
+        return Err(Error::Invalid(format!(
+            "sketch {label} must be a nonnegative safe integer"
+        )));
+    }
+    Ok(Some(value as u64))
+}
+
+#[wasm_bindgen]
+pub struct WebSketch(SketchStore);
+
+#[wasm_bindgen]
+impl WebSketch {
+    pub async fn add(
+        &self,
+        item: Vec<u8>,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        let sketch = self.0.clone();
+        cancellable(cancel, signal, async move { sketch.add(&item).await }).await
+    }
+
+    pub async fn add_many(
+        &self,
+        items: js_sys::Array,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        let items: Vec<Vec<u8>> = items
+            .iter()
+            .map(|item| js_sys::Uint8Array::new(&item).to_vec())
+            .collect();
+        let sketch = self.0.clone();
+        cancellable(cancel, signal, async move { sketch.add_many(&items).await }).await
+    }
+
+    pub async fn contains(
+        &self,
+        item: Vec<u8>,
+        cached: bool,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<bool> {
+        let sketch = self.0.clone();
+        cancellable(cancel, signal, async move {
+            sketch.contains(&item, cached).await
+        })
+        .await
+    }
+
+    pub async fn contains_many(
+        &self,
+        items: js_sys::Array,
+        cached: bool,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<JsValue> {
+        let items: Vec<Vec<u8>> = items
+            .iter()
+            .map(|item| js_sys::Uint8Array::new(&item).to_vec())
+            .collect();
+        let sketch = self.0.clone();
+        cancellable(cancel, signal, async move {
+            let found = sketch.contains_many(&items, cached).await?;
+            let array = js_sys::Array::new();
+            for value in found {
+                array.push(&JsValue::from_bool(value));
+            }
+            Ok(array.into())
+        })
+        .await
+    }
+
+    pub async fn count(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<f64> {
+        let sketch = self.0.clone();
+        cancellable(cancel, signal, async move {
+            Ok(sketch.count().await? as f64)
+        })
+        .await
+    }
+
+    pub async fn stats(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<String> {
+        let sketch = self.0.clone();
+        cancellable(cancel, signal, async move {
+            let stats = sketch.stats().await?;
+            Ok(serde_json::json!({
+                "exists": stats.exists,
+                "bytes": stats.bytes,
+                "pending": stats.pending,
+                "revision": stats.revision,
+                "saturated": stats.saturated,
+                "capacity": stats.capacity,
+                "membership_error": stats.membership_error,
+                "count_error": stats.count_error,
+                "encoding": stats.encoding,
+                "bits": stats.bits,
+                "probes": stats.probes,
+                "fill": stats.fill,
+                "false_positive_rate": stats.false_positive_rate,
+                "precision": stats.precision,
+                "registers": stats.registers,
+                "estimate": stats.estimate,
+            })
+            .to_string())
+        })
+        .await
+    }
+
+    pub async fn merge(
+        &self,
+        other: &WebSketch,
+        cancel: js_sys::Promise,
+        signal: JsValue,
+    ) -> WebResult<()> {
+        let sketch = self.0.clone();
+        let other = other.0.clone();
+        cancellable(cancel, signal, async move { sketch.merge(&other).await }).await
+    }
+
+    pub async fn flush(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<()> {
+        let sketch = self.0.clone();
+        cancellable(cancel, signal, async move { sketch.flush().await }).await
+    }
+
+    pub async fn clear(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<()> {
+        let sketch = self.0.clone();
+        cancellable(cancel, signal, async move { sketch.clear().await }).await
+    }
+
+    pub async fn bytes(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<Vec<u8>> {
+        let sketch = self.0.clone();
+        cancellable(cancel, signal, async move { sketch.bytes().await }).await
+    }
 }
 
 #[wasm_bindgen]
