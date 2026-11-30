@@ -43,3 +43,25 @@ async def test_sketch_batched(async_db_mem: AsyncBeaverDB):
     assert await s.count() > 90  # Approx check
     assert await s.contains(0) is True
     assert await s.contains(99) is True
+
+
+async def test_sketch_clear_persists(tmp_path):
+    path = str(tmp_path / "clear.db")
+    db = AsyncBeaverDB(path)
+    await db.connect()
+    try:
+        s = db.sketch("seen", capacity=1000)
+        await s.add("apple")
+        await s.clear()
+        assert await s.count() == 0
+    finally:
+        await db.close()
+
+    db = AsyncBeaverDB(path)
+    await db.connect()
+    try:
+        s = db.sketch("seen", capacity=1000)
+        assert await s.contains("apple") is False
+        assert await s.count() == 0
+    finally:
+        await db.close()
