@@ -9,7 +9,8 @@ const CONFIG_TABLE: &str = "CREATE TABLE __beaver_vector_config__(
     collection TEXT NOT NULL PRIMARY KEY, dim INTEGER NOT NULL,
     metric TEXT NOT NULL, m INTEGER NOT NULL,
     ef_construction INTEGER NOT NULL, seed INTEGER NOT NULL,
-    next_node INTEGER NOT NULL, exact_bytes INTEGER NOT NULL
+    next_node INTEGER NOT NULL, exact_bytes INTEGER NOT NULL,
+    code_scale REAL NOT NULL
 )";
 const NODES_TABLE: &str = "CREATE TABLE __beaver_vector_nodes__(
     collection TEXT NOT NULL, node INTEGER NOT NULL, item_id TEXT NOT NULL,
@@ -50,7 +51,7 @@ const VECTOR_PRIMARY: &str =
           pragma_index_xinfo(idx.name) AS entry
      WHERE idx.origin='pk' AND idx.\"unique\"=1 AND entry.key=1";
 
-const CONFIG_COLUMNS: &str = "SELECT count(*)=8 AND count(CASE WHEN
+const CONFIG_COLUMNS: &str = "SELECT count(*)=9 AND count(CASE WHEN
         (cid=0 AND name='collection' AND upper(type)='TEXT'
             AND \"notnull\"=1 AND pk=1)
      OR (cid=1 AND name='dim' AND upper(type)='INTEGER'

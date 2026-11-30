@@ -1,3 +1,4 @@
+use crate::vector_graph::{Graph, Node, decode_links, encode_links, quantize, scale_of};
 use crate::{Database, Error, Result, Session, check_cancel, operation::Owner};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
@@ -76,6 +77,7 @@ pub struct Config {
     pub seed: u64,
     pub next_node: u64,
     pub exact_bytes: usize,
+    pub code_scale: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -198,11 +200,13 @@ const ROW: &str = "SELECT vector, metadata FROM __beaver_vectors__
                    WHERE collection COLLATE BINARY=? AND item_id COLLATE BINARY=?";
 const INSERT: &str = "INSERT OR REPLACE INTO __beaver_vectors__
                       (collection, item_id, vector, metadata) VALUES (?,?,?,?)";
-const CONFIG: &str = "SELECT dim, metric, m, ef_construction, seed, next_node, exact_bytes
+const CONFIG: &str = "SELECT dim, metric, m, ef_construction, seed, next_node, exact_bytes,
+                             code_scale
                       FROM __beaver_vector_config__ WHERE collection COLLATE BINARY=?";
 const CREATE_CONFIG: &str = "INSERT INTO __beaver_vector_config__
-                      (collection, dim, metric, m, ef_construction, seed, next_node, exact_bytes)
-                      VALUES (?,?,?,?,?,?,?,?)";
+                      (collection, dim, metric, m, ef_construction, seed, next_node,
+                       exact_bytes, code_scale)
+                      VALUES (?,?,?,?,?,?,?,?,?)";
 
 impl Vectors {
     fn new(owner: Owner, name: &str, options: VectorOptions) -> Result<Self> {
@@ -251,7 +255,10 @@ impl Vectors {
         let id = id.to_owned();
         let options = self.options.clone();
         self.operate(true, move |c, name, _| {
-            write_vector(c, name, &options, &id, &vector, metadata.as_deref())
+            write_vector(c, name, &options, &id, &vector, metadata.as_deref())?;
+            let config = effective_config(c, name, options.metric)?
+                .ok_or_else(|| Error::Missing(format!("vector collection {name:?}")))?;
+            maintain_insert(c, name, &config, &id, &vector)
         })
         .await
     }
@@ -293,6 +300,7 @@ impl Vectors {
 
     pub async fn delete(&self, id: &str) -> Result<()> {
         let wanted = id.to_owned();
+        let fallback = self.options.metric;
         self.operate(true, move |c, name, _| {
             if c.execute(
                 "DELETE FROM __beaver_vectors__
@@ -301,6 +309,9 @@ impl Vectors {
             )? == 0
             {
                 return Err(Error::Missing(wanted));
+            }
+            if let Some(config) = effective_config(c, name, fallback)? {
+                retire_item(c, name, &config, &wanted)?;
             }
             forget(c, name);
             Ok(())
@@ -334,6 +345,10 @@ impl Vectors {
             if count(c, name)? != 0 {
                 return Err(Error::Invalid("vector clear left rows behind".into()));
             }
+            c.execute(
+                "DELETE FROM __beaver_vector_nodes__ WHERE collection COLLATE BINARY=?",
+                [name],
+            )?;
             forget(c, name);
             Ok(())
         })
@@ -355,6 +370,23 @@ impl Vectors {
         .await
     }
 
+    /// Build (or rebuild) the graph from the values already stored, replacing
+    /// any previous index. The scale is the largest component of the data, so
+    /// int8 spends its whole range on the values that exist.
+    pub async fn create_index(&self) -> Result<IndexReport> {
+        let started = now();
+        let options = self.options.clone();
+        self.operate(true, move |c, name, _| {
+            build_index(c, name, &options, started)
+        })
+        .await
+    }
+
+    /// Rebuild after churn, renumbering nodes and dropping tombstones.
+    pub async fn rebuild(&self) -> Result<IndexReport> {
+        self.create_index().await
+    }
+
     pub async fn config(&self) -> Result<Config> {
         self.operate(false, |c, name, _| {
             load_config(c, name)?
@@ -369,11 +401,11 @@ impl Vectors {
         self.operate(false, move |c, _, _| {
             let config = effective_config(c, &name, fallback)?;
             let (count, indexed, tombstones, arena) = match &config {
-                Some(config) => (
+                Some(_) => (
                     count(c, &name)?,
                     nodes(c, &name, false)?,
                     nodes(c, &name, true)?,
-                    arena_bytes(c, &name, config)?,
+                    arena_bytes(c, &name)?,
                 ),
                 None => (0, 0, 0, 0),
             };
@@ -407,6 +439,361 @@ impl Vectors {
         })
         .await
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct IndexReport {
+    pub nodes: u64,
+    pub levels: usize,
+    pub scale: f32,
+    pub millis: f32,
+}
+
+fn build_index(
+    c: &Connection,
+    name: &str,
+    options: &VectorOptions,
+    started: f64,
+) -> Result<IndexReport> {
+    let Some(config) = effective_config(c, name, options.metric)? else {
+        let Some(dim) = options.dim else {
+            return Err(Error::Missing(format!(
+                "vector collection {name:?} has no vector to take a dimension from"
+            )));
+        };
+        let config = Config {
+            dim,
+            metric: options.metric,
+            m: options.m,
+            ef_construction: options.ef_construction,
+            seed: seed_of(name),
+            next_node: 1,
+            exact_bytes: options.exact_bytes,
+            code_scale: 0.0,
+        };
+        insert_config(c, name, &config)?;
+        return Ok(IndexReport {
+            nodes: 0,
+            levels: 0,
+            scale: 0.0,
+            millis: ((now() - started) * 1000.0) as f32,
+        });
+    };
+    let scale = code_scale(c, name, &config)?;
+    let mut graph = Graph::new(
+        config.dim,
+        config.metric,
+        config.m,
+        config.ef_construction,
+        scale,
+        config.seed,
+    )
+    .map_err(|error| Error::Invalid(format!("cannot build the vector index: {error}")))?;
+    c.execute(
+        "DELETE FROM __beaver_vector_nodes__ WHERE collection COLLATE BINARY=?",
+        [name],
+    )?;
+    {
+        let mut statement = c.prepare_cached(
+            "SELECT item_id, vector FROM __beaver_vectors__
+             WHERE collection COLLATE BINARY=? ORDER BY item_id",
+        )?;
+        let mut rows = statement.query([name])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let bytes: Vec<u8> = row.get(1)?;
+            if bytes.len() != config.dim * 4 {
+                return Err(Error::Invalid(format!(
+                    "vector {id:?} has {} bytes, expected {}",
+                    bytes.len(),
+                    config.dim * 4
+                )));
+            }
+            let coded = quantize(&normalize(config.metric, &decode(&bytes)?), scale);
+            graph.insert(&coded, id)?;
+        }
+    }
+    write_nodes(c, name, &graph)?;
+    save_progress(c, name, &graph, scale)?;
+    put_graph(c, name, graph, scale)?;
+    Ok(IndexReport {
+        nodes: count(c, name)?,
+        levels: 0,
+        scale,
+        millis: ((now() - started) * 1000.0) as f32,
+    })
+}
+
+/// The int8 step of the collection. Cosine normalises first, so the scale is
+/// always 1/127; the other metrics pay one pass over the values.
+fn code_scale(c: &Connection, name: &str, config: &Config) -> Result<f32> {
+    if config.metric == Metric::Cosine {
+        return Ok(1.0 / 127.0);
+    }
+    let mut statement = c.prepare_cached(
+        "SELECT vector FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?",
+    )?;
+    let mut rows = statement.query([name])?;
+    let mut worst = 0.0f32;
+    while let Some(row) = rows.next()? {
+        let bytes: Vec<u8> = row.get(0)?;
+        for value in decode(&bytes)? {
+            worst = worst.max(value.abs());
+        }
+    }
+    if worst <= 0.0 {
+        return Ok(1.0 / 127.0);
+    }
+    Ok(worst / 127.0)
+}
+
+fn normalize(metric: Metric, vector: &[f32]) -> Vec<f32> {
+    if metric != Metric::Cosine {
+        return vector.to_vec();
+    }
+    let length = norm(vector);
+    if length <= 1e-10 {
+        return vector.to_vec();
+    }
+    vector.iter().map(|value| value / length).collect()
+}
+
+fn exact_distance(metric: Metric, a: &[f32], b: &[f32]) -> f32 {
+    match metric {
+        Metric::Euclid => {
+            let mut sum = 0.0;
+            for (x, y) in a.iter().zip(b) {
+                let d = x - y;
+                sum += d * d;
+            }
+            sum.sqrt()
+        }
+        Metric::Cosine => {
+            let dot = dot(a, b);
+            let length = norm(a) * norm(b);
+            if length <= 1e-10 {
+                1.0
+            } else {
+                1.0 - dot / length
+            }
+        }
+        Metric::InnerProduct => -dot(a, b),
+    }
+}
+
+fn write_nodes(c: &Connection, name: &str, graph: &Graph) -> Result<()> {
+    let mut statement = c.prepare_cached(
+        "INSERT OR REPLACE INTO __beaver_vector_nodes__
+         (collection, node, item_id, level, links, code, deleted) VALUES (?,?,?,?,?,?,0)",
+    )?;
+    for (index, node) in graph.nodes.iter().enumerate() {
+        let links = encode_links(node);
+        let code: Vec<u8> = graph
+            .codes_of(index as u32)
+            .iter()
+            .map(|v| *v as u8)
+            .collect();
+        statement.execute(params![
+            name,
+            index as i64,
+            &graph.items[index],
+            node.level as i64,
+            links,
+            code
+        ])?;
+    }
+    Ok(())
+}
+
+fn save_progress(c: &Connection, name: &str, graph: &Graph, scale: f32) -> Result<()> {
+    c.execute(
+        "UPDATE __beaver_vector_config__
+         SET next_node=?, code_scale=? WHERE collection COLLATE BINARY=?",
+        params![graph.len() as i64, f64::from(scale), name],
+    )?;
+    Ok(())
+}
+
+fn put_graph(c: &Connection, name: &str, graph: Graph, scale: f32) -> Result<()> {
+    let path = database_path(c)?;
+    if path.is_empty() {
+        return Ok(());
+    }
+    let version = data_version(c)?;
+    let _ = scale;
+    let mut guard = cache().lock().unwrap_or_else(|error| error.into_inner());
+    guard.put_graph(
+        (path, name.to_owned()),
+        Arc::new(Mutex::new(graph)),
+        version,
+        CACHE_BUDGET,
+    );
+    Ok(())
+}
+
+fn graph_for(c: &Connection, name: &str, config: &Config) -> Result<Arc<Mutex<Graph>>> {
+    let path = database_path(c)?;
+    let version = data_version(c)?;
+    if !path.is_empty() {
+        let key = (path.clone(), name.to_owned());
+        let guard = cache().lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(graph) = guard.get_graph(&key, version) {
+            return Ok(graph);
+        }
+    }
+    let graph = load_graph(c, name, config)?;
+    if path.is_empty() {
+        return Ok(Arc::new(Mutex::new(graph)));
+    }
+    let mut guard = cache().lock().unwrap_or_else(|error| error.into_inner());
+    Ok(guard.put_graph(
+        (path, name.to_owned()),
+        Arc::new(Mutex::new(graph)),
+        version,
+        CACHE_BUDGET,
+    ))
+}
+
+fn load_graph(c: &Connection, name: &str, config: &Config) -> Result<Graph> {
+    let mut statement = c.prepare_cached(
+        "SELECT node, item_id, level, links, code, deleted FROM __beaver_vector_nodes__
+         WHERE collection COLLATE BINARY=? ORDER BY node",
+    )?;
+    let mut rows = statement.query([name])?;
+    let mut nodes = Vec::new();
+    let mut items = Vec::new();
+    let mut codes: Vec<i8> = Vec::new();
+    let mut live = Vec::new();
+    while let Some(row) = rows.next()? {
+        let node: i64 = row.get(0)?;
+        if node != nodes.len() as i64 {
+            return Err(Error::UnsupportedSchema(format!(
+                "vectors: node {node} is out of order, expected {}",
+                nodes.len()
+            )));
+        }
+        let item: String = row.get(1)?;
+        let level: i64 = row.get(2)?;
+        let links: Vec<u8> = row.get(3)?;
+        let code: Vec<u8> = row.get(4)?;
+        let deleted: i64 = row.get(5)?;
+        if code.len() != config.dim {
+            return Err(Error::UnsupportedSchema(format!(
+                "vectors: node {node} holds {} code bytes, expected {}",
+                code.len(),
+                config.dim
+            )));
+        }
+        let (packed_level, links) = decode_links(&links)?;
+        if packed_level != level as usize {
+            return Err(Error::UnsupportedSchema(format!(
+                "vectors: node {node} level disagrees with its links"
+            )));
+        }
+        nodes.push(Node {
+            level: packed_level,
+            links,
+        });
+        items.push(item);
+        for byte in code {
+            codes.push(byte as i8);
+        }
+        live.push(deleted == 0);
+    }
+    Graph::restore(
+        config.dim,
+        config.metric,
+        config.m,
+        config.ef_construction,
+        config.code_scale.max(f32::MIN_POSITIVE),
+        config.seed,
+        nodes,
+        codes,
+        items,
+        live,
+    )
+}
+
+/// Keep a live node when a value is replaced: the old node becomes a tombstone
+/// and the new vector gets a node of its own, so no edge ever dangles.
+fn maintain_insert(
+    c: &Connection,
+    name: &str,
+    config: &Config,
+    id: &str,
+    vector: &[f32],
+) -> Result<()> {
+    if nodes(c, name, false)? + nodes(c, name, true)? == 0 {
+        return Ok(());
+    }
+    let scale = if config.code_scale > 0.0 {
+        config.code_scale
+    } else {
+        1.0 / 127.0
+    };
+    let graph = graph_for(c, name, config)?;
+    let mut graph = graph.lock().unwrap_or_else(|error| error.into_inner());
+    retire(c, name, &mut graph, id)?;
+    let coded = quantize(&normalize(config.metric, vector), scale);
+    graph.insert(&coded, id.to_owned())?;
+    // The insert rewrote its neighbours' link lists too; a row that is not
+    // written now would come back without the reverse edge and strand the node.
+    let mut touched = graph.touched().to_vec();
+    touched.sort_unstable();
+    touched.dedup();
+    let mut statement = c.prepare_cached(
+        "INSERT OR REPLACE INTO __beaver_vector_nodes__
+         (collection, node, item_id, level, links, code, deleted) VALUES (?,?,?,?,?,?,0)",
+    )?;
+    for node in touched {
+        let level = graph.nodes[node as usize].level;
+        let links = encode_links(&graph.nodes[node as usize]);
+        let code: Vec<u8> = graph.codes_of(node).iter().map(|v| *v as u8).collect();
+        statement.execute(params![
+            name,
+            node as i64,
+            &graph.items[node as usize],
+            level as i64,
+            links,
+            code
+        ])?;
+    }
+    c.execute(
+        "UPDATE __beaver_vector_config__ SET next_node=? WHERE collection COLLATE BINARY=?",
+        params![graph.len() as i64, name],
+    )?;
+    Ok(())
+}
+
+/// Mark the item's live node as deleted, in SQL and in the resident graph.
+fn retire(c: &Connection, name: &str, graph: &mut Graph, id: &str) -> Result<()> {
+    let node: Option<i64> = c
+        .query_row(
+            "SELECT node FROM __beaver_vector_nodes__
+             WHERE collection COLLATE BINARY=? AND item_id COLLATE BINARY=? AND deleted=0",
+            params![name, id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(node) = node else {
+        return Ok(());
+    };
+    c.execute(
+        "UPDATE __beaver_vector_nodes__ SET deleted=1
+         WHERE collection COLLATE BINARY=? AND node=?",
+        params![name, node],
+    )?;
+    graph.delete(node as u32)?;
+    Ok(())
+}
+
+fn retire_item(c: &Connection, name: &str, config: &Config, id: &str) -> Result<()> {
+    if nodes(c, name, false)? == 0 {
+        return Ok(());
+    }
+    let graph = graph_for(c, name, config)?;
+    let mut graph = graph.lock().unwrap_or_else(|error| error.into_inner());
+    retire(c, name, &mut graph, id)
 }
 
 type AtomicFlag = std::sync::atomic::AtomicBool;
@@ -525,6 +912,7 @@ fn write_vector(
                     seed: seed_of(name),
                     next_node: 1,
                     exact_bytes: options.exact_bytes,
+                    code_scale: 0.0,
                 },
             )?;
         }
@@ -562,9 +950,7 @@ fn search(
     let total = count(c, name)?;
     let bytes = total as usize * config.dim * 4;
     if !options.exact && bytes > config.exact_bytes {
-        return Err(Error::Missing(
-            "vector index: the collection is above the exact budget, call create_index()".into(),
-        ));
+        return graph_search(c, name, &config, query, options, started);
     }
     let arena = arena_for(c, name, &config)?;
     let k = options.k.min(arena.ids.len());
@@ -596,6 +982,97 @@ fn search(
             exact: true,
             ef: 0,
             visited: arena.ids.len() as u32,
+            recall_estimate: None,
+            saturated: false,
+            millis: ((now() - started) * 1000.0) as f32,
+        },
+    })
+}
+
+/// The width a caller's recall target asks for, before any measurement. The
+/// ladder in the next slice replaces this curve with one measured on the data.
+fn search_width(options: &Near, k: usize) -> usize {
+    let base = match options.recall {
+        None => (k * 8).max(64),
+        Some(recall) => {
+            let recall = recall.clamp(0.5, 0.999);
+            let width = 32.0 * 16f32.powf((recall - 0.8) / 0.2);
+            (width.round() as usize).max(k)
+        }
+    };
+    base.min(1024)
+}
+
+fn graph_search(
+    c: &Connection,
+    name: &str,
+    config: &Config,
+    query: &[f32],
+    options: Near,
+    started: f64,
+) -> Result<Search> {
+    let graph = graph_for(c, name, config)?;
+    let ef = search_width(&options, options.k);
+    let coded = quantize(
+        &normalize(config.metric, query),
+        config.code_scale.max(1.0 / 127.0),
+    );
+    let probe = (options.k * 4).max(64).min(ef.max(options.k));
+    let (candidates, visited) = {
+        let mut graph = graph.lock().unwrap_or_else(|error| error.into_inner());
+        if graph.live() == 0 {
+            return Err(Error::Missing(format!(
+                "vector index for {name:?} has no live node; call create_index()"
+            )));
+        }
+        let Some(found) = graph.search(&coded, ef, probe) else {
+            return Err(Error::Missing(format!(
+                "vector index for {name:?} has no entry point; call create_index()"
+            )));
+        };
+        let visited = graph.last_visited;
+        let items = found
+            .iter()
+            .map(|(_, node)| graph.items[*node as usize].clone())
+            .collect::<Vec<String>>();
+        (items, visited)
+    };
+    // The answer comes from the float32 values, never from the int8 codes.
+    let mut scored: Vec<(f32, String)> = Vec::with_capacity(candidates.len());
+    {
+        let mut statement = c.prepare_cached(
+            "SELECT vector FROM __beaver_vectors__
+             WHERE collection COLLATE BINARY=? AND item_id COLLATE BINARY=?",
+        )?;
+        for id in candidates {
+            let bytes: Option<Vec<u8>> = statement
+                .query_row(params![name, id], |row| row.get(0))
+                .optional()?;
+            let Some(bytes) = bytes else {
+                continue;
+            };
+            let vector = decode(&bytes)?;
+            scored.push((exact_distance(config.metric, query, &vector), id));
+        }
+    }
+    scored.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let ranked: Vec<(f32, String)> = scored.into_iter().take(options.k).collect();
+    let ids: Vec<String> = ranked.iter().map(|(_, id)| id.clone()).collect();
+    let mut metadata = metadata_for(c, name, &ids)?;
+    let mut hits = Vec::with_capacity(ranked.len());
+    for (index, (distance, id)) in ranked.into_iter().enumerate() {
+        hits.push(Hit {
+            id,
+            distance,
+            metadata: metadata[index].take(),
+        });
+    }
+    Ok(Search {
+        hits,
+        stats: SearchStats {
+            exact: false,
+            ef: ef as u32,
+            visited: visited as u32,
             recall_estimate: None,
             saturated: false,
             millis: ((now() - started) * 1000.0) as f32,
@@ -663,6 +1140,7 @@ fn effective_config(c: &Connection, name: &str, fallback: Metric) -> Result<Opti
         seed: seed_of(name),
         next_node: 1,
         exact_bytes: DEFAULT_EXACT_BYTES,
+        code_scale: 0.0,
     }))
 }
 
@@ -697,6 +1175,7 @@ fn insert_config(c: &Connection, name: &str, config: &Config) -> Result<()> {
         config.seed as i64,
         config.next_node as i64,
         config.exact_bytes as i64,
+        f64::from(config.code_scale),
     ])?;
     Ok(())
 }
@@ -716,10 +1195,12 @@ fn load_config(c: &Connection, name: &str) -> Result<Option<Config>> {
                 row.get::<_, i64>(4)? as u64,
                 row.get::<_, i64>(5)? as u64,
                 row.get::<_, i64>(6)? as usize,
+                row.get::<_, f64>(7)? as f32,
             ))
         })
         .optional()?;
-    let Some((dim, metric, m, ef_construction, seed, next_node, exact_bytes)) = row else {
+    let Some((dim, metric, m, ef_construction, seed, next_node, exact_bytes, code_scale)) = row
+    else {
         return Ok(None);
     };
     Ok(Some(Config {
@@ -730,6 +1211,7 @@ fn load_config(c: &Connection, name: &str) -> Result<Option<Config>> {
         seed,
         next_node,
         exact_bytes,
+        code_scale,
     }))
 }
 
@@ -772,8 +1254,13 @@ struct Arena {
 
 type Key = (String, String);
 
+enum Cached {
+    Values(Arc<Arena>),
+    Graph(Arc<Mutex<Graph>>),
+}
+
 struct Cache {
-    entries: HashMap<Key, Arc<Arena>>,
+    entries: HashMap<Key, (Cached, usize, i64)>,
     order: VecDeque<Key>,
     total: usize,
 }
@@ -787,33 +1274,61 @@ impl Cache {
         }
     }
 
-    fn get(&self, key: &Key, current: i64) -> Option<Arc<Arena>> {
-        self.entries
-            .get(key)
-            .filter(|arena| arena.version == current)
-            .cloned()
+    fn get_values(&self, key: &Key, current: i64) -> Option<Arc<Arena>> {
+        match self.entries.get(key) {
+            Some((Cached::Values(arena), _, version)) if *version == current => Some(arena.clone()),
+            _ => None,
+        }
     }
 
-    fn put(&mut self, key: Key, arena: Arena, budget: usize) -> Arc<Arena> {
-        self.remove(&key);
-        self.total += arena.bytes;
-        self.order.push_back(key.clone());
+    fn get_graph(&self, key: &Key, current: i64) -> Option<Arc<Mutex<Graph>>> {
+        match self.entries.get(key) {
+            Some((Cached::Graph(graph), _, version)) if *version == current => Some(graph.clone()),
+            _ => None,
+        }
+    }
+
+    fn put_values(&mut self, key: Key, arena: Arena, budget: usize) -> Arc<Arena> {
         let arena = Arc::new(arena);
-        self.entries.insert(key, arena.clone());
+        let bytes = arena.bytes;
+        let version = arena.version;
+        self.put(key, Cached::Values(arena.clone()), bytes, version, budget);
+        arena
+    }
+
+    fn put_graph(
+        &mut self,
+        key: Key,
+        graph: Arc<Mutex<Graph>>,
+        version: i64,
+        budget: usize,
+    ) -> Arc<Mutex<Graph>> {
+        let bytes = {
+            let graph = graph.lock().unwrap_or_else(|error| error.into_inner());
+            graph.len() * (graph.dim + 4) + graph.len() * 160
+        };
+        self.put(key, Cached::Graph(graph.clone()), bytes, version, budget);
+        graph
+    }
+
+    fn put(&mut self, key: Key, value: Cached, bytes: usize, version: i64, budget: usize) {
+        self.remove(&key);
+        self.total += bytes;
+        self.order.push_back(key.clone());
+        self.entries.insert(key, (value, bytes, version));
         while self.total > budget {
             let Some(oldest) = self.order.pop_front() else {
                 break;
             };
-            if let Some(dropped) = self.entries.remove(&oldest) {
-                self.total -= dropped.bytes;
+            if let Some((_, dropped, _)) = self.entries.remove(&oldest) {
+                self.total -= dropped;
             }
         }
-        arena
     }
 
     fn remove(&mut self, key: &Key) {
-        if let Some(dropped) = self.entries.remove(key) {
-            self.total -= dropped.bytes;
+        if let Some((_, bytes, _)) = self.entries.remove(key) {
+            self.total -= bytes;
             self.order.retain(|entry| entry != key);
         }
     }
@@ -855,17 +1370,21 @@ fn forget(c: &Connection, name: &str) {
     }
 }
 
-fn arena_bytes(c: &Connection, name: &str, _config: &Config) -> Result<usize> {
+fn arena_bytes(c: &Connection, name: &str) -> Result<usize> {
     let path = database_path(c)?;
     if path.is_empty() {
         return Ok(0);
     }
     let version = data_version(c)?;
     let guard = cache().lock().unwrap_or_else(|error| error.into_inner());
-    Ok(guard
-        .get(&(path, name.to_owned()), version)
-        .map(|arena| arena.bytes)
-        .unwrap_or(0))
+    if let Some(arena) = guard.get_values(&(path.clone(), name.to_owned()), version) {
+        return Ok(arena.bytes);
+    }
+    let Some(graph) = guard.get_graph(&(path, name.to_owned()), version) else {
+        return Ok(0);
+    };
+    let graph = graph.lock().unwrap_or_else(|error| error.into_inner());
+    Ok(graph.len() * (graph.dim + 4) + graph.len() * 160)
 }
 
 fn arena_for(c: &Connection, name: &str, config: &Config) -> Result<Arc<Arena>> {
@@ -879,13 +1398,13 @@ fn arena_for(c: &Connection, name: &str, config: &Config) -> Result<Arc<Arena>> 
     let key = (path, name.to_owned());
     {
         let guard = cache().lock().unwrap_or_else(|error| error.into_inner());
-        if let Some(arena) = guard.get(&key, version) {
+        if let Some(arena) = guard.get_values(&key, version) {
             return Ok(arena);
         }
     }
     let arena = load_rows(c, name, config, version)?;
     let mut guard = cache().lock().unwrap_or_else(|error| error.into_inner());
-    Ok(guard.put(key, arena, CACHE_BUDGET))
+    Ok(guard.put_values(key, arena, CACHE_BUDGET))
 }
 
 fn load_rows(c: &Connection, name: &str, config: &Config, version: i64) -> Result<Arena> {

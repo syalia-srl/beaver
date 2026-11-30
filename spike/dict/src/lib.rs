@@ -17,6 +17,7 @@ mod operation;
 mod queue;
 mod queue_schema;
 mod security;
+mod vector_graph;
 mod vectors;
 mod vectors_schema;
 

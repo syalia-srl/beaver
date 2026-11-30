@@ -409,3 +409,235 @@ async fn names_must_be_nonempty() {
         Err(Error::Invalid(_))
     ));
 }
+
+// --- the graph tier ---------------------------------------------------------
+
+use crate::vector_graph::SplitMix64;
+
+fn random_vectors(count: usize, dim: usize, seed: u64) -> Vec<(String, Vec<f32>)> {
+    let mut rng = SplitMix64::new(seed);
+    (0..count)
+        .map(|index| {
+            let vector = (0..dim)
+                .map(|_| (rng.next_f64() * 2.0 - 1.0) as f32)
+                .collect::<Vec<f32>>();
+            (format!("v{index:05}"), vector)
+        })
+        .collect()
+}
+
+async fn indexed(count: usize, dim: usize) -> (Database, crate::Vectors) {
+    let db = database().await;
+    let v = db
+        .vectors_with(
+            "emb",
+            VectorOptions {
+                dim: Some(dim),
+                exact_bytes: 8,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for (id, vector) in random_vectors(count, dim, 11) {
+        v.set(&id, vector).await.unwrap();
+    }
+    v.create_index().await.unwrap();
+    let _ = count;
+    (db, v)
+}
+
+#[tokio::test]
+async fn the_graph_answers_with_exact_distances() {
+    let (_db, v) = indexed(300, 8).await;
+    let query = vec![0.1f32, -0.2, 0.3, 0.4, -0.5, 0.6, 0.7, -0.8];
+    let found = v.near(query.clone(), Near::k(5)).await.unwrap();
+    assert!(!found.stats.exact);
+    assert!(found.stats.ef >= 64);
+    assert!(found.stats.visited > 0);
+    assert_eq!(found.hits.len(), 5);
+    // Every returned distance is the true one, not the int8 approximation.
+    for hit in &found.hits {
+        let stored = v.get(&hit.id).await.unwrap();
+        let expected = 1.0
+            - stored.iter().zip(&query).map(|(a, b)| a * b).sum::<f32>()
+                / (stored.iter().map(|x| x * x).sum::<f32>().sqrt()
+                    * query.iter().map(|x| x * x).sum::<f32>().sqrt());
+        assert!((hit.distance - expected).abs() < 1e-4, "{}", hit.id);
+    }
+}
+
+#[tokio::test]
+async fn recall_meets_the_default_width() {
+    let (_db, v) = indexed(2000, 16).await;
+    let mut rng = SplitMix64::new(99);
+    let mut hits = 0usize;
+    let mut total = 0usize;
+    for _ in 0..40 {
+        let query: Vec<f32> = (0..16)
+            .map(|_| (rng.next_f64() * 2.0 - 1.0) as f32)
+            .collect();
+        let exact: Vec<String> = v
+            .near(query.clone(), Near::exact(10))
+            .await
+            .unwrap()
+            .hits
+            .into_iter()
+            .map(|hit| hit.id)
+            .collect();
+        let found: Vec<String> = v
+            .near(query, Near::k(10))
+            .await
+            .unwrap()
+            .hits
+            .into_iter()
+            .map(|hit| hit.id)
+            .collect();
+        assert_eq!(exact.len(), 10);
+        hits += found.iter().filter(|id| exact.contains(id)).count();
+        total += exact.len();
+    }
+    let recall = hits as f32 / total as f32;
+    assert!(recall >= 0.9, "recall {recall}");
+}
+
+#[tokio::test]
+async fn a_vector_written_after_the_index_is_searchable() {
+    let (_db, v) = indexed(200, 6).await;
+    let fresh = vec![1.0f32, 0.0, 0.0, 0.0, 0.0, 0.0];
+    v.set("fresh", fresh.clone()).await.unwrap();
+    let found = v.near(fresh, Near::k(1)).await.unwrap();
+    assert_eq!(found.hits[0].id, "fresh");
+    assert_eq!(v.count().await.unwrap(), 201);
+}
+
+#[tokio::test]
+async fn replacing_a_vector_retires_the_old_node() {
+    let (_db, v) = indexed(200, 6).await;
+    v.set("v00000", vec![0.0f32, 0.0, 0.0, 0.0, 0.0, 1.0])
+        .await
+        .unwrap();
+    let stats = v.stats().await.unwrap();
+    assert_eq!(stats.count, 200);
+    assert_eq!(stats.indexed, 200);
+    assert_eq!(stats.tombstones, 1);
+    let found = v
+        .near(vec![0.0f32, 0.0, 0.0, 0.0, 0.0, 1.0], Near::k(1))
+        .await
+        .unwrap();
+    assert_eq!(found.hits[0].id, "v00000");
+    assert!(v.rebuild().await.unwrap().nodes == 200);
+    assert_eq!(v.stats().await.unwrap().tombstones, 0);
+}
+
+#[tokio::test]
+async fn a_deleted_vector_leaves_the_graph_results() {
+    let (_db, v) = indexed(150, 6).await;
+    v.delete("v00001").await.unwrap();
+    assert_eq!(v.stats().await.unwrap().tombstones, 1);
+    let found = v
+        .near(vec![0.5f32, 0.5, 0.5, 0.5, 0.5, 0.5], Near::k(200))
+        .await
+        .unwrap();
+    assert!(found.hits.iter().all(|hit| hit.id != "v00001"));
+    assert_eq!(found.hits.len(), 149);
+}
+
+#[tokio::test]
+async fn the_index_survives_a_reopen_without_rebuilding() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir);
+    {
+        let db = Database::open(path.clone()).await.unwrap();
+        let v = db
+            .vectors_with(
+                "emb",
+                VectorOptions {
+                    dim: Some(4),
+                    exact_bytes: 8,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        for (id, vector) in random_vectors(120, 4, 5) {
+            v.set(&id, vector).await.unwrap();
+        }
+        v.create_index().await.unwrap();
+    }
+    let db = Database::open(path).await.unwrap();
+    let v = db.vectors("emb").unwrap();
+    let found = v
+        .near(vec![0.2f32, -0.1, 0.4, 0.3], Near::k(3))
+        .await
+        .unwrap();
+    assert_eq!(found.hits.len(), 3);
+    assert!(!found.stats.exact);
+    assert_eq!(v.stats().await.unwrap().indexed, 120);
+}
+
+#[tokio::test]
+async fn an_empty_collection_answers_with_nothing() {
+    let db = database().await;
+    let v = db
+        .vectors_with(
+            "emb",
+            VectorOptions {
+                dim: Some(4),
+                exact_bytes: 8,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let report = v.create_index().await.unwrap();
+    assert_eq!(report.nodes, 0);
+    let found = v
+        .near(vec![1.0f32, 0.0, 0.0, 0.0], Near::k(1))
+        .await
+        .unwrap();
+    assert!(found.hits.is_empty());
+    assert!(found.stats.exact);
+}
+
+#[tokio::test]
+async fn rows_a_foreign_writer_added_are_not_silently_indexed() {
+    let db = database().await;
+    let v = db
+        .vectors_with(
+            "emb",
+            VectorOptions {
+                dim: Some(2),
+                exact_bytes: 8,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    v.create_index().await.unwrap();
+    {
+        let guard = db.connection.lock().await;
+        for index in 0..3 {
+            let mut bytes = Vec::new();
+            for value in [1.0f32, index as f32] {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            guard
+                .execute(
+                    "INSERT INTO __beaver_vectors__ (collection, item_id, vector, metadata)
+                     VALUES ('emb', ?1, ?2, NULL)",
+                    rusqlite::params![format!("raw{index}"), bytes],
+                )
+                .unwrap();
+        }
+    }
+    let error = v.near(vec![1.0f32, 0.0], Near::k(1)).await.unwrap_err();
+    assert!(format!("{error}").contains("call create_index()"));
+}
+
+#[tokio::test]
+async fn a_second_index_build_replaces_the_first() {
+    let (_db, v) = indexed(100, 4).await;
+    let first = v.create_index().await.unwrap();
+    assert_eq!(first.nodes, 100);
+    v.set("extra", vec![0.1f32, 0.2, 0.3, 0.4]).await.unwrap();
+    let second = v.create_index().await.unwrap();
+    assert_eq!(second.nodes, 101);
+    assert_eq!(v.stats().await.unwrap().tombstones, 0);
+}
