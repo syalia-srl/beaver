@@ -159,6 +159,7 @@ pre .c{color:var(--faint)} pre .k{color:var(--accent)} pre .s{color:var(--ok)}
   <a href="#wrong">What 2.5 got wrong</a>
   <a href="#delivery">Delivery</a>
   <a href="#testing">Testing and benchmark</a>
+  <a href="#built">As built</a>
   <a href="#nongoals">Non-goals</a>
 </nav>
 
@@ -263,13 +264,13 @@ pre .c{color:var(--faint)} pre .k{color:var(--accent)} pre .s{color:var(--ok)}
 
 <h2 id="structures"><span class="n">04</span>The two structures</h2>
 <p>The filter answers "have I seen this" and never lies about a miss: a bit that was never set reads zero. Its false-positive rate at capacity is <code>m = -n ln ε / (ln 2)²</code> bits with <code>k = (m/n) ln 2</code> probes, rounded up, which at a million items and 1% gives 9,585,059 bits and 7 probes, and a rate of 1.00% once the rounded probe count is put back into the formula.</p>
-<p>The registers answer "how many distinct", with a standard error of <code>1.04/√m</code>. The precision comes from the requested error: <code>p = 2 log₂(1.04/ε)</code>, clamped to 4 through 18, so 1% asks for 16,384 registers and delivers 0.81%, and 0.5% asks for 65,536 and delivers 0.41%. Small counts use linear counting, and the estimate is cached until the next add, because recomputing it over 16,384 registers costs 3 ms and 2.5 recomputed it on every <code>len()</code>.</p>
+<p>The registers answer "how many distinct", with a standard error of <code>1.04/√m</code>. The precision comes from the requested error: <code>p = 2 log₂(1.04/ε)</code>, clamped to 4 through 18, so 1% asks for 16,384 registers and delivers 0.81%, and 0.5% asks for 65,536 and delivers 0.41%. Small counts use linear counting. The estimate is recomputed on every <code>count()</code>, which cost 31 to 94 µs over 16,384 registers in the first slice, so there is nothing to cache; 2.5's 3 ms was a Python loop over the same registers.</p>
 <p>The filter degrades past capacity and says so. <code>stats().saturated</code> turns true when the estimated count passes the capacity the filter was sized for, and <code>stats().bloom.fill</code> reports the share of bits set, which is the number that predicts the next false positive. A sketch that silently goes from 1% to 20% is the failure mode the vectors work called <code>saturated</code> and this spec keeps.</p>
 
 <h2 id="identity"><span class="n">05</span>Identity and hashing</h2>
 <p>One SHA-256 over the item's bytes gives 32; the first 8, read little-endian, pick the register and carry the rank: the low <code>p</code> bits select the register, the rest of that word counts trailing zeros. The next 16 bytes give two 64-bit values, and probe <code>i</code> sets bit <code>(h1 + i·h2) mod bits</code>. One digest per item, both structures, no second call.</p>
-<p>The bytes hashed are fixed by the encoding in the header. A <code>str</code> is UTF-8 and nothing else, and a <code>bytes</code> is itself, so <code>"abc"</code> is three bytes rather than the five 2.5 hashed (<code>"abc"</code> with quotes). Everything else becomes canonical JSON in Python: keys sorted, no spaces, shortest float form, before the call. That is the rule a caller needs to know, and the reason <code>{"a":1}</code> and <code>{"a":1.0}</code> are two items.</p>
-<p>Pydantic models pass through the same canonical form of <code>model_dump()</code>, so a model hashes the same way in every process on the same pydantic major. This is stated in the guide, because it is the one place where a change in the caller's code changes an answer in the database.</p>
+<p>The bytes hashed are fixed by the sketch's encoding, which is chosen at creation and recorded in the header. A sketch created <code>raw</code> takes <code>str</code> and <code>bytes</code> and nothing else: the bytes themselves, so <code>"abc"</code> is three bytes rather than the five 2.5 hashed. A sketch created <code>json</code> takes anything and hashes canonical JSON: keys sorted, no spaces, shortest float form, produced in Python before the call. Passing a model to a raw sketch is an error that names the encoding, because a sketch cannot mix the two and still know what its bits mean.</p>
+<p>Pydantic models pass through the canonical form of <code>model_dump()</code>, so a model hashes the same way in every process on the same pydantic major. This is stated in the guide, because it is the one place where a change in the caller's code changes an answer in the database.</p>
 
 <h2 id="storage"><span class="n">06</span>Storage and life cycle</h2>
 <p>Two tables. <code>__beaver_sketches__</code> keeps the four columns 2.5 declared, with the same assertions the other schemas use, so a view, a foreign primary key or an extra column is refused with <code>UnsupportedSchema</code> rather than read. <code>__beaver_sketch_state__</code> holds one row per sketch with a revision integer.</p>
@@ -281,7 +282,7 @@ pre .c{color:var(--faint)} pre .k{color:var(--accent)} pre .s{color:var(--ok)}
 </tbody>
 </table>
 <p>Each process keeps one arena per sketch, loaded on first use. A writable open creates a missing table; a read-only open checks it and reports the table as missing in its error instead of creating it. The arena holds the header, the registers and the filter bits, and a dirty flag. The 3.0 upgrade bumps the file's <code>user_version</code> to 3, so a 2.5 release refuses the file instead of opening it and showing empty sketches.</p>
-<p><code>contains</code> reads the revision row, reloads the blob if it moved, then tests the filter. <code>count</code> does the same and returns the cached estimate. <code>cached=True</code> skips the revision read, for a loop that knows it is the only writer; the guide says when that is true and what it costs. <code>contains_many</code> and <code>add_many</code> check once for the whole batch.</p>
+<p><code>contains</code> reads the revision row, reloads the blob if it moved, then tests the filter. <code>count</code> does the same and returns the estimate. <code>cached=True</code> skips the revision read, for a loop that knows it is the only writer; the guide says when that is true and what it costs. <code>contains_many</code> and <code>add_many</code> check once for the whole batch.</p>
 <p><code>clear</code> deletes the row and the state row in one transaction and empties the arena. A sketch that does not exist reads as an empty one: <code>contains</code> is false, <code>count</code> is zero, <code>stats().exists</code> is false, and nothing is written.</p>
 
 <figure>
@@ -371,7 +372,7 @@ seen.flush()
 <tr><td>add through the file, 10k per flush</td><td>23.1 ms</td><td>≤ 6 µs amortised</td></tr>
 <tr><td>contains, with the revision check</td><td>~1 µs, no check</td><td>≤ 10 µs</td></tr>
 <tr><td>contains_many, a million ids</td><td>—</td><td>≤ 3 s</td></tr>
-<tr><td>count</td><td>3.0 ms</td><td>≤ 100 µs, cached</td></tr>
+<tr><td>count</td><td>3.0 ms</td><td>≤ 100 µs</td></tr>
 <tr><td>merge, two 1M/1% sketches</td><td>—</td><td>≤ 2 ms</td></tr>
 <tr><td>a million addends, end to end</td><td>~6.4 hours</td><td>≤ 5 s</td></tr>
 <tr><td>flush at 10,000 adds or one second</td><td>23.1 ms per add</td><td>≤ 15 ms</td></tr>
@@ -443,7 +444,24 @@ seen.flush()
   <li>Benchmark: add, add through the file at each <code>flush_every</code> rung, contains, contains_many, count, merge, blob bytes and RAM, on a million ids and on a counter-only sketch. <span class="b">benchmarks/results/sketches-*.jsonl</span></li>
 </ul>
 
-<h2 id="nongoals"><span class="n">15</span>Non-goals and open questions</h2>
+<h2 id="built"><span class="n">15</span>As built, so far</h2>
+<p>Slice one landed: the value and the format, with eleven tests and a benchmark of a million ids. Two things changed from this design.</p>
+<table class="tbl">
+<thead><tr><th>Measured, one host under load</th><th>Value</th><th>Target</th></tr></thead>
+<tbody>
+<tr><td>add, hashing and bits</td><td>0.82 to 0.89 µs, 1.1 to 1.2M per second</td><td>≤ 1 µs</td></tr>
+<tr><td>contains</td><td>0.69 to 0.74 µs</td><td>≤ 2 µs</td></tr>
+<tr><td>false positives at capacity</td><td>1.011%</td><td>1.00%</td></tr>
+<tr><td>count over 16,384 registers</td><td>36 to 94 µs</td><td>≤ 100 µs</td></tr>
+<tr><td>merge of two half-million sketches</td><td>235 to 316 µs</td><td>≤ 2 ms</td></tr>
+<tr><td>blob at 1M/1%</td><td>1,214,581 B</td><td>1,214,581 B</td></tr>
+<tr><td>estimate after a million ids</td><td>989,724, 1.03% under</td><td>within 0.81% ± error, reported as measured</td></tr>
+</tbody>
+</table>
+<p>The first change is that <code>count()</code> has no cache. The design assumed recomputing it costs 3 ms, which was 2.5's Python loop; in the core it is 36 to 94 µs over 16,384 registers once <code>2^-rank</code> comes from a table instead of <code>powi</code>. The second is that the encoding is a per-sketch choice, <code>raw</code> by default and <code>json</code> on request, because one header cannot describe a sketch that mixed the two.</p>
+<p>The benchmark is <code>examples/sketches_bench.rs</code>; its three runs are in <code>benchmarks/results/sketches-2026-11-30.jsonl</code>.</p>
+
+<h2 id="nongoals"><span class="n">16</span>Non-goals and open questions</h2>
 <p><strong>Not in this design.</strong> Count-min sketches and any frequency estimate: the <code>kind</code> byte and the <code>type</code> column leave room, and the merge rules would be min per cell, but nothing here needs it. Resizing a filter or adding registers to an existing sketch: neither can be done without the items, so the capacity is a decision made once, and <code>stats().saturated</code> is how a user learns it was too small. A decaying or sliding-window sketch. Sparse or compressed filters for very small capacities: at ten thousand ids the filter is 12 KB and there is nothing to win. The remote and CLI surface, which belongs to #36. Encryption of sketch names or contents.</p>
 <p><strong>Open.</strong> Whether the default <code>flush_every</code> of 10,000 should be lower on slow disks, which the benchmark's per-rung rows will show. Whether <code>merge</code> should also exist as a database operation across names (<code>db.sketches.merge("month", ["d1", "d2"])</code>) or stay a method on an open sketch. Whether the revision check should be skipped by an option on the manager instead of on each call. And how the 3.0 upgrade reports the sketches it moved aside, in the CLI output or in a row of the migration log.</p>
 </main>
