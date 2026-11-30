@@ -113,3 +113,15 @@ async def test_pending_is_reported_and_flush_writes(tmp_path):
         assert stats["exists"] is True
         assert stats["revision"] == 1
         assert stats["bytes"] > 64
+
+
+@pytest.mark.asyncio
+async def test_error_rate_is_the_alias_for_both_dials(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "alias.db") as db:
+        old = db.sketch("old", capacity=10_000, error_rate=0.02)
+        await old.add("a")
+        stats = await old.stats()
+        assert stats["bloom"]["membership_error"] == pytest.approx(0.02)
+        assert stats["hll"]["error"] == pytest.approx(0.02)
+        with pytest.raises(ValueError, match="either error_rate"):
+            db.sketch("both", membership=0.01, error_rate=0.02)
