@@ -202,3 +202,181 @@ use crate::{Error, Metric};
         }
     }
 
+
+    #[test]
+    fn the_dimension_cap_is_checked() {
+        assert!(
+            Graph::new(
+                MAX_DIMENSION + 1,
+                Metric::Cosine,
+                8,
+                32,
+                Precision::F32,
+                0.0,
+                1
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn an_insert_with_the_wrong_dimension_is_refused() {
+        let mut graph = unit(1);
+        assert!(matches!(
+            graph.insert(&[1.0, 0.0], "short".into()),
+            Err(Error::Invalid(_))
+        ));
+        assert_eq!(graph.len(), 0);
+    }
+
+    #[test]
+    fn a_visit_stamp_that_wraps_clears_the_marks() {
+        let mut visited = Visited {
+            marks: vec![u32::MAX],
+            stamp: u32::MAX,
+        };
+        visited.start(4);
+        assert_eq!(visited.stamp, 1);
+        assert_eq!(visited.marks, vec![0, 0, 0, 0]);
+        assert!(visited.visit(0));
+    }
+
+    #[test]
+    fn an_int8_store_counts_its_rows_and_reads_its_values_back() {
+        let mut sampled = Sampled::new(Precision::I8, 2, 1.0 / 127.0);
+        sampled.push(&[1.0, -1.0]);
+        sampled.push_bytes(&[0, 127]);
+        assert_eq!(sampled.len(), 2);
+        let exact = sampled.values(0);
+        assert!((exact[0] - 1.0).abs() < 1e-6);
+        assert!((exact[1] + 1.0).abs() < 1e-6);
+        let coded = sampled.values(1);
+        assert_eq!(coded[0], 0.0);
+        assert!((coded[1] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn every_metric_costs_the_codes_the_same_way() {
+        let mut sampled = Sampled::new(Precision::I8, 2, 1.0);
+        sampled.push(&[3.0, 0.0]);
+        sampled.push(&[0.0, 4.0]);
+        assert!((sampled.between(Metric::Euclid, 0, 1) - 5.0).abs() < 1e-4);
+        assert!((sampled.between(Metric::Cosine, 0, 1) - 1.0).abs() < 1e-4);
+        assert!(sampled.between(Metric::InnerProduct, 0, 1).abs() < 1e-4);
+    }
+
+    #[test]
+    fn cosine_against_a_zero_vector_is_maximal() {
+        assert_eq!(
+            exact_distance(Metric::Cosine, &[0.0, 0.0], &[1.0, 0.0]),
+            1.0
+        );
+        assert_eq!(
+            exact_distance(Metric::InnerProduct, &[1.0, 2.0], &[3.0, 4.0]),
+            -11.0
+        );
+    }
+
+    #[test]
+    fn a_prepared_query_measures_against_the_store() {
+        let mut graph =
+            Graph::new(2, Metric::Euclid, 4, 16, Precision::F32, 0.0, 1).unwrap();
+        graph.insert(&[0.0, 0.0], "a".into()).unwrap();
+        let prepared = graph.vectors.prepare(&[3.0, 4.0]);
+        assert_eq!(graph.vectors.len(), 1);
+        assert_eq!(graph.vectors.distance(Metric::Euclid, &prepared, 0), 5.0);
+    }
+
+    #[test]
+    fn deleting_an_unknown_node_is_refused() {
+        let mut graph = unit(1);
+        graph.insert(&[1.0, 0.0, 0.0, 0.0], "a".into()).unwrap();
+        assert!(matches!(graph.delete(9), Err(Error::Missing(_))));
+    }
+
+    #[test]
+    fn a_search_from_a_deleted_entry_falls_back_to_a_live_node() {
+        let mut graph = unit(2);
+        graph.insert(&[1.0, 0.0, 0.0, 0.0], "a".into()).unwrap();
+        graph.insert(&[0.0, 1.0, 0.0, 0.0], "b".into()).unwrap();
+        // Strand the live node: the entry is dead and its only edge is gone,
+        // so the walk returns nothing and the fallback answers.
+        graph.nodes[0].links = vec![Vec::new()];
+        graph.nodes[0].level = 0;
+        graph.max_level = 0;
+        graph.live[0] = false;
+        graph.entry = Some(0);
+        let found = graph.search(&[1.0, 0.0, 0.0, 0.0], 4, 2).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(graph.items[found[0].1 as usize], "b");
+    }
+
+    #[test]
+    fn a_link_above_a_nodes_level_is_ignored() {
+        let mut graph = unit(5);
+        for index in 0..40 {
+            graph
+                .insert(&[index as f32, 0.0, 1.0, 0.0], format!("n{index}"))
+                .unwrap();
+        }
+        let shallow = graph
+            .nodes
+            .iter()
+            .position(|node| node.level == 0)
+            .unwrap() as u32;
+        let before = graph.nodes[shallow as usize].links[0].clone();
+        graph.add_link(shallow, 1, 2);
+        assert_eq!(graph.nodes[shallow as usize].links[0], before);
+        // A link the node already holds is not added twice.
+        let deep = graph
+            .nodes
+            .iter()
+            .position(|node| !node.links[0].is_empty())
+            .unwrap() as u32;
+        let existing = graph.nodes[deep as usize].links[0][0];
+        let before = graph.nodes[deep as usize].links[0].clone();
+        graph.add_link(deep, 0, existing);
+        assert_eq!(graph.nodes[deep as usize].links[0], before);
+    }
+
+    #[test]
+    fn a_search_layer_skips_a_repeated_entry_and_trims_the_beam() {
+        let mut graph = unit(3);
+        for index in 0..5 {
+            graph
+                .insert(&[index as f32, 0.0, 0.0, 0.0], format!("n{index}"))
+                .unwrap();
+        }
+        let query = graph.vectors.prepare(&[1.0, 0.0, 0.0, 0.0]);
+        let found = graph.search_layer(&query, &[0, 0], 2, 0);
+        assert!(found.len() <= 2);
+        let found = graph.search_layer(&query, &[0, 1, 2, 3, 4], 2, 0);
+        assert!(found.len() <= 2);
+    }
+
+    #[test]
+    fn the_walk_stops_at_its_visit_budget() {
+        let mut graph = Graph::new(1, Metric::Euclid, 2, 2, Precision::F32, 0.0, 1).unwrap();
+        let total = 1100;
+        for index in 0..total {
+            let next = if index + 1 < total {
+                vec![(index + 1) as u32]
+            } else {
+                Vec::new()
+            };
+            graph.nodes.push(Node {
+                level: 0,
+                links: vec![next],
+            });
+            graph.items.push(format!("n{index}"));
+            graph.live.push(true);
+            // Every hop is closer to the query, so the walk keeps moving.
+            graph.vectors.push(&[(total - index) as f32]);
+        }
+        graph.entry = Some(0);
+        graph.max_level = 0;
+        let query = graph.vectors.prepare(&[0.0]);
+        let found = graph.search_layer(&query, &[0], 1, 0);
+        assert_eq!(found.len(), 1);
+        assert!(graph.last_visited > 1024);
+    }

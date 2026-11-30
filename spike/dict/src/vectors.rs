@@ -226,6 +226,44 @@ const CREATE_CONFIG: &str = "INSERT INTO __beaver_vector_config__
                       (collection, dim, metric, m, ef_construction, seed, next_node,
                        exact_bytes, code_scale, precision)
                       VALUES (?,?,?,?,?,?,?,?,?,?)";
+const DELETE_ITEM: &str = "DELETE FROM __beaver_vectors__
+     WHERE collection COLLATE BINARY=? AND item_id COLLATE BINARY=?";
+const CONTAINS: &str = "SELECT EXISTS(SELECT 1 FROM __beaver_vectors__
+     WHERE collection COLLATE BINARY=? AND item_id COLLATE BINARY=?)";
+const CLEAR_VALUES: &str = "DELETE FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?";
+const CLEAR_NODES: &str =
+    "DELETE FROM __beaver_vector_nodes__ WHERE collection COLLATE BINARY=?";
+const ITEMS: &str = "SELECT item_id, vector FROM __beaver_vectors__
+     WHERE collection COLLATE BINARY=? ORDER BY item_id";
+const NODE_ROW: &str = "INSERT OR REPLACE INTO __beaver_vector_nodes__
+     (collection, node, item_id, level, links, code, deleted) VALUES (?,?,?,?,?,?,0)";
+const PROGRESS: &str = "UPDATE __beaver_vector_config__
+     SET next_node=?, code_scale=?, precision=? WHERE collection COLLATE BINARY=?";
+const GRAPH_ROWS: &str = "SELECT node, item_id, level, links, code, deleted
+     FROM __beaver_vector_nodes__ WHERE collection COLLATE BINARY=? ORDER BY node";
+const NEXT_NODE: &str =
+    "UPDATE __beaver_vector_config__ SET next_node=? WHERE collection COLLATE BINARY=?";
+const RETIRE_NODE: &str = "UPDATE __beaver_vector_nodes__ SET deleted=1
+     WHERE collection COLLATE BINARY=? AND node=?";
+const COUNT: &str = "SELECT count(*) FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?";
+const METADATA: &str = "SELECT metadata FROM __beaver_vectors__
+     WHERE collection COLLATE BINARY=? AND item_id COLLATE BINARY=?";
+const SCALE_ROWS: &str =
+    "SELECT vector FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?";
+const GROUND_ROWS: &str =
+    "SELECT item_id, vector FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?";
+const NODES_COUNT: &str = "SELECT count(*) FROM __beaver_vector_nodes__
+     WHERE collection COLLATE BINARY=? AND deleted=?";
+const SAMPLE_QUERY: &str = "SELECT vector FROM __beaver_vectors__
+     WHERE collection COLLATE BINARY=? ORDER BY item_id LIMIT 1 OFFSET ?";
+const CALIBRATION_POINTS: &str = "SELECT ef, recall, recall_sd, samples
+     FROM __beaver_vector_calibration__
+     WHERE collection COLLATE BINARY=? AND k=? ORDER BY ef";
+const CLEAR_CALIBRATION: &str = "DELETE FROM __beaver_vector_calibration__
+     WHERE collection COLLATE BINARY=? AND k=?";
+const SAVE_CALIBRATION: &str = "INSERT INTO __beaver_vector_calibration__
+     (collection, k, ef, recall, recall_sd, p95_us, samples, measured_at, count_at)
+     VALUES (?,?,?,?,?,?,?,?,?)";
 
 impl Vectors {
     fn new(owner: Owner, name: &str, options: VectorOptions) -> Result<Self> {
@@ -385,12 +423,7 @@ impl Vectors {
         let wanted = id.to_owned();
         let fallback = self.options.metric;
         self.operate(true, move |c, name, _| {
-            if c.execute(
-                "DELETE FROM __beaver_vectors__
-                 WHERE collection COLLATE BINARY=? AND item_id COLLATE BINARY=?",
-                params![name, wanted],
-            )? == 0
-            {
+            if c.execute(DELETE_ITEM, params![name, wanted])? == 0 {
                 return Err(Error::Missing(wanted));
             }
             if let Some(config) = effective_config(c, name, fallback)? {
@@ -405,12 +438,8 @@ impl Vectors {
     pub async fn contains(&self, id: &str) -> Result<bool> {
         let wanted = id.to_owned();
         self.operate(false, move |c, name, _| {
-            Ok(c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM __beaver_vectors__
-                 WHERE collection COLLATE BINARY=? AND item_id COLLATE BINARY=?)",
-                params![name, wanted],
-                |row| row.get(0),
-            )?)
+            let found = c.query_row(CONTAINS, params![name, wanted], |row| row.get(0))?;
+            Ok(found)
         })
         .await
     }
@@ -421,17 +450,8 @@ impl Vectors {
 
     pub async fn clear(&self) -> Result<()> {
         self.operate(true, |c, name, _| {
-            c.execute(
-                "DELETE FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?",
-                [name],
-            )?;
-            if count(c, name)? != 0 {
-                return Err(Error::Invalid("vector clear left rows behind".into()));
-            }
-            c.execute(
-                "DELETE FROM __beaver_vector_nodes__ WHERE collection COLLATE BINARY=?",
-                [name],
-            )?;
+            c.execute(CLEAR_VALUES, [name])?;
+            c.execute(CLEAR_NODES, [name])?;
             forget(c, name);
             Ok(())
         })
@@ -607,15 +627,9 @@ fn build_index(
         config.seed,
     )
     .map_err(|error| Error::Invalid(format!("cannot build the vector index: {error}")))?;
-    c.execute(
-        "DELETE FROM __beaver_vector_nodes__ WHERE collection COLLATE BINARY=?",
-        [name],
-    )?;
+    c.execute(CLEAR_NODES, [name])?;
     {
-        let mut statement = c.prepare_cached(
-            "SELECT item_id, vector FROM __beaver_vectors__
-             WHERE collection COLLATE BINARY=? ORDER BY item_id",
-        )?;
+        let mut statement = c.prepare_cached(ITEMS)?;
         let mut rows = statement.query([name])?;
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
@@ -648,9 +662,7 @@ fn code_scale(c: &Connection, name: &str, config: &Config) -> Result<f32> {
     // Always from the data: a normalised vector has components far below 1,
     // and a fixed 1/127 would spend five of the eight code bits on values that
     // never occur, which is enough noise to lose near-ties.
-    let mut statement = c.prepare_cached(
-        "SELECT vector FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?",
-    )?;
+    let mut statement = c.prepare_cached(SCALE_ROWS)?;
     let mut rows = statement.query([name])?;
     let mut worst = 0.0f32;
     while let Some(row) = rows.next()? {
@@ -677,10 +689,7 @@ fn normalize(metric: Metric, vector: &[f32]) -> Vec<f32> {
 }
 
 fn write_nodes(c: &Connection, name: &str, graph: &Graph) -> Result<()> {
-    let mut statement = c.prepare_cached(
-        "INSERT OR REPLACE INTO __beaver_vector_nodes__
-         (collection, node, item_id, level, links, code, deleted) VALUES (?,?,?,?,?,?,0)",
-    )?;
+    let mut statement = c.prepare_cached(NODE_ROW)?;
     for (index, node) in graph.nodes.iter().enumerate() {
         let links = encode_links(node);
         let code = graph.bytes_of(index as u32);
@@ -697,16 +706,13 @@ fn write_nodes(c: &Connection, name: &str, graph: &Graph) -> Result<()> {
 }
 
 fn save_progress(c: &Connection, name: &str, graph: &Graph, _scale: f32) -> Result<()> {
-    c.execute(
-        "UPDATE __beaver_vector_config__
-         SET next_node=?, code_scale=?, precision=? WHERE collection COLLATE BINARY=?",
-        params![
-            graph.len() as i64,
-            f64::from(graph.scale()),
-            graph.precision().as_str(),
-            name
-        ],
-    )?;
+    let values = params![
+        graph.len() as i64,
+        f64::from(graph.scale()),
+        graph.precision().as_str(),
+        name
+    ];
+    c.execute(PROGRESS, values)?;
     Ok(())
 }
 
@@ -763,10 +769,7 @@ fn graph_for(c: &Connection, name: &str, config: &Config) -> Result<Arc<Mutex<Gr
 }
 
 fn load_graph(c: &Connection, name: &str, config: &Config) -> Result<Graph> {
-    let mut statement = c.prepare_cached(
-        "SELECT node, item_id, level, links, code, deleted FROM __beaver_vector_nodes__
-         WHERE collection COLLATE BINARY=? ORDER BY node",
-    )?;
+    let mut statement = c.prepare_cached(GRAPH_ROWS)?;
     let mut rows = statement.query([name])?;
     let mut nodes = Vec::new();
     let mut items = Vec::new();
@@ -849,10 +852,7 @@ fn maintain_insert(
     let mut touched = graph.touched().to_vec();
     touched.sort_unstable();
     touched.dedup();
-    let mut statement = c.prepare_cached(
-        "INSERT OR REPLACE INTO __beaver_vector_nodes__
-         (collection, node, item_id, level, links, code, deleted) VALUES (?,?,?,?,?,?,0)",
-    )?;
+    let mut statement = c.prepare_cached(NODE_ROW)?;
     for node in touched {
         let level = graph.nodes[node as usize].level;
         let links = encode_links(&graph.nodes[node as usize]);
@@ -866,10 +866,7 @@ fn maintain_insert(
             code
         ])?;
     }
-    c.execute(
-        "UPDATE __beaver_vector_config__ SET next_node=? WHERE collection COLLATE BINARY=?",
-        params![graph.len() as i64, name],
-    )?;
+    c.execute(NEXT_NODE, params![graph.len() as i64, name])?;
     Ok(())
 }
 
@@ -886,11 +883,7 @@ fn retire(c: &Connection, name: &str, graph: &mut Graph, id: &str) -> Result<()>
     let Some(node) = node else {
         return Ok(());
     };
-    c.execute(
-        "UPDATE __beaver_vector_nodes__ SET deleted=1
-         WHERE collection COLLATE BINARY=? AND node=?",
-        params![name, node],
-    )?;
+    c.execute(RETIRE_NODE, params![name, node])?;
     graph.delete(node as u32)?;
     Ok(())
 }
@@ -1009,21 +1002,18 @@ fn write_vector(
                     )));
                 }
             }
-            insert_config(
-                c,
-                name,
-                &Config {
-                    dim: vector.len(),
-                    metric: options.metric,
-                    m: options.m,
-                    ef_construction: options.ef_construction,
-                    seed: seed_of(name),
-                    next_node: 1,
-                    exact_bytes: options.exact_bytes,
-                    code_scale: 0.0,
-                    precision: Precision::I8,
-                },
-            )?;
+            let config = Config {
+                dim: vector.len(),
+                metric: options.metric,
+                m: options.m,
+                ef_construction: options.ef_construction,
+                seed: seed_of(name),
+                next_node: 1,
+                exact_bytes: options.exact_bytes,
+                code_scale: 0.0,
+                precision: Precision::I8,
+            };
+            insert_config(c, name, &config)?;
         }
     }
     if c.prepare_cached(INSERT)?
@@ -1210,10 +1200,7 @@ fn sample_queries(
     samples: usize,
     flag: &AtomicFlag,
 ) -> Result<Vec<Vec<f32>>> {
-    let mut statement = c.prepare_cached(
-        "SELECT vector FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?
-         ORDER BY item_id LIMIT 1 OFFSET ?",
-    )?;
+    let mut statement = c.prepare_cached(SAMPLE_QUERY)?;
     let mut queries = Vec::with_capacity(samples);
     let total = count(c, name)? as usize;
     for index in 0..samples {
@@ -1236,9 +1223,7 @@ fn ground_truth(
     flag: &AtomicFlag,
 ) -> Result<Vec<Vec<String>>> {
     let mut best: Vec<Vec<(f32, String)>> = vec![Vec::with_capacity(k + 1); queries.len()];
-    let mut statement = c.prepare_cached(
-        "SELECT item_id, vector FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?",
-    )?;
+    let mut statement = c.prepare_cached(GROUND_ROWS)?;
     let mut rows = statement.query([name])?;
     while let Some(row) = rows.next()? {
         check_cancel(flag)?;
@@ -1277,16 +1262,8 @@ fn save_calibration(
     points: &[CalibrationPoint],
     count_at: u64,
 ) -> Result<()> {
-    c.execute(
-        "DELETE FROM __beaver_vector_calibration__
-         WHERE collection COLLATE BINARY=? AND k=?",
-        params![name, k as i64],
-    )?;
-    let mut statement = c.prepare_cached(
-        "INSERT INTO __beaver_vector_calibration__
-         (collection, k, ef, recall, recall_sd, p95_us, samples, measured_at, count_at)
-         VALUES (?,?,?,?,?,?,?,?,?)",
-    )?;
+    c.execute(CLEAR_CALIBRATION, params![name, k as i64])?;
+    let mut statement = c.prepare_cached(SAVE_CALIBRATION)?;
     for point in points {
         statement.execute(params![
             name,
@@ -1314,17 +1291,10 @@ fn width_for(
     target: Option<f32>,
 ) -> Result<(usize, Option<f32>, bool)> {
     let Some(target) = target else {
-        return Ok((search_width(&Near::k(k), k), None, false));
+        return Ok((search_width(k), None, false));
     };
-    let mut statement = c.prepare_cached(
-        "SELECT ef, recall, recall_sd, samples FROM __beaver_vector_calibration__
-         WHERE collection COLLATE BINARY=? AND k=? ORDER BY ef",
-    )?;
-    let mut rows = statement.query(params![name, k as i64]).map_err(|_| {
-        Error::Missing(format!(
-            "vector calibration: call calibrate(k={k}) on {name:?} first"
-        ))
-    })?;
+    let mut statement = c.prepare_cached(CALIBRATION_POINTS)?;
+    let mut rows = statement.query(params![name, k as i64])?;
     let mut measured: Vec<(usize, f32, f32, usize)> = Vec::new();
     while let Some(row) = rows.next()? {
         measured.push((
@@ -1349,18 +1319,10 @@ fn width_for(
     Ok((ef, Some(recall), true))
 }
 
-/// The width a caller's recall target asks for, before any measurement. The
-/// ladder in the next slice replaces this curve with one measured on the data.
-fn search_width(options: &Near, k: usize) -> usize {
-    let base = match options.recall {
-        None => (k * 8).max(64),
-        Some(recall) => {
-            let recall = recall.clamp(0.5, 0.999);
-            let width = 32.0 * 16f32.powf((recall - 0.8) / 0.2);
-            (width.round() as usize).max(k)
-        }
-    };
-    base.min(1024)
+/// The width a plain `k` asks for. A recall target never lands here: it needs
+/// a measured curve, which `width_for` requires.
+fn search_width(k: usize) -> usize {
+    (k * 8).max(64).min(1024)
 }
 
 fn graph_search(
@@ -1402,11 +1364,11 @@ fn graph_search(
                 "vector index for {name:?} has no live node; call create_index()"
             )));
         }
-        let Some(found) = graph.search(&query, ef, probe) else {
-            return Err(Error::Missing(format!(
-                "vector index for {name:?} has no entry point; call create_index()"
-            )));
-        };
+        // A graph with a live node always has an entry point: the first insert
+        // sets it and a restore derives it from the rows.
+        let found = graph
+            .search(&query, ef, probe)
+            .expect("a live graph has an entry point");
         let visited = graph.last_visited;
         let items = found
             .iter()
@@ -1639,10 +1601,7 @@ fn filtered_scan(
 
 fn metadata_for(c: &Connection, name: &str, ids: &[String]) -> Result<Vec<Option<String>>> {
     let mut found = Vec::with_capacity(ids.len());
-    let mut statement = c.prepare_cached(
-        "SELECT metadata FROM __beaver_vectors__
-         WHERE collection COLLATE BINARY=? AND item_id COLLATE BINARY=?",
-    )?;
+    let mut statement = c.prepare_cached(METADATA)?;
     for id in ids {
         let metadata: Option<String> = statement
             .query_row(params![name, id], |row| row.get(0))
@@ -1654,23 +1613,17 @@ fn metadata_for(c: &Connection, name: &str, ids: &[String]) -> Result<Vec<Option
 }
 
 fn count(c: &Connection, name: &str) -> Result<u64> {
-    Ok(c.query_row(
-        "SELECT count(*) FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?",
-        [name],
-        |row| row.get::<_, i64>(0),
-    )? as u64)
+    let total: i64 = c.query_row(COUNT, [name], |row| row.get(0))?;
+    Ok(total as u64)
 }
 
 fn nodes(c: &Connection, name: &str, deleted: bool) -> Result<u64> {
     if !table_exists(c, "__beaver_vector_nodes__")? {
         return Ok(0);
     }
-    Ok(c.query_row(
-        "SELECT count(*) FROM __beaver_vector_nodes__
-         WHERE collection COLLATE BINARY=? AND deleted=?",
-        params![name, if deleted { 1 } else { 0 }],
-        |row| row.get::<_, i64>(0),
-    )? as u64)
+    let values = params![name, if deleted { 1 } else { 0 }];
+    let total: i64 = c.query_row(NODES_COUNT, values, |row| row.get(0))?;
+    Ok(total as u64)
 }
 
 fn table_exists(c: &Connection, name: &str) -> Result<bool> {
@@ -1724,7 +1677,7 @@ fn infer_dim(c: &Connection, name: &str) -> Result<Option<usize>> {
 }
 
 fn insert_config(c: &Connection, name: &str, config: &Config) -> Result<()> {
-    c.prepare_cached(CREATE_CONFIG)?.execute(params![
+    let values = params![
         name,
         config.dim as i64,
         config.metric.as_str(),
@@ -1735,7 +1688,8 @@ fn insert_config(c: &Connection, name: &str, config: &Config) -> Result<()> {
         config.exact_bytes as i64,
         f64::from(config.code_scale),
         config.precision.as_str(),
-    ])?;
+    ];
+    c.prepare_cached(CREATE_CONFIG)?.execute(values)?;
     Ok(())
 }
 
@@ -1888,12 +1842,16 @@ impl Cache {
         self.order.push_back(key.clone());
         self.entries.insert(key, (value, bytes, version));
         while self.total > budget {
-            let Some(oldest) = self.order.pop_front() else {
-                break;
-            };
-            if let Some((_, dropped, _)) = self.entries.remove(&oldest) {
-                self.total -= dropped;
-            }
+            // Order and entries are written together, so both pops find theirs.
+            let oldest = self
+                .order
+                .pop_front()
+                .expect("the cache order matches its entries");
+            let (_, dropped, _) = self
+                .entries
+                .remove(&oldest)
+                .expect("the cache order matches its entries");
+            self.total -= dropped;
         }
     }
 
@@ -1913,15 +1871,14 @@ fn cache() -> &'static Mutex<Cache> {
 }
 
 fn database_path(c: &Connection) -> Result<String> {
-    let mut statement = c.prepare_cached("PRAGMA database_list")?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        let schema: String = row.get(1)?;
-        if schema == "main" {
-            return Ok(row.get::<_, Option<String>>(2)?.unwrap_or_default());
-        }
-    }
-    Ok(String::new())
+    let path: Option<String> = c
+        .query_row(
+            "SELECT coalesce(file,'') FROM pragma_database_list WHERE name='main'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(path.unwrap_or_default())
 }
 
 fn data_version(c: &Connection) -> Result<i64> {
@@ -1931,13 +1888,12 @@ fn data_version(c: &Connection) -> Result<i64> {
 /// Drop a collection's arena after a write. The graph tier keeps its own cache
 /// in a later slice; at this stage the values are all there is.
 fn forget(c: &Connection, name: &str) {
-    if let Ok(path) = database_path(c) {
-        if !path.is_empty() {
-            cache()
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .remove(&(path, name.to_owned()));
-        }
+    let path = database_path(c).unwrap_or_default();
+    if !path.is_empty() {
+        cache()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&(path, name.to_owned()));
     }
 }
 
@@ -2000,10 +1956,7 @@ fn arena_for(c: &Connection, name: &str, config: &Config) -> Result<Arc<Arena>> 
 }
 
 fn load_rows(c: &Connection, name: &str, config: &Config, version: i64) -> Result<Arena> {
-    let mut statement = c.prepare_cached(
-        "SELECT item_id, vector FROM __beaver_vectors__
-         WHERE collection COLLATE BINARY=? ORDER BY item_id",
-    )?;
+    let mut statement = c.prepare_cached(ITEMS)?;
     let mut rows = statement.query([name])?;
     let mut ids = Vec::new();
     let mut values = Vec::new();

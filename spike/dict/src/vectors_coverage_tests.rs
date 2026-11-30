@@ -886,3 +886,859 @@ async fn a_walk_that_keeps_too_few_falls_back_to_the_scan() {
     assert!(found.hits.iter().all(|hit| hit.id.starts_with("far")));
     assert!(!found.stats.filter_walk);
 }
+
+// --- the branches the coverage gate found -----------------------------------
+
+use super::{
+    code_scale, decode, infer_dim, load_config, load_graph, nodes, normalize, precision_for,
+    Arena, Cache, Candidate, Config, Precision, TopK,
+};
+use crate::vector_graph::encode_links;
+use rusqlite::{params, OpenFlags};
+
+#[test]
+fn metric_names_parse_and_refuse_unknown_ones() {
+    assert_eq!(Metric::parse("euclidean").unwrap(), Metric::Euclid);
+    assert_eq!(Metric::parse("cos").unwrap(), Metric::Cosine);
+    assert_eq!(Metric::parse("dot").unwrap(), Metric::InnerProduct);
+    let error = Metric::parse("hamming").unwrap_err();
+    assert!(format!("{error}").contains("unknown vector metric"));
+}
+
+#[tokio::test]
+async fn a_session_exposes_the_same_vector_collection() {
+    let db = database().await;
+    let session = db.session(Some(true)).await.unwrap();
+    let v = session.vectors("emb").unwrap();
+    assert_eq!(v.name(), "emb");
+    v.set("a", vec![1.0, 0.0]).await.unwrap();
+    assert_eq!(v.get("a").await.unwrap(), vec![1.0, 0.0]);
+    let opened = session
+        .vectors_with(
+            "emb2",
+            VectorOptions {
+                dim: Some(2),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(opened.name(), "emb2");
+    opened.set("b", vec![0.0, 1.0]).await.unwrap();
+    assert_eq!(opened.count().await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn set_many_batches_a_load_and_checks_every_row() {
+    let db = database().await;
+    let v = db.vectors("emb").unwrap();
+    assert_eq!(v.set_many(Vec::new()).await.unwrap(), 0);
+    let error = v
+        .set_many(vec![("a".into(), vec![1.0, 0.0]), ("b".into(), vec![1.0])])
+        .await
+        .unwrap_err();
+    assert!(format!("{error}").contains("holds 2 dimensions, got 1"));
+    assert_eq!(v.count().await.unwrap(), 0);
+    let error = v
+        .set_many(vec![("zero".into(), vec![0.0, 0.0])])
+        .await
+        .unwrap_err();
+    assert!(format!("{error}").contains("nonzero vector"));
+    let count = v
+        .set_many(vec![
+            ("a".into(), vec![1.0, 0.0]),
+            ("b".into(), vec![0.0, 1.0]),
+        ])
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(v.count().await.unwrap(), 2);
+    assert_eq!(v.get("b").await.unwrap(), vec![0.0, 1.0]);
+}
+
+#[tokio::test]
+async fn set_many_respects_the_opened_dimension() {
+    let db = database().await;
+    let v = db
+        .vectors_with(
+            "emb",
+            VectorOptions {
+                dim: Some(3),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let error = v
+        .set_many(vec![("a".into(), vec![1.0, 0.0])])
+        .await
+        .unwrap_err();
+    assert!(format!("{error}").contains("was opened with 3 dimensions"));
+    let count = v
+        .set_many(vec![("a".into(), vec![1.0, 0.0, 0.0])])
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn set_many_maintains_an_existing_index() {
+    let (_db, v) = indexed(50, 4).await;
+    let count = v
+        .set_many(vec![
+            ("bulk-a".into(), vec![0.2, 0.2, 0.2, 0.2]),
+            ("bulk-b".into(), vec![0.4, 0.1, 0.0, 0.0]),
+        ])
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+    let found = v
+        .near(vec![0.2f32, 0.2, 0.2, 0.2], Near::k(1))
+        .await
+        .unwrap();
+    assert!(found.hits[0].id.starts_with("bulk"));
+    assert_eq!(v.stats().await.unwrap().indexed, 52);
+}
+
+fn legacy_file(path: &str, rows: &[(&str, Vec<u8>)], lsh: bool) {
+    let c = Connection::open(path).unwrap();
+    c.execute_batch(
+        "CREATE TABLE __beaver_vectors__(
+             collection TEXT NOT NULL, item_id TEXT NOT NULL,
+             vector BLOB NOT NULL, metadata TEXT,
+             PRIMARY KEY (collection, item_id));",
+    )
+    .unwrap();
+    if lsh {
+        c.execute_batch(
+            "CREATE TABLE __beaver_lsh_config__(
+                 collection TEXT PRIMARY KEY, hyperplanes BLOB NOT NULL);",
+        )
+        .unwrap();
+    }
+    for (id, bytes) in rows {
+        c.execute(
+            "INSERT INTO __beaver_vectors__ (collection, item_id, vector, metadata)
+             VALUES ('emb', ?1, ?2, NULL)",
+            params![id, bytes],
+        )
+        .unwrap();
+    }
+}
+
+fn floats(values: &[f32]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for value in values {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes
+}
+
+#[tokio::test]
+async fn delete_empties_a_legacy_collection_one_row_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir);
+    legacy_file(
+        &path,
+        &[("a", floats(&[1.0, 0.0])), ("b", floats(&[0.0, 1.0]))],
+        false,
+    );
+    let db = Database::open(path).await.unwrap();
+    let v = db.vectors("emb").unwrap();
+    v.delete("a").await.unwrap();
+    assert_eq!(v.count().await.unwrap(), 1);
+    // The last row goes with no configuration left to infer from.
+    v.delete("b").await.unwrap();
+    assert_eq!(v.count().await.unwrap(), 0);
+    assert!(matches!(v.delete("b").await, Err(Error::Missing(_))));
+}
+
+#[tokio::test]
+async fn an_empty_query_is_refused() {
+    let db = database().await;
+    assert!(matches!(
+        db.vectors("emb").unwrap().near(Vec::new(), Near::k(1)).await,
+        Err(Error::Invalid(_))
+    ));
+}
+
+#[tokio::test]
+async fn an_index_without_values_or_a_dimension_names_the_gap() {
+    let db = database().await;
+    let error = db.vectors("emb").unwrap().create_index().await.unwrap_err();
+    assert!(format!("{error}").contains("no vector to take a dimension from"));
+}
+
+#[tokio::test]
+async fn a_build_above_the_arena_budget_codes_the_values_and_refuses_a_short_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir);
+    let db = Database::open(path).await.unwrap();
+    {
+        let guard = db.connection.lock().await;
+        guard
+            .execute(
+                "INSERT INTO __beaver_vector_config__
+                 (collection, dim, metric, m, ef_construction, seed, next_node,
+                  exact_bytes, code_scale, precision)
+                 VALUES ('emb', 65536, 'euclid', 16, 200, 1, 1, 8, 0.0, 'i8')",
+                [],
+            )
+            .unwrap();
+        guard.execute_batch("BEGIN").unwrap();
+        // 2_049 rows of four bytes each: 2_048 rows fit the float32 arena
+        // exactly, so this build is the first that has to code the values.
+        for index in 0..2049 {
+            guard
+                .execute(
+                    "INSERT INTO __beaver_vectors__ (collection, item_id, vector, metadata)
+                     VALUES ('emb', ?1, ?2, NULL)",
+                    params![format!("raw{index:05}"), vec![0u8; 4]],
+                )
+                .unwrap();
+        }
+        guard.execute_batch("COMMIT").unwrap();
+    }
+    let v = db.vectors("emb").unwrap();
+    let error = v.create_index().await.unwrap_err();
+    assert!(format!("{error}").contains("expected 262144"));
+}
+
+#[test]
+fn the_code_scale_follows_the_values_or_defaults_when_empty() {
+    let c = Connection::open_in_memory().unwrap();
+    c.execute_batch(
+        "CREATE TABLE __beaver_vectors__(
+             collection TEXT, item_id TEXT, vector BLOB)",
+    )
+    .unwrap();
+    let config = Config {
+        dim: 2,
+        metric: Metric::Euclid,
+        m: 16,
+        ef_construction: 200,
+        seed: 1,
+        next_node: 1,
+        exact_bytes: 0,
+        code_scale: 0.0,
+        precision: Precision::I8,
+    };
+    assert_eq!(code_scale(&c, "emb", &config).unwrap(), 1.0 / 127.0);
+    c.execute(
+        "INSERT INTO __beaver_vectors__ VALUES ('emb', 'a', ?1)",
+        [floats(&[3.0, -1.0])],
+    )
+    .unwrap();
+    assert_eq!(code_scale(&c, "emb", &config).unwrap(), 3.0 / 127.0);
+}
+
+#[test]
+fn the_arena_precision_follows_the_float32_budget() {
+    assert_eq!(precision_for(1, 1), Precision::F32);
+    assert_eq!(precision_for(2000, 70_000), Precision::I8);
+}
+
+#[test]
+fn normalisation_keeps_a_zero_vector_and_decoding_refuses_partial_floats() {
+    assert_eq!(normalize(Metric::Cosine, &[0.0, 0.0]), vec![0.0, 0.0]);
+    assert!(matches!(decode(&[]), Err(Error::Invalid(_))));
+    assert!(matches!(decode(&[1, 2, 3]), Err(Error::Invalid(_))));
+}
+
+#[test]
+fn the_helpers_survive_a_connection_without_the_vector_tables() {
+    let c = Connection::open_in_memory().unwrap();
+    assert_eq!(nodes(&c, "emb", false).unwrap(), 0);
+    assert!(infer_dim(&c, "emb").unwrap().is_none());
+    assert!(load_config(&c, "emb").unwrap().is_none());
+    assert_eq!(super::database_path(&c).unwrap(), "");
+}
+
+#[tokio::test]
+async fn a_write_adopts_a_legacy_collection_with_a_configuration() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir);
+    legacy_file(&path, &[("old", floats(&[1.0, 0.0]))], false);
+    let db = Database::open(path).await.unwrap();
+    let v = db.vectors("emb").unwrap();
+    v.set("new", vec![0.0, 1.0]).await.unwrap();
+    let config = v.config().await.unwrap();
+    assert_eq!(config.dim, 2);
+    assert_eq!(v.count().await.unwrap(), 2);
+    assert!(matches!(v.set("short", vec![1.0]).await, Err(Error::Invalid(_))));
+}
+
+#[tokio::test]
+async fn a_write_the_table_ignores_is_reported() {
+    let db = database().await;
+    let v = db.vectors("emb").unwrap();
+    v.set("a", vec![1.0, 0.0]).await.unwrap();
+    {
+        let guard = db.connection.lock().await;
+        guard
+            .execute_batch(
+                "CREATE TRIGGER skip_vector BEFORE INSERT ON __beaver_vectors__
+                 BEGIN SELECT RAISE(IGNORE); END;",
+            )
+            .unwrap();
+    }
+    let error = v.set("b", vec![0.0, 1.0]).await.unwrap_err();
+    assert!(format!("{error}").contains("vector was not stored"));
+}
+
+#[tokio::test]
+async fn calibrating_a_collection_that_is_not_there_names_it() {
+    let db = database().await;
+    let error = db.vectors("emb").unwrap().calibrate(1, 4).await.unwrap_err();
+    assert!(format!("{error}").contains("vector collection"));
+}
+
+#[tokio::test]
+async fn calibrating_with_k_above_the_row_count_is_refused() {
+    let db = database().await;
+    let v = db
+        .vectors_with(
+            "emb",
+            VectorOptions {
+                exact_bytes: 8,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for index in 0..4 {
+        v.set(&format!("v{index}"), vec![1.0, index as f32])
+            .await
+            .unwrap();
+    }
+    let error = v.calibrate(10, 4).await.unwrap_err();
+    assert!(format!("{error}").contains("fewer than k=10"));
+}
+
+#[tokio::test]
+async fn a_filter_that_matches_nothing_ends_the_walk_early() {
+    let (_db, v) = indexed(60, 4).await;
+    let none = v
+        .near(
+            vec![0.1f32; 4],
+            Near::filtered(5, vec![eq("tag", json!("none"))]),
+        )
+        .await
+        .unwrap();
+    assert!(none.hits.is_empty());
+    assert!(!none.stats.exact);
+    assert_eq!(none.stats.visited, 0);
+}
+
+#[tokio::test]
+async fn a_filter_below_one_percent_scans_instead_of_walking() {
+    let db = database().await;
+    let v = db
+        .vectors_with(
+            "emb",
+            VectorOptions {
+                exact_bytes: 8,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for index in 0..200 {
+        let tag = if index == 0 { "rare" } else { "common" };
+        v.set_with(
+            &format!("v{index:03}"),
+            vec![1.0, index as f32 / 1000.0],
+            Some(format!("{{\"tag\":\"{tag}\"}}")),
+        )
+        .await
+        .unwrap();
+    }
+    v.create_index().await.unwrap();
+    let found = v
+        .near(
+            vec![1.0f32, 0.0],
+            Near::filtered(1, vec![eq("tag", json!("rare"))]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(found.hits.len(), 1);
+    assert!(found.stats.exact);
+    assert!(!found.stats.filter_walk);
+}
+
+#[tokio::test]
+async fn a_walk_outside_the_filter_falls_back_to_the_scan_above_the_byte_rule() {
+    let db = database().await;
+    let v = db
+        .vectors_with(
+            "emb",
+            VectorOptions {
+                dim: Some(16_384),
+                exact_bytes: 8,
+                m: 4,
+                ef_construction: 24,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let camp = |first: f32, index: usize| {
+        let mut vector = vec![0.0f32; 16_384];
+        vector[0] = first;
+        vector[1] = index as f32 / 10_000.0;
+        vector
+    };
+    for index in 0..130 {
+        v.set_with(
+            &format!("far{index:05}"),
+            camp(-1.0, index),
+            Some("{\"camp\":\"far\"}".to_owned()),
+        )
+        .await
+        .unwrap();
+        v.set_with(
+            &format!("near{index:05}"),
+            camp(1.0, index),
+            Some("{\"camp\":\"near\"}".to_owned()),
+        )
+        .await
+        .unwrap();
+    }
+    v.create_index().await.unwrap();
+    let mut query = vec![0.0f32; 16_384];
+    query[0] = 1.0;
+    let found = v
+        .near(query, Near::filtered(5, vec![eq("camp", json!("far"))]))
+        .await
+        .unwrap();
+    assert_eq!(found.hits.len(), 5);
+    assert!(found.hits.iter().all(|hit| hit.id.starts_with("far")));
+    assert!(!found.stats.filter_walk);
+}
+
+#[tokio::test]
+async fn a_filtered_scan_refuses_a_short_row() {
+    let db = database().await;
+    let v = db.vectors("emb").unwrap();
+    v.set_with("good", vec![1.0, 0.0], Some("{\"tag\":\"x\"}".to_owned()))
+        .await
+        .unwrap();
+    {
+        let guard = db.connection.lock().await;
+        guard
+            .execute(
+                "INSERT INTO __beaver_vectors__ (collection, item_id, vector, metadata)
+                 VALUES ('emb', 'bad', ?1, '{\"tag\":\"x\"}')",
+                [vec![0u8; 4]],
+            )
+            .unwrap();
+    }
+    let error = v
+        .near(vec![1.0f32, 0.0], Near::filtered(2, vec![eq("tag", json!("x"))]))
+        .await
+        .unwrap_err();
+    assert!(format!("{error}").contains("has 1 dimensions, expected 2"));
+}
+
+#[tokio::test]
+async fn an_arena_row_with_the_wrong_length_is_refused() {
+    let db = database().await;
+    let v = db.vectors("emb").unwrap();
+    v.set("good", vec![1.0, 0.0]).await.unwrap();
+    {
+        let guard = db.connection.lock().await;
+        guard
+            .execute(
+                "INSERT INTO __beaver_vectors__ (collection, item_id, vector, metadata)
+                 VALUES ('emb', 'bad', ?1, NULL)",
+                [vec![0u8; 4]],
+            )
+            .unwrap();
+    }
+    let error = v.near(vec![1.0f32, 0.0], Near::k(1)).await.unwrap_err();
+    assert!(format!("{error}").contains("has 4 bytes, expected 8"));
+}
+
+#[tokio::test]
+async fn an_arena_row_of_zeros_is_kept_as_is() {
+    let db = database().await;
+    let v = db.vectors("emb").unwrap();
+    v.set("good", vec![1.0, 0.0]).await.unwrap();
+    {
+        let guard = db.connection.lock().await;
+        guard
+            .execute(
+                "INSERT INTO __beaver_vectors__ (collection, item_id, vector, metadata)
+                 VALUES ('emb', 'zero', ?1, NULL)",
+                [vec![0u8; 8]],
+            )
+            .unwrap();
+    }
+    let found = v.near(vec![1.0f32, 0.0], Near::k(3)).await.unwrap();
+    assert!(found.hits.iter().any(|hit| hit.id == "zero"));
+}
+
+#[tokio::test]
+async fn a_legacy_row_that_is_not_whole_floats_names_the_problem() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir);
+    legacy_file(&path, &[("a", vec![1, 2, 3])], false);
+    let db = Database::open(path).await.unwrap();
+    let error = db.vectors("emb").unwrap().stats().await.unwrap_err();
+    assert!(format!("{error}").contains("not a multiple of 4"));
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir);
+    legacy_file(&path, &[("a", Vec::new())], false);
+    let db = Database::open(path).await.unwrap();
+    let error = db.vectors("emb").unwrap().stats().await.unwrap_err();
+    assert!(format!("{error}").contains("not a multiple of 4"));
+}
+
+#[test]
+fn the_cache_evicts_the_oldest_entry_over_its_budget() {
+    let mut cache = Cache::new();
+    let key = |name: &str| ("db".to_owned(), name.to_owned());
+    let arena = |bytes, version| Arena {
+        ids: vec!["a".into()],
+        values: vec![1.0],
+        bytes,
+        version,
+    };
+    cache.put_values(key("a"), arena(10, 1), 15);
+    cache.put_values(key("b"), arena(10, 1), 15);
+    assert!(cache.get_values(&key("a"), 1).is_none());
+    assert!(cache.get_values(&key("b"), 1).is_some());
+    assert_eq!(cache.total, 10);
+}
+
+#[tokio::test]
+async fn a_foreign_commit_invalidates_the_cached_arena() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir);
+    let db = Database::open(path.clone()).await.unwrap();
+    let v = db.vectors("emb").unwrap();
+    for index in 0..5 {
+        v.set(&format!("v{index}"), vec![1.0, index as f32])
+            .await
+            .unwrap();
+    }
+    v.near(vec![1.0f32, 0.0], Near::k(1)).await.unwrap();
+    let raw = Connection::open(&path).unwrap();
+    raw.execute(
+        "INSERT INTO __beaver_vectors__ (collection, item_id, vector, metadata)
+         VALUES ('emb', 'raw', ?1, NULL)",
+        [floats(&[0.5, 0.5])],
+    )
+    .unwrap();
+    let found = v.near(vec![0.5f32, 0.5], Near::k(1)).await.unwrap();
+    assert_eq!(found.hits[0].id, "raw");
+}
+
+#[tokio::test]
+async fn a_foreign_commit_invalidates_the_cached_graph() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir);
+    let db = Database::open(path.clone()).await.unwrap();
+    let v = db
+        .vectors_with(
+            "emb",
+            VectorOptions {
+                dim: Some(4),
+                exact_bytes: 8,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for (id, vector) in random_vectors(40, 4, 8) {
+        v.set(&id, vector).await.unwrap();
+    }
+    v.create_index().await.unwrap();
+    v.near(vec![0.2f32, 0.1, -0.3, 0.4], Near::k(2)).await.unwrap();
+    let raw = Connection::open(&path).unwrap();
+    raw.execute_batch(
+        "CREATE TABLE IF NOT EXISTS scratch(x);
+         INSERT INTO scratch VALUES (1);",
+    )
+    .unwrap();
+    let found = v.near(vec![0.2f32, 0.1, -0.3, 0.4], Near::k(2)).await.unwrap();
+    assert_eq!(found.hits.len(), 2);
+}
+
+#[tokio::test]
+async fn a_second_search_reads_the_count_from_the_arena() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir);
+    let db = Database::open(path).await.unwrap();
+    let v = db.vectors("emb").unwrap();
+    v.set("a", vec![1.0, 0.0]).await.unwrap();
+    v.set("b", vec![0.0, 1.0]).await.unwrap();
+    assert_eq!(v.near(vec![1.0f32, 0.0], Near::k(1)).await.unwrap().hits.len(), 1);
+    assert_eq!(v.near(vec![1.0f32, 0.0], Near::k(2)).await.unwrap().hits.len(), 2);
+    assert!(v.stats().await.unwrap().arena_bytes > 0);
+}
+
+#[test]
+fn ties_in_the_top_k_are_broken_by_id() {
+    let mut top = TopK::new(2);
+    top.push(1.0, "b");
+    top.push(1.0, "c");
+    top.push(1.0, "a");
+    top.push(0.0, "z");
+    let ranked = top.into_sorted();
+    let ids: Vec<&str> = ranked.iter().map(|(_, id)| id.as_str()).collect();
+    assert_eq!(ids, vec!["z", "a"]);
+    let left = Candidate {
+        distance: 1.0,
+        id: "a",
+    };
+    let right = Candidate {
+        distance: 1.0,
+        id: "b",
+    };
+    assert!(left == left);
+    assert!(left != right);
+}
+
+#[tokio::test]
+async fn a_graph_row_that_does_not_match_the_configuration_is_refused() {
+    let db = database().await;
+    let v = db
+        .vectors_with(
+            "emb",
+            VectorOptions {
+                dim: Some(2),
+                exact_bytes: 8,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    v.set("a", vec![1.0, 0.0]).await.unwrap();
+    v.set("b", vec![0.0, 1.0]).await.unwrap();
+    v.create_index().await.unwrap();
+    let config = v.config().await.unwrap();
+    let guard = db.connection.lock().await;
+    let insert = |node: i64, item: &str, level: i64, links: &[u8], code: &[u8]| {
+        guard
+            .execute(
+                "INSERT INTO __beaver_vector_nodes__
+                 (collection, node, item_id, level, links, code, deleted)
+                 VALUES ('emb', ?1, ?2, ?3, ?4, ?5, 0)",
+                params![node, item, level, links, code],
+            )
+            .unwrap();
+    };
+    let one_level = encode_links(&crate::vector_graph::Node {
+        level: 0,
+        links: vec![Vec::new()],
+    });
+    guard.execute("DELETE FROM __beaver_vector_nodes__", []).unwrap();
+    insert(1, "a", 0, &one_level, &vec![0u8; 8]);
+    let error = load_graph(&guard, "emb", &config).err().expect("a bad row");
+    assert!(format!("{error}").contains("out of order"));
+
+    guard.execute("DELETE FROM __beaver_vector_nodes__", []).unwrap();
+    insert(0, "a", 0, &one_level, &vec![0u8; 4]);
+    let error = load_graph(&guard, "emb", &config).err().expect("a bad row");
+    assert!(format!("{error}").contains("holds 4 bytes, expected 8"));
+
+    guard.execute("DELETE FROM __beaver_vector_nodes__", []).unwrap();
+    let two_levels = encode_links(&crate::vector_graph::Node {
+        level: 1,
+        links: vec![Vec::new(), Vec::new()],
+    });
+    insert(0, "a", 0, &two_levels, &vec![0u8; 8]);
+    let error = load_graph(&guard, "emb", &config).err().expect("a bad row");
+    assert!(format!("{error}").contains("level disagrees"));
+
+    // An int8 configuration reads its codes one byte per dimension.
+    guard.execute("DELETE FROM __beaver_vector_nodes__", []).unwrap();
+    insert(0, "a", 0, &one_level, &vec![0u8; 2]);
+    let coded = Config {
+        precision: Precision::I8,
+        code_scale: 0.5,
+        ..config.clone()
+    };
+    let graph = load_graph(&guard, "emb", &coded).unwrap();
+    assert_eq!(graph.len(), 1);
+}
+
+#[tokio::test]
+async fn a_read_only_open_reports_the_missing_vector_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir);
+    {
+        let db = Database::open(path.clone()).await.unwrap();
+        db.vectors("emb").unwrap().set("a", vec![1.0, 0.0]).await.unwrap();
+    }
+    {
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(
+            "DROP TABLE __beaver_vectors__;
+             DROP TABLE __beaver_vector_nodes__;
+             DROP TABLE __beaver_vector_calibration__;
+             DROP TABLE __beaver_vector_config__;",
+        )
+        .unwrap();
+    }
+    let c = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    assert!(!crate::initialize(&c, false).unwrap());
+}
+
+#[tokio::test]
+async fn a_read_only_open_reports_a_missing_node_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir);
+    {
+        let db = Database::open(path.clone()).await.unwrap();
+        db.vectors("emb").unwrap().set("a", vec![1.0, 0.0]).await.unwrap();
+    }
+    {
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch("DROP INDEX idx_vector_node_item;").unwrap();
+    }
+    let c = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    assert!(!crate::initialize(&c, false).unwrap());
+}
+
+async fn refused_shape(sql: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir);
+    {
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(sql).unwrap();
+    }
+    match Database::open(path).await {
+        Ok(_) => panic!("the shape must be refused"),
+        Err(error) => {
+            assert!(matches!(error, Error::UnsupportedSchema(_)), "{error}");
+            format!("{error}")
+        }
+    }
+}
+
+const VALUES_DDL: &str = "CREATE TABLE __beaver_vectors__(
+    collection TEXT NOT NULL, item_id TEXT NOT NULL, vector BLOB NOT NULL,
+    metadata TEXT, PRIMARY KEY (collection, item_id))";
+const NODES_DDL: &str = "CREATE TABLE __beaver_vector_nodes__(
+    collection TEXT NOT NULL, node INTEGER NOT NULL, item_id TEXT NOT NULL,
+    level INTEGER NOT NULL, links BLOB NOT NULL, code BLOB NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (collection, node))";
+#[tokio::test]
+async fn a_view_in_place_of_a_table_is_refused() {
+    let error = refused_shape("CREATE VIEW __beaver_vectors__ AS SELECT 1 AS collection").await;
+    assert!(error.contains("is not a table"));
+}
+
+#[tokio::test]
+async fn a_values_primary_key_with_the_wrong_collation_is_refused() {
+    let error = refused_shape(
+        "CREATE TABLE __beaver_vectors__(
+             collection TEXT NOT NULL COLLATE NOCASE, item_id TEXT NOT NULL,
+             vector BLOB NOT NULL, metadata TEXT,
+             PRIMARY KEY (collection, item_id))",
+    )
+    .await;
+    assert!(error.contains("unexpected vector primary key"));
+}
+
+#[tokio::test]
+async fn a_trigger_on_the_values_table_is_refused() {
+    let error = refused_shape(&format!(
+        "{VALUES_DDL};
+         CREATE TRIGGER touch AFTER INSERT ON __beaver_vectors__
+         BEGIN SELECT 1; END;"
+    ))
+    .await;
+    assert!(error.contains("unexpected vector triggers"));
+}
+
+#[tokio::test]
+async fn a_configuration_table_with_the_wrong_columns_is_refused() {
+    let error = refused_shape(
+        "CREATE TABLE __beaver_vector_config__(
+             collection TEXT NOT NULL PRIMARY KEY, dim INTEGER NOT NULL)",
+    )
+    .await;
+    assert!(error.contains("unexpected vector config columns"));
+}
+
+#[tokio::test]
+async fn a_configuration_primary_key_with_the_wrong_collation_is_refused() {
+    let error = refused_shape(&format!(
+        "CREATE TABLE __beaver_vector_config__(
+             collection TEXT NOT NULL COLLATE NOCASE PRIMARY KEY, dim INTEGER NOT NULL,
+             metric TEXT NOT NULL, m INTEGER NOT NULL,
+             ef_construction INTEGER NOT NULL, seed INTEGER NOT NULL,
+             next_node INTEGER NOT NULL, exact_bytes INTEGER NOT NULL,
+             code_scale REAL NOT NULL, precision TEXT NOT NULL)"
+    ))
+    .await;
+    assert!(error.contains("unexpected vector config primary key"));
+}
+
+#[tokio::test]
+async fn a_node_table_with_the_wrong_columns_is_refused() {
+    let error = refused_shape(
+        "CREATE TABLE __beaver_vector_nodes__(
+             collection TEXT NOT NULL, node INTEGER NOT NULL, item_id TEXT NOT NULL,
+             level INTEGER NOT NULL, links BLOB NOT NULL, code BLOB NOT NULL,
+             deleted INTEGER NOT NULL DEFAULT 0, extra TEXT,
+             PRIMARY KEY (collection, node))",
+    )
+    .await;
+    assert!(error.contains("unexpected vector node columns"));
+}
+
+#[tokio::test]
+async fn a_node_primary_key_with_the_wrong_collation_is_refused() {
+    let error = refused_shape(&format!(
+        "CREATE TABLE __beaver_vector_nodes__(
+             collection TEXT NOT NULL COLLATE NOCASE, node INTEGER NOT NULL,
+             item_id TEXT NOT NULL, level INTEGER NOT NULL, links BLOB NOT NULL,
+             code BLOB NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
+             PRIMARY KEY (collection, node))"
+    ))
+    .await;
+    assert!(error.contains("unexpected vector node primary key"));
+}
+
+#[tokio::test]
+async fn a_node_item_index_of_the_wrong_shape_is_refused() {
+    let error = refused_shape(&format!(
+        "{NODES_DDL};
+         CREATE INDEX idx_vector_node_item ON __beaver_vector_nodes__(collection);"
+    ))
+    .await;
+    assert!(error.contains("unexpected vector node item index"));
+}
+
+#[tokio::test]
+async fn a_node_item_index_that_is_not_partial_is_refused() {
+    let error = refused_shape(&format!(
+        "{NODES_DDL};
+         CREATE UNIQUE INDEX idx_vector_node_item
+             ON __beaver_vector_nodes__(collection, item_id);"
+    ))
+    .await;
+    assert!(error.contains("must be partial"));
+}
+
+#[tokio::test]
+async fn a_calibration_table_with_the_wrong_columns_is_refused() {
+    let error = refused_shape(
+        "CREATE TABLE __beaver_vector_calibration__(
+             collection TEXT NOT NULL, k INTEGER NOT NULL)",
+    )
+    .await;
+    assert!(error.contains("unexpected vector calibration columns"));
+}
+
+#[tokio::test]
+async fn a_calibration_primary_key_with_the_wrong_collation_is_refused() {
+    let error = refused_shape(&format!(
+        "CREATE TABLE __beaver_vector_calibration__(
+             collection TEXT NOT NULL COLLATE NOCASE, k INTEGER NOT NULL,
+             ef INTEGER NOT NULL, recall REAL NOT NULL, recall_sd REAL NOT NULL,
+             p95_us INTEGER NOT NULL, samples INTEGER NOT NULL,
+             measured_at TEXT NOT NULL, count_at INTEGER NOT NULL,
+             PRIMARY KEY (collection, k, ef))"
+    ))
+    .await;
+    assert!(error.contains("unexpected vector calibration primary key"));
+}

@@ -35,7 +35,7 @@ def _stats(pairs) -> dict:
     for key in ("exact", "saturated", "calibrated", "stale"):
         if key in raw:
             raw[key] = bool(raw[key])
-    if raw.get("recall", 0.0) is not None and raw["recall"] < 0:
+    if raw.get("recall") is not None and raw["recall"] < 0:
         raw["recall"] = None
     return raw
 

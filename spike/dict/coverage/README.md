@@ -43,8 +43,8 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The union gate pins 4,518/4,518 executable lines and 688/688 branch outcomes
-across all shared modules. Re-roll the pin with `coverage/log_core.sh` after a
+The union gate pins 6,665/6,665 executable lines and 1,014/1,014 branch
+outcomes across all shared modules, the vector graph and its schema included. Re-roll the pin with `coverage/log_core.sh` after a
 slice changes any shared source.
 also accepts `--python312 PROFILE OBJECT`, `--python314 PROFILE OBJECT` and
 `--browser PROFILE OBJECT` for the five-lane integration; pass the matching
