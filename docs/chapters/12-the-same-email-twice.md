@@ -134,6 +134,11 @@ seen.stats()["pending"]      # addends not yet in the file
 seen.flush()                 # one transaction: blob and revision
 ```
 
+In 3.0 a sketch also joins a transaction. The adds, a `flush` and a `clear`
+inside the block go through the session's connection; a rollback puts the
+in-memory arena back as it was, so the discarded addends cannot reach the file
+on the next write.
+
 A process that adds one item and then idles keeps it in memory until its next
 call or its close, and `stats()["pending"]` says so. `flush_every=1` gives
 back the 2.5 behaviour of one write per add, at 23 ms an add. Each flush is

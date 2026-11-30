@@ -226,6 +226,20 @@ impl Tx {
         self.0.docs(name).map(PyDocs).map_err(error)
     }
 
+    #[pyo3(signature = (name, capacity=None, membership=None, count=None, encoding=None, flush_every=None))]
+    fn sketch(
+        &self,
+        name: &str,
+        capacity: Option<u64>,
+        membership: Option<f32>,
+        count: Option<f32>,
+        encoding: Option<&str>,
+        flush_every: Option<u64>,
+    ) -> PyResult<PySketch> {
+        let options = sketches::options(capacity, membership, count, encoding, flush_every)?;
+        self.0.sketch(name, options).map(PySketch).map_err(error)
+    }
+
     #[pyo3(signature = (name, dim=None, metric=None, exact_bytes=None))]
     fn vectors(
         &self,

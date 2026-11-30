@@ -221,8 +221,11 @@ impl Database {
     /// None reserves the connection without opening a long-lived transaction.
     /// Some(true) starts IMMEDIATE; Some(false) starts DEFERRED.
     pub async fn session(&self, write: Option<bool>) -> Result<Session> {
-        self.acquire(write, self.timeout, |lease, _| Ok(Session::root(lease)))
-            .await
+        let db = self.clone();
+        self.acquire(write, self.timeout, move |lease, _| {
+            Ok(Session::root(lease, db))
+        })
+        .await
     }
 
     pub async fn session_with_timeout(
@@ -230,8 +233,11 @@ impl Database {
         write: Option<bool>,
         timeout: Duration,
     ) -> Result<Session> {
-        self.acquire(write, Some(timeout), |lease, _| Ok(Session::root(lease)))
-            .await
+        let db = self.clone();
+        self.acquire(write, Some(timeout), move |lease, _| {
+            Ok(Session::root(lease, db))
+        })
+        .await
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -683,11 +689,19 @@ enum Scope {
 }
 
 #[derive(Clone)]
-pub struct Session(Scope);
+pub struct Session {
+    scope: Scope,
+    db: Database,
+    journal: Arc<sketch_db::SketchJournal>,
+}
 
 impl Session {
-    fn root(lease: Lease) -> Self {
-        Self(Scope::Root(Arc::new(Mutex::new(Some(lease)))))
+    fn root(lease: Lease, db: Database) -> Self {
+        Self {
+            scope: Scope::Root(Arc::new(Mutex::new(Some(lease)))),
+            db,
+            journal: Arc::new(sketch_db::SketchJournal::new()),
+        }
     }
 
     /// A 2.5-style reentrant scope. Only the root can commit or roll back.
@@ -700,21 +714,45 @@ impl Session {
             Ok(())
         })
         .await?;
-        Ok(Self(Scope::Nested(
-            Arc::downgrade(&lease),
-            Arc::new(AtomicBool::new(false)),
-        )))
+        Ok(Self {
+            scope: Scope::Nested(
+                Arc::downgrade(&lease),
+                Arc::new(AtomicBool::new(false)),
+            ),
+            db: self.db.clone(),
+            journal: self.journal.clone(),
+        })
     }
 
     fn borrowed(&self) -> Self {
-        match &self.0 {
-            Scope::Root(lease) => Self(Scope::Borrowed(Arc::downgrade(lease))),
-            _ => self.clone(),
+        let scope = match &self.scope {
+            Scope::Root(lease) => Scope::Borrowed(Arc::downgrade(lease)),
+            _ => return self.clone(),
+        };
+        Self {
+            scope,
+            db: self.db.clone(),
+            journal: self.journal.clone(),
         }
     }
 
+    pub(crate) fn journal(&self) -> &Arc<sketch_db::SketchJournal> {
+        &self.journal
+    }
+
+    /// One sketch whose writes join this transaction. A rollback restores the
+    /// in-memory arena as it was, so a later add cannot resurrect the writes.
+    pub fn sketch(&self, name: &str, options: SketchOptions) -> Result<SketchStore> {
+        SketchStore::open(
+            self.db.clone(),
+            crate::operation::Owner::Session(self.borrowed()),
+            name,
+            options,
+        )
+    }
+
     fn shared(&self) -> Result<Arc<SharedLease>> {
-        match &self.0 {
+        match &self.scope {
             Scope::Root(lease) => Ok(lease.clone()),
             Scope::Borrowed(lease) => lease.upgrade().ok_or(Error::SessionClosed),
             Scope::Nested(lease, closed) if !closed.load(Ordering::Acquire) => {
@@ -725,7 +763,7 @@ impl Session {
     }
 
     pub async fn finish(&self, commit: bool) -> Result<()> {
-        if let Scope::Nested(_, closed) = &self.0 {
+        if let Scope::Nested(_, closed) = &self.scope {
             if closed.swap(true, Ordering::AcqRel) {
                 return Err(Error::SessionClosed);
             }
@@ -734,7 +772,7 @@ impl Session {
         let inner = self.shared()?;
         let cancellation = Cancellation::new();
         let flag = cancellation.flag();
-        work(move || {
+        let rolled_back = work(move || {
             let mut lease = inner
                 .lock()
                 .map_err(|_| Error::UnusableConnection)?
@@ -751,6 +789,7 @@ impl Session {
             if transaction && connection.is_autocommit() {
                 return Err(Error::SessionClosed);
             }
+            let mut rolled_back = false;
             if !connection.is_autocommit() {
                 check_cancel(&flag)?;
                 let sql = if commit { "COMMIT" } else { "ROLLBACK" };
@@ -758,10 +797,18 @@ impl Session {
                 wait.run(|| Ok(connection.execute_batch(sql)?))?;
                 #[cfg(target_arch = "wasm32")]
                 connection.execute_batch(sql)?;
+                rolled_back = !commit;
             }
-            Ok(())
+            Ok(rolled_back)
         })
-        .await
+        .await?;
+        if rolled_back {
+            let arenas = self.db.sketches().lock().await;
+            self.journal.restore(&arenas);
+        } else {
+            self.journal.clear();
+        }
+        Ok(())
     }
 
     async fn run<T: Send + 'static>(

@@ -56,14 +56,22 @@ self.onmessage = async ({data: {path}}) => {
                 mismatch = error.code;
             }
 
-            let inTransaction;
             await db.transaction(async tx => {
-                try {
-                    tx.sketch("seen");
-                } catch (error) {
-                    inTransaction = error.code;
-                }
+                const scoped = tx.sketch("tx-kept", {capacity: 10_000, membership: 0.01});
+                await scoped.add("kept");
+                await scoped.flush();
             });
+            const committed = await db.sketch("tx-kept", {capacity: 10_000, membership: 0.01}).contains("kept");
+
+            let insideTransaction;
+            await db.transaction(async tx => {
+                const scoped = tx.sketch("tx-lost", {capacity: 10_000, membership: 0.01});
+                await scoped.add("lost");
+                await scoped.flush();
+                insideTransaction = await scoped.contains("lost");
+                throw new Error("roll back");
+            }).catch(() => {});
+            const rolledBack = await db.sketch("tx-lost", {capacity: 10_000, membership: 0.01}).contains("lost");
 
             const legacy = db.sketch("legacy", {capacity: 1_000, errorRate: 0.02});
             await legacy.add("old");
@@ -120,7 +128,9 @@ self.onmessage = async ({data: {path}}) => {
                 rawObject,
                 cleared,
                 mismatch,
-                inTransaction,
+                committed,
+                insideTransaction,
+                rolledBack,
                 legacy: {
                     membership: legacyStats.bloom.membership_error,
                     count: legacyStats.hll.error,

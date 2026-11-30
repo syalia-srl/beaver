@@ -67,7 +67,9 @@ def verify(result):
     assert result["rawObject"] == "INVALID_DATA", result
     assert result["cleared"] == [False, 0], result["cleared"]
     assert result["mismatch"] == "INVALID_DATA", result
-    assert result["inTransaction"] == "INVALID_DATA", result
+    assert result["committed"] is True, result
+    assert result["insideTransaction"] is True, result
+    assert result["rolledBack"] is False, result
     assert abs(result["legacy"]["membership"] - 0.02) < 1e-6, result["legacy"]
     assert abs(result["legacy"]["count"] - 0.02) < 1e-6, result["legacy"]
     assert result["bothDials"] == "INVALID_DATA", result
@@ -76,7 +78,7 @@ def verify(result):
     assert result["cancelled"] == "CANCELLED", result
     assert result["bytes"] > 64, result["bytes"]
     assert result["persisted"] is True, result
-    return 26
+    return 28
 
 
 if __name__ == "__main__":
