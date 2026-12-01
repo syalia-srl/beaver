@@ -236,6 +236,16 @@ async fn subscribe_inside_a_transaction_is_refused() {
         .expect("subscribed inside a transaction")
         .to_string();
     assert!(error.contains("inside an open transaction"), "{error}");
+    // The same refusal removes the registration `attach_async` just made.
+    let error = session
+        .events("tx")
+        .unwrap()
+        .attach_async("go", |_| async { Ok::<(), Error>(()) })
+        .await
+        .err()
+        .expect("attached inside a transaction")
+        .to_string();
+    assert!(error.contains("inside an open transaction"), "{error}");
     session.finish(false).await.unwrap();
 }
 

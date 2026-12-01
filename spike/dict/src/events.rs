@@ -39,6 +39,13 @@
 //!   optional failure handler and skipped; the bus keeps delivering. Dispatch
 //!   iterates a snapshot, so a callback may call `off` on itself or another
 //!   handler without skipping the next entry.
+//! * [`Events::attach`] registers a synchronous callback and
+//!   [`Events::attach_async`] registers a future-returning one. An async
+//!   callback is awaited in place, in registration order, so a slow callback
+//!   delays the next one; a host that wants concurrency spawns a task from a
+//!   synchronous callback. An async callback error is reported and the next
+//!   callback still runs; cancelling the driver drops the future with the
+//!   bus.
 //! * A malformed envelope is an error for the row that carries it. It is
 //!   consumed, so the next `next` makes progress; the dispatcher reports it and
 //!   continues, so one bad producer cannot silence a bus.
@@ -58,6 +65,7 @@ use std::{
     fmt,
     future::Future,
     panic::{AssertUnwindSafe, catch_unwind},
+    pin::Pin,
     sync::{
         Arc, Mutex, MutexGuard, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -72,8 +80,18 @@ pub const CHANNEL_PREFIX: &str = "__events_";
 /// only borrows it.
 pub(crate) type BusCache = Mutex<HashMap<String, Weak<Bus>>>;
 
-type Callback = Arc<dyn Fn(&EventRecord) -> Result<()> + Send + Sync>;
+type SyncCallback = Arc<dyn Fn(&EventRecord) -> Result<()> + Send + Sync>;
+type AsyncCallback = Arc<dyn Fn(EventRecord) -> BoxFuture<'static, Result<()>> + Send + Sync>;
+type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 type FailureHandler = Arc<dyn Fn(&EventFailure) + Send + Sync>;
+
+/// One registry entry: the synchronous callback `attach` takes, or the
+/// future-returning one `attach_async` takes.
+#[derive(Clone)]
+enum Callback {
+    Sync(SyncCallback),
+    Async(AsyncCallback),
+}
 
 /// One event bus. Cloning it, or asking the same database for the same topic,
 /// addresses the same registry; the low-level [`EventStream`] stays separate.
@@ -280,8 +298,34 @@ impl Events {
     where
         F: Fn(&EventRecord) -> Result<()> + Send + Sync + 'static,
     {
+        self.attach_callback(event, Callback::Sync(Arc::new(callback)))
+            .await
+    }
+
+    /// Register a callback that returns a future for `event`.
+    ///
+    /// Dispatch awaits it in place, after the synchronous callbacks that were
+    /// registered before it and before the ones that follow; an async
+    /// callback may write to the database and emit further events. The record
+    /// is cloned for the callback, so the future owns what it reads. An error
+    /// is reported like a synchronous callback's and the next callback still
+    /// runs. A panic inside the future is not caught: it unwinds the driver,
+    /// whose guard closes the bus, instead of leaving a half-delivered event.
+    pub async fn attach_async<F, Fut>(&self, event: &str, callback: F) -> Result<EventHandler>
+    where
+        F: Fn(EventRecord) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.attach_callback(
+            event,
+            Callback::Async(Arc::new(move |record| Box::pin(callback(record)))),
+        )
+        .await
+    }
+
+    async fn attach_callback(&self, event: &str, callback: Callback) -> Result<EventHandler> {
         self.bus.check_open()?;
-        let id = self.bus.register(event, Arc::new(callback));
+        let id = self.bus.register(event, callback);
         if let Err(error) = self.bus.subscribe().await {
             self.bus.remove(event, id);
             return Err(error);
@@ -530,10 +574,33 @@ async fn run(bus: Weak<Bus>) -> Result<()> {
             }
         };
         for callback in current.snapshot(&record.event) {
-            match catch_unwind(AssertUnwindSafe(|| callback(&record))) {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => current.report(Some(&record.event), error.to_string()),
-                Err(payload) => current.report(Some(&record.event), panic_message(payload)),
+            match callback {
+                Callback::Sync(callback) => {
+                    match catch_unwind(AssertUnwindSafe(|| callback(&record))) {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => {
+                            current.report(Some(&record.event), error.to_string());
+                        }
+                        Err(payload) => {
+                            current.report(Some(&record.event), panic_message(payload));
+                        }
+                    }
+                }
+                Callback::Async(callback) => {
+                    // Building the future runs the callback's own code; a panic
+                    // there is the same per-callback failure as a sync panic.
+                    let future = catch_unwind(AssertUnwindSafe(|| callback(record.clone())));
+                    match future {
+                        Ok(future) => {
+                            if let Err(error) = future.await {
+                                current.report(Some(&record.event), error.to_string());
+                            }
+                        }
+                        Err(payload) => {
+                            current.report(Some(&record.event), panic_message(payload));
+                        }
+                    }
+                }
             }
         }
     }

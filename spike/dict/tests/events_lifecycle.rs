@@ -10,7 +10,10 @@ use beaver_dict::{Database, Error, EventHandler, EventRecord, Events};
 use serde_json::{Value, json};
 use std::{
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tempfile::tempdir;
@@ -241,6 +244,210 @@ async fn callback_errors_and_panics_are_isolated_and_reported() {
 }
 
 #[tokio::test]
+async fn an_async_callback_is_awaited_in_order_and_can_emit_and_detach_itself() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("async.db")).await;
+    let events = db.events("async").unwrap();
+    let order: Arc<Mutex<Vec<String>>> = Arc::default();
+    let nested: Arc<Mutex<Vec<i64>>> = Arc::default();
+
+    let before = order.clone();
+    events
+        .attach("go", move |_| {
+            before.lock().unwrap().push("sync".into());
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    // Registered before the driver starts: the subscription is live, so the
+    // async callback gets the event once dispatch begins.
+    let slot: Arc<Mutex<Option<EventHandler>>> = Arc::default();
+    let inner = order.clone();
+    let emitted = nested.clone();
+    let bus = events.clone();
+    let own = slot.clone();
+    let handler = events
+        .attach_async("go", move |record| {
+            let inner = inner.clone();
+            let emitted = emitted.clone();
+            let bus = bus.clone();
+            let own = own.clone();
+            async move {
+                let value = record.payload.as_i64().unwrap();
+                inner.lock().unwrap().push(format!("async-start:{value}"));
+                // Async work is awaited in place, so the next registration
+                // sees this callback finish first.
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                inner.lock().unwrap().push("async-end".into());
+                emitted.lock().unwrap().push(value);
+                bus.emit("nested", &value).await.unwrap();
+                if let Some(handler) = own.lock().unwrap().take() {
+                    handler.off();
+                    assert!(handler.is_closed());
+                }
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+    *slot.lock().unwrap() = Some(handler);
+
+    let after = order.clone();
+    let received = nested.clone();
+    events
+        .attach_async("go", move |record| {
+            let after = after.clone();
+            let received = received.clone();
+            async move {
+                after.lock().unwrap().push("after".into());
+                received
+                    .lock()
+                    .unwrap()
+                    .push(record.payload.as_i64().unwrap());
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+
+    let running = driver(&events);
+    events.emit("go", &1).await.unwrap();
+    wait_until(|| nested.lock().unwrap().len() >= 2).await;
+    assert_eq!(
+        *order.lock().unwrap(),
+        vec![
+            "sync".to_string(),
+            "async-start:1".to_string(),
+            "async-end".to_string(),
+            "after".to_string()
+        ]
+    );
+    assert_eq!(*nested.lock().unwrap(), vec![1, 1]);
+
+    // The async callback detached itself during the first event; the sync
+    // callback and the later registration follow, and the second event never
+    // reaches the detached one.
+    events.emit("go", &2).await.unwrap();
+    wait_until(|| nested.lock().unwrap().len() >= 3).await;
+    assert_eq!(
+        *order.lock().unwrap(),
+        vec![
+            "sync".to_string(),
+            "async-start:1".to_string(),
+            "async-end".to_string(),
+            "after".to_string(),
+            "sync".to_string(),
+            "after".to_string()
+        ]
+    );
+    assert_eq!(*nested.lock().unwrap(), vec![1, 1, 2]);
+
+    events.close();
+    running.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_failing_async_callback_is_reported_and_the_next_one_still_runs() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("async-failure.db")).await;
+    let events = db.events("async-failure").unwrap();
+    let reported = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::new(Mutex::new(Vec::<i64>::new()));
+
+    let sink = reported.clone();
+    events.set_failure_handler(move |failure| {
+        sink.lock().unwrap().push(failure.to_string());
+    });
+    events
+        .attach_async("tick", |_| async {
+            Err(Error::Invalid("async boom".into()))
+        })
+        .await
+        .unwrap();
+    // A callback that panics while *building* its future is isolated too.
+    events
+        .attach_async("tick", |_| -> std::future::Ready<beaver_dict::Result<()>> {
+            panic!("construct boom")
+        })
+        .await
+        .unwrap();
+    let good = seen.clone();
+    events
+        .attach_async("tick", move |record| {
+            let good = good.clone();
+            async move {
+                good.lock().unwrap().push(record.payload.as_i64().unwrap());
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+
+    let running = driver(&events);
+    events.emit("tick", &1).await.unwrap();
+    wait_until(|| seen.lock().unwrap().len() == 1).await;
+    wait_until(|| reported.lock().unwrap().len() >= 2).await;
+    assert!(events.failures() >= 2);
+    let messages = reported.lock().unwrap().clone();
+    assert!(
+        messages.iter().any(|m| m.contains("async boom")),
+        "{messages:?}"
+    );
+    assert!(
+        messages.iter().any(|m| m.contains("construct boom")),
+        "{messages:?}"
+    );
+
+    events.emit("tick", &2).await.unwrap();
+    wait_until(|| seen.lock().unwrap().len() == 2).await;
+    assert_eq!(*seen.lock().unwrap(), vec![1, 2]);
+
+    events.close();
+    running.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_the_driver_drops_an_awaited_async_callback_and_closes_the_bus() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("async-cancel.db")).await;
+    let events = db.events("async-cancel").unwrap();
+    let started = Arc::new(AtomicBool::new(false));
+    let dropped = Arc::new(AtomicBool::new(false));
+
+    let entered = started.clone();
+    let guard = dropped.clone();
+    events
+        .attach_async("go", move |_| {
+            let entered = entered.clone();
+            let guard = guard.clone();
+            async move {
+                struct Guard(Arc<AtomicBool>);
+                impl Drop for Guard {
+                    fn drop(&mut self) {
+                        self.0.store(true, Ordering::SeqCst);
+                    }
+                }
+                let _guard = Guard(guard);
+                entered.store(true, Ordering::SeqCst);
+                std::future::pending::<()>().await;
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+
+    let running = driver(&events);
+    events.emit("go", &1).await.unwrap();
+    wait_until(|| started.load(Ordering::SeqCst)).await;
+    running.abort();
+    let _ = running.await;
+    assert!(dropped.load(Ordering::SeqCst), "the callback future leaked");
+    assert!(events.is_closed());
+    assert!(matches!(events.emit("go", &2).await, Err(Error::BusClosed)));
+}
+
+#[tokio::test]
 async fn close_refuses_emit_and_attach_and_writes_no_rows() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("closed.db");
@@ -269,6 +476,11 @@ async fn close_refuses_emit_and_attach_and_writes_no_rows() {
     let error = events.emit("tick", &2).await.unwrap_err();
     assert!(matches!(error, Error::BusClosed), "{error:?}");
     let error = events.attach("tick", |_| Ok(())).await.unwrap_err();
+    assert!(matches!(error, Error::BusClosed), "{error:?}");
+    let error = events
+        .attach_async("tick", |_| async { Ok::<(), Error>(()) })
+        .await
+        .unwrap_err();
     assert!(matches!(error, Error::BusClosed), "{error:?}");
     let error = events.emit_raw("{}").await.unwrap_err();
     assert!(matches!(error, Error::BusClosed), "{error:?}");

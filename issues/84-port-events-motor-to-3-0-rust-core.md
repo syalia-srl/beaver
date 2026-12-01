@@ -114,7 +114,7 @@ and polled, never a fixed sleep used as evidence.
   | log | `log` | `log` | `{"data": data}` |
   | log | `clear` | `clear` | `{}` |
   | blob | `put` | `put` | `{"key": key}` |
-  | blob | `set` | `set`, then `put` | `{"key": key}` twice (set composes put) |
+  | blob | `set` | `put`, then `set` | `{"key": key}` twice (set composes put) |
   | blob | `delete` | `del` | `{"key": key}` |
   | blob | `clear` | `clear` | `{}` |
   | docs | `index` | `index` | `{}` |
@@ -139,8 +139,10 @@ and polled, never a fixed sleep used as evidence.
   channel name is `__events_<topic>__`; the envelope is validated on emit and
   parsed on delivery. No new table and no schema change. The public callback
   lifecycle is the Rust surface:
-  `attach(event, callback) -> EventHandler`, `EventHandler::off` (idempotent),
-  `detach`, `emit(event, &payload) -> EventRecord`, `emit_raw`, `dispatch()`
+  `attach(event, callback) -> EventHandler`,
+  `attach_async(event, callback) -> EventHandler` for a future-returning
+  callback, `EventHandler::off` (idempotent), `detach`,
+  `emit(event, &payload) -> EventRecord`, `emit_raw`, `dispatch()`
   (the driver future), `close`, `set_failure_handler` and `failures`. Two
   `db.events(topic)` handles share one registry through a weak per-database
   cache; the low-level `EventStream` stays separate and unchanged for a host
@@ -227,10 +229,11 @@ and polled, never a fixed sleep used as evidence.
   live while the handle does.
 - **No automatic mutation events in this slice.** They are a cross-modality
   integration: each ported manager's mutation must emit after its own commit,
-  with the exact names and payloads in the table above, and `blob.set` must
-  keep the released double emission. Doing them here would double the diff and
-  the test matrix without making the motor itself more correct. The table is
-  the specification for the follow-up; nothing is silently claimed as working.
+  with the names and payloads the installed-2.5 oracle measures. Doing them
+  here would double the diff and the test matrix without making the motor
+  itself more correct. They land separately in #87; nothing is silently
+  claimed as working. The matrix above is a 2.5 measurement record, not an
+  implementation contract.
 
 ## 6. Acceptance
 
@@ -251,7 +254,11 @@ and polled, never a fixed sleep used as evidence.
   unchanged row count, typed payload round trip and `payload_as`, raw-envelope
   defaults, committed-only transactions, two handles sharing one registry,
   reentrant emit without the connection lock, no replay, driver drop and
-  cancellation, and the single-driver rule.
+  cancellation, the single-driver rule, and async callbacks: registration and
+  ordering with sync callbacks, an awaited body that emits and detaches
+  itself, a returned error and a panicking constructor isolated with the next
+  callback still running, and a cancelled driver dropping the awaited future
+  before closing the bus.
 - The differential test compares installed 2.5 and 3.0 on the deterministic
   scenarios and finds no difference; the failure-isolation scenario is asserted
   as the recorded deviation (2.5 dies, 3.0 survives).
@@ -281,50 +288,19 @@ and polled, never a fixed sleep used as evidence.
 - Cross-process delivery is bounded by the channel's 100 ms poll; same-process
   publish wakes the waiter immediately.
 
-## 8. Handoff contract for the automatic-mutations slice
+## 8. Automatic mutation events are delivered by #87
 
-This is the contract the follow-up worker implements `@emits` against. It must
-not change the motor, the wheel's manager portal or the payload rules.
+This slice does not implement `@emits`. The follow-up lives on
+`feat/3.0-auto-events` (#87) and measures 2.5 with the installed oracle in
+`plans/contract/probe_auto_events.py`; that oracle, not the table above, is
+authoritative for names, order and payloads. In particular it corrects these
+rows: `blob.set` emits `put` then `set`, `list.insert(0, x)` emits `prepend`
+then `insert`, `list.insert(past_end, x)` emits `push` then `insert`,
+`dict.pop` of a live key emits `del`, and `docs.drop(Document)` targets
+`str(document)`. Nothing here is an implementation contract for that lane.
 
-1. **The manager bus stays untyped.** `_EventsMixin.events` returns
-   `self._db.events(f"{kind}:{name}")` with no `model`. Do not pass `_model`
-   again. Mutation payloads are metadata (`{"key": key}`, `{"index": index}`,
-   `{"data": data}`, `{"source": s, "target": t, "label": l}`, ...), not the
-   manager's value model; a typed validation of those payloads is the defect
-   this slice fixes. A caller who wants typed payloads uses
-   `db.events(name, model=User)` explicitly.
-2. **Trigger only after the portal is requested.** 2.5 emits only when
-   `self._event_manager is not None`, i.e. after `manager.events`/`on` was
-   accessed at least once. A standalone `db.events("<kind>:<name>")` does not
-   arm a manager in 2.5. The manager should set a per-manager flag in the
-   `events` property (for example `self._events_requested = True`) and emit
-   only when it is set. Do not emit for every mutation just because the bus
-   cache exists; that starts a bus and writes rows for managers nobody
-   listens to.
-3. **Emit after the mutation commits.** No event emission inside the
-   mutation's own transaction: the bus is committed-only, and a row emitted
-   inside a rolled-back transaction would be lost while a same-handle listener
-   could not see it. A second step after commit is 2.5's shape.
-4. **Use the released names and payloads.** The §3 matrix is complete: one
-   row per manager method, including `blob.set`'s `set` then `put` double
-   emission. A mutation that is not in the matrix emits nothing.
-5. **Swallow emission failures.** 2.5 wraps the emit in `try/except`. A bus
-   that is closed, a database that is closing or a failed write must not make
-   the mutation fail. The bus's closed policy (below) raises before writing,
-   so the wrapper must catch it.
-6. **Do not emit on a closed bus.** `AsyncBeaverEvents.emit` raises
-   `SessionClosedError` after `close()` and writes no row; the manager wrapper
-   catches and ignores that, exactly as it ignores any other emission failure.
-7. **Leave the motor alone.** Do not edit `_EventsMixin.events`,
-   `AsyncBeaverEvents`/`EventHandler`, `src/events.rs`, `src/python/events.rs`
-   or the bus cache. Changes to those files belong to this slice or to an
-   explicit follow-up.
-
-Automatic-mutation tests should assert: a manager with no listener writes no
-`__beaver_pubsub_log__` row; a listener registered with `manager.on("set", ...)`
-receives `{"key": ...}` (a raw dict, not the value model); `blob.set` produces
-the two released events; a rolled-back mutation emits nothing; and a closed
-bus raises and leaves the row count unchanged.
+One rule from this slice does bind it: the manager bus stays untyped, because
+mutation payloads are metadata and not the manager's value model. See §5.
 
 ## 9. Verification handoff
 

@@ -274,6 +274,11 @@ bus.close();            // refuses later emit/attach and writes nothing
 driver.await??;
 ```
 
+`attach_async` registers a future-returning callback for an async consumer;
+dispatch awaits it in place, in registration order, so it may write, emit or
+detach itself like a synchronous one. A host that wants concurrent callbacks
+spawns a task from a synchronous callback instead.
+
 `EventStream` stays the low-level layer: `subscribe` registers a live stream
 and `next` yields `EventRecord`s to a host that owns its own dispatcher.
 `attach` returns after the subscription is registered, so a later `emit` is
