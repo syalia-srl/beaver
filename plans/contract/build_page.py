@@ -31,6 +31,7 @@ PORTED = (
     "vectors",
     "sketch",
     "graph",
+    "channel",
     "lock",
 )
 
@@ -196,7 +197,9 @@ RUST = {
         count="count",
         clear="clear",
     ),
-    "channel": {},
+    "channel": dict(
+        publish="publish", listen="listen", history="history", clear="clear", count="count"
+    ),
     "lock": dict(
         acquire="acquire",
         release="release",
@@ -293,6 +296,7 @@ def _py30() -> dict[str, dict[str, dict]]:
         "vectors": (SPIKE / "python/beaver_spike/vectors.py", "AsyncBeaverVectors"),
         "sketch": (SPIKE / "python/beaver_spike/sketches.py", "AsyncBeaverSketch"),
         "graph": (SPIKE / "python/beaver_spike/graphs.py", "AsyncBeaverGraph"),
+        "channel": (SPIKE / "python/beaver_spike/channels.py", "AsyncBeaverChannel"),
     }
     out: dict[str, dict[str, dict]] = {}
     for manager, (path, cls_name) in files.items():
@@ -361,7 +365,13 @@ def manager_rows() -> str:
                             "wire route; storage in the Rust core, no browser, "
                             "server or CLI route"
                         )
-                    elif manager in {"channel", "lock", "events"}:
+                    elif manager == "channel":
+                        reason = (
+                            "local by design (C2): retained and public, no 2.5 "
+                            "wire route; storage in the Rust core, no browser, "
+                            "server or CLI route"
+                        )
+                    elif manager in {"lock", "events"}:
                         reason = (
                             "local by design (C2): retained and public, no 2.5 "
                             "wire route; local-only in every 3.0 lane"

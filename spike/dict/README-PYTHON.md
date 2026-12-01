@@ -99,6 +99,21 @@ because that transaction holds the writer and the holder could not release.
 With the default no timeout, Beaver 2.5 never returned in that case when the
 outer transaction held the row; 3.0 raises `ValueError` instead.
 
+`db.channel(name, model=None)` reads and writes the released
+`__beaver_pubsub_log__` table. `publish` appends one message, `history(limit)`
+returns the newest N oldest-first (`0` is empty, a negative limit is all),
+`count` and `clear` act on one channel, and `listen()` is an async iterator.
+A subscription receives messages published after it starts, in timestamp
+order, once per subscriber; older history is not replayed. Breaking the loop,
+closing the generator or cancelling the task unregisters it. The queue is
+unbounded, so a slow consumer grows memory and never blocks a publisher.
+Delivery is local: another handle or process on the same file must read the
+committed rows itself. A channel created from a transaction joins it for
+publish, history, count and clear, and a rollback discards those rows; calling
+`listen()` inside an open transaction raises `RuntimeError` instead of
+deadlocking on the held connection. A duplicate wall-clock timestamp is nudged
+by one ULP rather than raising the 2.5 integrity error.
+
 Native on-disk databases use WAL with FULL synchronous commits. Separate
 processes can read committed snapshots during a write. Writers wait their
 turn by default. Pass connection_timeout or a per-transaction timeout for a

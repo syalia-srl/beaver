@@ -1,6 +1,6 @@
 {
  "fail": 0,
- "ok": 109,
+ "ok": 114,
  "results": {
   "blob.batched": [
    "E",
@@ -51,6 +51,26 @@
    "ok"
   ],
   "blob.set": [
+   "E",
+   "ok"
+  ],
+  "channel.clear": [
+   "E",
+   "ok"
+  ],
+  "channel.count": [
+   "E",
+   "ok"
+  ],
+  "channel.history": [
+   "E",
+   "ok"
+  ],
+  "channel.listen": [
+   "E",
+   "ok"
+  ],
+  "channel.publish": [
    "E",
    "ok"
   ],
@@ -439,5 +459,5 @@
    "ok"
   ]
  },
- "total": 109
+ "total": 114
 }

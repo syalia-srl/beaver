@@ -696,6 +696,40 @@ async def _(db):
     await lock.release()
 
 
+@op("channel.publish")
+async def _(db):
+    await db.channel("probe.channel").publish({"n": 1})
+
+
+@op("channel.history")
+async def _(db):
+    history = await db.channel("probe.channel").history()
+    assert history[-1].payload == {"n": 1}
+
+
+@op("channel.count")
+async def _(db):
+    assert await db.channel("probe.channel").count() == 1
+
+
+@op("channel.listen")
+async def _(db):
+    channel = db.channel("probe.channel")
+    generator = channel.listen()
+    task = asyncio.create_task(anext(generator))
+    while not channel._listener_count:
+        await asyncio.sleep(0)
+    await channel.publish("live")
+    assert (await asyncio.wait_for(task, 5)).payload == "live"
+    await generator.aclose()
+
+
+@op("channel.clear")
+async def _(db):
+    await db.channel("probe.channel").clear()
+    assert await db.channel("probe.channel").count() == 0
+
+
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", type=Path, help="write the result JSON to this path")

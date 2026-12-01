@@ -35,48 +35,60 @@ warning: method `values_of` is never used
     |                   ^^^^^^^^^
 
 warning: `beaver-dict-spike` (lib) generated 3 warnings
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
-     Running tests/engine.rs (<target>/debug/deps/engine-98dd772225def9f6)
+warning: variable does not need to be mutable
+   --> tests/channel.rs:487:9
+    |
+487 |     let mut child = reference_background(&python, &path, "live", &ready, &go);
+    |         ----^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `beaver-dict-spike` (test "channel") generated 1 warning (run `cargo fix --test "channel" -p beaver-dict-spike` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 0.16s
+     Running tests/channel.rs (<target>/release/deps/channel-d826f6222336877e)
+
+running 2 tests
+test installed_25_live_delivery_both_directions ... ok
+test installed_25_channel_files_both_directions ... ok
+
+
+     Running tests/engine.rs (<target>/release/deps/engine-3f4cb485b48ac1d0)
 
 running 1 test
 test released_25_encryption_and_dump_exchange ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 5.67s
 
-     Running tests/graph.rs (<target>/debug/deps/graph-1f007c62894936ef)
+     Running tests/graph.rs (<target>/release/deps/graph-75b6fe896d73909b)
 
 running 1 test
 test installed_25_graph_exchange_both_directions ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 1.29s
 
-     Running tests/list.rs (<target>/debug/deps/list-4a85cbd449d7cd6e)
+     Running tests/list.rs (<target>/release/deps/list-8ce3b4ba7ef3459d)
 
 running 1 test
 test installed_beaver_25_lists_exchange_both_directions ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 1.33s
 
-     Running tests/lock.rs (<target>/debug/deps/lock-4f5b4d33ef902dca)
+     Running tests/lock.rs (<target>/release/deps/lock-b6eadf2810a1d461)
 
 running 1 test
 test installed_25_lock_exchange_both_directions ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.79s
 
-     Running tests/log.rs (<target>/debug/deps/log-71da0d40e6a32385)
+     Running tests/log.rs (<target>/release/deps/log-b8b858debf387bfe)
 
 running 2 tests
 test installed_25_writer_cannot_hide_rows_from_a_rust_index ... ok
 test installed_25_log_files_and_dumps_both_directions ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 1.27s
 
-     Running tests/queue.rs (<target>/debug/deps/queue-0f818c1a50736f88)
+     Running tests/queue.rs (<target>/release/deps/queue-fac8917d2b15b1ba)
 
 running 1 test
 test installed_25_queue_files_both_directions ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1.92s
 
-6 suites, 7 passed, 0 failed, 0 ignored
+7 suites, 9 passed, 0 failed, 0 ignored

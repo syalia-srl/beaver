@@ -73,8 +73,8 @@ EXPECTED_CLI = 35
 EXPECTED_ROWS = 452
 # The 3.0 wheel is counted from the executed probe, not from prose. The wheel
 # total must reconcile with the 2.5 manifest: total = 103 - absent + new.
-EXPECTED_PY30_TOTAL = 109
-EXPECTED_PY30_ABSENT = 9
+EXPECTED_PY30_TOTAL = 114
+EXPECTED_PY30_ABSENT = 4
 EXPECTED_PY30_NEW = 15
 EXPECTED_PY30_PER_MANAGER = {
     "dict": 14,
@@ -86,7 +86,7 @@ EXPECTED_PY30_PER_MANAGER = {
     "vectors": 12,
     "sketch": 12,
     "graph": 9,
-    "channel": 0,
+    "channel": 5,
     "lock": 4,
     "events": 0,
 }
@@ -123,7 +123,7 @@ EXPECTED_RUST_MAPPING = {
     "vectors": 6,
     "sketch": 5,
     "graph": 9,
-    "channel": 0,
+    "channel": 5,
     "lock": 4,
     "events": 0,
 }
@@ -131,12 +131,12 @@ EXPECTED_RUST_MAPPING = {
 # Rust: public (bare ``pub``) functions only. Scope is the nearest top-level
 # impl block; cfg-gated functions are counted in their own column.
 EXPECTED_RUST = {
-    "manager": 154,
-    "factory": 27,
-    "helper": 33,
+    "manager": 161,
+    "factory": 29,
+    "helper": 37,
     "free": 0,
     "nested": 0,
-    "total": 214,
+    "total": 227,
     "cfg": 2,
 }
 
@@ -369,6 +369,7 @@ RUST_FILES = {
     "vectors": "src/vectors.rs",
     "sketch": "src/sketch.rs",
     "graph": "src/graph.rs",
+    "channel": "src/channel.rs",
     "lock": "src/lock.rs",
 }
 RUST_MANAGERS = {
@@ -381,6 +382,7 @@ RUST_MANAGERS = {
     "Vectors",
     "Sketch",
     "Graph",
+    "Channel",
     "Lock",
 }
 RUST_IMPL_RE = re.compile(
