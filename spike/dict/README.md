@@ -219,6 +219,13 @@ short write transaction, so an async wait never holds a SQLite transaction.
 whole name. A blocking wait inside an open transaction is refused, and a
 transaction-scoped lock's rows roll back with it.
 
+One `Lock` is one logical owner. Cloning shares it, so two Rust tasks that
+should contend create one handle each; the Python `AsyncBeaverLock` keeps one
+native handle per task, so two tasks sharing the Python object are two owners.
+`Lock::in_session` and `Lock::in_database` are public and keep the waiter id;
+they refuse another open database and a re-scope while an operation is in
+flight. A nonowner's `renew` or `release` matches no row.
+
 ```rust
 let lock = db.lock("registry")?;
 assert!(lock.acquire(false).await?);

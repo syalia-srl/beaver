@@ -13,6 +13,22 @@
 //! `in_database` without losing its row. `release` and `renew` read
 //! the row instead of trusting a local flag, so a release that rolls back with
 //! its transaction can be repeated with the same handle.
+//!
+//! # Owner policy
+//!
+//! One `Lock` is one logical owner. Cloning shares that owner, exactly as
+//! cloning a 2.5 manager does, so two tasks that should contend must each
+//! create their own handle (`Database::lock` and `Session::lock` mint a new
+//! waiter id every time). The Python binding puts one native handle per task
+//! behind each `AsyncBeaverLock`, so a shared Python object is still two
+//! owners.
+//!
+//! Re-scoping keeps the waiter id and is refused when the target belongs to a
+//! different database or when an operation on the handle is in flight: the
+//! scope a wait started with never moves under it. A nonowner's `renew` and
+//! `release` match no row and leave the owner's row alone. A task or process
+//! that exits while holding leaves a lease that the next waiter reaps once its
+//! TTL expires; a cancelled wait removes its own row on drop.
 
 use crate::{Database, Error, Result, Session, check_cancel, delay, operation::Owner};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -48,16 +64,27 @@ impl Default for LockOptions {
     }
 }
 
-/// One handle on one named lock. Cloning shares the acquired state, the waiter
-/// id and the current scope, as cloning a `BeaverDB` manager does in 2.5.
+/// One handle on one named lock, holding one logical owner.
+///
+/// Cloning shares the owner, the waiter id and the acquired flag. A caller
+/// that wants two tasks to contend creates one handle per task; the Python
+/// binding does that behind one `AsyncBeaverLock`. See the module's owner
+/// policy.
 #[derive(Clone)]
 pub struct Lock {
-    owner: Arc<Mutex<Owner>>,
+    scope: Arc<Mutex<Scoped>>,
     fallback: Database,
     name: String,
     waiter_id: String,
     options: LockOptions,
     acquired: Arc<AtomicBool>,
+}
+
+struct Scoped {
+    owner: Owner,
+    /// Operations that started and have not finished. A re-scope is refused
+    /// while one is in flight.
+    busy: usize,
 }
 
 impl Database {
@@ -106,7 +133,7 @@ impl Lock {
             return Err(Error::Invalid("lock name must be nonempty".into()));
         }
         Ok(Self {
-            owner: Arc::new(Mutex::new(owner)),
+            scope: Arc::new(Mutex::new(Scoped { owner, busy: 0 })),
             fallback,
             name: name.into(),
             waiter_id: waiter_id(),
@@ -124,17 +151,29 @@ impl Lock {
     /// Join `session` for the next operation while keeping this handle's waiter
     /// id. This is how a lock acquired outside a transaction is released inside
     /// one, with the release rolling back if the transaction does.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
-    pub(crate) fn in_session(&self, session: &Session) {
-        self.rebind(Owner::Session(session.borrowed()));
+    ///
+    /// A session that belongs to another database is refused: moving the owner
+    /// there would write into a file that never held its row. A re-scope while
+    /// an operation on this handle is in flight is refused too.
+    pub fn in_session(&self, session: &Session) -> Result<()> {
+        if !self.fallback.same_database(&session.database()) {
+            return Err(Error::Invalid(
+                "lock cannot join a session from another database".into(),
+            ));
+        }
+        self.rebind(Owner::Session(session.borrowed()))
     }
 
-    /// Return this handle to the database scope while keeping its waiter id.
-    /// Only the Python binding re-scopes a live handle, so the native and WASM
-    /// lanes never compile it.
-    #[cfg(feature = "python")]
-    pub(crate) fn in_database(&self, database: &Database) {
-        self.rebind(Owner::Database(database.clone()));
+    /// Return this handle to the database scope while keeping its waiter id,
+    /// for the calls that follow a transaction. A different database is
+    /// refused, as is a re-scope while an operation is in flight.
+    pub fn in_database(&self, database: &Database) -> Result<()> {
+        if !self.fallback.same_database(database) {
+            return Err(Error::Invalid(
+                "lock cannot move to another database".into(),
+            ));
+        }
+        self.rebind(Owner::Database(database.clone()))
     }
 
     #[cfg(feature = "python")]
@@ -142,30 +181,33 @@ impl Lock {
         self.options
     }
 
-    fn rebind(&self, owner: Owner) {
-        *self
-            .owner
+    fn rebind(&self, owner: Owner) -> Result<()> {
+        let mut scoped = self
+            .scope
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = owner;
-    }
-
-    fn scoped(&self) -> Owner {
-        self.owner
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone()
-    }
-
-    /// The session when it is still alive, else the database it came from.
-    /// A committed transaction closes its borrowed session but not the row.
-    fn live_owner(&self) -> Owner {
-        let owner = self.scoped();
-        if let Owner::Session(session) = &owner
-            && !session.is_open()
-        {
-            return Owner::Database(self.fallback.clone());
+            .unwrap_or_else(|poison| poison.into_inner());
+        if scoped.busy > 0 {
+            return Err(Error::Invalid(
+                "lock is busy: cannot re-scope while an operation is in flight".into(),
+            ));
         }
-        owner
+        scoped.owner = owner;
+        Ok(())
+    }
+
+    /// Capture the scope for one operation and keep the handle marked busy
+    /// until the returned guard drops. The whole await of an operation runs
+    /// against the captured owner, so a later re-scope cannot redirect it.
+    fn begin(&self) -> (Owner, InFlight) {
+        let mut scoped = self
+            .scope
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        scoped.busy += 1;
+        (
+            live_owner(&scoped.owner, &self.fallback),
+            InFlight(self.scope.clone()),
+        )
     }
 
     /// Acquire with the options the factory installed.
@@ -176,6 +218,9 @@ impl Lock {
     /// Acquire with per-call overrides. The first poll claims the row in one
     /// short transaction; `block=false` leaves the queue when it is not first.
     pub async fn acquire_with(&self, options: LockOptions, block: bool) -> Result<bool> {
+        // Capture the owner once; a re-scope cannot move the scope under the
+        // wait, and is refused until this operation ends.
+        let (owner, _in_flight) = self.begin();
         // 2.5 stamps the request before the insert, so time spent claiming
         // counts toward the caller's timeout.
         let start = Instant::now();
@@ -184,25 +229,25 @@ impl Lock {
 
         // 2.5 checks the deadline after the poll, so a free lock is taken even
         // with `timeout=0`; only a waiter reaches the checks below.
-        if self.claim(requested_at, expires_at).await? {
+        if self.claim(&owner, requested_at, expires_at).await? {
             self.acquired.store(true, Ordering::Release);
             return Ok(true);
         }
 
         if !block {
-            self.remove().await?;
+            self.remove(&owner).await?;
             return Ok(false);
         }
         if let Some(timeout) = options.timeout
             && start.elapsed() > timeout
         {
-            self.remove().await?;
+            self.remove(&owner).await?;
             return Ok(false);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let mut registration = Registration::new(self.clone());
+        let mut registration = Registration::new(owner.clone(), &self.name, &self.waiter_id);
 
-        match self.wait(options, start).await {
+        match self.wait(&owner, options, start).await {
             Ok(true) => {
                 self.acquired.store(true, Ordering::Release);
                 #[cfg(not(target_arch = "wasm32"))]
@@ -210,13 +255,13 @@ impl Lock {
                 Ok(true)
             }
             Ok(false) => {
-                self.remove().await?;
+                self.remove(&owner).await?;
                 #[cfg(not(target_arch = "wasm32"))]
                 registration.disarm();
                 Ok(false)
             }
             Err(error) => {
-                self.remove().await?;
+                self.remove(&owner).await?;
                 #[cfg(not(target_arch = "wasm32"))]
                 registration.disarm();
                 Err(error)
@@ -228,12 +273,12 @@ impl Lock {
     /// Returns `false` when the row is gone, even if the local flag was set by
     /// a transaction that later rolled back.
     pub async fn renew(&self, lock_ttl: Option<Duration>) -> Result<bool> {
+        let (owner, _in_flight) = self.begin();
         let ttl = lock_ttl.unwrap_or(self.options.lock_ttl);
         let expires_at = now()? + ttl.as_secs_f64();
         let name = self.name.clone();
         let waiter_id = self.waiter_id.clone();
-        let renewed = self
-            .live_owner()
+        let renewed = owner
             .operate(true, move |c, _| {
                 Ok(c.prepare_cached(RENEW)?
                     .execute(params![expires_at, name, waiter_id])?
@@ -246,9 +291,10 @@ impl Lock {
 
     /// Delete this handle's row. Releasing a handle that holds nothing is a
     /// no-op, and a delete that fails is reported instead of pretending the
-    /// row was released.
+    /// row was released. Another owner's row is never matched.
     pub async fn release(&self) -> Result<()> {
-        self.remove().await?;
+        let (owner, _in_flight) = self.begin();
+        remove(&owner, &self.name, &self.waiter_id).await?;
         self.acquired.store(false, Ordering::Release);
         Ok(())
     }
@@ -256,18 +302,18 @@ impl Lock {
     /// Delete every waiter for this name, including other handles.
     /// Returns whether any row was deleted and clears this handle's flag.
     pub async fn clear(&self) -> Result<bool> {
+        let (owner, _in_flight) = self.begin();
         let name = self.name.clone();
-        let count = self
-            .live_owner()
+        let count = owner
             .operate(true, move |c, _| Ok(c.execute(CLEAR, [name])?))
             .await?;
         self.acquired.store(false, Ordering::Release);
         Ok(count > 0)
     }
 
-    async fn wait(&self, options: LockOptions, start: Instant) -> Result<bool> {
+    async fn wait(&self, owner: &Owner, options: LockOptions, start: Instant) -> Result<bool> {
         loop {
-            match self.probe().await? {
+            match self.probe(owner).await? {
                 Probe::Front => return Ok(true),
                 Probe::Gone => return Ok(false),
                 Probe::Waiting => {}
@@ -279,10 +325,10 @@ impl Lock {
                 return Ok(false);
             }
             // A blocking wait inside an open transaction would hold its writer
-            // across the sleep and stop the holder from releasing it. This is
-            // the one guard: it also fires when a shared handle is re-scoped
-            // into another task's transaction while this one waits.
-            if self.live_owner().in_transaction().await? {
+            // across the sleep and stop the holder from releasing it. The
+            // owner is fixed for the whole wait, so a re-scope cannot walk a
+            // wait into another task's transaction.
+            if owner.in_transaction().await? {
                 return Err(Error::Invalid(
                     "cannot wait for a lock inside an open transaction".into(),
                 ));
@@ -294,10 +340,10 @@ impl Lock {
     /// Whether the first poll put this handle at the front. Joining never
     /// leaves the queue empty-handed: a missing row is inserted in the same
     /// transaction that answers the question.
-    async fn claim(&self, requested_at: f64, expires_at: f64) -> Result<bool> {
+    async fn claim(&self, owner: &Owner, requested_at: f64, expires_at: f64) -> Result<bool> {
         let name = self.name.clone();
         let waiter_id = self.waiter_id.clone();
-        self.live_owner()
+        owner
             .operate(true, move |c, flag| {
                 check_cancel(flag)?;
                 claim(c, &name, &waiter_id, requested_at, expires_at)
@@ -305,10 +351,10 @@ impl Lock {
             .await
     }
 
-    async fn probe(&self) -> Result<Probe> {
+    async fn probe(&self, owner: &Owner) -> Result<Probe> {
         let name = self.name.clone();
         let waiter_id = self.waiter_id.clone();
-        self.live_owner()
+        owner
             .operate(true, move |c, flag| {
                 check_cancel(flag)?;
                 probe(c, &name, &waiter_id)
@@ -316,15 +362,42 @@ impl Lock {
             .await
     }
 
-    async fn remove(&self) -> Result<()> {
-        let name = self.name.clone();
-        let waiter_id = self.waiter_id.clone();
-        self.live_owner()
-            .operate(true, move |c, _| {
-                c.execute(REMOVE, params![name, waiter_id])?;
-                Ok(())
-            })
-            .await
+    async fn remove(&self, owner: &Owner) -> Result<()> {
+        remove(owner, &self.name, &self.waiter_id).await
+    }
+}
+
+/// Delete one owner's row. A handle that matches nothing is a no-op, so a
+/// nonowner cannot remove a holder's row.
+async fn remove(owner: &Owner, name: &str, waiter_id: &str) -> Result<()> {
+    let name = name.to_owned();
+    let waiter_id = waiter_id.to_owned();
+    owner
+        .operate(true, move |c, _| {
+            c.execute(REMOVE, params![name, waiter_id])?;
+            Ok(())
+        })
+        .await
+}
+
+/// The session when it is still alive, else the database it came from. A
+/// committed transaction closes its borrowed session but not the row.
+fn live_owner(owner: &Owner, fallback: &Database) -> Owner {
+    if let Owner::Session(session) = owner
+        && !session.is_open()
+    {
+        return Owner::Database(fallback.clone());
+    }
+    owner.clone()
+}
+
+/// Keeps the handle busy for as long as one operation runs.
+struct InFlight(Arc<Mutex<Scoped>>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        let mut scoped = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        scoped.busy = scoped.busy.saturating_sub(1);
     }
 }
 
@@ -437,19 +510,27 @@ fn waiter_id() -> String {
 }
 
 /// Removes the waiter row if `acquire` is dropped before it finishes, as a
-/// cancelled Python future or a `select!` loser is. Best effort: the row also
-/// expires after its TTL. Native and Python only; the browser binding is a
-/// later slice.
+/// cancelled Python future or a `select!` loser is. It remembers the owner the
+/// wait started with, so a later re-scope cannot send the cleanup elsewhere.
+/// Best effort: the row also expires after its TTL. Native and Python only; the
+/// browser binding is a later slice.
 #[cfg(not(target_arch = "wasm32"))]
 struct Registration {
-    lock: Lock,
+    owner: Owner,
+    name: String,
+    waiter_id: String,
     armed: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Registration {
-    fn new(lock: Lock) -> Self {
-        Self { lock, armed: true }
+    fn new(owner: Owner, name: &str, waiter_id: &str) -> Self {
+        Self {
+            owner,
+            name: name.into(),
+            waiter_id: waiter_id.into(),
+            armed: true,
+        }
     }
 
     fn disarm(&mut self) {
@@ -463,10 +544,12 @@ impl Drop for Registration {
         if !self.armed {
             return;
         }
-        let lock = self.lock.clone();
+        let owner = self.owner.clone();
+        let name = self.name.clone();
+        let waiter_id = self.waiter_id.clone();
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
-                let _ = lock.remove().await;
+                let _ = remove(&owner, &name, &waiter_id).await;
             });
         }
     }

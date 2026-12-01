@@ -210,6 +210,79 @@ async fn a_missing_table_is_created_on_open() {
     );
 }
 
+#[tokio::test]
+async fn a_public_handle_keeps_one_owner_across_scopes_and_refuses_a_foreign_database() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("rescope.db");
+    let other_path = directory.path().join("other.db");
+    let db = open(&path).await;
+    let other = open(&other_path).await;
+
+    // The external caller can move a handle into a transaction and back
+    // without losing the row or minting a second owner.
+    let lock = db.lock("external").unwrap();
+    let transaction = db.transaction().await.unwrap();
+    lock.in_session(&transaction).unwrap();
+    assert!(lock.acquire(false).await.unwrap());
+    transaction.finish(true).await.unwrap();
+    assert_eq!(named_rows(&path, "external"), 1);
+    assert!(lock.renew(None).await.unwrap());
+    lock.in_database(&db).unwrap();
+    lock.release().await.unwrap();
+    assert_eq!(named_rows(&path, "external"), 0);
+
+    // A session from another database is refused before any row moves.
+    let transaction = other.transaction().await.unwrap();
+    assert!(matches!(
+        lock.in_session(&transaction),
+        Err(Error::Invalid(message)) if message.contains("another database")
+    ));
+    transaction.finish(false).await.unwrap();
+    assert!(matches!(
+        lock.in_database(&other),
+        Err(Error::Invalid(message)) if message.contains("another database")
+    ));
+
+    // The same file opened twice is still two databases: each open owns its
+    // own connection, so a handle cannot jump between them.
+    let twin = open(&path).await;
+    assert!(matches!(lock.in_database(&twin), Err(Error::Invalid(_))));
+
+    // A re-scope during a wait is refused instead of moving the wait.
+    let holder = db.lock("busy").unwrap();
+    assert!(holder.acquire(false).await.unwrap());
+    let waiter = db
+        .lock_with(
+            "busy",
+            LockOptions {
+                timeout: Some(Duration::from_secs(5)),
+                poll_interval: Duration::from_millis(5),
+                ..LockOptions::default()
+            },
+        )
+        .unwrap();
+    let waiting = {
+        let waiter = waiter.clone();
+        tokio::spawn(async move { waiter.acquire(true).await })
+    };
+    let start = Instant::now();
+    while named_rows(&path, "busy") != 2 {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "waiter never joined"
+        );
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert!(matches!(
+        waiter.in_database(&db),
+        Err(Error::Invalid(message)) if message.contains("busy")
+    ));
+    holder.release().await.unwrap();
+    assert!(waiting.await.unwrap().unwrap());
+    waiter.release().await.unwrap();
+    assert_eq!(named_rows(&path, "busy"), 0);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 #[ignore = "requires REFERENCE_PYTHON with beaver-db==2.5.0"]
 async fn installed_25_lock_exchange_both_directions() {

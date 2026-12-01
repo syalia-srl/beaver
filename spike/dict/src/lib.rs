@@ -209,6 +209,13 @@ impl Database {
         &self.sketches
     }
 
+    /// Whether both handles are the same open database. Each `open` owns its
+    /// own connection, so two opens of one file are different databases and a
+    /// lock refuses to jump between them.
+    pub(crate) fn same_database(&self, other: &Database) -> bool {
+        Arc::ptr_eq(&self.connection, &other.connection)
+    }
+
     /// One stored sketch, parsed from its blob; `None` when the name has no
     /// row. A 2.5 payload is refused here, naming the upgrade, rather than
     /// read as if it had a header.

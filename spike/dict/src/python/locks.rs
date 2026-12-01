@@ -67,12 +67,15 @@ impl PyLock {
     }
 
     /// Re-scope this handle to a database without changing its waiter id.
-    fn bind_db(&self, db: &Db) {
-        self.0.in_database(&db.0);
+    /// A database other than the one this handle came from is refused.
+    fn bind_db(&self, db: &Db) -> PyResult<()> {
+        self.0.in_database(&db.0).map_err(error)
     }
 
     /// Re-scope this handle to a transaction without changing its waiter id.
-    fn bind_tx(&self, tx: &Tx) {
-        self.0.in_session(&tx.0);
+    /// The transaction must belong to this handle's database, and the handle
+    /// must not have an operation in flight.
+    fn bind_tx(&self, tx: &Tx) -> PyResult<()> {
+        self.0.in_session(&tx.0).map_err(error)
     }
 }

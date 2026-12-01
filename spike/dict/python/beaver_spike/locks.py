@@ -1,23 +1,42 @@
 """Cross-process locks backed by the native Beaver engine.
 
-One named lock stores one row per waiting handle in the released
-``__beaver_lock_waiters__`` table. A handle inserts itself, polls the front of
-the queue and only the owner can renew or release its row. The defaults and the
-context-manager error are the ones ``beaver.locks.AsyncBeaverLock`` uses in
-2.5.
+One named lock stores one row per logical owner in the released
+``__beaver_lock_waiters__`` table. An owner inserts its row, polls the front of
+the queue and only its own row can be renewed or released.
+
+An ``AsyncBeaverLock`` is a factory for logical owners, one per asyncio task.
+Every task that uses the object keeps its own native handle, its own waiter id
+and its own acquired flag, rebound to that task's current transaction and kept
+across that task's transaction boundaries. Two tasks sharing one
+``AsyncBeaverLock`` therefore contend for the name instead of sharing one row:
+the loser's probe, renew or release matches nothing and leaves the owner's row
+alone. The binding is dropped when the task finishes, and a cancelled wait
+removes the row it inserted. A task that exits while holding leaves a lease
+that the next owner reaps when it expires, as a crashed process does.
 """
 
 from __future__ import annotations
 
 import asyncio
 from typing import TYPE_CHECKING
+from weakref import WeakKeyDictionary
 
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
 
 
+class _TaskOwner:
+    """One task's logical owner: a native handle and the scope it joined."""
+
+    __slots__ = ("lock", "scope")
+
+    def __init__(self, lock, scope):
+        self.lock = lock
+        self.scope = scope
+
+
 class AsyncBeaverLock:
-    """One handle on one named lock."""
+    """One handle on one named lock, with one logical owner per task."""
 
     def __init__(
         self,
@@ -34,33 +53,54 @@ class AsyncBeaverLock:
         self._timeout = timeout
         self._lock_ttl = lock_ttl
         self._poll_interval = poll_interval
-        self._acquired = False
-        self._native = None
-        self._scope = None
+        self._owners = WeakKeyDictionary()
+
+    @property
+    def _acquired(self) -> bool:
+        """Whether the calling task currently holds the lock."""
+        try:
+            task = asyncio.current_task()
+        except RuntimeError:
+            # No running loop: no task can own anything here.
+            return False
+        owner = None if task is None else self._owners.get(task)
+        return owner is not None and owner.lock.acquired()
+
+    def _forget(self, task):
+        # Drop the native handle when its task ends. A wait that was cancelled
+        # already removed its row; a holder that exits leaves its lease.
+        self._owners.pop(task, None)
 
     def _handle(self):
         db = self._db
+        task = asyncio.current_task()
+        if task is None:
+            raise RuntimeError("a lock operation must run inside an asyncio task")
         native = db._connected()
-        scope = db._scopes.get(asyncio.current_task())
+        scope = db._scopes.get(task)
         target = native if scope is None else scope.tx
-        if self._native is None:
-            self._native = target.lock(
+        owner = self._owners.get(task)
+        if owner is None:
+            handle = target.lock(
                 self._lock_name,
                 self._timeout,
                 self._lock_ttl,
                 self._poll_interval,
             )
-            self._scope = target
-        elif self._scope is not target:
-            # Keep the one native handle, its waiter id and its acquired state;
-            # only the scope changes. This is what lets the same owner release
-            # inside a transaction and renew or release after it commits.
+            owner = _TaskOwner(handle, target)
+            self._owners[task] = owner
+            task.add_done_callback(self._forget)
+        elif owner.scope is not target:
+            # Keep this task's one native handle, its waiter id and its
+            # acquired state; only the scope changes. This is what lets the
+            # same owner release inside a transaction and renew or release
+            # after it commits, and it never touches another task's binding.
             if scope is None:
-                self._native.bind_db(native)
+                owner.lock.bind_db(native)
             else:
-                self._native.bind_tx(scope.tx)
-            self._scope = target
-        return self._native
+                owner.lock.bind_tx(scope.tx)
+            owner.scope = target
+        return owner.lock
 
     async def acquire(
         self,
@@ -69,52 +109,44 @@ class AsyncBeaverLock:
         poll_interval: float | None = None,
         block: bool = True,
     ) -> bool:
-        """Try to take the lock. ``block=False`` probes once."""
+        """Try to take the lock as the calling task's owner.
+
+        ``block=False`` probes once. A cancelled wait drops its native future,
+        which removes this owner's row; it never held the lock.
+        """
         current_timeout = timeout if timeout is not None else self._timeout
         current_lock_ttl = lock_ttl if lock_ttl is not None else self._lock_ttl
         current_poll_interval = (
             poll_interval if poll_interval is not None else self._poll_interval
         )
-        try:
-            acquired = await self._handle().acquire(
-                current_timeout,
-                current_lock_ttl,
-                current_poll_interval,
-                block,
-            )
-        except asyncio.CancelledError:
-            self._acquired = False
-            raise
-        self._acquired = acquired
-        return acquired
+        return await self._handle().acquire(
+            current_timeout,
+            current_lock_ttl,
+            current_poll_interval,
+            block,
+        )
 
     async def release(self) -> None:
-        """Release this handle's row. Not holding the lock is a no-op."""
+        """Release the calling task's row. Owning nothing is a no-op."""
         # Do not trust ``_acquired``: a release that rolled back with its
-        # transaction leaves the row behind, and the same handle must be able
-        # to release it afterwards.
-        try:
-            await self._handle().release()
-        except BaseException:
-            # The delete did not succeed, so the row may still be ours. Keep
-            # the claim instead of reporting a release that did not happen.
-            raise
-        self._acquired = False
+        # transaction leaves the row behind, and the same owner must be able to
+        # release it afterwards. A task with no binding has no row to remove,
+        # so it never creates one here and never touches another owner's row.
+        task = asyncio.current_task()
+        if task is None or self._owners.get(task) is None:
+            return
+        await self._handle().release()
 
     async def renew(self, lock_ttl: float | None = None) -> bool:
-        """Extend this handle's lease; ``False`` unless it holds the lock."""
+        """Extend this owner's lease; ``False`` unless it holds the lock."""
         if not self._acquired:
             return False
         ttl = lock_ttl or self._lock_ttl
-        renewed = await self._handle().renew(ttl)
-        self._acquired = renewed
-        return renewed
+        return await self._handle().renew(ttl)
 
     async def clear(self) -> bool:
-        """Delete every waiter for this name and this handle's claim."""
-        cleared = await self._handle().clear()
-        self._acquired = False
-        return cleared
+        """Delete every waiter for this name and this owner's claim."""
+        return await self._handle().clear()
 
     async def __aenter__(self) -> "AsyncBeaverLock":
         if await self.acquire():

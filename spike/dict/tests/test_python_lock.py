@@ -283,3 +283,272 @@ async def test_a_closed_database_leaves_the_row_for_the_next_open(tmp_path):
         assert await next_lock.acquire(timeout=5) is True
         await next_lock.release()
     assert waiter_rows(path, "crash") == 0
+
+
+def expires_at(path, name):
+    connection = sqlite3.connect(path)
+    try:
+        row = connection.execute(
+            "SELECT expires_at FROM __beaver_lock_waiters__ WHERE lock_name=?",
+            (name,),
+        ).fetchone()
+        return None if row is None else row[0]
+    finally:
+        connection.close()
+
+
+@pytest.mark.asyncio
+async def test_two_tasks_sharing_a_handle_are_two_logical_owners(tmp_path):
+    path = tmp_path / "shared-handle.db"
+    async with AsyncBeaverDB(path) as db:
+        shared = db.lock("shared", poll_interval=0.005)
+        holding = asyncio.Event()
+        release = asyncio.Event()
+
+        async def owner():
+            assert await shared.acquire(block=False) is True
+            assert shared._acquired is True
+            holding.set()
+            await release.wait()
+            await shared.release()
+            assert shared._acquired is False
+
+        task = asyncio.create_task(owner())
+        await holding.wait()
+        assert waiter_rows(path, "shared") == 1
+
+        # The main task is a different logical owner. Its probe, renewal and
+        # release must match nothing, not the task's row.
+        assert await shared.acquire(block=False) is False
+        assert await shared.renew(5) is False
+        await shared.release()
+        assert waiter_rows(path, "shared") == 1
+
+        release.set()
+        await task
+        await asyncio.sleep(0)
+        assert task not in shared._owners
+        assert waiter_rows(path, "shared") == 0
+
+
+@pytest.mark.asyncio
+async def test_three_tasks_sharing_a_handle_never_hold_together(tmp_path):
+    path = tmp_path / "shared-contend.db"
+    async with AsyncBeaverDB(path) as db:
+        shared = db.lock("shared", poll_interval=0.002)
+        inside = 0
+        peak = 0
+        order = []
+
+        async def contender(n):
+            nonlocal inside, peak
+            assert await shared.acquire(timeout=10) is True
+            inside += 1
+            peak = max(peak, inside)
+            order.append(n)
+            await asyncio.sleep(0.05)
+            inside -= 1
+            await shared.release()
+
+        assert await shared.acquire() is True
+        tasks = [asyncio.create_task(contender(n)) for n in range(3)]
+        await wait_for(lambda: waiter_rows(path, "shared") == 4)
+        await shared.release()
+        await asyncio.gather(*tasks)
+        assert peak == 1
+        assert sorted(order) == [0, 1, 2]
+        assert waiter_rows(path, "shared") == 0
+
+
+@pytest.mark.asyncio
+async def test_a_release_in_another_tasks_transaction_does_not_remove_the_owner(tmp_path):
+    path = tmp_path / "another-context.db"
+    async with AsyncBeaverDB(path) as db:
+        shared = db.lock("owner", poll_interval=0.005)
+        held = asyncio.Event()
+        done = asyncio.Event()
+
+        async def owner():
+            assert await shared.acquire() is True
+            held.set()
+            await done.wait()
+            await shared.release()
+
+        task = asyncio.create_task(owner())
+        await held.wait()
+        # Another task joins a transaction and releases the shared object. The
+        # delete belongs to that task's own owner, so the owner keeps its row.
+        async with db.transaction():
+            await shared.release()
+        assert waiter_rows(path, "owner") == 1
+        assert await shared.renew(5) is False
+        done.set()
+        await task
+        assert waiter_rows(path, "owner") == 0
+
+
+@pytest.mark.asyncio
+async def test_competing_databases_do_not_remove_each_others_rows(tmp_path):
+    path = tmp_path / "contexts.db"
+    async with AsyncBeaverDB(path) as first, AsyncBeaverDB(path) as second:
+        owner = first.lock("cross", poll_interval=0.002)
+        assert await owner.acquire(block=False) is True
+
+        probe = second.lock("cross", poll_interval=0.002)
+        assert await probe.acquire(block=False) is False
+        assert await probe.renew(5) is False
+        await probe.release()
+        assert waiter_rows(path, "cross") == 1
+
+        # The owner releases inside its own transaction; the delete is not
+        # visible to the other database until the commit.
+        async with first.transaction():
+            await owner.release()
+            assert waiter_rows(path, "cross") == 1
+        assert waiter_rows(path, "cross") == 0
+
+        assert await probe.acquire(block=False) is True
+        await probe.release()
+        assert waiter_rows(path, "cross") == 0
+
+
+@pytest.mark.asyncio
+async def test_a_task_keeps_its_owner_across_commit_and_rollback(tmp_path):
+    path = tmp_path / "task-scope.db"
+    async with AsyncBeaverDB(path) as db:
+        lock = db.lock("task-scope", poll_interval=0.002)
+        seen = {}
+
+        async def run():
+            async with db.transaction():
+                assert await lock.acquire(block=False) is True
+            seen["renewed"] = await lock.renew(5) is True
+            await lock.release()
+            try:
+                async with db.transaction():
+                    assert await lock.acquire(block=False) is True
+                    raise RuntimeError("roll back")
+            except RuntimeError:
+                pass
+            seen["rows_after_rollback"] = waiter_rows(path, "task-scope")
+            seen["reacquired"] = await lock.acquire(block=False) is True
+            await lock.release()
+
+        task = asyncio.create_task(run())
+        await task
+        assert seen == {
+            "renewed": True,
+            "rows_after_rollback": 0,
+            "reacquired": True,
+        }
+        await asyncio.sleep(0)
+        assert task not in lock._owners
+        assert waiter_rows(path, "task-scope") == 0
+
+
+@pytest.mark.asyncio
+async def test_concurrent_nonblocking_probes_leave_the_owner_alone(tmp_path):
+    path = tmp_path / "probe.db"
+    async with AsyncBeaverDB(path) as db:
+        shared = db.lock("probe", poll_interval=0.002)
+        assert await shared.acquire() is True
+
+        async def probe():
+            return await shared.acquire(block=False)
+
+        results = await asyncio.gather(probe(), probe())
+        assert results == [False, False]
+        assert waiter_rows(path, "probe") == 1
+
+        await shared.release()
+        assert waiter_rows(path, "probe") == 0
+        assert await shared.acquire(block=False) is True
+        await shared.release()
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_task_removes_its_row_and_binding(tmp_path):
+    path = tmp_path / "cancel-task.db"
+    async with AsyncBeaverDB(path) as db:
+        shared = db.lock("cancel", poll_interval=0.005)
+        assert await shared.acquire() is True
+        task = asyncio.create_task(shared.acquire(timeout=10))
+        await wait_for(lambda: waiter_rows(path, "cancel") == 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await wait_for(lambda: waiter_rows(path, "cancel") == 1)
+        await asyncio.sleep(0)
+        assert task not in shared._owners
+        # The holder's row and claim survived the cancelled probe.
+        assert shared._acquired is True
+        await shared.release()
+        assert waiter_rows(path, "cancel") == 0
+
+
+@pytest.mark.asyncio
+async def test_only_the_owner_can_renew_the_lease(tmp_path):
+    path = tmp_path / "renew-owner.db"
+    async with AsyncBeaverDB(path) as db:
+        owner = db.lock("renew", lock_ttl=0.4, poll_interval=0.005)
+        held = asyncio.Event()
+        ask_renew = asyncio.Event()
+        done = asyncio.Event()
+
+        async def hold():
+            assert await owner.acquire() is True
+            held.set()
+            await ask_renew.wait()
+            renewed = await owner.renew(5)
+            await done.wait()
+            await owner.release()
+            return renewed
+
+        task = asyncio.create_task(hold())
+        await held.wait()
+        before = expires_at(path, "renew")
+        assert await owner.renew(5) is False
+        assert expires_at(path, "renew") == before
+        ask_renew.set()
+        await wait_for(lambda: expires_at(path, "renew") > before)
+        done.set()
+        assert await task is True
+        assert waiter_rows(path, "renew") == 0
+
+
+@pytest.mark.asyncio
+async def test_a_task_that_exits_holding_leaves_only_a_lease(tmp_path):
+    path = tmp_path / "task-exit.db"
+    async with AsyncBeaverDB(path) as db:
+        shared = db.lock("exit", poll_interval=0.005)
+
+        async def hold():
+            assert await shared.acquire(block=False) is True
+
+        task = asyncio.create_task(hold())
+        await task
+        await asyncio.sleep(0)
+        assert task not in shared._owners
+        # The lease outlives the task, as a crashed holder's does; the next
+        # owner cannot take it until it expires or an admin clears it.
+        assert waiter_rows(path, "exit") == 1
+        assert await shared.acquire(block=False) is False
+        assert await shared.clear() is True
+        assert waiter_rows(path, "exit") == 0
+
+
+@pytest.mark.asyncio
+async def test_a_lock_operation_outside_a_task_is_refused(tmp_path):
+    db = AsyncBeaverDB(tmp_path / "outside.db")
+    lock = db.lock("outside")
+    seen = []
+
+    def callback():
+        try:
+            lock._handle()
+        except RuntimeError as error:
+            seen.append(str(error))
+
+    asyncio.get_running_loop().call_soon(callback)
+    await asyncio.sleep(0)
+    assert seen == ["a lock operation must run inside an asyncio task"]

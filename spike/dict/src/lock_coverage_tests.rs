@@ -335,7 +335,7 @@ async fn acquire_outside_release_inside_a_committing_transaction() {
     assert!(lock.acquire(false).await.unwrap());
 
     let transaction = db.transaction().await.unwrap();
-    lock.in_session(&transaction);
+    lock.in_session(&transaction).unwrap();
     lock.release().await.unwrap();
     // The delete is uncommitted, so an independent reader still sees the row.
     assert_eq!(rows(&path), 1);
@@ -355,7 +355,7 @@ async fn a_rolled_back_release_leaves_the_row_for_the_same_handle() {
     assert!(lock.acquire(false).await.unwrap());
 
     let transaction = db.transaction().await.unwrap();
-    lock.in_session(&transaction);
+    lock.in_session(&transaction).unwrap();
     lock.release().await.unwrap();
     assert_eq!(rows(&path), 1);
     transaction.finish(false).await.unwrap();
@@ -384,6 +384,66 @@ async fn a_rolled_back_acquire_reclaims_the_same_identity() {
     assert!(scoped.acquire(false).await.unwrap());
     assert_eq!(rows(&path), 1);
     scoped.release().await.unwrap();
+    assert_eq!(rows(&path), 0);
+}
+
+#[tokio::test]
+async fn a_public_rescope_keeps_the_owner_and_refuses_another_database() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("rescope.db");
+    let other_path = directory.path().join("other.db");
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let other = Database::open(other_path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+
+    // Acquire inside the transaction, commit, then renew and release outside
+    // it under the same waiter id.
+    let lock = db.lock("rescope").unwrap();
+    let transaction = db.transaction().await.unwrap();
+    lock.in_session(&transaction).unwrap();
+    assert!(lock.acquire(false).await.unwrap());
+    transaction.finish(true).await.unwrap();
+    assert_eq!(rows(&path), 1);
+    assert!(lock.renew(None).await.unwrap());
+    lock.in_database(&db).unwrap();
+    lock.release().await.unwrap();
+    assert_eq!(rows(&path), 0);
+
+    // Another database, even on the same file, does not own this row.
+    let twin = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let foreign = other.transaction().await.unwrap();
+    assert!(matches!(
+        lock.in_session(&foreign),
+        Err(Error::Invalid(message)) if message.contains("another database")
+    ));
+    foreign.finish(false).await.unwrap();
+    assert!(matches!(
+        lock.in_database(&twin),
+        Err(Error::Invalid(message)) if message.contains("another database")
+    ));
+
+    // A re-scope while an operation is in flight is refused, so the scope a
+    // wait started with cannot move under it.
+    let holder = db.lock("busy").unwrap();
+    assert!(holder.acquire(false).await.unwrap());
+    let waiter = db.lock_with("busy", options(5, None, 5_000)).unwrap();
+    let waiting = {
+        let waiter = waiter.clone();
+        tokio::spawn(async move { waiter.acquire(true).await })
+    };
+    wait_rows(&path, 2).await;
+    assert!(matches!(
+        waiter.in_database(&db),
+        Err(Error::Invalid(message)) if message.contains("busy")
+    ));
+    holder.release().await.unwrap();
+    assert!(waiting.await.unwrap().unwrap());
+    waiter.release().await.unwrap();
     assert_eq!(rows(&path), 0);
 }
 
@@ -537,14 +597,19 @@ fn a_fourth_collision_is_returned_instead_of_looping_forever() {
 
 #[test]
 fn dropping_an_armed_registration_outside_a_runtime_is_silent() {
+    use crate::operation::Owner;
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let db = runtime.block_on(Database::open(":memory:".into())).unwrap();
     let lock = db.lock("drop").unwrap();
     drop(runtime);
-    let mut registration = Registration::new(lock.clone());
+    let mut registration = Registration::new(Owner::Database(db.clone()), "drop", "probe");
     registration.disarm();
     drop(registration);
-    drop(Registration::new(lock.clone()));
+    drop(Registration::new(
+        Owner::Database(db.clone()),
+        "drop",
+        "probe",
+    ));
     assert!(!lock.acquired.load(Ordering::Acquire));
 }
 

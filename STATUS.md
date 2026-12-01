@@ -69,17 +69,19 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 | blob at 1M/1% | 1,214,581 B | 1,214,581 B |
 | a million addends end to end | 2.2 s, 100 commits | ≤ 5 s |
 
-Tests: `cargo test --lib` **379 pass, 1 ignored**; the wheel suite **114
-pass**, twelve of them sketch tests, seven graph tests and nine lock tests. The
-integration suite is **70 suites, 536 passed, 13 ignored**, and the installed
-2.5 reference suites **6 suites, 7 passed**. The shared-core coverage gate includes the four sketch modules, the two graph
-modules and the two lock modules. Native covers `graph.rs` **175/175 lines and 20/20 branches**
-and `graph_schema.rs` **53/53 lines and 12/12 branches**. The lock slice adds `lock.rs` **263/263 lines and 34/34 branches** and
-`lock_schema.rs` **54/54 lines and 12/12 branches**, on both lanes: the WASM
-probe creates, excludes and releases a lock. The native plus Node WASM union
-pin is **8,269/8,269 lines and 1,286/1,286 branches** in
-`coverage/log_core.sh` and `coverage/README.md`, measured at `8aee165` on
-2026-12-01. A WASM build can keep a non-dummy coverage record for
+Tests: `cargo test --lib` **385 pass, 1 ignored**; the wheel suite **127
+pass**, twelve of them sketch tests, seven graph tests and twenty-two lock
+tests. The integration suite is **70 suites, 543 passed, 13 ignored**, and the
+installed 2.5 reference suites **6 suites, 7 passed**. The shared-core coverage
+gate includes the four sketch modules, the two graph modules and the two lock
+modules. Native covers `graph.rs` **175/175 lines and 20/20 branches**
+and `graph_schema.rs` **53/53 lines and 12/12 branches**. The lock slice adds
+`lock.rs` **306/306 lines and 40/40 branches** and `lock_schema.rs` **54/54
+lines and 12/12 branches**, on both lanes: the WASM probe creates, excludes and
+releases a lock. The native plus Node WASM union pin is **8,315/8,315 lines and
+1,292/1,292 branches** in `coverage/log_core.sh` and `coverage/README.md`,
+measured on the owner-policy sources on 2026-12-01. A WASM build can keep a
+non-dummy coverage record for
 an unused inline function while dropping its counter array and its
 `__llvm_prf_names` entry, which made `llvm-cov` 22.1.2 reject the whole object
 as `malformed instrumentation profile data: function name is empty`; the
@@ -111,6 +113,17 @@ writer and deadlocking the holder; a transaction-scoped lock's rows roll back
 with it. Cancelling a Python wait drops the Rust future and its guard removes
 the row; the native guard does the same. A crashed holder's row expires after
 its TTL.
+
+One `Lock` is one logical owner, identified by its `waiter_id`. Cloning shares
+that owner, as cloning a 2.5 manager does, so two Rust tasks that should contend
+create one handle each; the Python `AsyncBeaverLock` keeps one native handle per
+task behind the object, so two tasks sharing the Python object are two owners.
+The public `Lock::in_session` and `Lock::in_database` re-scope a handle without
+losing its row; both refuse a session or database from another open database
+and a re-scope while an operation is in flight, so the scope a wait started
+with cannot move under it. A nonowner's probe, renewal and release match no row
+and leave the owner's row alone. A task that exits while holding leaves its
+lease to the TTL, and the per-task binding is dropped when the task ends.
 
 The 2.5 exchange test alternates holders on one live file in both directions,
 reaps an expired 2.5 holder and a Rust-crashed holder, checks the unrelated
