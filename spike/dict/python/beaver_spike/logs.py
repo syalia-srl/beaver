@@ -19,6 +19,7 @@ __all__ = [
     "LogEntry",
     "QueryPlan",
 ]
+from .events import _EventsMixin
 
 
 class LogEntry[T](NamedTuple):
@@ -77,7 +78,7 @@ def _entry(record):
     return record.get("timestamp"), record["data"]
 
 
-class AsyncBeaverLog[T: BaseModel]:
+class AsyncBeaverLog[T: BaseModel](_EventsMixin):
     """An append-only time-indexed log with a host JSON codec."""
 
     def __init__(

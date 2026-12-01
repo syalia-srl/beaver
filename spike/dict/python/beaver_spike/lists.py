@@ -28,7 +28,10 @@ def _index(value):
     return max(-(2**63), min(2**63 - 1, index))
 
 
-class AsyncBeaverList[T: BaseModel]:
+from .events import _EventsMixin
+
+
+class AsyncBeaverList[T: BaseModel](_EventsMixin):
     def __init__(self, name: str, db: AsyncBeaverDB, model: type[T] | None):
         if not isinstance(name, str):
             raise TypeError("name must be a string")

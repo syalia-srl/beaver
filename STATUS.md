@@ -13,15 +13,15 @@ The next engine is one Rust crate under `spike/dict`, with SQLite and the
 shared core compiled for native, Python and WASM. It is built beside the 2.5
 package, not inside it, and does not change what `pip install beaver-db`
 ships today. Modalities ported so far, in order: dict, list, queue, log, blob,
-docs, vectors, sketches, graph, locks, channels. Specs live in `plans/`.
+docs, vectors, sketches, graph, locks, channels, events. Specs live in `plans/`.
 
 ### Modality parity — 2026-11-30
 
 Eight of the eleven ported modalities share the same surfaces: the Rust core,
 the Python wheel, a browser manager, transaction support and the coverage pin.
-Graph, lock and channel are storage slices so far: Rust, the Python wheel,
-transaction support and the coverage pin, with the browser binding still to
-come.
+Graph, lock, channel and events are storage slices so far: Rust, the Python
+wheel, transaction support and the coverage pin, with the browser binding still
+to come.
 Vectors gained the browser manager and a transaction scope, and `tx.use()`
 adapts a manager created outside a transaction for every modality, sketches
 included. `.batched()` covers dict, list, log, blob, docs and sketches in
@@ -75,17 +75,20 @@ pass**, twelve of them sketch tests, seven graph tests, twenty-two lock tests
 and fifteen channel tests. `cargo test --tests` reports **585 passed, 0 failed, 16 ignored**
 (72 result groups, child workers included), and the installed 2.5 reference
 suites **7 suites, 9 passed**. The shared-core coverage
-gate includes the four sketch modules, the two graph modules and the two lock
-modules. Native covers `graph.rs` **175/175 lines and 20/20 branches**
+gate includes the four sketch modules, the two graph modules, the two lock
+modules, the two channel modules and `events.rs`. Native covers `graph.rs`
+**175/175 lines and 20/20 branches**
 and `graph_schema.rs` **53/53 lines and 12/12 branches**. The lock slice adds
 `lock.rs` **303/303 lines and 40/40 branches** and `lock_schema.rs` **54/54
 lines and 12/12 branches**, on both lanes: the WASM probe creates, excludes and
-releases a lock. The native plus Node WASM union pin is **8,650/8,650 lines and
-1,332/1,332 branches** in `coverage/log_core.sh` and `coverage/README.md`,
-measured on the channel ordering fix sources on 2026-12-01. The channel slice adds
+releases a lock. The native plus Node WASM union pin is **9,035/9,035 lines and
+1,374/1,374 branches** in `coverage/log_core.sh` and `coverage/README.md`,
+measured on the merged events core and lifecycle sources with async poll-panic
+isolation at `f0f2f9c` on 2026-12-01. The channel slice adds
 `channel.rs` **277/277 lines and 26/26 branches** and `channel_schema.rs`
 **59/59 lines and 12/12 branches**, on both lanes: the WASM probe publishes,
-reads, clears and waits on a channel. A WASM build can keep a
+reads, clears and waits on a channel. The events core and lifecycle add
+`events.rs` **384/384 lines and 42/42 branches** on the native lane. A WASM build can keep a
 non-dummy coverage record for
 an unused inline function while dropping its counter array and its
 `__llvm_prf_names` entry, which made `llvm-cov` 22.1.2 reject the whole object
@@ -195,7 +198,7 @@ implements `publish`, `listen`, `history`, `clear` and `count` over the shared
 `Owner` operation path. `Database::channel` and `Session::channel` mirror the
 2.5 factory, and the wheel adds `db.channel()` with the 2.5 signature and
 typed models. Delivery is local-only by decision C2: there is no browser,
-server, CLI or remote binding, and no `events` port.
+server, CLI or remote binding.
 
 One hub per open database keeps the 2.5 `PubSubEngine` contract without a
 background task. A subscription records its registration instant; a
@@ -257,6 +260,59 @@ passed through a sentinel on another channel; it does not claim a general
 replay boundary. Cross-process delivery has the 100 ms poll as its latency
 bound; same-process delivery is woken without that timer, subject to normal
 task scheduling.
+
+### Events — ✅ storage and dispatch slice
+
+The released `__events_<topic>__` channel carries the 2.5 envelope
+`{id, event, payload, timestamp}`. `events.rs` maps a topic to that channel,
+validates the envelope on emit and parses it on delivery; `Database::events`
+and `Session::events` are the factory and its transaction scope. There is no new
+table: the bus is the channel slice's `__beaver_pubsub_log__` row and its hub.
+The Rust bus has the full callback lifecycle: `attach` returns an `EventHandler`
+whose `off` is idempotent, `attach_async` registers a future-returning callback
+that dispatch awaits in registration order (so the body may write, emit or
+detach itself), `dispatch` is a driver future that snapshots the callbacks
+(self-detach is safe), `emit` builds the released envelope with its `id` and
+`timestamp`, `emit_raw` keeps a 2.5 producer's text, and `close` refuses later
+`emit`/`attach` with `Error::BusClosed` without writing a row.
+A cancelled driver closes the bus; a second driver is refused. Two
+`db.events(topic)` handles share one registry; the low-level `EventStream`
+(`subscribe`/`next`/`close`) stays available for a host with its own
+dispatcher. The manager portal `events`/`on`/`off` exists on every ported
+manager with the 2.5 topic `<kind>:<name>`.
+
+Three decisions differ from 2.5 on purpose. Delivery is **committed-only**: the
+bus reads through the normal connection lock, so a listener never sees an
+uncommitted event and a rollback publishes nothing; 2.5's poller shared the
+writer's connection and could leak the row. `attach` **returns after the
+subscription is registered**, so an emit after `await attach(...)` is
+deliverable without the 100 ms sleep that made `test_events_detach` racy; that
+test now waits on the subscription and on a sentinel event instead. Callback
+failure is **isolated**: a raising sync or async callback, a panic while
+building or polling an async callback's future, a malformed envelope
+or a payload that fails the typed model is reported through the event loop and
+skipped, while 2.5 killed the dispatch task on the first such failure.
+
+A manager's bus is **untyped on purpose**: it carries the automatic mutation
+payloads (`{"key": key}`, `{"index": index}`), which are metadata, not the
+manager's value model. Validating them against `_model` is what killed a typed
+manager's listener on 2.5 and in the first 3.0 wheel; a typed payload belongs on
+`db.events(name, model=User)`. Closing a wheel bus is enforced too: `emit`
+raises before it touches the connection, so no row is written after `close()`.
+
+Delivery is live and local-only: an event emitted before `attach` is history,
+not delivery, and the registration boundary inherits the #83 wall-clock limits
+(an external writer's clock counts, and a backward step can miss or replay).
+The queue is unbounded, as the released `asyncio.Queue` was. Closing the
+database cancels each bus, closes its subscription and leaves no pending task.
+
+Automatic mutation events (`@emits` in 2.5) are not in this slice. They are
+implemented separately in #87 against the installed-2.5 oracle
+(`plans/contract/probe_auto_events.py`), which is authoritative for names,
+order and payloads; the 2.5 measurement record is in
+[issue 84](issues/84-port-events-motor-to-3-0-rust-core.md) §3, not as an
+implementation contract. Until #87 lands, `manager.on("set", ...)` receives
+`manager.events.emit("set", ...)` but `manager.set(...)` does not emit.
 
 ### Vectors — ✅ on `main`
 

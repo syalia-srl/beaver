@@ -30,6 +30,7 @@ from weakref import WeakKeyDictionary
 
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
+from .events import _EventsMixin
 
 
 class _TaskOwner:
@@ -42,7 +43,7 @@ class _TaskOwner:
         self.scope = scope
 
 
-class AsyncBeaverLock:
+class AsyncBeaverLock(_EventsMixin):
     """One handle on one named lock, with one logical owner per task."""
 
     def __init__(

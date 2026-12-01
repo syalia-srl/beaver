@@ -730,6 +730,40 @@ async def _(db):
     assert await db.channel("probe.channel").count() == 0
 
 
+@op("events.attach")
+async def _(db):
+    seen = []
+    handler = await db.events("observer").attach(
+        "custom", lambda event: seen.append(event.payload)
+    )
+    assert handler is not None
+    await db.events("observer").emit("custom", {"n": 1})
+    await asyncio.sleep(0.05)
+    assert seen == [{"n": 1}]
+
+
+@op("events.detach")
+async def _(db):
+    seen = []
+    callback = lambda event: seen.append(event.payload)
+    await db.events("observer2").attach("custom", callback)
+    await db.events("observer2").detach("custom", callback)
+    await db.events("observer2").emit("custom", {"n": 1})
+    await asyncio.sleep(0.05)
+    assert seen == []
+
+
+@op("events.emit")
+async def _(db):
+    seen = []
+    await db.events("observer3").attach(
+        "custom", lambda event: seen.append(event.payload)
+    )
+    await db.events("observer3").emit("custom", {"n": 1})
+    await asyncio.sleep(0.05)
+    assert seen == [{"n": 1}]
+
+
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", type=Path, help="write the result JSON to this path")

@@ -73,8 +73,8 @@ EXPECTED_CLI = 35
 EXPECTED_ROWS = 452
 # The 3.0 wheel is counted from the executed probe, not from prose. The wheel
 # total must reconcile with the 2.5 manifest: total = 103 - absent + new.
-EXPECTED_PY30_TOTAL = 114
-EXPECTED_PY30_ABSENT = 4
+EXPECTED_PY30_TOTAL = 117
+EXPECTED_PY30_ABSENT = 1
 EXPECTED_PY30_NEW = 15
 EXPECTED_PY30_PER_MANAGER = {
     "dict": 14,
@@ -88,7 +88,7 @@ EXPECTED_PY30_PER_MANAGER = {
     "graph": 9,
     "channel": 5,
     "lock": 4,
-    "events": 0,
+    "events": 3,
 }
 # The status split is asserted, so a status change cannot silently pass.
 EXPECTED_EXECUTED = 162
@@ -98,9 +98,9 @@ EXPECTED_PLANNED = 257
 # The page's current status claims are read from the committed evidence, then
 # asserted here, so a stale number in prose cannot pass as a measured result.
 EVIDENCE = CONTRACT / "evidence"
-EXPECTED_CARGO_LIB = {"suites": 1, "passed": 403, "failed": 0, "ignored": 1}
-EXPECTED_CARGO_TESTS = {"suites": 72, "passed": 585, "failed": 0, "ignored": 16}
-EXPECTED_SHARED = {"lines": 8650, "branches": 1332, "modules": 31}
+EXPECTED_CARGO_LIB = {"suites": 1, "passed": 428, "failed": 0, "ignored": 1}
+EXPECTED_CARGO_TESTS = {"suites": 75, "passed": 635, "failed": 0, "ignored": 19}
+EXPECTED_SHARED = {"lines": 9035, "branches": 1374, "modules": 32}
 
 # Decisions C14 and C2 partition the 52 undecorated 2.5 operations. The page
 # prints these totals in prose, so they are derived and checked here too.
@@ -139,18 +139,18 @@ EXPECTED_RUST_MAPPING = {
     "graph": 9,
     "channel": 5,
     "lock": 4,
-    "events": 0,
+    "events": 3,
 }
 
 # Rust: public (bare ``pub``) functions only. Scope is the nearest top-level
 # impl block; cfg-gated functions are counted in their own column.
 EXPECTED_RUST = {
-    "manager": 161,
-    "factory": 29,
-    "helper": 37,
-    "free": 0,
+    "manager": 174,
+    "factory": 31,
+    "helper": 44,
+    "free": 1,
     "nested": 0,
-    "total": 227,
+    "total": 250,
     "cfg": 2,
 }
 
@@ -385,6 +385,7 @@ RUST_FILES = {
     "graph": "src/graph.rs",
     "channel": "src/channel.rs",
     "lock": "src/lock.rs",
+    "events": "src/events.rs",
 }
 RUST_MANAGERS = {
     "Dictionary",
@@ -398,6 +399,7 @@ RUST_MANAGERS = {
     "Graph",
     "Channel",
     "Lock",
+    "Events",
 }
 RUST_IMPL_RE = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?impl(?:\s*<[^>]*>)?\s+"

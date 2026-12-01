@@ -1,11 +1,12 @@
 # Shared core coverage
 
-`whole_core.py` accounts for exactly thirty-one shared Rust modules: `blob`,
+`whole_core.py` accounts for exactly thirty-two shared Rust modules: `blob`,
 `blob_schema`, `channel`, `channel_schema`, `dictionary`, `docs`, `docs_schema`,
-`field_index`, `format`, `fracdex`, `json`, `lib`, `list`, `list_schema`, `log`,
-`log_schema`, `graph`, `graph_schema`, `lock`, `lock_schema`, `operation`,
-`queue`, `queue_schema`, `security`, `sketch`, `sketch_db`, `sketch_format`,
-`sketch_schema`, `vector_graph`, `vectors` and `vectors_schema`. The Python, Python runtime and web binding
+`events`, `field_index`, `format`, `fracdex`, `json`, `lib`, `list`,
+`list_schema`, `log`, `log_schema`, `graph`, `graph_schema`, `lock`,
+`lock_schema`, `operation`, `queue`, `queue_schema`, `security`, `sketch`,
+`sketch_db`, `sketch_format`, `sketch_schema`, `vector_graph`, `vectors` and
+`vectors_schema`. The Python, Python runtime and web binding
 modules and the test-only source modules are out of scope. `queue_core.sh`
 builds the native and Node worker lanes and enforces the exact queue-slice
 counters. The five-lane integration adds the two installed Python extensions
@@ -46,26 +47,30 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The union gate pins 8,650/8,650 executable lines and 1,332/1,332 branch
+The union gate pins 9,035/9,035 executable lines and 1,374/1,374 branch
 outcomes across all shared modules, the vector graph and its schema, the sketch
-value, manager and schema, the lock manager and schema and the channel manager
-and schema included. The pin is the measured union of the native and Node WASM
-lanes on the channel ordering fix sources on 2026-12-01: native 8,619/8,623 lines and
-1,330/1,332 branches, the WASM lane's additional executable rows, and its
-coverage of the four native line misses and two branch misses. The WASM probe
-creates, excludes and releases a lock and publishes, reads, clears and waits on
-a channel, so both modules are measured on both lanes rather than only
-natively. `channel.rs` is 277/277 lines and 26/26 branches, and
-`channel_schema.rs` is 59/59 and 12/12, combined across the lanes.
+value, manager and schema, the lock manager and schema, the channel manager and
+schema and the events manager included. The pin is the measured union of the
+native and Node WASM lanes on the events core plus lifecycle sources with async
+poll-panic isolation at `f0f2f9c` on 2026-12-01: native 9,004/9,008 lines and
+1,372/1,374 branches, the
+WASM lane's
+additional executable rows, and its coverage of the four native line misses and
+two branch misses. The WASM probe creates, excludes and releases a lock and
+publishes, reads, clears and waits on a channel, so both modules are measured
+on both lanes rather than only natively. `channel.rs` is 277/277 lines and
+26/26 branches, `channel_schema.rs` is 59/59 and 12/12, combined across the
+lanes, and `events.rs` is 384/384 lines and 42/42 branches on the native
+lane.
 A WASM build can emit a non-dummy coverage record for an
 unused inline function while omitting both its counter array and its
 `__llvm_prf_names` entry; `llvm-cov` 22.1.2 then refuses the whole object with
 `malformed instrumentation profile data: function name is empty`. The head
-build has 30 such records (all in `coverage/wasm_probe.rs`); the unmodified
-graph tree at `229b268` has 13 (all in `log.rs`). `wasm_profile.py prune` drops
+channel build at `b3a2c27` emitted 3,528 coverage records and had none to drop; the
+earlier graph tree at `229b268` had 13 (all in `log.rs`). `wasm_profile.py prune` drops
 only records that name neither a counter array nor a profile name before
 export, leaves every counted record in place, and the exact union total fails
-if a row disappears. The current channel-ordering measurement is recorded in
+if a row disappears. The current events-slice measurement is recorded in
 `plans/contract/evidence/channel_coverage.txt`; the older owner-policy run is
 kept in `plans/contract/evidence/lock_coverage.txt`. Re-roll the pin with
 `coverage/log_core.sh` after a slice changes any shared source.
@@ -85,7 +90,7 @@ unmodified linked WASM object alongside the profile for `llvm-cov`.
 `list_rows.py` unions executable LCOV rows for the list changes since
 `45062e4`. `whole_core.py` reads a lane manifest, re-exports the measured
 objects, verifies every source digest and byte against the audited snapshot,
-and unions all executable rows for the thirty-one shared modules. A row counts when
+and unions all executable rows for the thirty-two shared modules. A row counts when
 any requested lane records a positive hit. Branch reporting uses the same
 source ranges and directions across LLVM instantiations and lanes. Every measured
 production row and outcome in scope enters the count. The TSV records a hit as

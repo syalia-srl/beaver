@@ -1,6 +1,8 @@
-"""Async Python client for the Beaver dictionary, list, queue, log, blob, document and vector engines."""
+"""Async Python client for the Beaver dictionary, list, queue, log, blob, document, vector, graph, lock, channel and event engines."""
 
 from __future__ import annotations
+
+__version__ = "0.1.0"
 
 import asyncio
 import json
@@ -18,6 +20,7 @@ from .graphs import AsyncBeaverGraph, Edge
 from .locks import AsyncBeaverLock
 from .blobs import AsyncBeaverBlob, AsyncBlobBatch, BlobItem
 from .channels import AsyncBeaverChannel, ChannelMessage
+from .events import AsyncBeaverEvents, Event, EventHandler, _EventsMixin
 from .sketches import AsyncBeaverSketch
 from .vectors import AsyncBeaverVectors, VectorHit
 from .docs import (
@@ -49,11 +52,14 @@ __all__ = [
     "AsyncBeaverQueue",
     "AsyncBeaverBlob",
     "AsyncBeaverChannel",
+    "AsyncBeaverEvents",
     "ChannelMessage",
     "AsyncBeaverGraph",
     "AsyncBeaverLock",
     "AsyncBeaverSketch",
     "Edge",
+    "Event",
+    "EventHandler",
     "AsyncBlobBatch",
     "AsyncBeaverDocuments",
     "AsyncDocumentsBatch",
@@ -106,6 +112,7 @@ class AsyncBeaverDB:
         self._scopes = {}
         self._handles = WeakKeyDictionary()
         self._channel_subscriptions = set()
+        self._event_buses: dict[tuple[str, object], AsyncBeaverEvents] = {}
         self._orphan_rollbacks = set()
 
     async def connect(self):
@@ -118,6 +125,9 @@ class AsyncBeaverDB:
         async with self._lifecycle:
             if self._scopes:
                 raise RuntimeError("cannot close a database with active transactions")
+            for bus in list(self._event_buses.values()):
+                await bus.close()
+            self._event_buses.clear()
             for subscription in list(self._channel_subscriptions):
                 subscription.close()
             self._channel_subscriptions.clear()
@@ -168,6 +178,16 @@ class AsyncBeaverDB:
         self, name: str, model: type[T] | None = None
     ) -> AsyncBeaverChannel[T]:
         return AsyncBeaverChannel(name, self, model)
+
+    def events[T: BaseModel](
+        self, name: str, model: type[T] | None = None
+    ) -> AsyncBeaverEvents[T]:
+        key = (name, model)
+        bus = self._event_buses.get(key)
+        if bus is None:
+            bus = AsyncBeaverEvents(name, self, model)
+            self._event_buses[key] = bus
+        return bus
 
     def graphs[T: BaseModel](
         self, name: str, model: type[T] | None = None
@@ -342,7 +362,7 @@ def _validate_format(format):
         raise ValueError("format must be 'json' or 'jsonl'")
 
 
-class AsyncBeaverDict[T: BaseModel]:
+class AsyncBeaverDict[T: BaseModel](_EventsMixin):
     def __init__(
         self,
         name: str,

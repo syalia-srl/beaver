@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from . import AsyncBeaverDB
 
 T = TypeVar("T")
+from .events import _EventsMixin
 
 
 class Document(BaseModel, Generic[T]):
@@ -128,7 +129,7 @@ class AsyncDocumentsBatch(Generic[T]):
         )
 
 
-class AsyncBeaverDocuments(Generic[T]):
+class AsyncBeaverDocuments(Generic[T], _EventsMixin):
     """JSON documents with field-aware full-text search and fuzzy search."""
 
     def __init__(self, name: str, db: AsyncBeaverDB, model: type[T] | None = None):

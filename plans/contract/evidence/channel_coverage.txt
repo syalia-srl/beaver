@@ -1,9 +1,26 @@
-channel slice: shared-core union gate
-head: 5145a77
-run: coverage/log_core.sh, native + Node WASM lanes, 2026-12-01 (ordering fix)
-modules: 31
-pin: 8650/8650 lines, 1332/1332 branches
-native lane: 8619/8623 lines, 1330/1332 branches
+beaver shared core: native + Node WASM union gate
+head: f0f2f9c (async callback panic isolation on the integrated events sources)
+run: coverage/log_core.sh on fresh lanes, Core coverage workflow 46729028528, 2026-12-01
+modules: 32
+pin: 9035/9035 lines, 1374/1374 branches
+native lane: 9004/9008 lines, 1372/1374 branches
+wasm-probe lane: 4477/8775 lines, 488/1322 branches
+combined: 9035/9035 lines, 1374/1374 branches
+events.rs: combined 384/384 lines, 42/42 branches (native lane)
 channel.rs: combined 277/277 lines, 26/26 branches
 channel_schema.rs: combined 59/59 lines, 12/12 branches
-result: PASS
+native misses: dictionary.rs:149, lib.rs:516, operation.rs:16, operation.rs:66;
+dictionary.rs:224 false, lib.rs:515 true. The WASM lane hits all six and
+contributes the rows the native lane does not instantiate, so the union is 100%.
+audit: the gate TSVs were recomputed independently from the two lane LCOV files
+and from check/native.json plus check/wasm-probe.json; both unions match.
+note: the 9020/1376 pin was the lifecycle head before async poll-panic
+isolation. Polling the returned callback future under `catch_unwind` adds 15
+executable lines and replaces the dispatch `if let` with a narrower match, so
+the measured union is 9035 lines and 1374 branch outcomes. A pin is only ever
+the measured union, never a derivation.
+toolchain: rustc 1.96.0 (ac68faa20 2026-05-25), LLVM 22.1.2-rust-1.96.0-stable,
+wasm-bindgen 0.2.130, Node 22, clang 18.1.3, wasm32-unknown-unknown; installed
+reference Beaver 2.5.0 in an isolated venv.
+result: PASS (full union, no misses; the gate and its negative controls run in
+the Core coverage workflow)

@@ -3,6 +3,7 @@ use super::*;
 mod blobs;
 mod channels;
 mod docs;
+mod events;
 mod graphs;
 mod lists;
 mod locks;
@@ -15,6 +16,7 @@ use crate::python_runtime::{future_into_py, shutdown};
 use blobs::PyBlob;
 use channels::PyChannel;
 use docs::PyDocs;
+use events::PyEvents;
 use graphs::PyGraph;
 use lists::{PyList, validate_list_json};
 use locks::PyLock;
@@ -60,6 +62,7 @@ fn error(e: Error) -> PyErr {
         Error::LockTimeout => TransactionTimeoutError::new_err(message),
         Error::SnapshotConflict => SnapshotConflictError::new_err(message),
         Error::SessionClosed => SessionClosedError::new_err(message),
+        Error::BusClosed => SessionClosedError::new_err(message),
         Error::Io(e) => {
             if let Some(python) = e.get_ref().and_then(|cause| cause.downcast_ref::<PyErr>()) {
                 return Python::attach(|py| python.clone_ref(py));
@@ -135,6 +138,10 @@ impl Db {
 
     fn channel(&self, name: &str) -> PyResult<PyChannel> {
         self.0.channel(name).map(PyChannel).map_err(error)
+    }
+
+    fn events(&self, topic: &str) -> PyResult<PyEvents> {
+        self.0.events(topic).map(PyEvents).map_err(error)
     }
 
     fn graph(&self, name: &str) -> PyResult<PyGraph> {
@@ -254,6 +261,10 @@ impl Tx {
 
     fn channel(&self, name: &str) -> PyResult<PyChannel> {
         self.0.channel(name).map(PyChannel).map_err(error)
+    }
+
+    fn events(&self, topic: &str) -> PyResult<PyEvents> {
+        self.0.events(topic).map(PyEvents).map_err(error)
     }
 
     fn graph(&self, name: &str) -> PyResult<PyGraph> {

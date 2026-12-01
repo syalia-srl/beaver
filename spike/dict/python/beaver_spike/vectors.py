@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, NamedTuple, Sequence
 
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
+from .events import _EventsMixin
 
 
 class VectorHit(NamedTuple):
@@ -40,7 +41,7 @@ def _stats(pairs) -> dict:
     return raw
 
 
-class AsyncBeaverVectors:
+class AsyncBeaverVectors(_EventsMixin):
     """A collection of vectors under one dimension and one metric."""
 
     def __init__(

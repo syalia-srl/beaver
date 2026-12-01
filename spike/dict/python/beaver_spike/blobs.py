@@ -9,6 +9,7 @@ from typing import IO, TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
+from .events import _EventsMixin
 
 
 class BlobItem(NamedTuple):
@@ -77,7 +78,7 @@ class AsyncBlobBatch:
         await self._manager._handle().load_raw("append", pending)
 
 
-class AsyncBeaverBlob:
+class AsyncBeaverBlob(_EventsMixin):
     """A persistent key-value store of bytes with optional JSON metadata."""
 
     def __init__(self, name: str, db: AsyncBeaverDB):
