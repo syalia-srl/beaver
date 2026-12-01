@@ -198,7 +198,11 @@ RUST = {
         clear="clear",
     ),
     "channel": dict(
-        publish="publish", listen="listen", history="history", clear="clear", count="count"
+        publish="publish",
+        listen="listen",
+        history="history",
+        clear="clear",
+        count="count",
     ),
     "lock": dict(
         acquire="acquire",
