@@ -11,6 +11,22 @@ class User(BaseModel):
     role: str = "user"
 
 
+async def wait_until(predicate, timeout=5.0):
+    """Poll a condition instead of sleeping for a fixed time."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < deadline:
+        if predicate():
+            return
+        await asyncio.sleep(0.005)
+    raise AssertionError("condition did not settle")
+
+
+async def wait_listening(db: AsyncBeaverDB, channel_name: str):
+    """Wait until the event bus has registered its channel subscription."""
+    engine = await db.pubsub_engine()
+    await wait_until(lambda: bool(engine._listeners.get(channel_name)))
+
+
 async def test_events_attach_emit(async_db_mem: AsyncBeaverDB):
     """Test basic attach and emit flow with both sync and async callbacks."""
     events = async_db_mem.events("auth", model=User)
@@ -53,20 +69,26 @@ async def test_events_detach(async_db_mem: AsyncBeaverDB):
     async def handler(event: Event):
         msgs.append(event.payload)
 
+    sentinel = []
+    await events.attach("sentinel", lambda event: sentinel.append(event.payload))
     handle = await events.attach("ping", handler)
-    await asyncio.sleep(0.1)
+    # The first attach starts the dispatch task; wait for its subscription
+    # instead of hoping a fixed sleep covers the race.
+    await wait_listening(async_db_mem, events._channel_name)
 
     # First emit
     await events.emit("ping", "one")
-    await asyncio.sleep(0.1)
-    assert msgs == ["one"]
+    await wait_until(lambda: msgs == ["one"])
 
     # Detach
     await handle.off()
 
-    # Second emit
+    # Second emit, then a sentinel behind it on the same channel. When the
+    # sentinel arrives the bus has already passed "two", so its absence is not
+    # a race.
     await events.emit("ping", "two")
-    await asyncio.sleep(0.1)
+    await events.emit("sentinel", "done")
+    await wait_until(lambda: sentinel == ["done"])
 
     # Should not receive "two"
     assert msgs == ["one"]
