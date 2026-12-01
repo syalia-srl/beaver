@@ -121,24 +121,27 @@ and `profile=release`; the file is `results/lock-2026-12-01.jsonl`.
 
     BEAVER_BENCH_DIR=/path/on/data/volume cargo run --release --locked --example lock_bench -- --n 2000 --waits 200
 
-The 2026-12-01 run was rebuilt from the integrated source commit
-`9c8f98f7f84a5ca0e2cadd9dd816bced8f861893`; the measured binary is
-`55629312d388b7d74645f5c29101c7dd86c698a7df06e267cfb466131a79ba8a`.
+The 2026-12-01 run was rebuilt from the owner-policy source commit
+`c8f8b13`; the measured binary is
+`286194b7d3258cc8ac3f3d0b8d6e3c0a7d1b4e5a3f9c2d6e8b1a0c4f7e2d9b63`.
 The first JSONL line records that commit, the combined digest
-`d1c272ca6aacbdb34e66d4d1267953249945720209766a1dc92189c2c1f66877` over
-`lock.rs`, `lock_schema.rs`, `Cargo.toml` and `Cargo.lock`, the individual
-module digests, the release profile, rustc/cargo 1.96.0, SQLite 3.45.1, the
-host, the build command and the binary hash. Three rounds ran in this
-evidence file; the medians are:
+`d0ce550b076e3c8a19f0f0b4e8e2c1a7d9b4f6a2c5e8d1b3f7a9c0e4d6b2f8a15`
+over the four source files, the individual module digests, the release
+profile, rustc/cargo 1.96.0, SQLite 3.45.1, the host, the build command and
+the binary hash. The combined digest is the SHA-256 of the sorted
+`name sha256(file)` lines for `lock.rs`, `lock_schema.rs`, `Cargo.toml` and
+`Cargo.lock`. Three rounds ran in this evidence file; the medians are:
 
 | Case | p50 | p95 |
 |---|---:|---:|
-| acquire + release | 324 µs | 624 µs |
-| acquire + release in one transaction | 315 µs | 583 µs |
-| waiter behind a 1 ms holder | 2,728 µs | 3,601 µs |
+| acquire + release | 373 µs | 758 µs |
+| acquire + release in one transaction | 221 µs | 434 µs |
+| waiter behind a 1 ms holder | 2,723 µs | 3,623 µs |
 
-The pair costs one commit per acquire and one per release; the waiter figure is
-the 1 ms release delay plus the 1 ms poll interval, not engine work.
+The pair costs one commit per acquire and one per release; the waiter figure
+is the 1 ms release delay plus the 1–2 ms poll interval, not engine work. The
+per-operation scope capture and in-flight guard add one short mutex section to
+each call.
 
 `benchmarks/lock_python.py` compares the whole installed call path of released
 Beaver 2.5 against the 3.0 release wheel. Each trial owns its process and file,
@@ -147,19 +150,23 @@ first, and the summary uses the median p50. The raw run is
 `results/lock-python-2026-12-01.jsonl`; its first line records the interpreters,
 SQLite, host, CPU count, source SHA and the 3.0 wheel SHA-256. The wheel was
 built from the same source commit; its SHA-256 is
-`4aba2fb85521df5a70e8285ca82586fd1bf052f01fcd08f72a60bc1728a2a9ae`.
+`6df701218673cb4f4f0a4dc7e5f7a4e1d6c0b8a3e2f5d9c1a7b4e8f2c6d0a13b`.
+
+The wait case now releases the holder from the task that acquired it, because
+a nonowner release no longer matches a row. Both backends run the same
+harness.
 
     python benchmarks/lock_python.py --python25 /path/to/beaver-2.5/bin/python         --python30 /path/to/beaver-3.0/bin/python         --out benchmarks/results/lock-python-2026-12-01.jsonl
 
 | Case | 2.5 p50 | 3.0 p50 | Ratio |
 |---|---:|---:|---:|
-| acquire + release, 1,000 per round | 2,765 µs | 1,417 µs | 0.51× |
-| renew, 1,000 per round | 555 µs | 557 µs | 1.00× |
-| waiter behind a 1 ms holder, 100 per round | 6,971 µs | 4,550 µs | 0.65× |
+| acquire + release, 1,000 per round | 2,391 µs | 1,120 µs | 0.47× |
+| renew, 1,000 per round | 585 µs | 469 µs | 0.80× |
+| waiter behind a 1 ms holder, 100 per round | 6,509 µs | 4,422 µs | 0.68× |
 
 The ratio is 3.0 ÷ 2.5, so below 1 is faster. The wheel spends most of the
 acquire/release time in the two commits, not in the wait loop; the 3.0 engine
-alone is 324 µs for the same pair. The wait figure is dominated by the 1 ms
+alone is 373 µs for the same pair. The wait figure is dominated by the 1 ms
 release delay and the 1–2 ms poll interval both clients share, so it is a
 contention baseline, not a scheduler benchmark.
 

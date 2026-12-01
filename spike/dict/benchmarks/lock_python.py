@@ -88,16 +88,21 @@ async def worker(backend: str, n: int, waits: int, nonce: str) -> dict:
             for _ in range(3):
                 latencies = []
                 for index in range(waits):
-                    await holder.acquire(block=False)
-                    waiter = db.lock(
-                        "wait", timeout=5, lock_ttl=60, poll_interval=0.002
-                    )
+                    held = asyncio.Event()
 
                     async def release_soon() -> None:
+                        # A lock belongs to the task that acquired it, so the
+                        # holder has to release its own row from its own task.
+                        assert await holder.acquire(block=False)
+                        held.set()
                         await asyncio.sleep(0.001)
                         await holder.release()
 
                     releaser = asyncio.create_task(release_soon())
+                    await held.wait()
+                    waiter = db.lock(
+                        "wait", timeout=5, lock_ttl=60, poll_interval=0.002
+                    )
                     started = asyncio.get_running_loop().time()
                     assert await waiter.acquire()
                     latencies.append(
