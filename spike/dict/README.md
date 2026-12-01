@@ -1,11 +1,11 @@
-# Async transactional dictionaries, lists, queues and time logs
+# Async transactional dictionaries, lists, queues, time logs and channels
 
 Migration work lives on the long-lived `rust-core` branch. Hold code changes to
 `main` until the migration decision. This directory is an independent package
 so the reference implementation and its released Python import can run beside it.
 
 One Rust crate owns SQLite operations, key identity, JSON values, TTL, batch
-savepoints, time-ordered logs and transaction leases. Native calls use Tokio's blocking pool for
+savepoints, time-ordered logs, channels and transaction leases. Native calls use Tokio's blocking pool for
 SQLite. PyO3 bridges Rust futures to asyncio. The browser compiles rusqlite
 and SQLite into WASM and runs the module in a dedicated worker. An OPFS
 sync-access-handle pool persists the database across worker lifetimes.

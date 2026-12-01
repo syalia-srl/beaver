@@ -1,0 +1,5 @@
+{"case":"publish_one_channel","operations":10000,"seconds":3.118540679,"per_second":3206.628044757982,"p50_ms":0.12607100000000002,"p95_ms":0.262814,"rows":10000}
+{"case":"publish_eight_channels","operations":8000,"seconds":2.521749121,"per_second":3172.401224760851}
+{"case":"history_and_count","rows":10000,"history_100_ms":0.367031,"history_100_len":100,"count_ms":1.021852}
+{"case":"publish_and_listen","messages":1000,"publish_seconds":0.273781947,"deliver_seconds":0.0010012389999999871,"end_to_end_seconds":0.274783186,"per_second":3639.2328604851386}
+{"case":"artifacts","path":"channel-bench.db","integrity":"ok","sqlite":"3.45.1"}

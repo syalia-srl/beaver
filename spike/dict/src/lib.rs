@@ -2,6 +2,8 @@
 //! Beaver 2.5's SQLite format.
 mod blob;
 mod blob_schema;
+mod channel;
+mod channel_schema;
 mod dictionary;
 mod docs;
 mod docs_schema;
@@ -30,6 +32,7 @@ mod vectors;
 mod vectors_schema;
 
 pub use blob::{Blob, BlobItem};
+pub use channel::{Channel, ChannelMessage, Subscription};
 pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry};
 pub use docs::{Doc, DocQuery, Docs, ScoredDoc};
 pub use format::{Format, LoadStrategy, StagedOutput};
@@ -148,6 +151,7 @@ pub struct Database {
     connection: Arc<AsyncMutex<Connection>>,
     timeout: Option<Duration>,
     sketches: Arc<sketch_db::ArenaMap>,
+    channels: Arc<channel::Hub>,
 }
 
 impl Database {
@@ -196,6 +200,7 @@ impl Database {
             connection: Arc::new(AsyncMutex::new(connection)),
             timeout,
             sketches: Arc::new(sketch_db::arena_map()),
+            channels: Arc::new(channel::Hub::new()),
         })
     }
 
@@ -648,6 +653,7 @@ fn initialize(connection: &Connection, write: bool) -> Result<bool> {
         || !docs_schema::initialize(&transaction, write)?
         || !vectors_schema::initialize(&transaction, write)?
         || !sketch_schema::initialize(&transaction, write)?
+        || !channel_schema::initialize(&transaction, write)?
     {
         return Ok(false);
     }

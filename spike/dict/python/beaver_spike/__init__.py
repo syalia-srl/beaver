@@ -17,6 +17,7 @@ from ._streams import _ImportReader
 from .graphs import AsyncBeaverGraph, Edge
 from .locks import AsyncBeaverLock
 from .blobs import AsyncBeaverBlob, AsyncBlobBatch, BlobItem
+from .channels import AsyncBeaverChannel, ChannelMessage
 from .sketches import AsyncBeaverSketch
 from .vectors import AsyncBeaverVectors, VectorHit
 from .docs import (
@@ -47,6 +48,8 @@ __all__ = [
     "AsyncBeaverLog",
     "AsyncBeaverQueue",
     "AsyncBeaverBlob",
+    "AsyncBeaverChannel",
+    "ChannelMessage",
     "AsyncBeaverGraph",
     "AsyncBeaverLock",
     "AsyncBeaverSketch",
@@ -150,6 +153,11 @@ class AsyncBeaverDB:
         self, name: str, model: type[T] | None = None
     ) -> AsyncBeaverGraph[T]:
         return AsyncBeaverGraph(name, self, model)
+
+    def channel[T: BaseModel](
+        self, name: str, model: type[T] | None = None
+    ) -> AsyncBeaverChannel[T]:
+        return AsyncBeaverChannel(name, self, model)
 
     def graphs[T: BaseModel](
         self, name: str, model: type[T] | None = None

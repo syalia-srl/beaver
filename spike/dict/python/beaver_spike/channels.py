@@ -1,0 +1,122 @@
+"""Channels backed by the native Beaver engine.
+
+A channel is an append-only log in the released ``__beaver_pubsub_log__``
+table. ``publish`` appends a message, ``history`` reads the newest N and
+``count``/``clear`` work on one channel's rows. ``listen`` is a live,
+local-only subscription: messages published after it starts are delivered in
+timestamp order, messages published before it are not replayed, every
+subscriber gets its own copy, and dropping or cancelling the iterator
+unregisters it. Two database handles or two processes on one file each own a
+hub, and a listener reads the other's rows once they commit.
+
+The queue is unbounded, as the 2.5 ``asyncio.Queue`` was: a slow consumer grows
+memory and never blocks a publisher. A channel cannot be awaited from inside an
+open transaction on the same database; publish, history, count and clear do
+join the transaction and are discarded on rollback.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import TYPE_CHECKING, Any, AsyncIterator
+
+from pydantic import BaseModel
+
+if TYPE_CHECKING:
+    from . import AsyncBeaverDB
+
+
+class ChannelMessage[T](BaseModel):
+    """One published message."""
+
+    channel: str
+    payload: T
+    timestamp: float
+
+
+class AsyncBeaverChannel[T: BaseModel]:
+    """One named channel on a database or transaction."""
+
+    def __init__(
+        self,
+        name: str,
+        db: "AsyncBeaverDB",
+        model: type[T] | None = None,
+    ):
+        if not isinstance(name, str) or not name:
+            raise TypeError("Channel name must be a non-empty string.")
+        self._name = name
+        self._db = db
+        self._model = model
+        self._listeners = 0
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def _listener_count(self) -> int:
+        """Live subscriptions created through this handle, for the tests."""
+        return self._listeners
+
+    def _handle(self):
+        native = self._db._connected()
+        scope = self._db._scopes.get(asyncio.current_task())
+        return (native if scope is None else scope.tx).channel(self._name)
+
+    def _serialize(self, value: Any) -> str:
+        if isinstance(value, BaseModel):
+            return value.model_dump_json()
+        return json.dumps(value, allow_nan=False)
+
+    def _deserialize(self, raw: str) -> T:
+        if self._model is not None:
+            return self._model.model_validate_json(raw)
+        return json.loads(raw)
+
+    def _message(self, channel: str, raw: str, timestamp: float) -> ChannelMessage[T]:
+        return ChannelMessage(
+            channel=channel, payload=self._deserialize(raw), timestamp=timestamp
+        )
+
+    def _refuse_inside_transaction(self) -> None:
+        if self._db._scopes.get(asyncio.current_task()) is not None:
+            raise RuntimeError(
+                "cannot listen for channel messages inside an open transaction"
+            )
+
+    async def publish(self, payload: T) -> None:
+        """Append one message. The stored timestamp is assigned by the engine."""
+        await self._handle().publish(self._serialize(payload))
+
+    async def history(self, limit: int = 100) -> list[ChannelMessage[T]]:
+        """The newest ``limit`` messages, oldest first. A negative limit is all."""
+        rows = await self._handle().history(limit)
+        return [self._message(channel, raw, stamp) for stamp, channel, raw in rows]
+
+    async def count(self) -> int:
+        """The number of stored messages for this channel."""
+        return await self._handle().count()
+
+    async def clear(self) -> None:
+        """Delete this channel's messages; other channels are untouched."""
+        await self._handle().clear()
+
+    async def listen(self) -> AsyncIterator[ChannelMessage[T]]:
+        """Yield messages published after this subscription starts.
+
+        Cancelling the consumer, breaking the loop or closing the generator
+        unregisters the subscription.
+        """
+        self._refuse_inside_transaction()
+        subscription = await self._handle().listen()
+        self._listeners += 1
+        try:
+            while True:
+                self._refuse_inside_transaction()
+                timestamp, channel, raw = await subscription.next()
+                yield self._message(channel, raw, timestamp)
+        finally:
+            self._listeners -= 1
+            subscription.close()
