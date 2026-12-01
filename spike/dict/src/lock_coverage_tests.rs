@@ -659,17 +659,43 @@ fn a_missing_index_is_repaired_only_when_writing() {
     assert_eq!(indexes, 2);
 }
 
+/// One test for both sides of a file whose lock storage went missing: a
+/// read-only caller must refuse to write it and a writable native open must
+/// recreate the table and both indexes. The integration file used to repeat
+/// the upgrade half; every assertion lives here now.
 #[test]
-fn a_read_only_caller_cannot_add_missing_lock_storage() {
+fn missing_lock_storage_is_refused_read_only_and_upgraded_on_a_native_open() {
+    fn indexes(connection: &Connection) -> i64 {
+        connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_schema
+                 WHERE type='index' AND name IN ('idx_lock_expires','idx_lock_waiter_id')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    fn named_rows(connection: &Connection, name: &str) -> i64 {
+        connection
+            .query_row(
+                "SELECT count(*) FROM __beaver_lock_waiters__ WHERE lock_name=?",
+                [name],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
     let file = NamedTempFile::new().unwrap();
     let path = file.path().display().to_string();
-    {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(async {
-            let db = Database::open(path.clone()).await.unwrap();
-            let _ = db.lock("keep").unwrap();
-        });
-    }
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let db = Database::open(path.clone()).await.unwrap();
+        let lock = db.lock("upgrade").unwrap();
+        assert!(lock.acquire(false).await.unwrap());
+        lock.release().await.unwrap();
+    });
+
     let connection = Connection::open(&path).unwrap();
     connection
         .execute_batch(
@@ -677,14 +703,49 @@ fn a_read_only_caller_cannot_add_missing_lock_storage() {
              DROP INDEX idx_lock_waiter_id;",
         )
         .unwrap();
+    // Missing indexes alone: read-only leaves them off, writing restores both.
     assert!(!lock_schema::initialize(&connection, false).unwrap());
     assert!(lock_schema::initialize(&connection, true).unwrap());
+    assert_eq!(indexes(&connection), 2);
+
+    // A 3.0 file from before locks landed: every other manager is present and
+    // only the lock storage is missing.
     connection
-        .execute_batch("DROP TABLE __beaver_lock_waiters__;")
+        .execute_batch(
+            "DROP INDEX idx_lock_expires;
+             DROP INDEX idx_lock_waiter_id;
+             DROP TABLE __beaver_lock_waiters__;",
+        )
         .unwrap();
     assert!(!lock_schema::initialize(&connection, false).unwrap());
     // Every earlier manager is present, so the chain reaches the lock module.
     assert!(!crate::initialize(&connection, false).unwrap());
+    let tables: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema
+             WHERE type='table' AND name='__beaver_lock_waiters__'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(tables, 0, "the read-only pass wrote lock storage");
+    drop(connection);
+
+    // The writable native open recreates the table and both indexes, and the
+    // lock works against the upgraded file.
+    runtime.block_on(async {
+        let db = Database::open(path.clone()).await.unwrap();
+        let lock = db.lock("upgrade").unwrap();
+        assert!(lock.acquire(false).await.unwrap());
+        let held = Connection::open(&path).unwrap();
+        assert_eq!(named_rows(&held, "upgrade"), 1);
+        drop(held);
+        lock.release().await.unwrap();
+        let released = Connection::open(&path).unwrap();
+        assert_eq!(named_rows(&released, "upgrade"), 0);
+    });
+    let connection = Connection::open(&path).unwrap();
+    assert_eq!(indexes(&connection), 2);
 }
 
 #[tokio::test]
