@@ -256,9 +256,10 @@ and polled, never a fixed sleep used as evidence.
   reentrant emit without the connection lock, no replay, driver drop and
   cancellation, the single-driver rule, and async callbacks: registration and
   ordering with sync callbacks, an awaited body that emits and detaches
-  itself, a returned error and a panicking constructor isolated with the next
-  callback still running, and a cancelled driver dropping the awaited future
-  before closing the bus.
+  itself, a returned error, a panicking constructor and a panic raised while
+  polling the returned future all isolated with the next callback still
+  running, and a cancelled driver dropping the awaited future before closing
+  the bus.
 - The differential test compares installed 2.5 and 3.0 on the deterministic
   scenarios and finds no difference; the failure-isolation scenario is asserted
   as the recorded deviation (2.5 dies, 3.0 survives).

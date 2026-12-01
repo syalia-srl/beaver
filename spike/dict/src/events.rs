@@ -44,8 +44,13 @@
 //!   callback is awaited in place, in registration order, so a slow callback
 //!   delays the next one; a host that wants concurrency spawns a task from a
 //!   synchronous callback. An async callback error is reported and the next
-//!   callback still runs; cancelling the driver drops the future with the
-//!   bus.
+//!   callback still runs; a panic in the future is caught at its `poll`
+//!   boundary on unwind-capable targets, at the same boundary as a sync
+//!   panic, so the next callback and later messages still run. On a
+//!   `panic = "abort"` target (the WASM probe, for one) the panic aborts the
+//!   host before any handler can report it, as it does for every panic there.
+//!   Cancelling the driver drops the future with the bus; cancellation is a
+//!   drop, not a panic, and is not swallowed.
 //! * A malformed envelope is an error for the row that carries it. It is
 //!   consumed, so the next `next` makes progress; the dispatcher reports it and
 //!   continues, so one bad producer cannot silence a bus.
@@ -70,6 +75,7 @@ use std::{
         Arc, Mutex, MutexGuard, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    task::{Context, Poll},
 };
 
 /// The prefix 2.5 gives the channel that carries one topic's events.
@@ -309,8 +315,10 @@ impl Events {
     /// callback may write to the database and emit further events. The record
     /// is cloned for the callback, so the future owns what it reads. An error
     /// is reported like a synchronous callback's and the next callback still
-    /// runs. A panic inside the future is not caught: it unwinds the driver,
-    /// whose guard closes the bus, instead of leaving a half-delivered event.
+    /// runs. A panic while building the future, or while polling it, is
+    /// reported and isolated: the next callback and later messages still run.
+    /// `catch_unwind` cannot catch a `panic = "abort"` target (WASM), where the
+    /// host aborts before dispatch can report.
     pub async fn attach_async<F, Fut>(&self, event: &str, callback: F) -> Result<EventHandler>
     where
         F: Fn(EventRecord) -> Fut + Send + Sync + 'static,
@@ -528,6 +536,39 @@ impl Bus {
     }
 }
 
+/// Polls `future` under `catch_unwind`, so a panic raised inside the future
+/// becomes an `Err` for the driver instead of unwinding it.
+///
+/// This is the async counterpart of catching a synchronous callback: the
+/// failure is one callback's, not the bus's. It only isolates a target that
+/// unwinds. On `panic = "abort"` (the WASM probe) the panic aborts the host
+/// before the driver can report, which is that target's panic policy.
+struct CatchUnwind<F> {
+    future: F,
+}
+
+impl<F> CatchUnwind<F> {
+    fn new(future: F) -> Self {
+        Self { future }
+    }
+}
+
+impl<F: Future> Future for CatchUnwind<F> {
+    type Output = std::result::Result<F::Output, Box<dyn std::any::Any + Send>>;
+
+    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
+        // SAFETY: `future` is structurally pinned behind `Pin<Self>`; it is
+        // never moved out, and this wrapper is dropped after the outcome.
+        let this = unsafe { self.get_unchecked_mut() };
+        let future = unsafe { Pin::new_unchecked(&mut this.future) };
+        match catch_unwind(AssertUnwindSafe(|| future.poll(context))) {
+            Ok(Poll::Ready(output)) => Poll::Ready(Ok(output)),
+            Ok(Poll::Pending) => Poll::Pending,
+            Err(payload) => Poll::Ready(Err(payload)),
+        }
+    }
+}
+
 async fn run(bus: Weak<Bus>) -> Result<()> {
     let Some(current) = bus.upgrade() else {
         return Ok(());
@@ -590,11 +631,15 @@ async fn run(bus: Weak<Bus>) -> Result<()> {
                     // there is the same per-callback failure as a sync panic.
                     let future = catch_unwind(AssertUnwindSafe(|| callback(record.clone())));
                     match future {
-                        Ok(future) => {
-                            if let Err(error) = future.await {
+                        Ok(future) => match CatchUnwind::new(future).await {
+                            Ok(Ok(())) => {}
+                            Ok(Err(error)) => {
                                 current.report(Some(&record.event), error.to_string());
                             }
-                        }
+                            Err(payload) => {
+                                current.report(Some(&record.event), panic_message(payload));
+                            }
+                        },
                         Err(payload) => {
                             current.report(Some(&record.event), panic_message(payload));
                         }

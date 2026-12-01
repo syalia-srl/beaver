@@ -12,7 +12,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -860,4 +860,107 @@ async fn dropping_the_last_handle_stops_the_driver_and_releases_the_subscription
         .unwrap();
     assert_eq!(record.payload, json!(1));
     stream.close();
+}
+
+#[tokio::test]
+async fn a_panic_while_polling_an_async_callback_is_isolated_and_reported() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("async-panic.db")).await;
+    let events = db.events("async-panic").unwrap();
+    let reported = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::new(Mutex::new(Vec::<i64>::new()));
+    let polls = Arc::new(AtomicU64::new(0));
+
+    let sink = reported.clone();
+    events.set_failure_handler(move |failure| {
+        sink.lock().unwrap().push(failure.to_string());
+    });
+    let polled = polls.clone();
+    events
+        .attach_async("tick", move |_| {
+            let polled = polled.clone();
+            async move {
+                polled.fetch_add(1, Ordering::SeqCst);
+                // Yield once first: this panic happens inside the future's
+                // poll, never while the callback builds it.
+                tokio::task::yield_now().await;
+                panic!("poll boom");
+            }
+        })
+        .await
+        .unwrap();
+    let good = seen.clone();
+    events
+        .attach_async("tick", move |record| {
+            let good = good.clone();
+            async move {
+                good.lock().unwrap().push(record.payload.as_i64().unwrap());
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+
+    let running = driver(&events);
+    events.emit("tick", &1).await.unwrap();
+    wait_until(|| !seen.lock().unwrap().is_empty()).await;
+    wait_until(|| !reported.lock().unwrap().is_empty()).await;
+    assert!(!events.is_closed(), "a callback panic closed the bus");
+    assert!(
+        reported.lock().unwrap()[0].contains("poll boom"),
+        "{:?}",
+        reported.lock().unwrap()
+    );
+
+    // The next registration and a later message still run; the panicking
+    // callback stays registered, as a released sync callback would.
+    events.emit("tick", &2).await.unwrap();
+    wait_until(|| seen.lock().unwrap().len() == 2).await;
+    wait_until(|| polls.load(Ordering::SeqCst) == 2).await;
+    assert_eq!(*seen.lock().unwrap(), vec![1, 2]);
+    assert!(events.failures() >= 2);
+    assert!(!events.is_closed(), "a callback panic closed the bus");
+
+    events.close();
+    running.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_panicking_failure_handler_does_not_stop_delivery() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("async-panic-reporter.db")).await;
+    let events = db.events("async-panic-reporter").unwrap();
+    let seen = Arc::new(Mutex::new(Vec::<i64>::new()));
+
+    events.set_failure_handler(|_| panic!("reporter boom"));
+    events
+        .attach_async("tick", |_| async {
+            std::future::ready(()).await;
+            panic!("poll boom");
+        })
+        .await
+        .unwrap();
+    let good = seen.clone();
+    events
+        .attach_async("tick", move |record| {
+            let good = good.clone();
+            async move {
+                good.lock().unwrap().push(record.payload.as_i64().unwrap());
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+
+    let running = driver(&events);
+    events.emit("tick", &1).await.unwrap();
+    wait_until(|| !seen.lock().unwrap().is_empty()).await;
+    events.emit("tick", &2).await.unwrap();
+    wait_until(|| seen.lock().unwrap().len() == 2).await;
+    assert_eq!(*seen.lock().unwrap(), vec![1, 2]);
+    assert!(events.failures() >= 2);
+    assert!(!events.is_closed());
+
+    events.close();
+    running.await.unwrap().unwrap();
 }

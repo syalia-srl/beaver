@@ -157,7 +157,7 @@ summarize "$EVID/cargo_lib.txt" "1 suites, 428 passed, 0 failed, 1 ignored"
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" \
     cargo test --release --locked --tests -- --test-threads=1 ) \
   2>&1 | sanitize > "$EVID/cargo_tests.txt"
-summarize "$EVID/cargo_tests.txt" "75 suites, 633 passed, 0 failed, 19 ignored"
+summarize "$EVID/cargo_tests.txt" "75 suites, 635 passed, 0 failed, 19 ignored"
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" \
     BEAVER_REFERENCE_PYTHON="$PY25" REFERENCE_PYTHON="$PY25" \
     cargo test --release --locked --test engine --test list --test queue --test log --test graph --test lock --test events -- --ignored ) \

@@ -288,7 +288,8 @@ writer's connection and could leak the row. `attach` **returns after the
 subscription is registered**, so an emit after `await attach(...)` is
 deliverable without the 100 ms sleep that made `test_events_detach` racy; that
 test now waits on the subscription and on a sentinel event instead. Callback
-failure is **isolated**: a raising sync or async callback, a malformed envelope
+failure is **isolated**: a raising sync or async callback, a panic while
+building or polling an async callback's future, a malformed envelope
 or a payload that fails the typed model is reported through the event loop and
 skipped, while 2.5 killed the dispatch task on the first such failure.
 

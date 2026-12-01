@@ -284,7 +284,10 @@ and `next` yields `EventRecord`s to a host that owns its own dispatcher.
 `attach` returns after the subscription is registered, so a later `emit` is
 preserved even if the driver starts later. `dispatch` snapshots the callbacks
 (a handler may detach itself), reports and skips a callback error or panic
-through an optional failure handler, and refuses a second driver. Dropping or
+through an optional failure handler, and refuses a second driver. A panic is
+caught at the callback boundary only on unwind-capable targets; a
+`panic = "abort"` target such as the WASM probe aborts first, as it does for
+any panic. Dropping or
 cancelling the driver closes the bus instead of leaving a subscription
 queueing rows. A transaction handle joins the caller's transaction for `emit`
 and refuses to start a subscription while it is open; delivery is
