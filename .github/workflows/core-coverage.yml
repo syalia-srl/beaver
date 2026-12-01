@@ -1,0 +1,245 @@
+name: Core coverage
+
+# Opt-in lane for the shared Rust core in spike/dict: the release Rust suites,
+# the installed wheel, and the native + Node WASM coverage union.
+#
+# This is deliberately *not* part of the per-PR tier-1 CI: it builds the
+# instrumented core twice and takes about half an hour. It runs only when the
+# PR carries the `shared-core-coverage` label (or by manual dispatch), so a
+# normal PR pays nothing for it. A PR that changes a shared source should get
+# the label and a reviewer should read the measured counters it posts.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - "spike/dict/**"
+      - ".github/workflows/core-coverage.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-coverage-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RUST_VERSION: "1.96.0"
+  WASM_BINDGEN_VERSION: "0.2.130"
+  NODE_VERSION: "22"
+  REFERENCE_PYTHON_VERSION: "3.12"
+  REFERENCE_BEAVER: "beaver-db[security]==2.5.0"
+
+jobs:
+  rust:
+    name: Rust release suites
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(toJSON(github.event.pull_request.labels), 'shared-core-coverage')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: spike/dict
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - name: Install SQLite headers
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - name: Library suite
+        run: cargo test --release --locked --lib
+      - name: Integration suites
+        run: cargo test --release --locked --tests -- --test-threads=1
+
+  wheel:
+    name: Installed wheel
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(toJSON(github.event.pull_request.labels), 'shared-core-coverage')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: spike/dict
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - name: Install SQLite headers
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.REFERENCE_PYTHON_VERSION }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: Create the wheel environment
+        run: |
+          uv venv "$RUNNER_TEMP/wheel" --python "${{ env.REFERENCE_PYTHON_VERSION }}"
+          VIRTUAL_ENV="$RUNNER_TEMP/wheel" uv pip install --no-cache \
+            "pytest>=8.4.2" "pytest-asyncio>=1.2.0" "pytest-timeout>=2.4.0" \
+            pydantic "${{ env.REFERENCE_BEAVER }}"
+      - name: Build the wheel
+        run: uv build --wheel --out-dir "$RUNNER_TEMP/dist" .
+      - name: Record the wheel provenance
+        run: |
+          ls -l "$RUNNER_TEMP/dist"
+          sha256sum "$RUNNER_TEMP/dist"/*.whl | tee "$RUNNER_TEMP/wheel.sha256"
+          {
+            echo "### Installed wheel"
+            echo '```'
+            cat "$RUNNER_TEMP/wheel.sha256"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Install the wheel
+        run: VIRTUAL_ENV="$RUNNER_TEMP/wheel" uv pip install --no-cache "$RUNNER_TEMP"/dist/*.whl
+      - name: Python wheel suite
+        run: |
+          "$RUNNER_TEMP/wheel/bin/python" -m pytest -q \
+            tests/test_python_*.py tests/test_native_runtime.py \
+            tests/test_events_differential.py
+
+  coverage:
+    name: Native and Node WASM coverage
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(toJSON(github.event.pull_request.labels), 'shared-core-coverage')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: spike/dict
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: llvm-tools-preview
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install the WASM toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld libsqlite3-dev
+          cargo install wasm-bindgen-cli \
+            --version "${{ env.WASM_BINDGEN_VERSION }}" --locked
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.REFERENCE_PYTHON_VERSION }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: Install the Beaver 2.5 reference
+        run: |
+          uv venv "$RUNNER_TEMP/beaver25" --python "${{ env.REFERENCE_PYTHON_VERSION }}"
+          VIRTUAL_ENV="$RUNNER_TEMP/beaver25" uv pip install --no-cache \
+            "${{ env.REFERENCE_BEAVER }}"
+          "$RUNNER_TEMP/beaver25/bin/python" -c \
+            "import beaver; print('reference beaver', beaver.__version__)"
+      - name: Shared-core coverage gate
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+          LIST_COVERAGE_DIR: ${{ runner.temp }}/coverage
+          BEAVER_REFERENCE_PYTHON: ${{ runner.temp }}/beaver25/bin/python
+        run: |
+          set -o pipefail
+          bash coverage/log_core.sh 2>&1 | tee "$RUNNER_TEMP/gate.log"
+      - name: Negative controls
+        if: success()
+        env:
+          LIST_COVERAGE_DIR: ${{ runner.temp }}/coverage
+        run: |
+          set -euo pipefail
+          output="$LIST_COVERAGE_DIR"
+          llvm="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
+          eval "$(python3 - "$output/check/lines.tsv" "$output/check/branches.tsv" <<'PY'
+          import csv
+          import sys
+
+          def score(path):
+              rows = list(csv.DictReader(open(path), delimiter="\t"))
+              return sum(row["combined"] == "1" for row in rows), len(rows)
+
+          line_hit, line_total = score(sys.argv[1])
+          branch_hit, branch_total = score(sys.argv[2])
+          print(
+              f"line_hit={line_hit} line_total={line_total} "
+              f"branch_hit={branch_hit} branch_total={branch_total}"
+          )
+          PY
+          )"
+          test "$line_hit" = "$line_total"
+          test "$branch_hit" = "$branch_total"
+          test "$line_total" -gt 0
+          test "$branch_total" -gt 0
+          # 1. A pin one higher than the measurement must fail.
+          if python3 coverage/whole_core.py "$output/manifest.json" "$output/negative-pin" \
+              --llvm-cov "$llvm/llvm-cov" --lanes native wasm-probe \
+              --expect-lines "$((line_total + 1))" --expect-branches "$branch_total"; then
+            echo "negative control 1 failed: wrong line pin passed" >&2
+            exit 1
+          fi
+          # 2. A missing lane must fail the lane-set guard.
+          jq 'del(.wasm_probe) | del(."wasm-probe")' "$output/manifest.json" \
+            > "$output/manifest-missing-lane.json"
+          if python3 coverage/whole_core.py "$output/manifest-missing-lane.json" \
+              "$output/negative-lane" --llvm-cov "$llvm/llvm-cov" \
+              --lanes native wasm-probe \
+              --expect-lines "$line_total" --expect-branches "$branch_total"; then
+            echo "negative control 2 failed: a missing lane passed" >&2
+            exit 1
+          fi
+          # 3. A source digest mismatch must fail the identity guard.
+          jq '.native.source_sha256["events.rs"] = ("0" * 64)' \
+            "$output/manifest.json" > "$output/manifest-bad-digest.json"
+          if python3 coverage/whole_core.py "$output/manifest-bad-digest.json" \
+              "$output/negative-digest" --llvm-cov "$llvm/llvm-cov" \
+              --lanes native wasm-probe \
+              --expect-lines "$line_total" --expect-branches "$branch_total"; then
+            echo "negative control 3 failed: a bad source digest passed" >&2
+            exit 1
+          fi
+          echo "negative controls passed: pin, lane set and source digests can fail"
+      - name: Post measured counters
+        if: always()
+        run: |
+          {
+            echo "### Shared-core coverage (native + Node WASM union)"
+            echo '```'
+            if [ -f "$RUNNER_TEMP/gate.log" ]; then
+              grep -E '^(Total|Miss:|Expected )' "$RUNNER_TEMP/gate.log" || true
+            else
+              echo "gate log missing"
+            fi
+            echo '```'
+            echo "Commit: \`${{ github.event.pull_request.head.sha || github.sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload coverage evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-coverage-${{ github.event.pull_request.head.sha || github.sha }}
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/gate.log
+            ${{ runner.temp }}/coverage/manifest.json
+            ${{ runner.temp }}/coverage/check
+            ${{ runner.temp }}/coverage/native-lane/*.lcov
+            ${{ runner.temp }}/coverage/native-lane/*.json
+            ${{ runner.temp }}/coverage/native-lane/native.profdata
+            ${{ runner.temp }}/coverage/native-lane/native-artifacts.jsonl
+            ${{ runner.temp }}/coverage/wasm-lane/*.lcov
+            ${{ runner.temp }}/coverage/wasm-lane/*.json
+            ${{ runner.temp }}/coverage/wasm-lane/wasm.profdata
