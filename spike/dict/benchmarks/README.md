@@ -148,9 +148,10 @@ Beaver 2.5 against the 3.0 release wheel. Each trial owns its process and file,
 the driver alternates the backend order between three rounds, every case warms
 first, and the summary uses the median p50. The raw run is
 `results/lock-python-2026-12-01.jsonl`; its first line records the interpreters,
-SQLite, host, CPU count, source SHA and the 3.0 wheel SHA-256. The wheel was
-built from the same source commit; its SHA-256 is
-`6df701218673795906bb0f9f84539bf336c938d88b4cd8d9c7c9990ddd31f559`.
+SQLite, host, CPU count, the four shared-core files (`source_sha` `c8f8b13`,
+unchanged since), the commit the wheel was built from (`wheel_source_sha`
+`2ad9f43`) and the 3.0 wheel SHA-256. The wheel SHA-256 is
+`539b5bed9113a357e0a01c61851a05291ca5c11a5aa2e8248483cbae5caa1b1c`.
 
 The wait case now releases the holder from the task that acquired it, because
 a nonowner release no longer matches a row. Both backends run the same
@@ -160,15 +161,17 @@ harness.
 
 | Case | 2.5 p50 | 3.0 p50 | Ratio |
 |---|---:|---:|---:|
-| acquire + release, 1,000 per round | 2,391 µs | 1,120 µs | 0.47× |
-| renew, 1,000 per round | 585 µs | 469 µs | 0.80× |
-| waiter behind a 1 ms holder, 100 per round | 6,509 µs | 4,422 µs | 0.68× |
+| acquire + release, 1,000 per round | 2,618 µs | 1,260 µs | 0.48× |
+| renew, 1,000 per round | 622 µs | 575 µs | 0.92× |
+| waiter behind a 1 ms holder, 100 per round | 6,222 µs | 4,495 µs | 0.72× |
 
 The ratio is 3.0 ÷ 2.5, so below 1 is faster. The wheel spends most of the
 acquire/release time in the two commits, not in the wait loop; the 3.0 engine
 alone is 373 µs for the same pair. The wait figure is dominated by the 1 ms
 release delay and the 1–2 ms poll interval both clients share, so it is a
-contention baseline, not a scheduler benchmark.
+contention baseline, not a scheduler benchmark. This is one three-round sample
+on a shared four-vCPU host: the 3.0 renew medians were 512, 617 and 575 µs, so
+the 0.92× ratio sits inside the round-to-round spread.
 
 The benchmark results are committed after the source commit they measured. The
 evidence commit is a child that only records those results; it did not build the
