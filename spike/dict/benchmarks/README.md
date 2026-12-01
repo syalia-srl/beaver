@@ -123,9 +123,9 @@ and `profile=release`; the file is `results/lock-2026-12-01.jsonl`.
 
 The 2026-12-01 run was rebuilt from the owner-policy source commit
 `c8f8b13`; the measured binary is
-`286194b7d3258cc8ac3f3d0b8d6e3c0a7d1b4e5a3f9c2d6e8b1a0c4f7e2d9b63`.
+`286194b7d325f99d79bf1d9131ed29ddeda88bbf30b2d7270207402eed228bb4`.
 The first JSONL line records that commit, the combined digest
-`d0ce550b076e3c8a19f0f0b4e8e2c1a7d9b4f6a2c5e8d1b3f7a9c0e4d6b2f8a15`
+`d0ce550b076e6e209de1c6903b776b2ac0c385c4f0b63a96f26c390351c0ddd8`
 over the four source files, the individual module digests, the release
 profile, rustc/cargo 1.96.0, SQLite 3.45.1, the host, the build command and
 the binary hash. The combined digest is the SHA-256 of the sorted
@@ -150,7 +150,7 @@ first, and the summary uses the median p50. The raw run is
 `results/lock-python-2026-12-01.jsonl`; its first line records the interpreters,
 SQLite, host, CPU count, source SHA and the 3.0 wheel SHA-256. The wheel was
 built from the same source commit; its SHA-256 is
-`6df701218673cb4f4f0a4dc7e5f7a4e1d6c0b8a3e2f5d9c1a7b4e8f2c6d0a13b`.
+`6df701218673795906bb0f9f84539bf336c938d88b4cd8d9c7c9990ddd31f559`.
 
 The wait case now releases the holder from the task that acquired it, because
 a nonowner release no longer matches a row. Both backends run the same
