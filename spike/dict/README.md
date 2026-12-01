@@ -184,6 +184,27 @@ dials, a flush window and `merge`. The design and its measured numbers are in
 [the spec](../../plans/2026-11-30-sketches-design.html); chapter 12 of the
 guide documents the 3.0 surface beside the 2.5 calls.
 
+## Graphs
+
+`Database::graph(name)` stores directed edges in the released
+`__beaver_edges__` table, keyed by collection, source, target and label.
+Linking the same key replaces the row; a second label between the same pair is
+a separate edge. Traversal is explicit about order, and metadata stays raw JSON
+text in the row, so the host parses it.
+
+```rust
+let social = db.graph("social")?;
+social.link("alice".into(), "bob".into(), "follows".into(), Some(r#"{"since":2020}"#.into())).await?;
+assert_eq!(social.children("alice", None).await?, ["bob"]);
+let edge = social.get("alice", "bob", "follows").await?;
+assert_eq!(edge.metadata.as_deref(), Some(r#"{"since":2020}"#));
+```
+
+The Python wheel exposes `db.graph()` and `db.graphs()`. `tests/graph.rs`
+alternates installed 2.5 and the Rust engine over one file and checks the
+unrelated dict, list and log rows. The browser, CLI, server and remote adapters
+are the next phase.
+
 ## Dictionary contract and verification
 
 The [Rust contract](BINDING-CONTRACT.md) defines transactions, physical TTL

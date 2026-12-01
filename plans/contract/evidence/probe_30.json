@@ -1,6 +1,6 @@
 {
  "fail": 0,
- "ok": 96,
+ "ok": 105,
  "results": {
   "blob.batched": [
    "E",
@@ -151,6 +151,42 @@
    "ok"
   ],
   "docs.search": [
+   "E",
+   "ok"
+  ],
+  "graph.children": [
+   "E",
+   "ok"
+  ],
+  "graph.clear": [
+   "E",
+   "ok"
+  ],
+  "graph.count": [
+   "E",
+   "ok"
+  ],
+  "graph.edges": [
+   "E",
+   "ok"
+  ],
+  "graph.get": [
+   "E",
+   "ok"
+  ],
+  "graph.link": [
+   "E",
+   "ok"
+  ],
+  "graph.linked": [
+   "E",
+   "ok"
+  ],
+  "graph.parents": [
+   "E",
+   "ok"
+  ],
+  "graph.unlink": [
    "E",
    "ok"
   ],
@@ -387,5 +423,5 @@
    "ok"
   ]
  },
- "total": 96
+ "total": 105
 }

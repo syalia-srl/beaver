@@ -26,6 +26,7 @@ QUEUE_SOURCES = {
 LOG_SOURCES = {"field_index.rs", "log.rs", "log_schema.rs"}
 BLOB_SOURCES = {"blob.rs", "blob_schema.rs"}
 DOCS_SOURCES = {"docs.rs", "docs_schema.rs"}
+GRAPH_SOURCES = {"graph.rs", "graph_schema.rs"}
 VECTOR_SOURCES = {"vectors.rs", "vectors_schema.rs", "vector_graph.rs"}
 SKETCH_SOURCES = {"sketch.rs", "sketch_db.rs", "sketch_format.rs", "sketch_schema.rs"}
 ALL_SOURCES = (
@@ -33,6 +34,7 @@ ALL_SOURCES = (
     | LOG_SOURCES
     | BLOB_SOURCES
     | DOCS_SOURCES
+    | GRAPH_SOURCES
     | VECTOR_SOURCES
     | SKETCH_SOURCES
 )
@@ -47,6 +49,7 @@ EXCLUDED = {
     "log_schema_coverage_tests.rs",
     "blob_coverage_tests.rs",
     "docs_coverage_tests.rs",
+    "graph_coverage_tests.rs",
     "vectors_coverage_tests.rs",
     "vector_graph_tests.rs",
     "sketch_coverage_tests.rs",

@@ -111,3 +111,39 @@ after each case; results are appended to `benchmarks/results/vectors-*.jsonl`.
 Embedding cases use 200 cluster centres, because uniform random vectors in 128
 dimensions have no neighbour structure and every approximate index degenerates
 on them.
+
+## Graph baseline
+
+`examples/graph_bench.rs` links two thousand edges one commit at a time, then
+the same count through one transaction, and measures children, parents, edges
+and get over the populated collection. It reports p50/p95 and operations per
+second per case as JSONL, so a rerun with the same arguments is directly
+comparable. It is a small engine baseline, not a capacity estimate. Every line
+carries `"engine":"native"` and `"profile":"release"`; those figures never
+describe the wheel.
+
+    TMPDIR=/path/on/data/volume cargo run --release --locked --example graph_bench -- --n 2000 --queries 5000
+
+The 2026-11-30 run is in `results/graph-2026-11-30.jsonl`: 161 µs per
+single-commit link, 94 µs per link inside one transaction, and 95–114 µs p50
+for the four read paths.
+
+`benchmarks/graph_python.py` measures the whole installed call path of released
+Beaver 2.5 against the 3.0 wheel, with the same 2,000 edges, insertion order,
+metadata and 5,000 reads per case. It alternates the backend order between
+rounds, warms every case, and reports p50/p95 over repeated runs:
+
+    python benchmarks/graph_python.py --python25 /path/to/beaver-2.5/bin/python \
+        --python30 /path/to/beaver-3.0/bin/python \
+        --out benchmarks/results/graph-python-2026-11-30.jsonl
+
+The first review measured a **debug** wheel: `children`, `edges` and `get` were
+1.6–2.4× slower than 2.5 while `link` was already faster. That wheel was a dev
+profile; the release wheel built with `maturin build --release --locked` is the
+artifact under test. In the committed 2026-11-30 run, `children` is 1.09×,
+`edges` 1.02×, `parents` 0.56×, `link` 0.19× and `get` 1.47× the 2.5 time
+(ratio is 3.0 ÷ 2.5, so below 1 is faster). `get` remains the one read above
+2.5 because every call pays the shared pyo3/tokio bridge and the metadata row
+is not in the covering primary-key entry; the engine-only `get` p50 is 95 µs.
+Closing that residual needs a shared read-path change (skip the per-call
+savepoint or amortize the bridge), which is outside this graph slice.

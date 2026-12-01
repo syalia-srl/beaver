@@ -14,6 +14,7 @@ from weakref import WeakKeyDictionary
 from pydantic import BaseModel
 
 from ._streams import _ImportReader
+from .graphs import AsyncBeaverGraph, Edge
 from .blobs import AsyncBeaverBlob, AsyncBlobBatch, BlobItem
 from .sketches import AsyncBeaverSketch
 from .vectors import AsyncBeaverVectors, VectorHit
@@ -45,7 +46,9 @@ __all__ = [
     "AsyncBeaverLog",
     "AsyncBeaverQueue",
     "AsyncBeaverBlob",
+    "AsyncBeaverGraph",
     "AsyncBeaverSketch",
+    "Edge",
     "AsyncBlobBatch",
     "AsyncBeaverDocuments",
     "AsyncDocumentsBatch",
@@ -140,6 +143,16 @@ class AsyncBeaverDB:
 
     def blob(self, name: str) -> AsyncBeaverBlob:
         return AsyncBeaverBlob(name, self)
+
+    def graph[T: BaseModel](
+        self, name: str, model: type[T] | None = None
+    ) -> AsyncBeaverGraph[T]:
+        return AsyncBeaverGraph(name, self, model)
+
+    def graphs[T: BaseModel](
+        self, name: str, model: type[T] | None = None
+    ) -> AsyncBeaverGraph[T]:
+        return AsyncBeaverGraph(name, self, model)
 
     def docs[T: BaseModel](
         self, name: str, model: type[T] | None = None

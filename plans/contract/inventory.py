@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+CONTRACT = Path(__file__).resolve().parent
 MANAGER_MODULES = {
     "dict": ("beaver/dicts.py", "AsyncBeaverDict"),
     "list": ("beaver/lists.py", "AsyncBeaverList"),
@@ -70,6 +71,25 @@ EXPECTED_WIRE = 33
 EXPECTED_WIRE_PATHS = 29
 EXPECTED_CLI = 35
 EXPECTED_ROWS = 452
+# The 3.0 wheel is counted from the executed probe, not from prose. The wheel
+# total must reconcile with the 2.5 manifest: total = 103 - absent + new.
+EXPECTED_PY30_TOTAL = 105
+EXPECTED_PY30_ABSENT = 13
+EXPECTED_PY30_NEW = 15
+EXPECTED_PY30_PER_MANAGER = {
+    "dict": 14,
+    "list": 15,
+    "queue": 8,
+    "log": 11,
+    "blob": 13,
+    "docs": 11,
+    "vectors": 12,
+    "sketch": 12,
+    "graph": 9,
+    "channel": 0,
+    "lock": 0,
+    "events": 0,
+}
 # The status split is asserted, so a status change cannot silently pass.
 EXPECTED_EXECUTED = 162
 EXPECTED_ENUMERATED = 33
@@ -93,12 +113,12 @@ EXPECTED_JS_SYMBOL_ITERATORS = 3
 # Rust: public (bare ``pub``) functions only. Scope is the nearest top-level
 # impl block; cfg-gated functions are counted in their own column.
 EXPECTED_RUST = {
-    "manager": 137,
-    "factory": 21,
+    "manager": 146,
+    "factory": 23,
     "helper": 33,
     "free": 0,
     "nested": 0,
-    "total": 191,
+    "total": 202,
     "cfg": 2,
 }
 
@@ -330,6 +350,7 @@ RUST_FILES = {
     "docs": "src/docs.rs",
     "vectors": "src/vectors.rs",
     "sketch": "src/sketch.rs",
+    "graph": "src/graph.rs",
 }
 RUST_MANAGERS = {
     "Dictionary",
@@ -340,6 +361,7 @@ RUST_MANAGERS = {
     "Docs",
     "Vectors",
     "Sketch",
+    "Graph",
 }
 RUST_IMPL_RE = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?impl(?:\s*<[^>]*>)?\s+"
@@ -498,6 +520,46 @@ def manager_ops() -> list[dict]:
                 }
             )
     return rows
+
+
+def python30() -> dict:
+    """The executed 3.0 wheel surface, read from ``probe_30.json``.
+
+    A probe key is ``<manager>.<operation>``. The 2.5 manifest is the
+    denominator: ``total == len(2.5) - absent + new``. Properties that the
+    probe does not exercise (the graph ``name`` property) do not enter the
+    operation count, so the wheel figure is the executed surface, not an AST
+    guess.
+    """
+    evidence = json.loads((CONTRACT / "evidence/probe_30.json").read_text())
+    wheel = set(evidence["results"])
+    base = {f"{row['manager']}.{row['name']}" for row in manager_ops()}
+    absent = sorted(base - wheel)
+    new = sorted(wheel - base)
+    per_manager = {
+        manager: sum(1 for key in wheel if key.split(".", 1)[0] == manager)
+        for manager in MANAGER_MODULES
+    }
+    result = {
+        "total": len(wheel),
+        "present": len(wheel & base),
+        "absent": len(absent),
+        "absent_ops": absent,
+        "new": len(new),
+        "new_ops": new,
+        "new_per_manager": {
+            manager: sorted(key for key in new if key.split(".", 1)[0] == manager)
+            for manager in MANAGER_MODULES
+        },
+        "per_manager": per_manager,
+    }
+    assert result["total"] == EXPECTED_PY30_TOTAL, result["total"]
+    assert result["absent"] == EXPECTED_PY30_ABSENT, result["absent_ops"]
+    assert result["new"] == EXPECTED_PY30_NEW, result["new_ops"]
+    assert per_manager == EXPECTED_PY30_PER_MANAGER, per_manager
+    assert result["total"] == len(base) - result["absent"] + result["new"], result
+    assert result["present"] == len(base) - result["absent"]
+    return result
 
 
 def base_ops() -> list[dict]:
@@ -1155,6 +1217,7 @@ def build() -> dict:
     cli = cli_surface()
     js = js_surface()
     rust = rust_surface()
+    py30 = python30()
 
     assert len(base) == EXPECTED_BASE_OPS, len(base)
     assert len(batch) == EXPECTED_BATCH_CLASSES, len(batch)
@@ -1264,6 +1327,7 @@ def build() -> dict:
         },
         "js": js,
         "rust": rust,
+        "python30": py30,
         "rows": rows,
     }
 
@@ -1332,6 +1396,31 @@ def check_html(data: dict, page: str) -> list[str]:
                 problems.append(
                     "surface-counts differ from the manifest: "
                     f"{sorted(set(published.items()) ^ set(data['counts'].items()))[:10]}"
+                )
+    wheel_match = re.search(
+        r'<div[^>]*id="wheel-counts"[^>]*data-counts="([^"]*)"', page
+    )
+    if not wheel_match:
+        problems.append("missing #wheel-counts data-counts")
+    else:
+        try:
+            published = json.loads(html.unescape(wheel_match.group(1)))
+        except json.JSONDecodeError as exc:
+            problems.append(f"wheel-counts is not JSON: {exc}")
+        else:
+            wheel = data["python30"]
+            want = {
+                "total": wheel["total"],
+                "present": wheel["present"],
+                "absent": wheel["absent"],
+                "new": wheel["new"],
+                "per_manager": wheel["per_manager"],
+                "browser": data["counts"]["js_total"],
+            }
+            if published != want:
+                problems.append(
+                    "wheel-counts differ from the manifest and probe: "
+                    f"{sorted(set(published.items()) ^ set(want.items()))[:10]}"
                 )
     return problems
 
