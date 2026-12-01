@@ -121,7 +121,7 @@ async fn events_worker() {
             wait_for(|| dir.join("start").exists());
             for index in 0..count {
                 events
-                    .emit(&envelope(json!({"from": "child", "index": index})))
+                    .emit_raw(&envelope(json!({"from": "child", "index": index})))
                     .await
                     .unwrap();
             }
@@ -174,7 +174,7 @@ async fn the_parent_emits_to_a_child_listener() {
     wait_for(|| directory.path().join("ready").exists());
     for index in 0..COUNT {
         events
-            .emit(&envelope(json!({"from": "parent", "index": index})))
+            .emit_raw(&envelope(json!({"from": "parent", "index": index})))
             .await
             .unwrap();
     }

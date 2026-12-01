@@ -16,7 +16,7 @@ impl PyEvents {
     fn emit<'py>(&self, py: Python<'py>, envelope: String) -> PyResult<Bound<'py, PyAny>> {
         let events = self.0.clone();
         future_into_py(py, async move {
-            events.emit(&envelope).await.map(|_| ()).map_err(error)
+            events.emit_raw(&envelope).await.map(|_| ()).map_err(error)
         })
     }
 

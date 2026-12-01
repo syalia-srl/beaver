@@ -251,19 +251,41 @@ the next phase.
 ## Events
 
 `Database::events(topic)` and `Session::events(topic)` publish and subscribe on
-the released `__events_<topic>__` channel. An envelope is the 2.5 text
-`{"id", "event", "payload", "timestamp"}`; `emit` validates it and appends one
-committed `__beaver_pubsub_log__` row, and `subscribe` is a live stream over the
-channel hub. A transaction handle joins the caller's transaction for `emit` and
-refuses to start a subscription while it is open.
+the released `__events_<topic>__` channel. The bus keeps the 2.5 envelope text
+`{"id", "event", "payload", "timestamp"}` and one committed
+`__beaver_pubsub_log__` row per event. `events(topic)` on one database caches
+one bus, so two handles for one topic share one callback registry.
 
 ```rust
 let bus = db.events("tickets")?;
-let stream = bus.subscribe().await?;
-bus.emit(r#"{"id":"a","event":"closed","payload":{"ticket":"T-1"},"timestamp":1.0}"#)
-    .await?;
-assert_eq!(stream.next().await?.event, "closed");
+let handler = bus.attach("closed", |record| {
+    println!("{} {}", record.id, record.payload["ticket"]);
+    Ok(())
+}).await?;
+let driver = tokio::spawn(bus.dispatch());
+
+// The typed path builds the released envelope and returns it with its id and
+// envelope timestamp; `emit_raw` keeps a 2.5 producer's text byte for byte.
+let record = bus.emit("closed", &json!({"ticket": "T-1"})).await?;
+assert_eq!(record.payload["ticket"], "T-1");
+
+handler.off();          // idempotent; safe from inside a callback
+bus.close();            // refuses later emit/attach and writes nothing
+driver.await??;
 ```
+
+`EventStream` stays the low-level layer: `subscribe` registers a live stream
+and `next` yields `EventRecord`s to a host that owns its own dispatcher.
+`attach` returns after the subscription is registered, so a later `emit` is
+preserved even if the driver starts later. `dispatch` snapshots the callbacks
+(a handler may detach itself), reports and skips a callback error or panic
+through an optional failure handler, and refuses a second driver. Dropping or
+cancelling the driver closes the bus instead of leaving a subscription
+queueing rows. A transaction handle joins the caller's transaction for `emit`
+and refuses to start a subscription while it is open; delivery is
+committed-only. `EventRecord` fills a missing envelope `id`/`timestamp` the way
+the released pydantic reader does and rejects a present value of the wrong
+type.
 
 The Python wheel adds `Event`, `EventHandler`, `db.events(name, model=None)` and
 the manager portal `events`/`on`/`off`; a manager's topic is `<kind>:<name>`.
@@ -272,6 +294,12 @@ the manager portal `events`/`on`/`off`; a manager's topic is `<kind>:<name>`.
 a payload that fails the typed model is reported through the event loop and
 skipped; the bus keeps running. That is a deliberate change from 2.5, which
 killed the dispatch task on the first sync callback or validation error.
+Closing a bus is enforced: `emit` raises `SessionClosedError` before it touches
+the connection and no row is written. A manager's bus is **untyped on
+purpose**: it carries the automatic mutation payloads (`{"key": key}`,
+`{"index": index}`), which are metadata, not the manager's value model.
+Validating them against `_model` killed a typed manager's listener on 2.5; a
+typed payload belongs on `db.events(name, model=User)` instead.
 Delivery is committed-only and local-only; an event published before `attach`
 is history, not delivery. The wall-clock registration boundary carries the
 channel's clock-rollback limits (#83).
@@ -280,7 +308,8 @@ Automatic mutation events (`@emits` in 2.5) are the next integration row, not
 part of this slice: `manager.on("set", ...)` receives an explicit
 `manager.events.emit("set", ...)`; a `manager.set(...)` does not emit yet. The
 complete name and payload matrix is in
-[issue 84](../../issues/84-port-events-motor-to-3-0-rust-core.md).
+[issue 84](../../issues/84-port-events-motor-to-3-0-rust-core.md), which also
+carries the handoff contract for that slice.
 
 ## Dictionary contract and verification
 

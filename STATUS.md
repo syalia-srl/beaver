@@ -267,9 +267,16 @@ The released `__events_<topic>__` channel carries the 2.5 envelope
 validates the envelope on emit and parses it on delivery; `Database::events`
 and `Session::events` are the factory and its transaction scope. There is no new
 table: the bus is the channel slice's `__beaver_pubsub_log__` row and its hub.
-`attach` is the wheel's live subscription, `detach`/`off` removes one callback,
-and `emit` is one committed row. The manager portal `events`/`on`/`off` exists on
-every ported manager with the 2.5 topic `<kind>:<name>`.
+The Rust bus has the full callback lifecycle: `attach` returns an `EventHandler`
+whose `off` is idempotent, `dispatch` is a driver future that snapshots the
+callbacks (self-detach is safe), `emit` builds the released envelope with its
+`id` and `timestamp`, `emit_raw` keeps a 2.5 producer's text, and `close`
+refuses later `emit`/`attach` with `Error::BusClosed` without writing a row.
+A cancelled driver closes the bus; a second driver is refused. Two
+`db.events(topic)` handles share one registry; the low-level `EventStream`
+(`subscribe`/`next`/`close`) stays available for a host with its own
+dispatcher. The manager portal `events`/`on`/`off` exists on every ported
+manager with the 2.5 topic `<kind>:<name>`.
 
 Three decisions differ from 2.5 on purpose. Delivery is **committed-only**: the
 bus reads through the normal connection lock, so a listener never sees an
@@ -282,6 +289,13 @@ failure is **isolated**: a raising sync or async callback, a malformed envelope
 or a payload that fails the typed model is reported through the event loop and
 skipped, while 2.5 killed the dispatch task on the first such failure.
 
+A manager's bus is **untyped on purpose**: it carries the automatic mutation
+payloads (`{"key": key}`, `{"index": index}`), which are metadata, not the
+manager's value model. Validating them against `_model` is what killed a typed
+manager's listener on 2.5 and in the first 3.0 wheel; a typed payload belongs on
+`db.events(name, model=User)`. Closing a wheel bus is enforced too: `emit`
+raises before it touches the connection, so no row is written after `close()`.
+
 Delivery is live and local-only: an event emitted before `attach` is history,
 not delivery, and the registration boundary inherits the #83 wall-clock limits
 (an external writer's clock counts, and a backward step can miss or replay).
@@ -291,9 +305,9 @@ database cancels each bus, closes its subscription and leaves no pending task.
 Automatic mutation events (`@emits` in 2.5) are not in this slice. The exact
 remaining matrix — one row per manager method, its event name and payload,
 including `blob.set`'s released double emission — is in
-[issue 84](issues/84-port-events-motor-to-3-0-rust-core.md). Until that follow-up,
-`manager.on("set", ...)` receives `manager.events.emit("set", ...)` but
-`manager.set(...)` does not emit.
+[issue 84](issues/84-port-events-motor-to-3-0-rust-core.md), with the handoff
+contract for that slice. Until then, `manager.on("set", ...)` receives
+`manager.events.emit("set", ...)` but `manager.set(...)` does not emit.
 
 ### Vectors — ✅ on `main`
 
