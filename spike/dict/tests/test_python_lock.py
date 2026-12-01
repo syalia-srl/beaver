@@ -240,6 +240,57 @@ async def test_transaction_rollback_keeps_the_row_for_the_same_handle(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_rolled_back_release_leaves_the_row_renewable_by_its_owner(tmp_path):
+    path = tmp_path / "renew-rollback.db"
+    async with AsyncBeaverDB(path) as db:
+        owner = db.lock("renew-rollback", lock_ttl=30)
+        assert await owner.acquire() is True
+        before = expires_at(path, "renew-rollback")
+        with pytest.raises(RuntimeError, match="roll back"):
+            async with db.transaction():
+                await owner.release()
+                raise RuntimeError("roll back")
+        # The delete rolled back, so the row is still ours even though the
+        # local flag is false. Renewal reads the row instead of the flag.
+        assert waiter_rows(path, "renew-rollback") == 1
+        assert owner._acquired is False
+        assert await owner.renew(60) is True
+        assert owner._acquired is True
+        extended = expires_at(path, "renew-rollback")
+        assert extended > before
+
+        # Another task is a different logical owner: its renewal matches no
+        # row and its release removes nothing.
+        async def compete():
+            assert await owner.renew(60) is False
+            await owner.release()
+
+        await asyncio.create_task(compete())
+        assert expires_at(path, "renew-rollback") == extended
+        assert waiter_rows(path, "renew-rollback") == 1
+        await owner.release()
+        assert waiter_rows(path, "renew-rollback") == 0
+
+
+@pytest.mark.asyncio
+async def test_a_nested_transaction_keeps_one_owner_and_its_row(tmp_path):
+    path = tmp_path / "nested-scope.db"
+    async with AsyncBeaverDB(path) as db:
+        lock = db.lock("nested-scope")
+        async with db.transaction():
+            # A nested context in the same task shares the root transaction,
+            # not a second writer; the owner joins it and keeps its row.
+            async with db.transaction():
+                assert await lock.acquire() is True
+            assert lock._acquired is True
+            assert await lock.renew(60) is True
+        assert waiter_rows(path, "nested-scope") == 1
+        assert await lock.renew(60) is True
+        await lock.release()
+        assert waiter_rows(path, "nested-scope") == 0
+
+
+@pytest.mark.asyncio
 async def test_a_closed_handle_does_not_report_a_release_it_did_not_do(tmp_path):
     path = tmp_path / "closed.db"
     db = AsyncBeaverDB(path)

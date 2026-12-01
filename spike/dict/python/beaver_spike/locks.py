@@ -13,6 +13,13 @@ the loser's probe, renew or release matches nothing and leaves the owner's row
 alone. The binding is dropped when the task finishes, and a cancelled wait
 removes the row it inserted. A task that exits while holding leaves a lease
 that the next owner reaps when it expires, as a crashed process does.
+
+A nested transaction in the same task is the root transaction, not a second
+writer: the binding follows it, so an owner that acquires inside a nested
+context keeps its row when that context exits and the root later commits.
+``renew`` asks the row, not the local flag, so a release that rolled back with
+its transaction restores the row and the same owner can renew or release it
+again.
 """
 
 from __future__ import annotations
@@ -138,8 +145,14 @@ class AsyncBeaverLock:
         await self._handle().release()
 
     async def renew(self, lock_ttl: float | None = None) -> bool:
-        """Extend this owner's lease; ``False`` unless it holds the lock."""
-        if not self._acquired:
+        """Extend this owner's lease; ``False`` unless its row is still there."""
+        # Ask the row, not the flag: a release that rolled back with its
+        # transaction restores the row while the local flag is already false,
+        # and the same owner must still be able to renew it. A task with no
+        # binding has no row, so it never creates one here and never touches
+        # another owner's row.
+        task = asyncio.current_task()
+        if task is None or self._owners.get(task) is None:
             return False
         ttl = lock_ttl or self._lock_ttl
         return await self._handle().renew(ttl)
