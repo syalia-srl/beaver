@@ -7,6 +7,10 @@
 # by uv.lock (0.120.4 / 0.49.3). Without it the 2.5 unit lane uses whatever is
 # installed, which may be the newer pair that produces the five known failures.
 # When it is set, the loaded pair is measured and must equal the lock file.
+#
+# Optional: PY30_WHEEL is the wheel file installed in PY30. It is hashed into
+# the head-wheel provenance. For the differential lane, PY30 must also have
+# beaver-db 2.5 importable; the CI wheel environment installs both.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 EVID="$ROOT/plans/contract/evidence"
@@ -154,10 +158,25 @@ fi
     "$PY25" -m pytest tests/unit -q --cov=beaver --cov-report=term ) \
   2>&1 | sanitize | tee "$EVID/pytest25.txt"
 
+echo "== head-wheel provenance"
+{
+  echo "head=$(git -C "$ROOT" rev-parse HEAD)"
+  "$PY30" -c 'import importlib.metadata as m; d=m.distribution("beaver_dict_spike"); print("package=" + d.metadata["Name"]); print("version=" + d.version)'
+  if [ -n "${PY30_WHEEL:-}" ]; then
+    echo "wheel=$(basename "$PY30_WHEEL")"
+    echo "sha256=$(sha256sum "$PY30_WHEEL" | cut -d' ' -f1)"
+  fi
+} | sanitize | tee "$EVID/head_wheel_provenance.txt"
+
 echo "== 3.0 Python adapter suite and coverage"
 ( cd "$ROOT/spike/dict" && "$PY30" -m pytest -q -o asyncio_mode=auto \
     tests/test_python_*.py tests/test_native_runtime.py \
     --cov=beaver_spike --cov-report=term ) 2>&1 | sanitize | tee "$EVID/pytest30.txt"
+
+echo "== 3.0 automatic mutation-event suites"
+( cd "$ROOT/spike/dict" && "$PY30" -m pytest -q -o asyncio_mode=auto \
+    tests/test_auto_events.py tests/test_auto_events_differential.py ) \
+  2>&1 | sanitize | tee "$EVID/pytest30_auto_events.txt"
 
 echo "== Rust library, integration and reference suites"
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" cargo test --release --locked --lib ) \

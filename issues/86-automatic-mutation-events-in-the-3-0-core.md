@@ -17,13 +17,16 @@ it in the shared paths, so Rust, the Python wheel and a future browser client
 observe the same automatic events, with the same names, payloads, order and
 duplicates, on the released `__events_<topic>__` channel.
 
-The event row is appended in the mutation's own SQL transaction. A commit
-publishes both; a rollback removes both. No callback runs while SQLite's write
-lock is held. An automatic event never uses `Channel::publish`, so it cannot
-trigger another automatic `publish` event and cannot build a storm. A
-mutation with no open bus writes no row, which is 2.5's `_event_manager is not
-None` gate; opening `manager.events` in any process enables the rows, and that
-is the only cross-process fact 2.5 had.
+The event row is appended in the mutation's own SQL transaction. When the
+event writes, a commit publishes both and a rollback removes both. The event
+write is best effort, as 2.5's `try/except` was: an event-only statement
+failure is rolled back to its own savepoint and the otherwise-valid mutation
+commits, while a database-wide failure still reports. No callback runs while
+SQLite's write lock is held. An automatic event never uses `Channel::publish`,
+so it cannot trigger another automatic `publish` event and cannot build a
+storm. A mutation with no open bus writes no row, which is 2.5's
+`_event_manager is not None` gate; opening `manager.events` in any process
+enables the rows, and that is the only cross-process fact 2.5 had.
 
 No schema change. The bus, the channel name and the envelope are #84's.
 
@@ -116,13 +119,46 @@ writes no row; a bus opened without any callback does write rows.
 
 ## 4. Decisions
 
-- **Committed-only, atomic.** The event row is inserted in the mutation's
-  transaction. 2.5 emitted after the mutation committed and could still leak
-  the row to its same-connection poller when an outer transaction was open:
-  measured, a 2.5 listener saw `{"key": "a"}` before a rollback. 3.0 publishes
-  after commit only and a rollback publishes nothing. This is the same
-  committed-only decision #84 made for `emit`, now applied to the automatic
-  path.
+- **Committed-only, atomic, best-effort on an event-only failure.** The event
+  row is inserted in the mutation's transaction. 2.5 emitted after the mutation
+  committed and could still leak the row to its same-connection poller when an
+  outer transaction was open: measured, a 2.5 listener saw `{"key": "a"}` before
+  a rollback. 3.0 publishes after commit only and a rollback publishes nothing.
+  This is the same committed-only decision #84 made for `emit`, now applied to
+  the automatic path. A successful event keeps that visibility; a failed
+  notification does not fail the mutation.
+- **An event-only failure is a savepoint, not a mutation rollback.** 2.5
+  wrapped the automatic emit in `try/except` (`beaver/manager.py:216-225`), so
+  a closed bus, a failed write or a hostile trigger never failed the user's
+  mutation. 3.0 opens one savepoint per automatic event, writes inside it and
+  rolls back only that savepoint when the failure is statement-local
+  (`ConstraintViolation`, `TooBig`, `TypeMismatch`). A partial multi-event
+  sequence therefore keeps the events that wrote: `blob.set` with a failed
+  `set` row keeps `put` and commits the blob. A database-wide fault
+  (`DiskFull`, `SystemIoFailure`, `DatabaseCorrupt`, `LockTimeout`, a
+  `RAISE(ROLLBACK)` trigger) is returned; the savepoint rollback or the
+  transaction commit cannot be reported as success. An explicit `emit` is not
+  best effort: its error reaches the caller.
+- **Timestamp collisions are a primary-key retry, nothing else.** The released
+  table's primary key is the wall-clock float, and `insert` nudges it only for
+  `SQLITE_CONSTRAINT_PRIMARYKEY`/`UNIQUE`. A trigger's `RAISE(ABORT)` is
+  `SQLITE_CONSTRAINT_TRIGGER`; treating it as a collision would hide a real
+  event failure behind 32 retries. The event savepoint sits inside the
+  mutation's writer transaction, so the collision retry is single-writer and
+  cannot livelock against another publisher.
+- **Payload metadata is lazy.** A manager builds its automatic-event payload
+  only after the per-writer activation lookup succeeds. A cold `log()` or
+  `channel.publish()` no longer parses a 256 KiB raw value for a bus nobody
+  opened, and the cold path does not build a `json!` object or a UUID that it
+  will discard. The 256 KiB parent/head benchmark records the result.
+- **The manager bus is untyped; the explicit bus is typed.** The #85 handoff
+  (section 8.1) is explicit: `_EventsMixin.events` returns
+  `db.events("<kind>:<name>")` with no model. Automatic mutation payloads are
+  metadata (`{"key": ...}`, `{"index": ...}`), not the manager's value model;
+  validating them against `_model` kills a typed manager's listener, as it did
+  on 2.5. A caller who wants a typed payload uses
+  `db.events(name, model=User)`, which keeps its validation. The wheel test
+  covers both sides.
 - **Activation is the bus, not a live callback.** 2.5 wrote an event when the
   manager's bus had been created (`beaver/manager.py:216-225`), even with no
   callback attached. `Topic` reproduces that boundary with one set lookup.
