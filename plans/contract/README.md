@@ -25,9 +25,10 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` now includes the graph and lock modules, and
-`evidence/lock_coverage.txt` records the lock slice's 265/265 native lines and
-40/40 branches. The native plus Node WASM union pin is 8,209/8,209 lines and
-1,280/1,280 branches, measured at `84b75a5` on 2026-12-01. A WASM build can
+`evidence/lock_coverage.txt` records the lock slice's 263/263 lines and 34/34
+branches in `lock.rs` plus 54/54 and 12/12 in `lock_schema.rs`, on both lanes.
+The native plus Node WASM union pin is 8,269/8,269 lines and 1,286/1,286
+branches, measured at `8aee165` on 2026-12-01. A WASM build can
 keep an uncounted, unnamed coverage record for an unused inline function, which
 made `llvm-cov` 22.1.2 reject the whole object as `malformed instrumentation
 profile data: function name is empty`; the collector prunes exactly those
