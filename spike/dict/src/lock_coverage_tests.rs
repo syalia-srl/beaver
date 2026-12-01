@@ -11,7 +11,7 @@ use std::{
     sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, Instant},
 };
-use tempfile::tempdir;
+use tempfile::{NamedTempFile, tempdir};
 
 fn options(poll: u64, timeout: Option<u64>, ttl: u64) -> LockOptions {
     LockOptions {
@@ -587,6 +587,34 @@ fn a_missing_index_is_repaired_only_when_writing() {
         )
         .unwrap();
     assert_eq!(indexes, 2);
+}
+
+#[test]
+fn a_read_only_caller_cannot_add_missing_lock_storage() {
+    let file = NamedTempFile::new().unwrap();
+    let path = file.path().display().to_string();
+    {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let db = Database::open(path.clone()).await.unwrap();
+            let _ = db.lock("keep").unwrap();
+        });
+    }
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch(
+            "DROP INDEX idx_lock_expires;
+             DROP INDEX idx_lock_waiter_id;",
+        )
+        .unwrap();
+    assert!(!lock_schema::initialize(&connection, false).unwrap());
+    assert!(lock_schema::initialize(&connection, true).unwrap());
+    connection
+        .execute_batch("DROP TABLE __beaver_lock_waiters__;")
+        .unwrap();
+    assert!(!lock_schema::initialize(&connection, false).unwrap());
+    // Every earlier manager is present, so the chain reaches the lock module.
+    assert!(!crate::initialize(&connection, false).unwrap());
 }
 
 #[tokio::test]
