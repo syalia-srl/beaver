@@ -80,6 +80,25 @@ representation. Invalid inputs raise `TypeError`, `ValueError`, or Pydantic's
 a `TimeoutError` subclass. Finished scopes and closed connections report
 `SessionClosedError`.
 
+`db.lock(name, timeout=None, lock_ttl=60.0, poll_interval=0.1)` takes one of
+the released `__beaver_lock_waiters__` names. Each asyncio task that uses an
+`AsyncBeaverLock` is its own logical owner: its own waiter row, acquired flag
+and transaction binding, kept across that task's commit or rollback. Two tasks
+sharing one object contend for the name; a nonowner's probe, renewal or release
+matches nothing and leaves the owner's row alone. A cancelled wait removes its
+row, and a task that exits while holding leaves a lease that expires after its
+TTL.
+
+A nested `db.transaction()` in the same task is the root transaction, not a
+second writer, so this task's binding follows it: a lock taken inside the
+nested context keeps its row when that context exits. `renew` and `release`
+read the row rather than the acquired flag, so a release that rolled back with
+its transaction leaves the row renewable and releasable by the same owner.
+A blocking wait inside an open transaction is refused after its first poll,
+because that transaction holds the writer and the holder could not release.
+With the default no timeout, Beaver 2.5 never returned in that case when the
+outer transaction held the row; 3.0 raises `ValueError` instead.
+
 Native on-disk databases use WAL with FULL synchronous commits. Separate
 processes can read committed snapshots during a write. Writers wait their
 turn by default. Pass connection_timeout or a per-transaction timeout for a
@@ -128,5 +147,5 @@ dictionaries validate and normalize values on
 writes and imports as well as reads. Invalid imports roll back atomically.
 Reserved namespaces, enabling encryption on populated plaintext dictionaries,
 and incompatible schemas are rejected. Events, the synchronous facade, remote
-APIs, public manager locks, read-only opens, other SQLite constructor tunables,
-and other modalities are outside this slice.
+APIs, read-only opens, other SQLite constructor tunables, and other modalities
+are outside this slice.

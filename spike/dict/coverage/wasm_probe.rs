@@ -349,3 +349,23 @@ pub async fn exercise_log() {
     transaction.finish(false).await.unwrap();
     assert_eq!(target.count().await.unwrap(), 5);
 }
+
+/// Locks have no browser binding yet, but the shared core compiles into WASM.
+/// One create, exclude and release cycle keeps the module measured here.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub async fn exercise_lock() {
+    use beaver_dict::Database;
+
+    let database = Database::open(":memory:".into()).await.unwrap();
+    let lock = database.lock("probe").unwrap();
+    assert!(!lock.acquired());
+    assert!(lock.acquire(false).await.unwrap());
+    assert!(lock.acquired());
+    let other = database.lock("probe").unwrap();
+    assert!(!other.acquire(false).await.unwrap());
+    lock.release().await.unwrap();
+    assert!(!lock.acquired());
+    assert!(other.acquire(false).await.unwrap());
+    other.release().await.unwrap();
+}

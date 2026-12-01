@@ -1,6 +1,6 @@
 {
  "fail": 0,
- "ok": 105,
+ "ok": 109,
  "results": {
   "blob.batched": [
    "E",
@@ -250,6 +250,22 @@
    "E",
    "ok"
   ],
+  "lock.acquire": [
+   "E",
+   "ok"
+  ],
+  "lock.clear": [
+   "E",
+   "ok"
+  ],
+  "lock.release": [
+   "E",
+   "ok"
+  ],
+  "lock.renew": [
+   "E",
+   "ok"
+  ],
   "log.batched": [
    "E",
    "ok"
@@ -423,5 +439,5 @@
    "ok"
   ]
  },
- "total": 105
+ "total": 109
 }

@@ -13,6 +13,8 @@ mod graph_schema;
 mod json;
 mod list;
 mod list_schema;
+mod lock;
+mod lock_schema;
 mod log;
 mod log_schema;
 mod operation;
@@ -34,6 +36,7 @@ pub use format::{Format, LoadStrategy, StagedOutput};
 pub use graph::{Edge, Graph};
 pub use json::{deserialize_json_value, parse_json, parse_json_slice, parse_list_json};
 pub use list::{List, ListBatch, ListSlice};
+pub use lock::{Lock, LockOptions};
 pub use log::{
     CancelToken, FieldIndex, Filter, Log, LogCursor, LogItem, LogRange, Operator, Order, QueryPlan,
 };
@@ -204,6 +207,13 @@ impl Database {
 
     pub(crate) fn sketches(&self) -> &Arc<sketch_db::ArenaMap> {
         &self.sketches
+    }
+
+    /// Whether both handles are the same open database. Each `open` owns its
+    /// own connection, so two opens of one file are different databases and a
+    /// lock refuses to jump between them.
+    pub(crate) fn same_database(&self, other: &Database) -> bool {
+        Arc::ptr_eq(&self.connection, &other.connection)
     }
 
     /// One stored sketch, parsed from its blob; `None` when the name has no
@@ -634,6 +644,7 @@ fn initialize(connection: &Connection, write: bool) -> Result<bool> {
         || !log_schema::initialize(&transaction, write)?
         || !blob_schema::initialize(&transaction, write)?
         || !graph_schema::initialize(&transaction, write)?
+        || !lock_schema::initialize(&transaction, write)?
         || !docs_schema::initialize(&transaction, write)?
         || !vectors_schema::initialize(&transaction, write)?
         || !sketch_schema::initialize(&transaction, write)?
@@ -708,6 +719,12 @@ impl Session {
         }
     }
 
+    /// Whether this scope currently holds an open SQLite transaction.
+    pub async fn in_transaction(&self) -> Result<bool> {
+        self.run(|connection, _| Ok(!connection.is_autocommit()))
+            .await
+    }
+
     /// A 2.5-style reentrant scope. Only the root can commit or roll back.
     pub async fn nested(&self) -> Result<Self> {
         let lease = self.shared()?;
@@ -742,6 +759,20 @@ impl Session {
 
     pub(crate) fn journal(&self) -> &Arc<sketch_db::SketchJournal> {
         &self.journal
+    }
+
+    /// The database that owns this session. A lock uses it after the session
+    /// commits or rolls back, so the row keeps its logical owner.
+    pub(crate) fn database(&self) -> Database {
+        self.db.clone()
+    }
+
+    /// Whether this scope still owns a lease. A finished or dropped session
+    /// answers false without dispatching a blocking operation.
+    pub(crate) fn is_open(&self) -> bool {
+        self.shared()
+            .map(|lease| lease.lock().map(|guard| guard.is_some()).unwrap_or(false))
+            .unwrap_or(false)
     }
 
     /// One sketch whose writes join this transaction. A rollback restores the

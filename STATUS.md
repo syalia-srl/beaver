@@ -2,7 +2,7 @@
 
 Living inventory of what's real versus missing. The v2 tables below were last
 refreshed during the v2.0 cycle and are kept for the shipped 2.5 package; the
-3.0 core section is current as of 2026-11-30, when sketches became its eighth
+3.0 core section is current as of 2026-12-01, when locks became its tenth
 modality. The package on PyPI is still 2.5.0.
 
 Full release plan: `vault/Atlas/Architecture/2026-05-15-beaver-v2-release-plan.md` in the workspace.
@@ -13,12 +13,14 @@ The next engine is one Rust crate under `spike/dict`, with SQLite and the
 shared core compiled for native, Python and WASM. It is built beside the 2.5
 package, not inside it, and does not change what `pip install beaver-db`
 ships today. Modalities ported so far, in order: dict, list, queue, log, blob,
-docs, vectors, sketches, graph. Specs live in `plans/`.
+docs, vectors, sketches, graph, locks. Specs live in `plans/`.
 
 ### Modality parity — 2026-11-30
 
-The first eight ported modalities share the same surfaces: the Rust core, the
+Eight of the ten ported modalities share the same surfaces: the Rust core, the
 Python wheel, a browser manager, transaction support and the coverage pin.
+Graph and lock are storage slices so far: Rust, the Python wheel, transaction
+support and the coverage pin, with the browser binding still to come.
 Vectors gained the browser manager and a transaction scope, and `tx.use()`
 adapts a manager created outside a transaction for every modality, sketches
 included. `.batched()` covers dict, list, log, blob, docs and sketches in
@@ -67,15 +69,23 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 | blob at 1M/1% | 1,214,581 B | 1,214,581 B |
 | a million addends end to end | 2.2 s, 100 commits | ≤ 5 s |
 
-Tests: `cargo test --lib` **358 pass, 1 ignored**; the wheel suite **105
-pass** (103 on the previous SHA), twelve of them sketch tests and seven graph
-tests. The shared-core coverage gate includes the four sketch modules and the
-two graph modules. Native covers `graph.rs` **175/175 lines and 20/20 branches**
-and `graph_schema.rs` **53/53 lines and 12/12 branches**. The WASM probe is
-schema-only for graph: `graph.rs` **0/175** (the probe does not call the
-manager) and `graph_schema.rs` **39/53 lines and 6/12 branches**; the union is
-still **7,934/7,934 lines and 1,238/1,238 branches**, pinned in
-`coverage/log_core.sh` and `coverage/README.md`.
+Tests: `cargo test --lib` **385 pass, 1 ignored**; the wheel suite **127
+pass**, twelve of them sketch tests, seven graph tests and twenty-two lock
+tests. The integration suite is **70 suites, 543 passed, 13 ignored**, and the
+installed 2.5 reference suites **6 suites, 7 passed**. The shared-core coverage
+gate includes the four sketch modules, the two graph modules and the two lock
+modules. Native covers `graph.rs` **175/175 lines and 20/20 branches**
+and `graph_schema.rs` **53/53 lines and 12/12 branches**. The lock slice adds
+`lock.rs` **303/303 lines and 40/40 branches** and `lock_schema.rs` **54/54
+lines and 12/12 branches**, on both lanes: the WASM probe creates, excludes and
+releases a lock. The native plus Node WASM union pin is **8,312/8,312 lines and
+1,292/1,292 branches** in `coverage/log_core.sh` and `coverage/README.md`,
+measured on the owner-policy sources on 2026-12-01. A WASM build can keep a
+non-dummy coverage record for
+an unused inline function while dropping its counter array and its
+`__llvm_prf_names` entry, which made `llvm-cov` 22.1.2 reject the whole object
+as `malformed instrumentation profile data: function name is empty`; the
+collector now prunes exactly those uncounted unnamed records before export.
 
 The browser binding landed as `db.sketch()` in `web/beaver.js` over
 `WebSketch` in `src/web.rs`; `tests/sketch_browser.py` exercises it in
@@ -84,6 +94,60 @@ The CLI, server and remote client landed as the 2.5 consumer slice (part of
 #36), and the `error_rate` alias, transactions and `batched()` are in. Nothing
 else is open for sketches; the guide's chapter 12 documents the 3.0 surface
 beside the 2.5 calls the published package still runs.
+
+### Locks — ✅ storage and wait slice
+
+The released `__beaver_lock_waiters__` table, `idx_lock_expires` and
+`idx_lock_waiter_id` live in `lock_schema.rs`; `lock.rs` implements the four
+2.5 operations over the shared `Owner` operation path. `Database::lock` and
+`Database::lock_with` plus `Session::lock` and `Session::lock_with` mirror the
+2.5 factory and its defaults (no timeout, 60-second TTL, 100 ms poll).
+
+Each poll is its own short write transaction, so a waiting acquire never holds
+a SQLite transaction across an `await`. Rows are ordered by `rowid`, expiry
+deletes `expires_at < now` rows before the front is read, `renew` and `release`
+match the caller's `waiter_id` only, and `timeout=0` still probes once, as 2.5
+did after issue #38. `block=false` removes its own row and returns false. A
+blocking wait inside an open transaction is refused after its first poll
+instead of holding the writer; a transaction-scoped lock's rows roll back with
+it, and `renew` and `release` read the row rather than the acquired flag, so a
+release that rolled back leaves its row releasable and renewable by the same
+owner. Cancelling a Python wait drops the Rust future and its guard removes
+the row; the native guard does the same. A crashed holder's row expires after
+its TTL.
+
+One `Lock` is one logical owner, identified by its `waiter_id`. Cloning shares
+that owner, as cloning a 2.5 manager does, so two Rust tasks that should contend
+create one handle each; the Python `AsyncBeaverLock` keeps one native handle per
+task behind the object, so two tasks sharing the Python object are two owners.
+The public `Lock::in_session` and `Lock::in_database` re-scope a handle without
+losing its row. A nested scope in the same task is the root SQLite transaction,
+not a second writer, so a session of any scope in this open database is
+accepted; a second `open` of the same file owns another connection and is
+refused, as is a re-scope while an operation is in flight, so the scope a wait
+started with cannot move under it. A nonowner's probe, renewal and release
+match no row and leave the owner's row alone. A task that exits while holding
+leaves its lease to the TTL, and the per-task binding is dropped when the task
+ends.
+
+That refusal is a deliberate difference from 2.5, not parity. 2.5 lets a
+nested child wait on a name its own root transaction holds and blocks forever,
+because that transaction owns the writer and can never commit to free the row.
+Reproduced on the 2.5.0 wheel: an outer `db.transaction()`, a nested
+`db.transaction()`, a child `acquire()` with the default no timeout never
+returns; the same script on this port raises `ValueError` after the first poll.
+Recognizing the same transaction's own holder, and defining what a nested
+shared-transaction wait should do, is a pending shared-transaction follow-up;
+this slice makes no async parity claim for that case.
+
+The 2.5 exchange test alternates holders on one live file in both directions,
+reaps an expired 2.5 holder and a Rust-crashed holder, checks the unrelated
+dict/list/log rows and finishes with `PRAGMA integrity_check = ok`. Four
+independent processes with five rounds each keep an in-lock marker exclusive
+and the shared counter exact; a crashed process and a cancelled waiter leave no
+blocking row. Measured with the 2.5.0 wheel and the 3.0 release wheel in
+`benchmarks/results/lock-python-2026-12-01.jsonl` and the engine baseline in
+`benchmarks/results/lock-2026-12-01.jsonl`.
 
 ### Graph — ✅ storage slice
 

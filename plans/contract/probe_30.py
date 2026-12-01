@@ -660,6 +660,42 @@ async def _(db):
     assert await db.graph("clear").count() == 0
 
 
+@op("lock.acquire")
+async def _(db):
+    lock = db.lock("probe.lock")
+    assert await lock.acquire(block=False) is True
+    assert lock._acquired is True
+    await lock.release()
+    assert lock._acquired is False
+
+
+@op("lock.release")
+async def _(db):
+    lock = db.lock("probe.release")
+    await lock.acquire()
+    await lock.release()
+    assert lock._acquired is False
+
+
+@op("lock.renew")
+async def _(db):
+    lock = db.lock("probe.renew", lock_ttl=1.0)
+    await lock.acquire()
+    assert await lock.renew(2.0) is True
+    await lock.release()
+
+
+@op("lock.clear")
+async def _(db):
+    lock = db.lock("probe.clear")
+    await lock.acquire()
+    admin = db.lock("probe.clear")
+    assert await admin.clear() is True
+    assert admin._acquired is False
+    assert lock._acquired is True
+    await lock.release()
+
+
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", type=Path, help="write the result JSON to this path")

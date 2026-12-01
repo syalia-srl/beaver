@@ -46,9 +46,24 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The union gate pins 7,934/7,934 executable lines and 1,238/1,238 branch
-outcomes across all shared modules, the vector graph and its schema and the
-sketch value, manager and schema included. Re-roll the pin with
+The union gate pins 8,312/8,312 executable lines and 1,292/1,292 branch
+outcomes across all shared modules, the vector graph and its schema, the sketch
+value, manager and schema, and the lock manager and schema included. The pin is
+the measured union of the native and Node WASM lanes on the owner-policy
+sources on 2026-12-01: native 8,283/8,287 lines and 1,290/1,292 branches, the
+WASM lane's 25 additional executable rows, and its coverage of the four native
+line misses and two branch misses. The WASM probe creates, excludes and releases
+a lock, so the lock module is measured on both lanes rather than only natively.
+A WASM build can emit a non-dummy coverage record for an
+unused inline function while omitting both its counter array and its
+`__llvm_prf_names` entry; `llvm-cov` 22.1.2 then refuses the whole object with
+`malformed instrumentation profile data: function name is empty`. The head
+build has 30 such records (all in `coverage/wasm_probe.rs`); the unmodified
+graph tree at `229b268` has 13 (all in `log.rs`). `wasm_profile.py prune` drops
+only records that name neither a counter array nor a profile name before
+export, leaves every counted record in place, and the exact union total fails
+if a row disappears. The measurement is recorded in
+`plans/contract/evidence/lock_coverage.txt`. Re-roll the pin with
 `coverage/log_core.sh` after a slice changes any shared source.
 also accepts `--python312 PROFILE OBJECT`, `--python314 PROFILE OBJECT` and
 `--browser PROFILE OBJECT` for the five-lane integration; pass the matching

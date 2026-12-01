@@ -73,8 +73,8 @@ EXPECTED_CLI = 35
 EXPECTED_ROWS = 452
 # The 3.0 wheel is counted from the executed probe, not from prose. The wheel
 # total must reconcile with the 2.5 manifest: total = 103 - absent + new.
-EXPECTED_PY30_TOTAL = 105
-EXPECTED_PY30_ABSENT = 13
+EXPECTED_PY30_TOTAL = 109
+EXPECTED_PY30_ABSENT = 9
 EXPECTED_PY30_NEW = 15
 EXPECTED_PY30_PER_MANAGER = {
     "dict": 14,
@@ -87,7 +87,7 @@ EXPECTED_PY30_PER_MANAGER = {
     "sketch": 12,
     "graph": 9,
     "channel": 0,
-    "lock": 0,
+    "lock": 4,
     "events": 0,
 }
 # The status split is asserted, so a status change cannot silently pass.
@@ -110,15 +110,33 @@ EXPECTED_JS_PER_MANAGER = {
 EXPECTED_JS_TOTAL = 97
 EXPECTED_JS_SYMBOL_ITERATORS = 3
 
+# The visible reachability table is a census of the same inventory. Rust values
+# are the count of 2.5 operation names that have a named Rust implementation,
+# not the number of public Rust methods (that is EXPECTED_RUST above).
+EXPECTED_RUST_MAPPING = {
+    "dict": 12,
+    "list": 14,
+    "queue": 7,
+    "log": 11,
+    "blob": 13,
+    "docs": 11,
+    "vectors": 6,
+    "sketch": 5,
+    "graph": 9,
+    "channel": 0,
+    "lock": 4,
+    "events": 0,
+}
+
 # Rust: public (bare ``pub``) functions only. Scope is the nearest top-level
 # impl block; cfg-gated functions are counted in their own column.
 EXPECTED_RUST = {
-    "manager": 146,
-    "factory": 23,
+    "manager": 154,
+    "factory": 27,
     "helper": 33,
     "free": 0,
     "nested": 0,
-    "total": 202,
+    "total": 214,
     "cfg": 2,
 }
 
@@ -351,6 +369,7 @@ RUST_FILES = {
     "vectors": "src/vectors.rs",
     "sketch": "src/sketch.rs",
     "graph": "src/graph.rs",
+    "lock": "src/lock.rs",
 }
 RUST_MANAGERS = {
     "Dictionary",
@@ -362,6 +381,7 @@ RUST_MANAGERS = {
     "Vectors",
     "Sketch",
     "Graph",
+    "Lock",
 }
 RUST_IMPL_RE = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?impl(?:\s*<[^>]*>)?\s+"
@@ -1323,6 +1343,12 @@ def build() -> dict:
             "planned": planned,
             "js_total": js["total"],
             "js_symbol_iterators": js["symbol_iterators"],
+            "js_per_manager": js["per_manager"],
+            "wire_per_manager": {
+                manager: sum(1 for row in wire if row["manager"] == manager)
+                for manager in EXPECTED_MANAGER_OPS
+            },
+            "rust_mapping": EXPECTED_RUST_MAPPING,
             "rust": rust["counts"],
         },
         "js": js,
@@ -1339,6 +1365,39 @@ def _page_rows(page: str) -> list[dict]:
         values = {key: html.unescape(value) for key, value in values.items()}
         rows.append(values)
     return rows
+
+
+def _reach_rows(page: str) -> dict[str, dict]:
+    """The visible reachability table, keyed by its ``data-manager`` row."""
+    rows = {}
+    for attrs, body in re.findall(
+        r'<tr\s+([^>]*data-manager="[^"]+"[^>]*)>(.*?)</tr>', page, re.S
+    ):
+        values = dict(re.findall(r'data-([a-z-]+)="([^"]*)"', attrs))
+        cells = {}
+        for label, cell in re.findall(
+            r'<td[^>]*data-label="([^"]+)"[^>]*>(.*?)</td>', body, re.S
+        ):
+            text = re.sub(r"<[^>]+>", "", cell)
+            cells[html.unescape(label)] = html.unescape(text).strip()
+        values = {key: html.unescape(value) for key, value in values.items()}
+        values["cells"] = cells
+        rows[values.get("manager", "")] = values
+    return rows
+
+
+def _published_mismatches(published: dict, want: dict) -> list[str]:
+    """Name the keys that differ without hashing nested dictionaries.
+
+    The surface and wheel blocks carry ``rust`` and ``per_manager`` mappings,
+    so ``set(items())`` would raise ``TypeError`` on a real drift instead of
+    printing the diagnostic.
+    """
+    return [
+        f"{key}: page={published.get(key)!r} manifest={want.get(key)!r}"
+        for key in sorted(set(published) | set(want))
+        if published.get(key) != want.get(key)
+    ][:10]
 
 
 def check_html(data: dict, page: str) -> list[str]:
@@ -1395,7 +1454,7 @@ def check_html(data: dict, page: str) -> list[str]:
             if published != data["counts"]:
                 problems.append(
                     "surface-counts differ from the manifest: "
-                    f"{sorted(set(published.items()) ^ set(data['counts'].items()))[:10]}"
+                    f"{_published_mismatches(published, data['counts'])}"
                 )
     wheel_match = re.search(
         r'<div[^>]*id="wheel-counts"[^>]*data-counts="([^"]*)"', page
@@ -1420,8 +1479,55 @@ def check_html(data: dict, page: str) -> list[str]:
             if published != want:
                 problems.append(
                     "wheel-counts differ from the manifest and probe: "
-                    f"{sorted(set(published.items()) ^ set(want.items()))[:10]}"
+                    f"{_published_mismatches(published, want)}"
                 )
+
+    reach = _reach_rows(page)
+    if not reach:
+        problems.append("missing the visible reachability table rows")
+    else:
+        counts = data["counts"]
+        py30 = data["python30"]["per_manager"]
+        browser = counts["js_per_manager"]
+        rust = counts["rust_mapping"]
+        wire = counts["wire_per_manager"]
+        for manager, async_count in data["per_manager"].items():
+            row = reach.get(manager)
+            if row is None:
+                problems.append(f"visible reachability table is missing {manager}")
+                continue
+            expected = {
+                "2.5 async": async_count,
+                "2.5 remote": wire.get(manager, 0),
+                "2.5 CLI": wire.get(manager, 0),
+                "3.0 Python": py30[manager],
+                "3.0 browser": browser.get(manager, 0),
+                "Rust": rust[manager],
+            }
+            for label, count in expected.items():
+                actual = row["cells"].get(label)
+                if actual != str(count):
+                    problems.append(
+                        f"visible {manager} {label} is {actual!r}, expected {count}"
+                    )
+        total = reach.get("total")
+        if total is None:
+            problems.append("visible reachability table is missing its total row")
+        else:
+            expected = {
+                "2.5 async": counts["manager_ops"],
+                "2.5 remote": counts["wire_operations"],
+                "2.5 CLI": counts["wire_operations"],
+                "3.0 Python": data["python30"]["total"],
+                "3.0 browser": counts["js_total"],
+                "Rust": sum(rust.values()),
+            }
+            for label, count in expected.items():
+                actual = total["cells"].get(label)
+                if actual != str(count):
+                    problems.append(
+                        f"visible total {label} is {actual!r}, expected {count}"
+                    )
     return problems
 
 

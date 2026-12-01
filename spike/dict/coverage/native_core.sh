@@ -20,6 +20,7 @@ cargo test --locked --test queue installed_25_queue_files_both_directions -- --i
 cargo test --locked --test log -- --ignored
 cargo test --locked --test engine released_25_encryption_and_dump_exchange -- --ignored
 cargo test --locked --test graph -- --ignored
+cargo test --locked --test lock -- --ignored
 
 mapfile -t binaries < <(jq -r 'select(.reason=="compiler-artifact" and .profile.test and
     .executable != null) | .executable' "$output/native-artifacts.jsonl")

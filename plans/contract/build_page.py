@@ -21,7 +21,18 @@ sys.path.insert(0, str(HERE))
 import inventory  # noqa: E402
 
 SPIKE = ROOT / "spike/dict"
-PORTED = ("dict", "list", "queue", "log", "blob", "docs", "vectors", "sketch", "graph")
+PORTED = (
+    "dict",
+    "list",
+    "queue",
+    "log",
+    "blob",
+    "docs",
+    "vectors",
+    "sketch",
+    "graph",
+    "lock",
+)
 
 TX_READ = {
     "get",
@@ -186,7 +197,12 @@ RUST = {
         clear="clear",
     ),
     "channel": {},
-    "lock": {},
+    "lock": dict(
+        acquire="acquire",
+        release="release",
+        renew="renew",
+        clear="clear",
+    ),
     "events": {},
 }
 
@@ -707,10 +723,53 @@ def additions() -> str:
     baseline = sum(DATA["per_manager"][manager] for manager in PORTED)
     out.append(
         f"<tr><td><strong>total</strong></td><td><strong>{total}</strong></td>"
-        f"<td>{total} manager additions over the {baseline}-operation nine-modality "
+        f"<td>{total} manager additions over the {baseline}-operation ten-modality "
         "baseline; subtracting the one absent 2.5 operation "
         "(<code>is_system</code>) gives "
         f"{baseline - 1 + total} wheel operations</td></tr>"
+    )
+    return "\n".join(out)
+
+
+def rust_mapping_counts() -> dict[str, int]:
+    """Count the 2.5 operation names that have a named Rust counterpart."""
+    return {
+        manager: sum(1 for target in RUST.get(manager, {}).values() if target)
+        for manager in inventory.EXPECTED_MANAGER_OPS
+    }
+
+
+def reach_rows() -> str:
+    """Render the visible reachability census from the checked inventory."""
+    counts = DATA["counts"]
+    py30 = DATA["python30"]["per_manager"]
+    browser = counts["js_per_manager"]
+    wire = counts["wire_per_manager"]
+    rust = rust_mapping_counts()
+    assert rust == inventory.EXPECTED_RUST_MAPPING, rust
+    out = []
+    for manager in inventory.EXPECTED_MANAGER_OPS:
+        out.append(
+            f'<tr data-manager="{manager}">'
+            f'<td data-label="Manager">{manager}</td>'
+            f'<td data-label="2.5 async">{DATA["per_manager"][manager]}</td>'
+            f'<td data-label="2.5 sync">bridged</td>'
+            f'<td data-label="2.5 remote">{wire.get(manager, 0)}</td>'
+            f'<td data-label="2.5 CLI">{wire.get(manager, 0)}</td>'
+            f'<td data-label="3.0 Python">{py30[manager]}</td>'
+            f'<td data-label="3.0 browser">{browser.get(manager, 0)}</td>'
+            f'<td data-label="Rust">{rust[manager]}</td></tr>'
+        )
+    out.append(
+        '<tr data-manager="total">'
+        '<td data-label="Manager"><strong>total</strong></td>'
+        f'<td data-label="2.5 async"><strong>{counts["manager_ops"]}</strong></td>'
+        '<td data-label="2.5 sync">all calls</td>'
+        f'<td data-label="2.5 remote"><strong>{counts["wire_operations"]}</strong></td>'
+        f'<td data-label="2.5 CLI"><strong>{counts["wire_operations"]}</strong></td>'
+        f'<td data-label="3.0 Python"><strong>{DATA["python30"]["total"]}</strong></td>'
+        f'<td data-label="3.0 browser"><strong>{counts["js_total"]}</strong></td>'
+        f'<td data-label="Rust"><strong>{sum(rust.values())}</strong></td></tr>'
     )
     return "\n".join(out)
 
@@ -749,6 +808,7 @@ def render() -> str:
         "WIRE_ROWS": wire_rows(),
         "CLI_ROWS": cli_rows(),
         "ADDITIONS": additions(),
+        "REACH_ROWS": reach_rows(),
         "SURFACE_COUNTS": html.escape(json.dumps(counts, sort_keys=True), quote=True),
         "ROW_COUNT": str(counts["rows"]),
         "EXECUTED_COUNT": str(counts["executed"]),
@@ -774,6 +834,7 @@ def render() -> str:
         "RUST_HELPER": str(counts["rust"]["helper"]),
         "RUST_TOTAL": str(counts["rust"]["total"]),
         "RUST_CFG": str(counts["rust"]["cfg"]),
+        "RUST_MAPPING_TOTAL": str(sum(inventory.EXPECTED_RUST_MAPPING.values())),
         "PY30_TOTAL": str(py30["total"]),
         "PY30_PRESENT": str(py30["present"]),
         "PY30_ABSENT": str(py30["absent"]),

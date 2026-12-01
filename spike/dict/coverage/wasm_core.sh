@@ -23,6 +23,7 @@ cp "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/examples/list_coverage_wasm.w
 
 python3 coverage/wasm_profile.py prepare "$output/coverage.wasm" "$output/layout.json" \
     --objdump "$llvm/llvm-objdump"
+python3 coverage/wasm_profile.py prune "$output/coverage.wasm" --layout "$output/layout.json"
 "$WASM_BINDGEN" --target web --out-name probe --out-dir "$output" "$output/coverage.wasm"
 mv "$output/probe.js" "$output/probe.mjs"
 node_args=()

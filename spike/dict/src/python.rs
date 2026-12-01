@@ -4,6 +4,7 @@ mod blobs;
 mod docs;
 mod graphs;
 mod lists;
+mod locks;
 mod logs;
 mod queues;
 mod sketches;
@@ -14,6 +15,7 @@ use blobs::PyBlob;
 use docs::PyDocs;
 use graphs::PyGraph;
 use lists::{PyList, validate_list_json};
+use locks::PyLock;
 use logs::PyLog;
 use pyo3::{
     create_exception,
@@ -133,6 +135,22 @@ impl Db {
         self.0.graph(name).map(PyGraph).map_err(error)
     }
 
+    #[pyo3(signature = (name, timeout=None, lock_ttl=60.0, poll_interval=0.1))]
+    fn lock(
+        &self,
+        name: &str,
+        timeout: Option<f64>,
+        lock_ttl: f64,
+        poll_interval: f64,
+    ) -> PyResult<PyLock> {
+        let options = LockOptions {
+            timeout: timeout.map(duration).transpose()?,
+            lock_ttl: duration(lock_ttl)?,
+            poll_interval: duration(poll_interval)?,
+        };
+        self.0.lock_with(name, options).map(PyLock).map_err(error)
+    }
+
     fn docs(&self, name: &str) -> PyResult<PyDocs> {
         self.0.docs(name).map(PyDocs).map_err(error)
     }
@@ -230,6 +248,22 @@ impl Tx {
 
     fn graph(&self, name: &str) -> PyResult<PyGraph> {
         self.0.graph(name).map(PyGraph).map_err(error)
+    }
+
+    #[pyo3(signature = (name, timeout=None, lock_ttl=60.0, poll_interval=0.1))]
+    fn lock(
+        &self,
+        name: &str,
+        timeout: Option<f64>,
+        lock_ttl: f64,
+        poll_interval: f64,
+    ) -> PyResult<PyLock> {
+        let options = LockOptions {
+            timeout: timeout.map(duration).transpose()?,
+            lock_ttl: duration(lock_ttl)?,
+            poll_interval: duration(poll_interval)?,
+        };
+        self.0.lock_with(name, options).map(PyLock).map_err(error)
     }
 
     fn docs(&self, name: &str) -> PyResult<PyDocs> {

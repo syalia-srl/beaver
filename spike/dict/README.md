@@ -77,6 +77,7 @@ python tests/browser_exchange.py
 python tests/sketch_browser.py
 python tests/vectors_browser.py
 python tests/batched_browser.py
+python -m pytest -q -o asyncio_mode=auto tests/test_python_lock.py
 ```
 
 Set CHROMIUM to use an existing Chromium executable. To compare against the
@@ -86,6 +87,7 @@ Run the following with REFERENCE_PYTHON set to that environment's interpreter.
 ```bash
 BEAVER_REFERENCE=1 "$REFERENCE_PYTHON" tests/python_contract.py
 python tests/exchange.py "$REFERENCE_PYTHON"
+REFERENCE_PYTHON="$REFERENCE_PYTHON" cargo test --locked --test lock -- --ignored
 ```
 
 ## Time log
@@ -204,6 +206,47 @@ The Python wheel exposes `db.graph()` and `db.graphs()`. `tests/graph.rs`
 alternates installed 2.5 and the Rust engine over one file and checks the
 unrelated dict, list and log rows. The browser, CLI, server and remote adapters
 are the next phase.
+
+## Locks
+
+`Database::lock(name)` and `Session::lock(name)` keep the released
+`__beaver_lock_waiters__` rows and indexes. The four operations are `acquire`,
+`renew`, `release` and `clear`; `LockOptions` carries the 2.5 defaults (no
+timeout, a 60-second TTL and a 100 ms poll). Waiters are ordered by `rowid`,
+expired rows are deleted before the front is read, and every poll is its own
+short write transaction, so an async wait never holds a SQLite transaction.
+`renew` and `release` touch only the caller's `waiter_id`; `clear` deletes the
+whole name. A blocking wait inside an open transaction is refused after its
+first poll, and a transaction-scoped lock's rows roll back with it.
+
+One `Lock` is one logical owner. Cloning shares it, so two Rust tasks that
+should contend create one handle each; the Python `AsyncBeaverLock` keeps one
+native handle per task, so two tasks sharing the Python object are two owners.
+`Lock::in_session` and `Lock::in_database` are public and keep the waiter id.
+A nested scope in the same task is the root SQLite transaction, not a second
+writer, so a session of any scope in this open database is accepted; a second
+`open` of the same file owns another connection and is refused, as is a
+re-scope while an operation is in flight. A nonowner's `renew` or `release`
+matches no row.
+
+Beaver 2.5 let a nested child wait, with the default no timeout, on a name its
+own root transaction held and blocked until cancelled, because that transaction
+could never commit to free the row. 3.0 refuses the wait; matching the same
+transaction's own holder is a pending shared-transaction follow-up.
+
+```rust
+let lock = db.lock("registry")?;
+assert!(lock.acquire(false).await?);
+assert!(lock.renew(Some(std::time::Duration::from_secs(30))).await?);
+lock.release().await?;
+```
+
+The [lock exchange test](tests/lock_exchange_25.py) alternates installed 2.5
+and this engine as holders on one file, reaps a crashed 2.5 holder and a
+Rust-crashed holder, and checks the unrelated tables and SQLite integrity.
+`tests/lock_process.rs` runs four independent processes, an expired holder and
+a cancelled waiter. The browser binding and the CLI/server/remote adapters are
+the next phase.
 
 ## Dictionary contract and verification
 
