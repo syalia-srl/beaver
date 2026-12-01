@@ -70,19 +70,20 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 | blob at 1M/1% | 1,214,581 B | 1,214,581 B |
 | a million addends end to end | 2.2 s, 100 commits | ≤ 5 s |
 
-Tests: `cargo test --lib` **401 pass, 1 ignored**; the wheel suite **140
+Tests: `cargo test --lib` **403 pass, 1 ignored**; the wheel suite **144
 pass**, twelve of them sketch tests, seven graph tests, twenty-two lock tests
-and eleven channel tests. The integration suite is **72 suites, 578 passed, 16
-ignored**, and the installed 2.5 reference suites **7 suites, 9 passed**. The shared-core coverage
+and fifteen channel tests. `cargo test --tests` reports **585 passed, 0 failed, 16 ignored**
+(72 result groups, child workers included), and the installed 2.5 reference
+suites **7 suites, 9 passed**. The shared-core coverage
 gate includes the four sketch modules, the two graph modules and the two lock
 modules. Native covers `graph.rs` **175/175 lines and 20/20 branches**
 and `graph_schema.rs` **53/53 lines and 12/12 branches**. The lock slice adds
 `lock.rs` **303/303 lines and 40/40 branches** and `lock_schema.rs` **54/54
 lines and 12/12 branches**, on both lanes: the WASM probe creates, excludes and
-releases a lock. The native plus Node WASM union pin is **8,618/8,618 lines and
-1,328/1,328 branches** in `coverage/log_core.sh` and `coverage/README.md`,
-measured on the channel-slice sources on 2026-12-01. The channel slice adds
-`channel.rs` **245/245 lines and 22/22 branches** and `channel_schema.rs`
+releases a lock. The native plus Node WASM union pin is **8,650/8,650 lines and
+1,332/1,332 branches** in `coverage/log_core.sh` and `coverage/README.md`,
+measured on the channel ordering fix sources on 2026-12-01. The channel slice adds
+`channel.rs` **277/277 lines and 26/26 branches** and `channel_schema.rs`
 **59/59 lines and 12/12 branches**, on both lanes: the WASM probe publishes,
 reads, clears and waits on a channel. A WASM build can keep a
 non-dummy coverage record for
@@ -201,30 +202,61 @@ background task. A subscription records its registration instant; a
 demand-driven pump reads rows after the high-water timestamp and dispatches
 each row to every subscription that predates it, then the waiter pops its own
 copy. An idle waiter sleeps one 100 ms poll interval and a same-process
-publish wakes it. The queue is unbounded, as the released `asyncio.Queue` was:
-a slow consumer grows memory and never blocks a publisher. Three deviations
-are recorded in issue #81: a late subscription is deterministic (no replay of
-rows published before it), delivery is committed-only (2.5 could hand a
-listener a row that a rollback discarded), and a duplicate wall-clock
-timestamp is nudged by one ULP instead of failing.
+publish wakes it. The wake records a generation before the read, so a publish
+that lands while the read is in flight is not lost between the final pop and
+the sleep. The queue is unbounded, as the released `asyncio.Queue` was: a slow
+consumer grows memory and never blocks a publisher.
 
-Measured on installed 2.5.0 and the 3.0 release wheel, 2,000 publishes on one
-file, same host, SQLite 3.45.1 (`benchmarks/results/channel-python-2026-12-01.jsonl`):
-2.5 **266/s** (p50 2.94 ms) against the wheel **963/s** (p50 0.53 ms), and a
-500-message live stream **242/s** against **1,173/s**. `history(100)` is 1.61 ms
-against 1.50 ms and `count` 0.65 ms against 0.62 ms. The native release engine
-does **3,207/s** (p50 0.13 ms) and a 1,000-message stream at 3,639/s
-(`channel-2026-12-01.jsonl`).
+`publish` reads its timestamp inside the write operation, after the writer
+lock. Reading it before `BEGIN IMMEDIATE` let a third connection commit a later
+row first; a listener advanced its cursor to that row, then the first publisher
+committed an earlier timestamp and the cursor skipped it. The regression keeps
+the transaction row uncommitted while a third writer commits, proves the
+listener sees the third row first, and then proves it sees the transaction row
+once on commit; the previous wheel timed out on the second delivery. A first
+subscriber on an idle hub also starts at its own registration instant instead
+of rescanning the idle backlog: 50,000 rows took **0.149 s** on the previous
+wheel and **0.0023 s** on this one (median of five; `benchmarks/channel_rescan.py`).
+A subscription retries `LockTimeout`, so another task holding the handle past
+`connection_timeout` does not end the stream; a SQL or schema failure still
+propagates. `AsyncBeaverDB.close()` closes live subscriptions: a blocked
+`next` wakes, the generator's `finally` unregisters it, and a message buffered
+before the close is not delivered.
+
+Measured on installed 2.5.0 and the 3.0 release wheel, 10,000 publishes and a
+1,000-message live stream on one file, same host, SQLite 3.45.1
+(`benchmarks/results/channel-python-2026-12-01-fix.jsonl`): 2.5 **295/s**
+(p50 3.12 ms) against the wheel **1,569/s** (p50 0.57 ms), and live **289/s**
+against **1,480/s**. `history(100)` is 2.53 ms against 1.80 ms and `count`
+1.40 ms against 1.59 ms. The native release engine does **5,532/s**
+(p50 0.13 ms) and a 1,000-message stream at 5,569/s
+(`channel-2026-12-01-fix.jsonl`), at the same workload sizes as the wheels.
+Artifact hashes are in the raw JSONL lines: 2.5
+`cd4408be1866bb33f3bbbe3450a16c07128fda4f5b606fba069219adfa0478d3`,
+3.0 `bc1e24fbc2d708c3549979fc3a9c37b450e94e76961c486f15f011a00dc20934`.
 
 Tests: the Rust integration suite covers multi-subscriber fan-out, empty and
 late subscription, ordering, a dropped wait, transaction commit and rollback,
-refusal to listen inside a transaction, and two handles on one file. The
-two-process test publishes and listens in both directions. The installed 2.5
-exchange alternates 2.5 and Rust over one file, proves live delivery both ways,
-byte-compares the unrelated dict/list/log rows and compares the schemas. The
-wheel suite adds typed models, cancellation cleanup and the factory. A
-differential test runs the same scenarios against both public boundaries and
-compares the results. The channel modules are in the shared-core coverage gate at the pin above.
+refusal to listen inside a transaction, two handles, a third writer against
+both a blocked publish and an open transaction, recoverable connection
+contention and a permanent read failure. The two-process test publishes and
+listens in both directions. The installed 2.5 exchange alternates 2.5 and Rust
+over one file, proves live delivery both ways, byte-compares the unrelated
+dict/list/log rows and compares the schemas. The wheel suite adds typed models,
+cancellation cleanup, the factory and database-close wake/cleanup/no-delivery.
+A differential test runs the same scenarios against both public boundaries and
+compares the results. The channel modules are in the shared-core coverage gate
+at the pin above.
+
+Known limits: delivery is local and no network replay is promised. A row
+stamped earlier than a listener's cursor by a 2.5 or external writer, or by a
+backward wall-clock jump, can be missed; the 3.0 writer lock prevents the
+concurrent-commit case that this slice fixes, not arbitrary clock skew. The
+late-registration differential covers only a row the 2.5 poller had already
+passed through a sentinel on another channel; it does not claim a general
+replay boundary. Cross-process delivery has the 100 ms poll as its latency
+bound; same-process delivery is woken without that timer, subject to normal
+task scheduling.
 
 ### Vectors — ✅ on `main`
 

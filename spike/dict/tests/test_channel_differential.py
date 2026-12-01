@@ -10,6 +10,12 @@ and every scenario runs twice on its own file. Timestamps are compared only for
 strict order, never for value. Registration and cleanup are waited for through
 each package's own bookkeeping, so a slow poll cannot turn an assertion into a
 timing race.
+
+Limits: the late-registration case covers one boundary only, a row the 2.5
+poller has already passed (proved with a sentinel on another channel). It does
+not assert a general replay rule for a row published while the poller was
+between ticks, and it does not compare the exact instant the two hubs register.
+Those boundaries are deliberately not part of the 3.0 contract.
 """
 
 import asyncio

@@ -1,6 +1,7 @@
 """Channels through the installed wheel."""
 
 import asyncio
+import sqlite3
 
 import pytest
 from pydantic import BaseModel, ValidationError
@@ -13,16 +14,25 @@ from beaver_spike import (
 )
 
 
+async def wait_registered(channel, count=1, timeout=5.0):
+    """Wait until the same manager reports `count` live subscriptions."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while channel._listener_count < count:
+        if asyncio.get_running_loop().time() > deadline:
+            raise AssertionError("the subscription never registered")
+        await asyncio.sleep(0)
+
+
 async def listen_once(channel, timeout=5.0):
     """Start one consumer and wait until its subscription is registered."""
     generator = channel.listen()
     task = asyncio.create_task(anext(generator))
-    for _ in range(500):
-        if channel._listener_count:
-            return generator, task
-        await asyncio.sleep(0)
-    task.cancel()
-    raise AssertionError("the subscription never registered")
+    try:
+        await wait_registered(channel, timeout=timeout)
+    except AssertionError:
+        task.cancel()
+        raise
+    return generator, task
 
 
 def test_factory_shape_and_validation(tmp_path):
@@ -93,10 +103,7 @@ async def test_multi_subscriber_fanout_and_order(tmp_path):
         second = channel.listen()
         first_task = asyncio.create_task(anext(first))
         second_task = asyncio.create_task(anext(second))
-        for _ in range(500):
-            if channel._listener_count == 2:
-                break
-            await asyncio.sleep(0)
+        await wait_registered(channel, 2)
         assert channel._listener_count == 2
 
         for value in (1, 2, 3):
@@ -129,10 +136,7 @@ async def test_empty_and_late_subscriptions_do_not_replay(tmp_path):
         # A subscription created after a row was read does not see it.
         second = channel.listen()
         second_task = asyncio.create_task(anext(second))
-        for _ in range(500):
-            if channel._listener_count:
-                break
-            await asyncio.sleep(0)
+        await wait_registered(channel)
         await channel.publish("only-new")
         assert (await asyncio.wait_for(second_task, 5)).payload == "only-new"
         await second.aclose()
@@ -148,10 +152,7 @@ async def test_cancelling_a_consumer_unregisters_it(tmp_path):
         assert channel._listener_count == 1
 
         pending = asyncio.create_task(anext(generator))
-        for _ in range(500):
-            if channel._listener_count == 1:
-                break
-            await asyncio.sleep(0)
+        await wait_registered(channel)
         pending.cancel()
         with pytest.raises(asyncio.CancelledError):
             await pending
@@ -160,10 +161,7 @@ async def test_cancelling_a_consumer_unregisters_it(tmp_path):
         # The channel keeps working and a fresh subscriber only sees new rows.
         fresh = channel.listen()
         fresh_task = asyncio.create_task(anext(fresh))
-        for _ in range(500):
-            if channel._listener_count:
-                break
-            await asyncio.sleep(0)
+        await wait_registered(channel)
         await channel.publish("second")
         assert (await asyncio.wait_for(fresh_task, 5)).payload == "second"
         await fresh.aclose()
@@ -175,10 +173,7 @@ async def test_breaking_the_loop_unregisters(tmp_path):
         channel = db.channel("c")
         generator = channel.listen()
         task = asyncio.create_task(anext(generator))
-        for _ in range(500):
-            if channel._listener_count:
-                break
-            await asyncio.sleep(0)
+        await wait_registered(channel)
         await channel.publish("one")
         await asyncio.wait_for(task, 5)
         await generator.aclose()
@@ -219,12 +214,11 @@ async def test_listening_inside_a_transaction_is_refused(tmp_path):
 async def test_two_handles_on_one_file_deliver(tmp_path):
     path = tmp_path / "shared.db"
     async with AsyncBeaverDB(path) as writer, AsyncBeaverDB(path) as reader:
-        subscription = reader.channel("c").listen()
+        channel = reader.channel("c")
+        subscription = channel.listen()
         task = asyncio.create_task(anext(subscription))
-        for _ in range(500):
-            if reader.channel("c")._listener_count:
-                break
-            await asyncio.sleep(0)
+        await wait_registered(channel)
+        assert channel._listener_count == 1
         await writer.channel("c").publish("cross-handle")
         assert (await asyncio.wait_for(task, 5)).payload == "cross-handle"
         await subscription.aclose()
@@ -238,3 +232,75 @@ async def test_closed_database_is_reported(tmp_path):
     await db.close()
     with pytest.raises(SessionClosedError):
         await channel.publish("no")
+
+
+@pytest.mark.asyncio
+async def test_database_close_wakes_a_blocked_subscription(tmp_path):
+    db = AsyncBeaverDB(tmp_path / "close-wake.db")
+    await db.connect()
+    channel = db.channel("c")
+    generator, task = await listen_once(channel)
+    await db.close()
+    with pytest.raises(SessionClosedError):
+        await asyncio.wait_for(task, 2)
+    assert channel._listener_count == 0
+    await generator.aclose()
+
+
+@pytest.mark.asyncio
+async def test_database_close_does_not_deliver_a_buffered_message(tmp_path):
+    db = AsyncBeaverDB(tmp_path / "close-buffer.db")
+    await db.connect()
+    channel = db.channel("c")
+    generator = channel.listen()
+    task = asyncio.create_task(anext(generator))
+    await wait_registered(channel)
+    assert channel._listener_count == 1
+
+    await channel.publish("first")
+    assert (await asyncio.wait_for(task, 5)).payload == "first"
+    await channel.publish("buffered")
+    await db.close()
+    with pytest.raises(SessionClosedError):
+        await anext(generator)
+    assert channel._listener_count == 0
+
+
+@pytest.mark.asyncio
+async def test_subscription_retries_connection_contention(tmp_path):
+    db = AsyncBeaverDB(tmp_path / "contention.db", connection_timeout=0.05)
+    await db.connect()
+    channel = db.channel("c")
+    generator, task = await listen_once(channel)
+
+    async def hold():
+        async with db.transaction():
+            await asyncio.sleep(0.25)
+
+    holder = asyncio.create_task(hold())
+    await asyncio.sleep(0.2)
+    assert not task.done(), "the subscription ended on a recoverable lock wait"
+    await asyncio.wait_for(holder, 5)
+
+    await channel.publish("after-contention")
+    assert (await asyncio.wait_for(task, 5)).payload == "after-contention"
+    await generator.aclose()
+
+
+@pytest.mark.asyncio
+async def test_permanent_read_failure_reaches_the_consumer(tmp_path):
+    path = tmp_path / "permanent.db"
+    db = AsyncBeaverDB(path)
+    await db.connect()
+    channel = db.channel("c")
+    generator, task = await listen_once(channel)
+
+    raw = sqlite3.connect(path, timeout=10)
+    raw.execute("DROP TABLE __beaver_pubsub_log__")
+    raw.commit()
+    raw.close()
+
+    with pytest.raises(Exception, match="no such table"):
+        await asyncio.wait_for(task, 2)
+    assert channel._listener_count == 0
+    await generator.aclose()

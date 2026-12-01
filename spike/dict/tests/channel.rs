@@ -1,12 +1,25 @@
 use beaver_dict::{Database, Error};
 use serde_json::json;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tempfile::tempdir;
 
 async fn open(path: &std::path::Path) -> Database {
     Database::open(path.to_string_lossy().into_owned())
         .await
         .unwrap()
+}
+
+fn wall_clock() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+}
+
+fn raw(path: &std::path::Path) -> rusqlite::Connection {
+    let connection = rusqlite::Connection::open(path).unwrap();
+    connection.busy_timeout(Duration::from_secs(10)).unwrap();
+    connection
 }
 
 async fn next(subscription: &beaver_dict::Subscription) -> serde_json::Value {
@@ -484,7 +497,7 @@ async fn installed_25_live_delivery_both_directions() {
     std::fs::remove_file(&go).unwrap();
 
     // The other direction: 2.5 listens, Rust publishes.
-    let mut child = reference_background(&python, &path, "live", &ready, &go);
+    let child = reference_background(&python, &path, "live", &ready, &go);
     wait_for_file(&ready);
     {
         let db = open(&path).await;
@@ -569,6 +582,183 @@ async fn reopening_a_file_without_channel_storage_repairs_it() {
     assert_eq!(channel.count().await.unwrap(), 0);
     channel.publish(&json!("two")).await.unwrap();
     assert_eq!(channel.count().await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn a_blocked_publish_stamps_after_the_writer_that_blocked_it() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("stamp.db");
+    let writer = open(&path).await;
+    let channel = writer.channel("c").unwrap();
+
+    // A third connection owns the writer. The publish waits in BEGIN
+    // IMMEDIATE; its timestamp must be read after that wait, not before it.
+    let external = raw(&path);
+    external.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let task = tokio::spawn(async move { channel.publish(&json!("late")).await.unwrap() });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let third = wall_clock();
+    external
+        .execute(
+            "INSERT INTO __beaver_pubsub_log__ (timestamp, channel_name, message_payload)
+             VALUES (?, 'c', '\"third\"')",
+            rusqlite::params![third],
+        )
+        .unwrap();
+    external.execute_batch("COMMIT").unwrap();
+
+    let stamp = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("publish stayed blocked")
+        .unwrap();
+    assert!(
+        stamp > third,
+        "publish stamped {stamp} before the third writer's {third}"
+    );
+    let history = payloads(writer.channel("c").unwrap().history(10).await.unwrap());
+    assert_eq!(history, vec![json!("third"), json!("late")]);
+}
+
+#[tokio::test]
+async fn a_listener_does_not_skip_a_transaction_row_committed_after_a_third_writer() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("cursor.db");
+    let reader = open(&path).await;
+    let writer = open(&path).await;
+    let subscription = reader.channel("c").unwrap().listen().await.unwrap();
+
+    let external = raw(&path);
+    external.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let transaction = writer.session(Some(false)).await.unwrap();
+    let scoped = transaction.channel("c").unwrap();
+    let task = tokio::spawn(async move { scoped.publish(&json!("transaction")).await.unwrap() });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let third = wall_clock();
+    external
+        .execute(
+            "INSERT INTO __beaver_pubsub_log__ (timestamp, channel_name, message_payload)
+             VALUES (?, 'c', '\"third\"')",
+            rusqlite::params![third],
+        )
+        .unwrap();
+    external.execute_batch("COMMIT").unwrap();
+
+    let stamp = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the transaction publish stayed blocked")
+        .unwrap();
+    assert!(stamp > third, "the transaction row was stamped too early");
+
+    // The third row is visible and advances the cursor first. The transaction
+    // row is still uncommitted, so a cursor that advanced to `third` would
+    // skip a row stamped before it.
+    let first = tokio::time::timeout(Duration::from_secs(5), subscription.next())
+        .await
+        .expect("the third row was not delivered")
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&first.payload).unwrap(),
+        json!("third")
+    );
+    transaction.finish(true).await.unwrap();
+    let second = tokio::time::timeout(Duration::from_secs(5), subscription.next())
+        .await
+        .expect("the committed transaction row was skipped")
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&second.payload).unwrap(),
+        json!("transaction")
+    );
+    assert!(second.timestamp > first.timestamp);
+}
+
+#[tokio::test]
+async fn a_subscription_survives_connection_contention_until_the_transaction_ends() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("contention.db");
+    let reader = Database::open_with_timeout(
+        path.to_string_lossy().into_owned(),
+        Duration::from_millis(20),
+    )
+    .await
+    .unwrap();
+    let subscription = reader.channel("c").unwrap().listen().await.unwrap();
+    let writer = open(&path).await;
+
+    // This transaction holds the reader's only connection past its configured
+    // timeout. The subscription must retry, not end with a lock error.
+    let transaction = reader.transaction().await.unwrap();
+    let mut waiter = tokio::spawn(async move { subscription.next().await });
+    let early = tokio::time::timeout(Duration::from_millis(100), &mut waiter).await;
+    assert!(
+        early.is_err(),
+        "the subscription returned during a recoverable contention"
+    );
+
+    transaction.finish(false).await.unwrap();
+    writer
+        .channel("c")
+        .unwrap()
+        .publish(&json!("after-contention"))
+        .await
+        .unwrap();
+    let message = tokio::time::timeout(Duration::from_secs(5), waiter)
+        .await
+        .expect("the subscription did not resume")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&message.payload).unwrap(),
+        json!("after-contention")
+    );
+}
+
+#[tokio::test]
+async fn a_permanent_read_failure_is_returned_to_the_listener() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("permanent.db");
+    let db = open(&path).await;
+    let subscription = db.channel("c").unwrap().listen().await.unwrap();
+    raw(&path)
+        .execute_batch("DROP TABLE __beaver_pubsub_log__")
+        .unwrap();
+    let error = tokio::time::timeout(Duration::from_secs(2), subscription.next())
+        .await
+        .expect("a permanent failure was retried forever")
+        .unwrap_err();
+    assert!(matches!(error, Error::Sql(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_first_resubscriber_ignores_an_idle_backlog() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("idle.db");
+    let db = open(&path).await;
+    let channel = db.channel("c").unwrap();
+    let first = channel.listen().await.unwrap();
+    drop(first);
+
+    // Rows written while nobody listens must not be scanned by the next
+    // registration. They are older than its `since` and are history only.
+    let connection = raw(&path);
+    let base = wall_clock() - 10.0;
+    for index in 0..2_000 {
+        connection
+            .execute(
+                "INSERT INTO __beaver_pubsub_log__ (timestamp, channel_name, message_payload)
+                 VALUES (?, 'c', ?)",
+                rusqlite::params![base + index as f64 * 1e-6, format!("idle-{index}")],
+            )
+            .unwrap();
+    }
+    drop(connection);
+
+    let second = channel.listen().await.unwrap();
+    channel.publish(&json!("new")).await.unwrap();
+    assert_eq!(next(&second).await, json!("new"));
+    assert_eq!(channel.count().await.unwrap(), 2_001);
 }
 
 #[tokio::test]

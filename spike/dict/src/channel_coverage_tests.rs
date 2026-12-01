@@ -281,12 +281,36 @@ fn insert_reports_a_non_constraint_write_error() {
 }
 
 #[test]
-fn a_hub_keeps_its_mark_after_every_subscription_leaves() {
+fn an_idle_hub_resets_its_mark_for_the_next_first_subscriber() {
     let hub = Hub::new();
     let first = hub.register("a", 10.0);
+    assert_eq!(hub.mark(), 10.0);
     hub.unregister(first);
-    // Empty again, but not a new hub: the high-water mark must not rewind.
+    // Empty again: the next subscriber starts at its own instant so an idle
+    // backlog is not read and filtered row by row.
     let second = hub.register("b", 20.0);
-    assert_eq!(hub.subscribers(), 1);
+    assert_eq!(hub.mark(), 20.0);
+    // A second live subscriber does not move the mark backwards or forwards.
+    let third = hub.register("c", 30.0);
+    assert_eq!(hub.mark(), 20.0);
+    assert_eq!(hub.subscribers(), 2);
     hub.unregister(second);
+    hub.unregister(third);
+}
+
+#[test]
+fn only_lock_timeouts_are_recoverable() {
+    assert!(recoverable(&Error::LockTimeout));
+    assert!(!recoverable(&Error::Invalid("closed".into())));
+    assert!(!recoverable(&Error::SessionClosed));
+}
+
+#[tokio::test]
+async fn a_wake_that_lands_before_the_sleep_is_not_lost() {
+    let hub = Hub::new();
+    let observed = hub.generation();
+    hub.wake();
+    tokio::time::timeout(std::time::Duration::from_millis(20), hub.idle(observed))
+        .await
+        .expect("the recorded wake was lost before the wait");
 }

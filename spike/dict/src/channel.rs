@@ -40,7 +40,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -120,17 +120,23 @@ impl Channel {
         self.publish_raw(&raw).await
     }
 
-    /// Append already-validated JSON text and return its timestamp. A
-    /// timestamp collision is nudged by one ULP instead of failing: the
-    /// released key is a wall-clock float, so two concurrent publishers can
-    /// land on the same value.
+    /// Append already-validated JSON text and return its timestamp.
+    ///
+    /// The timestamp is read inside the write operation, after the writer lock
+    /// is held. Reading it before `BEGIN IMMEDIATE` let a third connection
+    /// commit a later row first: a listener advanced its cursor past that row,
+    /// then the first publisher committed an earlier timestamp and the cursor
+    /// skipped it. The write lock also turns a timestamp collision into a
+    /// single-writer retry; the released key stays a wall-clock float.
     pub async fn publish_raw(&self, raw: &str) -> Result<f64> {
         let raw = raw.to_owned();
         let name = self.name.clone();
-        let timestamp = now()?;
         let stamp = self
             .owner
-            .operate(true, move |c, _| insert(c, timestamp, &name, &raw))
+            .operate(true, move |c, _| {
+                let timestamp = now()?;
+                insert(c, timestamp, &name, &raw)
+            })
             .await?;
         self.database.channels().wake();
         Ok(stamp)
@@ -265,31 +271,63 @@ impl Subscription {
 
     /// The next message, waiting up to one poll interval at a time.
     ///
-    /// Cancelling the future leaves the subscription registered, exactly as
-    /// cancelling an `asyncio` task that awaited a 2.5 queue did; drop or
-    /// `close` the subscription to unregister.
+    /// A dropped Rust `next` future leaves the subscription registered; only
+    /// `close` or dropping the subscription unregisters it. The Python wrapper
+    /// is different: its async generator runs `finally`, so cancelling the
+    /// consumer unregisters the subscription, as 2.5's generator did.
+    ///
+    /// A lock timeout while reading is transient for a subscription: another
+    /// task may hold this database's connection past `connection_timeout`, and
+    /// 2.5's poller retried such a failure instead of ending the stream. The
+    /// wait is retried; a schema or SQL failure is returned to the caller.
     pub async fn next(&self) -> Result<ChannelMessage> {
         loop {
-            if self.closed.load(Ordering::Acquire) {
-                return Err(Error::Invalid("channel subscription is closed".into()));
-            }
+            self.check_open()?;
+            let observed = self.hub.generation();
             if let Some(buffered) = self.hub.pop(self.id) {
+                self.check_open()?;
                 return Ok(buffered.into_message());
             }
-            self.hub.pump(&self.database).await?;
+            match self.hub.pump(&self.database).await {
+                Ok(()) => {}
+                Err(error) if recoverable(&error) => {
+                    self.hub.idle(observed).await;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+            self.check_open()?;
             if let Some(buffered) = self.hub.pop(self.id) {
+                self.check_open()?;
                 return Ok(buffered.into_message());
             }
-            self.hub.idle().await;
+            self.hub.idle(observed).await;
         }
     }
 
     /// Unregister now. Idempotent; a later `next` reports the closed
-    /// subscription instead of waiting.
+    /// subscription instead of waiting. Waking the hub makes a consumer that
+    /// is already asleep observe the close without waiting a whole poll.
     pub fn close(&self) {
         self.closed.store(true, Ordering::Release);
         self.hub.unregister(self.id);
+        self.hub.wake();
     }
+
+    fn check_open(&self) -> Result<()> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(Error::Invalid("channel subscription is closed".into()));
+        }
+        Ok(())
+    }
+}
+
+/// A failure that a live subscription retries instead of ending its stream.
+/// `LockTimeout` is the configured connection wait expiring while another task
+/// holds this handle. The pump only reads, so it never produces a write
+/// snapshot conflict. A retry keeps already-buffered messages.
+fn recoverable(error: &Error) -> bool {
+    matches!(error, Error::LockTimeout)
 }
 
 impl Drop for Subscription {
@@ -338,6 +376,10 @@ struct HubState {
 pub(crate) struct Hub {
     pump: AsyncMutex<()>,
     state: Mutex<HubState>,
+    /// Incremented by every same-process publish and close. A waiter records
+    /// the value before it reads, so a wake that lands while the read is in
+    /// flight cannot be lost between the final pop and the sleep.
+    generation: AtomicU64,
     #[cfg(not(target_arch = "wasm32"))]
     notify: tokio::sync::Notify,
 }
@@ -347,6 +389,7 @@ impl Hub {
         Self {
             pump: AsyncMutex::new(()),
             state: Mutex::new(HubState::default()),
+            generation: AtomicU64::new(0),
             #[cfg(not(target_arch = "wasm32"))]
             notify: tokio::sync::Notify::new(),
         }
@@ -354,10 +397,11 @@ impl Hub {
 
     fn register(&self, channel: &str, since: f64) -> u64 {
         let mut state = lock(&self.state);
-        if state.next_id == 0 {
-            // The first subscriber fixes the high-water mark. Starting at its
-            // own registration instant is the cheapest way to keep every older
-            // row out without a full scan of the history.
+        if state.subscriptions.is_empty() {
+            // A live hub with no subscribers has no one that needs the rows
+            // written while it was idle. Start the next subscriber at its own
+            // registration instant instead of scanning that whole backlog and
+            // dropping it row by row in the dispatch filter.
             state.mark = since;
         }
         let id = state.next_id;
@@ -393,25 +437,43 @@ impl Hub {
         lock(&self.state).subscriptions.len()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    fn wake(&self) {
-        self.notify.notify_waiters();
+    /// The high-water timestamp. Used by the first-subscriber tests.
+    #[cfg(test)]
+    pub(crate) fn mark(&self) -> f64 {
+        lock(&self.state).mark
     }
 
-    #[cfg(target_arch = "wasm32")]
-    fn wake(&self) {}
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    fn wake(&self) {
+        self.generation.fetch_add(1, Ordering::Release);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.notify.notify_waiters();
+    }
 
     /// Wait for a same-process publisher or the next poll tick, whichever
     /// comes first. The timer is the cross-process path: another process has
     /// no way to wake this hub.
-    async fn idle(&self) {
+    async fn idle(&self, observed: u64) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let notified = self.notify.notified();
+            // Register before checking the generation. `notify_waiters` wakes
+            // only futures already waiting, so creating the future after a
+            // publish that changed `observed` would lose that wake.
+            let mut notified = std::pin::pin!(self.notify.notified());
+            notified.as_mut().enable();
+            if self.generation() != observed {
+                return;
+            }
             futures_lite::future::race(async { notified.await }, crate::delay(POLL_INTERVAL)).await;
         }
         #[cfg(target_arch = "wasm32")]
-        crate::delay(POLL_INTERVAL).await;
+        {
+            let _ = observed;
+            crate::delay(POLL_INTERVAL).await;
+        }
     }
 
     /// Read rows after the mark once and fan them out to every subscription
@@ -443,7 +505,9 @@ impl Hub {
             return Ok(());
         }
         let mut state = lock(&self.state);
-        state.mark = rows[rows.len() - 1].0;
+        // The mark never rewinds: a registration that reset it while this
+        // read was in flight must not be undone by an older snapshot.
+        state.mark = state.mark.max(rows[rows.len() - 1].0);
         for (timestamp, channel, raw) in rows {
             for subscription in &mut state.subscriptions {
                 if subscription.channel != channel {

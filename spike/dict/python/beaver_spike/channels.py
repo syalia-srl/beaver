@@ -23,6 +23,8 @@ from typing import TYPE_CHECKING, Any, AsyncIterator
 
 from pydantic import BaseModel
 
+from ._native import SessionClosedError
+
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
 
@@ -107,16 +109,35 @@ class AsyncBeaverChannel[T: BaseModel]:
         """Yield messages published after this subscription starts.
 
         Cancelling the consumer, breaking the loop or closing the generator
-        unregisters the subscription.
+        unregisters the subscription. Closing the database also closes every
+        live subscription: a waiter already blocked in ``next`` is woken and
+        raises ``SessionClosedError``, and a later iteration does the same
+        instead of delivering a message buffered before the close.
         """
         self._refuse_inside_transaction()
+        generation = self._db._generation
         subscription = await self._handle().listen()
         self._listeners += 1
+        self._db._register_channel_subscription(subscription)
         try:
             while True:
+                self._check_generation(generation)
                 self._refuse_inside_transaction()
-                timestamp, channel, raw = await subscription.next()
+                try:
+                    timestamp, channel, raw = await subscription.next()
+                except ValueError:
+                    if self._db._generation != generation:
+                        raise SessionClosedError(
+                            "database closed during channel subscription"
+                        ) from None
+                    raise
+                self._check_generation(generation)
                 yield self._message(channel, raw, timestamp)
         finally:
+            self._db._unregister_channel_subscription(subscription)
             self._listeners -= 1
             subscription.close()
+
+    def _check_generation(self, generation: int) -> None:
+        if self._db._generation != generation:
+            raise SessionClosedError("database closed during channel subscription")

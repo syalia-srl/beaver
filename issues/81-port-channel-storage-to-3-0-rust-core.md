@@ -119,7 +119,8 @@ Probes run against `beaver-db==2.5.0` on a fresh file:
   runs against installed 2.5.0.
 - The wheel suite covers the five operations, the factory, typed models,
   multi-subscriber fan-out, empty/late subscription, ordering, cancellation,
-  transactions and two handles.
+  transactions, two handles, database-close wake/cleanup/no-delivery and the
+  third-writer cursor regression.
 - The differential test compares the installed 2.5 and 3.0 boundaries and
   finds no difference on the deterministic scenarios.
 - The exchange test alternates 2.5 and Rust over one file, proves live
@@ -131,7 +132,44 @@ Probes run against `beaver-db==2.5.0` on a fresh file:
 - `make contract-check` passes with the channel rows showing the wheel and
   Rust evidence.
 
-## 7. Out of scope
+## 7. Review fixes (2026-12-01)
+
+- **Timestamp under the writer lock.** `publish_raw` now reads the wall clock
+  inside the write operation, after `BEGIN IMMEDIATE` (or the session's writer
+  reservation). A third connection can no longer commit a later row while a
+  publisher is waiting and then lose that publisher's earlier row to the
+  listener cursor. The transaction stays open in the regression so the
+  external row is visible and advances the cursor before the transaction row
+  commits; the previous wheel delivered one row and timed out on the second,
+  the fixed wheel delivered both once in commit order.
+- **Idle hub.** The first subscriber on a hub with no live subscriptions starts
+  its mark at its own registration instant. It no longer reads a 50,000-row
+  idle backlog and drops every row in the dispatch filter. Median first
+  delivery after 50,000 idle rows fell from 0.149 s to 0.0023 s.
+- **Wake, close and contention.** A generation recorded before the read closes
+  the same-process lost-wake window. `AsyncBeaverDB.close()` closes live
+  subscriptions, wakes a blocked waiter, leaves no registration and delivers
+  no buffered message. `next` retries `LockTimeout` from another task holding
+  the handle past `connection_timeout`; SQL and schema failures propagate, and
+  cancellation still runs the generator's cleanup.
+- **Contract guard.** The Events row is generated from the client mappings,
+  not prose, so it now says 2.5 Python only and the C14/C2 counts are asserted
+  while the page is built. The coverage inventory names all 31 shared modules,
+  including `lock.rs` and `lock_schema.rs`.
+- **Coverage and benchmark.** The native plus Node WASM union pin is now
+  **8,650/8,650 lines and 1,332/1,332 branches** on the fix sources;
+  `channel.rs` is **277/277 lines and 26/26 branches**. The wheel and native
+  benchmarks use the same 10,000 publish and 1,000 live-message workloads;
+  artifact hashes are in the raw JSONL.
+
+## 8. Out of scope and exact limits
 
 Browser binding, CLI, REST server, remote client, sync facade, `events`,
-durable cursors, replay, backpressure and any change to the 2.5 package.
+durable cursors, network replay, backpressure and any change to the 2.5
+package. A row stamped earlier than a listener's cursor by a 2.5 or external
+writer, or by a backward wall-clock jump, can still be missed: the writer lock
+fixes the concurrent-commit case, not arbitrary clock skew. The
+late-registration differential covers a row the 2.5 poller had already passed
+through a sentinel on another channel, not every late-registration boundary.
+Cross-process delivery remains bounded by the 100 ms poll; same-process
+publish wakes the waiter without that timer, subject to task scheduling.

@@ -105,6 +105,7 @@ class AsyncBeaverDB:
         self._lifecycle = asyncio.Lock()
         self._scopes = {}
         self._handles = WeakKeyDictionary()
+        self._channel_subscriptions = set()
         self._orphan_rollbacks = set()
 
     async def connect(self):
@@ -117,6 +118,9 @@ class AsyncBeaverDB:
         async with self._lifecycle:
             if self._scopes:
                 raise RuntimeError("cannot close a database with active transactions")
+            for subscription in list(self._channel_subscriptions):
+                subscription.close()
+            self._channel_subscriptions.clear()
             self._handles.clear()
             self._db = None
             self._generation += 1
@@ -124,6 +128,12 @@ class AsyncBeaverDB:
                 await asyncio.gather(
                     *(asyncio.shield(rollback) for rollback in self._orphan_rollbacks)
                 )
+
+    def _register_channel_subscription(self, subscription):
+        self._channel_subscriptions.add(subscription)
+
+    def _unregister_channel_subscription(self, subscription):
+        self._channel_subscriptions.discard(subscription)
 
     async def __aenter__(self):
         return await self.connect()
