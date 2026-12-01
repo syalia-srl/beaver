@@ -106,9 +106,7 @@ async def worker(backend: str, n: int, waits: int, nonce: str) -> dict:
                     await waiter.release()
                     await releaser
                 runs.append(latencies)
-            cases["wait-for-holder"] = summarize(
-                [v for run in runs for v in run], runs
-            )
+            cases["wait-for-holder"] = summarize([v for run in runs for v in run], runs)
         return {
             "backend": backend,
             "nonce": nonce,
@@ -130,9 +128,7 @@ def summarize(merged: list[float], runs: list[list[float]]) -> dict:
     }
 
 
-def run_worker(
-    backend: str, python: str, n: int, waits: int, nonce: str
-) -> dict:
+def run_worker(backend: str, python: str, n: int, waits: int, nonce: str) -> dict:
     output = subprocess.run(
         [
             python,
@@ -151,9 +147,7 @@ def run_worker(
         check=False,
     )
     if output.returncode != 0:
-        raise SystemExit(
-            f"{backend} worker failed:\n{output.stdout}\n{output.stderr}"
-        )
+        raise SystemExit(f"{backend} worker failed:\n{output.stdout}\n{output.stderr}")
     return json.loads(output.stdout)
 
 
@@ -172,9 +166,7 @@ def main() -> int:
     if args.backend:
         print(
             json.dumps(
-                asyncio.run(
-                    worker(args.backend, args.n, args.waits, args.nonce)
-                ),
+                asyncio.run(worker(args.backend, args.n, args.waits, args.nonce)),
                 sort_keys=True,
             )
         )
@@ -182,11 +174,7 @@ def main() -> int:
 
     records = []
     for round_number in range(args.rounds):
-        order = (
-            ("release", "spike")
-            if round_number % 2 == 0
-            else ("spike", "release")
-        )
+        order = ("release", "spike") if round_number % 2 == 0 else ("spike", "release")
         for backend in order:
             python = args.python25 if backend == "release" else args.python30
             record = run_worker(
@@ -196,9 +184,7 @@ def main() -> int:
                 args.waits,
                 f"r{round_number}",
             )
-            record.update(
-                {"engine": "installed-wheel", "round": round_number}
-            )
+            record.update({"engine": "installed-wheel", "round": round_number})
             records.append(record)
 
     merged = {}

@@ -21,7 +21,18 @@ sys.path.insert(0, str(HERE))
 import inventory  # noqa: E402
 
 SPIKE = ROOT / "spike/dict"
-PORTED = ("dict", "list", "queue", "log", "blob", "docs", "vectors", "sketch", "graph", "lock")
+PORTED = (
+    "dict",
+    "list",
+    "queue",
+    "log",
+    "blob",
+    "docs",
+    "vectors",
+    "sketch",
+    "graph",
+    "lock",
+)
 
 TX_READ = {
     "get",
