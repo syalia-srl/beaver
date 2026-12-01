@@ -227,10 +227,22 @@ the same-connection poller behavior #84 already recorded for manual `emit`.
 - `cargo test --locked --test events` passes the new automatic-event and
   mixed-client cases; the three installed-2.5 cases run with
   `REFERENCE_PYTHON` pointed at 2.5.0.
-- The wheel suite passes `tests/test_auto_events.py` and
-  `tests/test_auto_events_differential.py`.
+- The wheel suite passes `tests/test_auto_events.py`,
+  `tests/test_auto_events_typed.py` and `tests/test_auto_events_differential.py`.
 - A rollback leaves neither the mutation nor its event; a commit publishes
   both; a listener inside an outer transaction sees nothing until commit.
+- An event-only insert failure (fault-injected at the public SQLite boundary)
+  commits the mutation without that event; a partial `blob.set` keeps `put`;
+  an explicit `emit` failure raises; a `RAISE(ROLLBACK)` failure is never
+  reported as a successful set.
+- A typed manager receives raw mutation metadata on its untyped bus; an
+  explicit `db.events(name, model=User)` bus still validates.
+- A cold writer writes no event row and does not parse or serialize a large
+  payload for a bus nobody opened; the alternating 256 KiB parent/head
+  benchmark records both wheel hashes and the medians.
+- The installed-wheel workflow runs those suites and records the head-wheel
+  provenance; `gh workflow run core-coverage.yml --ref <branch> -f lanes=wheel`
+  is the explicit, non-trigger-widening dispatch.
 - A cold writer writes no event row; an opened bus with no callback does.
 - The storm test shows one automatic event per mutation and at most one
   `publish` event for a user emit, with no recursive growth.

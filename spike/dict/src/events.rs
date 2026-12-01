@@ -223,14 +223,19 @@ pub(crate) fn write(c: &Connection, event: Option<&AutoEvent>) -> Result<()> {
         // No active bus, or no faithful payload: no savepoint is opened.
         return Ok(());
     };
-    let savepoint = c.savepoint()?;
-    match event.write(&savepoint) {
+    // `rusqlite::Connection::savepoint` needs `&mut`, and every manager passes
+    // the shared `&Connection` from its operation closure. The equivalent
+    // released SQL works on `&Connection` and nests inside the operation's own
+    // savepoint.
+    c.execute_batch("SAVEPOINT beaver_auto_event")?;
+    match event.write(c) {
         Ok(()) => {
-            savepoint.commit()?;
+            c.execute_batch("RELEASE beaver_auto_event")?;
             Ok(())
         }
         Err(error) if event_only(&error) => {
-            savepoint.rollback()?;
+            c.execute_batch("ROLLBACK TO beaver_auto_event")?;
+            c.execute_batch("RELEASE beaver_auto_event")?;
             Ok(())
         }
         Err(error) => Err(error),

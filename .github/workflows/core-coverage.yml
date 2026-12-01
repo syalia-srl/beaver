@@ -133,7 +133,8 @@ jobs:
           "$RUNNER_TEMP/wheel/bin/python" -m pytest -q \
             tests/test_python_*.py tests/test_native_runtime.py \
             tests/test_events_differential.py \
-            tests/test_auto_events.py tests/test_auto_events_differential.py
+            tests/test_auto_events.py tests/test_auto_events_typed.py \
+            tests/test_auto_events_differential.py
       - name: Upload the head-wheel provenance
         if: always()
         uses: actions/upload-artifact@v4
