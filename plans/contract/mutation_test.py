@@ -18,6 +18,7 @@ public name and signature is unchanged. The working tree is never edited. Exit 0
 from __future__ import annotations
 
 import ast
+import re
 import shutil
 import subprocess
 import sys
@@ -120,6 +121,43 @@ def shift_lines(target: Path) -> None:
     )
 
 
+def drift_visible_lock(target: Path) -> None:
+    """Change the visible lock row without touching any manifest or probe."""
+    page = target / "page.html"
+    text = page.read_text()
+    match = re.search(r'<tr data-manager="lock">.*?</tr>', text, re.S)
+    if match is None:
+        raise SystemExit("cannot find the visible lock row")
+    row = match.group(0)
+    drifted = row.replace(
+        '<td data-label="3.0 Python">4</td>',
+        '<td data-label="3.0 Python">0</td>',
+        1,
+    )
+    if drifted == row:
+        raise SystemExit("cannot find lock's visible 3.0 Python cell")
+    page.write_text(text.replace(row, drifted, 1))
+
+
+def drift_visible_total(target: Path) -> None:
+    """Make the visible Rust total disagree with the rows it sums."""
+    page = target / "page.html"
+    text = page.read_text()
+    match = re.search(r'<tr data-manager="total">.*?</tr>', text, re.S)
+    if match is None:
+        raise SystemExit("cannot find the visible total row")
+    row = match.group(0)
+    drifted = re.sub(
+        r'(<td data-label="Rust"><strong>)\d+(</strong></td>)',
+        r"\g<1>0\g<2>",
+        row,
+        count=1,
+    )
+    if drifted == row:
+        raise SystemExit("cannot find the visible Rust total")
+    page.write_text(text.replace(row, drifted, 1))
+
+
 def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="beaver-mutation-"))
     try:
@@ -187,11 +225,35 @@ def main() -> int:
         print(f"restored line numbers: exit {final.returncode}")
         if final.returncode != 0:
             return 1
+
+        original_page = page.read_text()
+        drift_visible_lock(work)
+        visible = run_check(work, page)
+        print(f"drifted visible lock Python total: exit {visible.returncode}")
+        print((visible.stdout or visible.stderr).strip().splitlines()[-3:])
+        if visible.returncode == 0:
+            print("expected a failure after a visible-table drift", file=sys.stderr)
+            return 1
+
+        page.write_text(original_page)
+        drift_visible_total(work)
+        total = run_check(work, page)
+        print(f"drifted visible Rust total: exit {total.returncode}")
+        print((total.stdout or total.stderr).strip().splitlines()[-3:])
+        if total.returncode == 0:
+            print("expected a failure after a visible-total drift", file=sys.stderr)
+            return 1
+
+        page.write_text(original_page)
+        final = run_check(work, page)
+        print(f"restored visible table: exit {final.returncode}")
+        if final.returncode != 0:
+            return 1
     finally:
         shutil.rmtree(work, ignore_errors=True)
     print(
         "mutation self-test passed: clean=0, delete!=0, restore=0, "
-        "add!=0, signature!=0, shift!=0, final=0"
+        "add!=0, signature!=0, shift!=0, visible!=0, total!=0, final=0"
     )
     return 0
 

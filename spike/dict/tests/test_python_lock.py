@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from beaver_spike import AsyncBeaverLock, AsyncBeaverDB
+from beaver_spike import AsyncBeaverLock, AsyncBeaverDB, SessionClosedError
 
 
 def waiter_rows(path, name="shared"):
@@ -172,6 +172,89 @@ async def test_a_lock_joins_a_transaction_and_cannot_wait_inside_one(tmp_path):
             with pytest.raises(ValueError, match="open transaction"):
                 await db.lock("blocked", poll_interval=0.005).acquire()
         await holder.release()
+
+
+@pytest.mark.asyncio
+async def test_a_lock_keeps_its_owner_across_a_committing_transaction(tmp_path):
+    path = tmp_path / "boundary.db"
+    async with AsyncBeaverDB(path) as db:
+        # Acquired outside, released inside the transaction: the release joins
+        # the transaction and leaves no row after the commit.
+        outside = db.lock("outside")
+        assert await outside.acquire() is True
+        async with db.transaction():
+            await outside.release()
+        assert waiter_rows(path, "outside") == 0
+
+        # Acquired inside, renewed and released after the commit: the same
+        # waiter id survives the closed session.
+        inside = db.lock("inside")
+        async with db.transaction():
+            assert await inside.acquire() is True
+        assert waiter_rows(path, "inside") == 1
+        assert await inside.renew(1.0) is True
+        await inside.release()
+        assert waiter_rows(path, "inside") == 0
+
+        # A separate owner still sees the row while it is held.
+        holder = db.lock("owners")
+        other = db.lock("owners")
+        assert await holder.acquire() is True
+        assert await other.acquire(block=False) is False
+        await holder.release()
+        assert await other.acquire(block=False) is True
+        await holder.release()
+        assert waiter_rows(path, "owners") == 1
+        await other.release()
+        assert waiter_rows(path, "owners") == 0
+
+
+@pytest.mark.asyncio
+async def test_transaction_rollback_keeps_the_row_for_the_same_handle(tmp_path):
+    path = tmp_path / "rollback.db"
+    async with AsyncBeaverDB(path) as db:
+        lock = db.lock("release-rollback")
+        assert await lock.acquire() is True
+        with pytest.raises(RuntimeError, match="roll back"):
+            async with db.transaction():
+                await lock.release()
+                raise RuntimeError("roll back")
+        # The delete rolled back, so the row is still ours and the same handle
+        # must be able to release it.
+        assert waiter_rows(path, "release-rollback") == 1
+        await lock.release()
+        assert waiter_rows(path, "release-rollback") == 0
+
+        acquired = db.lock("acquire-rollback")
+        with pytest.raises(RuntimeError, match="roll back"):
+            async with db.transaction():
+                assert await acquired.acquire() is True
+                raise RuntimeError("roll back")
+        assert waiter_rows(path, "acquire-rollback") == 0
+        # A blind reentrant return would lie here; the row has to be claimed
+        # again under the same waiter id.
+        assert await acquired.acquire(block=False) is True
+        assert waiter_rows(path, "acquire-rollback") == 1
+        await acquired.release()
+        assert waiter_rows(path, "acquire-rollback") == 0
+
+
+@pytest.mark.asyncio
+async def test_a_closed_handle_does_not_report_a_release_it_did_not_do(tmp_path):
+    path = tmp_path / "closed.db"
+    db = AsyncBeaverDB(path)
+    await db.connect()
+    lock = db.lock("closed", lock_ttl=60)
+    assert await lock.acquire() is True
+    await db.close()
+    with pytest.raises(SessionClosedError):
+        await lock.release()
+    assert lock._acquired is True
+    assert waiter_rows(path, "closed") == 1
+
+    async with AsyncBeaverDB(path) as reopened:
+        await reopened.lock("closed").clear()
+    assert waiter_rows(path, "closed") == 0
 
 
 @pytest.mark.asyncio

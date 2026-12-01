@@ -6,12 +6,19 @@
 //! rows are deleted by the next poll, which is how a crashed holder releases
 //! the queue. Only the owner's waiver id is used for `renew` and `release`, so
 //! two handles cannot release each other's row.
+//!
+//! The waiter id is the logical owner. It survives a scope change: a handle
+//! created from a transaction can be released or renewed after that
+//! transaction commits, and a handle can be re-scoped with `in_session` or
+//! `in_database` without losing its row. `release` and `renew` read
+//! the row instead of trusting a local flag, so a release that rolls back with
+//! its transaction can be repeated with the same handle.
 
 use crate::{Database, Error, Result, Session, check_cancel, delay, operation::Owner};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
@@ -41,11 +48,12 @@ impl Default for LockOptions {
     }
 }
 
-/// One handle on one named lock. Cloning shares the acquired state and the
-/// waiter id, as cloning a `BeaverDB` manager does in 2.5.
+/// One handle on one named lock. Cloning shares the acquired state, the waiter
+/// id and the current scope, as cloning a `BeaverDB` manager does in 2.5.
 #[derive(Clone)]
 pub struct Lock {
-    owner: Owner,
+    owner: Arc<Mutex<Owner>>,
+    fallback: Database,
     name: String,
     waiter_id: String,
     options: LockOptions,
@@ -58,7 +66,7 @@ impl Database {
     }
 
     pub fn lock_with(&self, name: &str, options: LockOptions) -> Result<Lock> {
-        Lock::new(Owner::Database(self.clone()), name, options)
+        Lock::new(Owner::Database(self.clone()), self.clone(), name, options)
     }
 }
 
@@ -68,7 +76,12 @@ impl Session {
     }
 
     pub fn lock_with(&self, name: &str, options: LockOptions) -> Result<Lock> {
-        Lock::new(Owner::Session(self.borrowed()), name, options)
+        Lock::new(
+            Owner::Session(self.borrowed()),
+            self.database(),
+            name,
+            options,
+        )
     }
 }
 
@@ -88,12 +101,13 @@ const RENEW: &str = "UPDATE __beaver_lock_waiters__ SET expires_at=?
                      WHERE lock_name=? AND waiter_id=?";
 
 impl Lock {
-    fn new(owner: Owner, name: &str, options: LockOptions) -> Result<Self> {
+    fn new(owner: Owner, fallback: Database, name: &str, options: LockOptions) -> Result<Self> {
         if name.is_empty() {
             return Err(Error::Invalid("lock name must be nonempty".into()));
         }
         Ok(Self {
-            owner,
+            owner: Arc::new(Mutex::new(owner)),
+            fallback,
             name: name.into(),
             waiter_id: waiter_id(),
             options,
@@ -107,9 +121,49 @@ impl Lock {
         self.acquired.load(Ordering::Acquire)
     }
 
+    /// Join `session` for the next operation while keeping this handle's waiter
+    /// id. This is how a lock acquired outside a transaction is released inside
+    /// one, with the release rolling back if the transaction does.
+    #[cfg_attr(not(feature = "python"), allow(dead_code))]
+    pub(crate) fn in_session(&self, session: &Session) {
+        self.rebind(Owner::Session(session.borrowed()));
+    }
+
+    /// Return this handle to the database scope while keeping its waiter id.
+    #[cfg_attr(not(feature = "python"), allow(dead_code))]
+    pub(crate) fn in_database(&self, database: &Database) {
+        self.rebind(Owner::Database(database.clone()));
+    }
+
     #[cfg(feature = "python")]
     pub(crate) fn options(&self) -> LockOptions {
         self.options
+    }
+
+    fn rebind(&self, owner: Owner) {
+        *self
+            .owner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = owner;
+    }
+
+    fn scoped(&self) -> Owner {
+        self.owner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    /// The session when it is still alive, else the database it came from.
+    /// A committed transaction closes its borrowed session but not the row.
+    fn live_owner(&self) -> Owner {
+        let owner = self.scoped();
+        if let Owner::Session(session) = &owner
+            && !session.is_open()
+        {
+            return Owner::Database(self.fallback.clone());
+        }
+        owner
     }
 
     /// Acquire with the options the factory installed.
@@ -117,23 +171,50 @@ impl Lock {
         self.acquire_with(self.options, block).await
     }
 
-    /// Acquire with per-call overrides. `block=false` probes once and removes
-    /// this handle's row when it is not first.
+    /// Acquire with per-call overrides. The first poll claims the row in one
+    /// short transaction; `block=false` leaves the queue when it is not first.
     pub async fn acquire_with(&self, options: LockOptions, block: bool) -> Result<bool> {
-        if self.acquired() {
-            return Ok(true);
-        }
-
-        // 2.5 stamps the request before the insert, so time spent inserting
+        // 2.5 stamps the request before the insert, so time spent claiming
         // counts toward the caller's timeout.
         let start = Instant::now();
         let requested_at = now()?;
         let expires_at = requested_at + options.lock_ttl.as_secs_f64();
-        self.insert(requested_at, expires_at).await?;
+
+        match self.claim(requested_at, expires_at).await? {
+            Probe::Front => {
+                self.acquired.store(true, Ordering::Release);
+                return Ok(true);
+            }
+            // 2.5 checks the deadline after the poll, so a free lock is taken
+            // even with `timeout=0`; only a waiter reaches the checks below.
+            Probe::Waiting => {}
+            Probe::Gone => return Ok(false),
+        }
+
+        if !block {
+            self.remove().await?;
+            return Ok(false);
+        }
+        if let Some(timeout) = options.timeout
+            && start.elapsed() > timeout
+        {
+            self.remove().await?;
+            return Ok(false);
+        }
+        // A blocking wait inside an open transaction would hold a write
+        // transaction across the sleep and prevent the holder from releasing
+        // it. Refuse loudly instead of deadlocking.
+        if self.live_owner().in_transaction().await? {
+            self.remove().await?;
+            return Err(Error::Invalid(
+                "cannot wait for a lock inside an open transaction".into(),
+            ));
+        }
+
         #[cfg(not(target_arch = "wasm32"))]
         let mut registration = Registration::new(self.clone());
 
-        match self.wait(options, block, start).await {
+        match self.wait(options, start).await {
             Ok(true) => {
                 self.acquired.store(true, Ordering::Release);
                 #[cfg(not(target_arch = "wasm32"))]
@@ -141,13 +222,13 @@ impl Lock {
                 Ok(true)
             }
             Ok(false) => {
-                let _ = self.remove().await;
+                self.remove().await?;
                 #[cfg(not(target_arch = "wasm32"))]
                 registration.disarm();
                 Ok(false)
             }
             Err(error) => {
-                let _ = self.remove().await;
+                self.remove().await?;
                 #[cfg(not(target_arch = "wasm32"))]
                 registration.disarm();
                 Err(error)
@@ -156,31 +237,30 @@ impl Lock {
     }
 
     /// Extend this handle's lease. `None` keeps the factory's `lock_ttl`.
-    /// Returns `false` when this handle does not hold the lock.
+    /// Returns `false` when the row is gone, even if the local flag was set by
+    /// a transaction that later rolled back.
     pub async fn renew(&self, lock_ttl: Option<Duration>) -> Result<bool> {
-        if !self.acquired() {
-            return Ok(false);
-        }
         let ttl = lock_ttl.unwrap_or(self.options.lock_ttl);
         let expires_at = now()? + ttl.as_secs_f64();
         let name = self.name.clone();
         let waiter_id = self.waiter_id.clone();
-        self.owner
+        let renewed = self
+            .live_owner()
             .operate(true, move |c, _| {
                 Ok(c.prepare_cached(RENEW)?
                     .execute(params![expires_at, name, waiter_id])?
                     > 0)
             })
-            .await
+            .await?;
+        self.acquired.store(renewed, Ordering::Release);
+        Ok(renewed)
     }
 
-    /// Release this handle's row. A handle that does not hold the lock is a
-    /// no-op, and a failed delete is swallowed, as in 2.5.
+    /// Delete this handle's row. Releasing a handle that holds nothing is a
+    /// no-op, and a delete that fails is reported instead of pretending the
+    /// row was released.
     pub async fn release(&self) -> Result<()> {
-        if !self.acquired() {
-            return Ok(());
-        }
-        let _ = self.remove().await;
+        self.remove().await?;
         self.acquired.store(false, Ordering::Release);
         Ok(())
     }
@@ -190,34 +270,27 @@ impl Lock {
     pub async fn clear(&self) -> Result<bool> {
         let name = self.name.clone();
         let count = self
-            .owner
+            .live_owner()
             .operate(true, move |c, _| Ok(c.execute(CLEAR, [name])?))
             .await?;
         self.acquired.store(false, Ordering::Release);
         Ok(count > 0)
     }
 
-    async fn wait(&self, options: LockOptions, block: bool, start: Instant) -> Result<bool> {
+    async fn wait(&self, options: LockOptions, start: Instant) -> Result<bool> {
         loop {
             match self.probe().await? {
                 Probe::Front => return Ok(true),
                 Probe::Gone => return Ok(false),
                 Probe::Waiting => {}
             }
-            // 2.5 checks the deadline after the poll, so `timeout=0` can still
-            // take a free lock.
-            if !block {
-                return Ok(false);
-            }
+            // 2.5 checks the deadline after the poll.
             if let Some(timeout) = options.timeout
                 && start.elapsed() > timeout
             {
                 return Ok(false);
             }
-            // A blocking wait inside an open transaction would hold a write
-            // transaction across the sleep and prevent the holder from
-            // releasing it. Refuse loudly instead of deadlocking.
-            if self.owner.in_transaction().await? {
+            if self.live_owner().in_transaction().await? {
                 return Err(Error::Invalid(
                     "cannot wait for a lock inside an open transaction".into(),
                 ));
@@ -226,10 +299,21 @@ impl Lock {
         }
     }
 
+    async fn claim(&self, requested_at: f64, expires_at: f64) -> Result<Probe> {
+        let name = self.name.clone();
+        let waiter_id = self.waiter_id.clone();
+        self.live_owner()
+            .operate(true, move |c, flag| {
+                check_cancel(flag)?;
+                claim(c, &name, &waiter_id, requested_at, expires_at)
+            })
+            .await
+    }
+
     async fn probe(&self) -> Result<Probe> {
         let name = self.name.clone();
         let waiter_id = self.waiter_id.clone();
-        self.owner
+        self.live_owner()
             .operate(true, move |c, flag| {
                 check_cancel(flag)?;
                 probe(c, &name, &waiter_id)
@@ -237,20 +321,10 @@ impl Lock {
             .await
     }
 
-    async fn insert(&self, requested_at: f64, expires_at: f64) -> Result<()> {
-        let name = self.name.clone();
-        let waiter_id = self.waiter_id.clone();
-        self.owner
-            .operate(true, move |c, _| {
-                insert(c, &name, &waiter_id, requested_at, expires_at)
-            })
-            .await
-    }
-
     async fn remove(&self) -> Result<()> {
         let name = self.name.clone();
         let waiter_id = self.waiter_id.clone();
-        self.owner
+        self.live_owner()
             .operate(true, move |c, _| {
                 c.execute(REMOVE, params![name, waiter_id])?;
                 Ok(())
@@ -265,23 +339,54 @@ enum Probe {
     Waiting,
 }
 
+/// Poll once. Expired rows go first, then this handle looks at the front.
 fn probe(c: &Connection, name: &str, waiter_id: &str) -> Result<Probe> {
-    c.prepare_cached(EXPIRE)?.execute(params![name, now()?])?;
-    let front: Option<String> = c
-        .prepare_cached(FRONT)?
-        .query_row([name], |row| row.get(0))
-        .optional()?;
-    let present: bool = c
-        .prepare_cached(PRESENT)?
-        .query_row(params![name, waiter_id], |row| row.get(0))?;
-    if !present {
+    expire(c, name)?;
+    if !present(c, name, waiter_id)? {
         return Ok(Probe::Gone);
     }
-    if front.as_deref() == Some(waiter_id) {
+    if front(c, name)?.as_deref() == Some(waiter_id) {
         Ok(Probe::Front)
     } else {
         Ok(Probe::Waiting)
     }
+}
+
+/// First poll of an acquire. If this handle has no row it joins the queue and
+/// the same transaction reports whether it is at the front. Reusing a row from
+/// an earlier scope keeps one logical owner instead of inserting a duplicate.
+fn claim(
+    c: &Connection,
+    name: &str,
+    waiter_id: &str,
+    requested_at: f64,
+    expires_at: f64,
+) -> Result<Probe> {
+    expire(c, name)?;
+    if !present(c, name, waiter_id)? {
+        insert(c, name, waiter_id, requested_at, expires_at)?;
+    }
+    if front(c, name)?.as_deref() == Some(waiter_id) {
+        Ok(Probe::Front)
+    } else {
+        Ok(Probe::Waiting)
+    }
+}
+
+fn expire(c: &Connection, name: &str) -> Result<()> {
+    c.prepare_cached(EXPIRE)?.execute(params![name, now()?])?;
+    Ok(())
+}
+
+fn present(c: &Connection, name: &str, waiter_id: &str) -> Result<bool> {
+    Ok(c.prepare_cached(PRESENT)?
+        .query_row(params![name, waiter_id], |row| row.get(0))?)
+}
+
+fn front(c: &Connection, name: &str) -> Result<Option<String>> {
+    Ok(c.prepare_cached(FRONT)?
+        .query_row([name], |row| row.get(0))
+        .optional()?)
 }
 
 fn insert(

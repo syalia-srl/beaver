@@ -299,7 +299,7 @@ async fn a_transaction_scopes_its_lock_rows_and_refuses_a_blocking_wait() {
 }
 
 #[tokio::test]
-async fn a_committed_transaction_can_leave_a_held_lock() {
+async fn a_committed_transaction_keeps_the_row_and_the_same_handle_renews_and_releases() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("commit.db");
     let db = Database::open(path.to_string_lossy().into_owned())
@@ -312,7 +312,77 @@ async fn a_committed_transaction_can_leave_a_held_lock() {
     assert_eq!(rows(&path), 1);
     let other = db.lock("committed").unwrap();
     assert!(!other.acquire(false).await.unwrap());
-    other.clear().await.unwrap();
+
+    // The transaction closed its borrowed session, but the row still belongs
+    // to this waiter id. Renew and release must use the database fallback
+    // instead of silently clearing the local flag.
+    assert!(scoped.renew(None).await.unwrap());
+    assert_eq!(rows(&path), 1);
+    scoped.release().await.unwrap();
+    assert!(!scoped.acquired());
+    assert_eq!(rows(&path), 0);
+}
+
+#[tokio::test]
+async fn acquire_outside_release_inside_a_committing_transaction() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("cross.db");
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let lock = db.lock("cross").unwrap();
+    assert!(lock.acquire(false).await.unwrap());
+
+    let transaction = db.transaction().await.unwrap();
+    lock.in_session(&transaction);
+    lock.release().await.unwrap();
+    // The delete is uncommitted, so an independent reader still sees the row.
+    assert_eq!(rows(&path), 1);
+    transaction.finish(true).await.unwrap();
+    assert_eq!(rows(&path), 0);
+    assert!(!lock.acquired());
+}
+
+#[tokio::test]
+async fn a_rolled_back_release_leaves_the_row_for_the_same_handle() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("release-rollback.db");
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let lock = db.lock("rollback").unwrap();
+    assert!(lock.acquire(false).await.unwrap());
+
+    let transaction = db.transaction().await.unwrap();
+    lock.in_session(&transaction);
+    lock.release().await.unwrap();
+    assert_eq!(rows(&path), 1);
+    transaction.finish(false).await.unwrap();
+
+    // The release rolled back with its transaction. The handle's local flag is
+    // clear, but the row is still its own and a second release must delete it.
+    assert_eq!(rows(&path), 1);
+    lock.release().await.unwrap();
+    assert_eq!(rows(&path), 0);
+}
+
+#[tokio::test]
+async fn a_rolled_back_acquire_reclaims_the_same_identity() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("acquire-rollback.db");
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let transaction = db.transaction().await.unwrap();
+    let scoped = transaction.lock("reclaim").unwrap();
+    assert!(scoped.acquire(false).await.unwrap());
+    transaction.finish(false).await.unwrap();
+    assert_eq!(rows(&path), 0);
+
+    // The flag survived the rollback, so a blind reentrant return would lie.
+    assert!(scoped.acquire(false).await.unwrap());
+    assert_eq!(rows(&path), 1);
+    scoped.release().await.unwrap();
     assert_eq!(rows(&path), 0);
 }
 
