@@ -258,12 +258,12 @@ async fn the_topic_gate_follows_the_bus_activation_boundary() {
     let db = open("topic-gate").await;
     let closed = topic(&db, "dict", "notes");
     assert!(!closed.active());
-    assert!(closed.event("set", json!({})).is_none());
+    assert!(closed.event("set", || Some(json!({}))).is_none());
 
     db.events("dict:notes").unwrap();
     let opened = topic(&db, "dict", "notes");
     assert!(opened.active());
-    assert!(opened.event("set", json!({})).is_some());
+    assert!(opened.event("set", || Some(json!({}))).is_some());
 
     // A malformed topic cannot happen for a validated manager name, but the
     // empty fallback stays closed instead of panicking.
