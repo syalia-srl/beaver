@@ -108,9 +108,11 @@ a SQLite transaction across an `await`. Rows are ordered by `rowid`, expiry
 deletes `expires_at < now` rows before the front is read, `renew` and `release`
 match the caller's `waiter_id` only, and `timeout=0` still probes once, as 2.5
 did after issue #38. `block=false` removes its own row and returns false. A
-blocking wait inside an open transaction is refused instead of holding the
-writer and deadlocking the holder; a transaction-scoped lock's rows roll back
-with it. Cancelling a Python wait drops the Rust future and its guard removes
+blocking wait inside an open transaction is refused after its first poll
+instead of holding the writer; a transaction-scoped lock's rows roll back with
+it, and `renew` and `release` read the row rather than the acquired flag, so a
+release that rolled back leaves its row releasable and renewable by the same
+owner. Cancelling a Python wait drops the Rust future and its guard removes
 the row; the native guard does the same. A crashed holder's row expires after
 its TTL.
 
@@ -119,11 +121,24 @@ that owner, as cloning a 2.5 manager does, so two Rust tasks that should contend
 create one handle each; the Python `AsyncBeaverLock` keeps one native handle per
 task behind the object, so two tasks sharing the Python object are two owners.
 The public `Lock::in_session` and `Lock::in_database` re-scope a handle without
-losing its row; both refuse a session or database from another open database
-and a re-scope while an operation is in flight, so the scope a wait started
-with cannot move under it. A nonowner's probe, renewal and release match no row
-and leave the owner's row alone. A task that exits while holding leaves its
-lease to the TTL, and the per-task binding is dropped when the task ends.
+losing its row. A nested scope in the same task is the root SQLite transaction,
+not a second writer, so a session of any scope in this open database is
+accepted; a second `open` of the same file owns another connection and is
+refused, as is a re-scope while an operation is in flight, so the scope a wait
+started with cannot move under it. A nonowner's probe, renewal and release
+match no row and leave the owner's row alone. A task that exits while holding
+leaves its lease to the TTL, and the per-task binding is dropped when the task
+ends.
+
+That refusal is a deliberate difference from 2.5, not parity. 2.5 lets a
+nested child wait on a name its own root transaction holds and blocks forever,
+because that transaction owns the writer and can never commit to free the row.
+Reproduced on the 2.5.0 wheel: an outer `db.transaction()`, a nested
+`db.transaction()`, a child `acquire()` with the default no timeout never
+returns; the same script on this port raises `ValueError` after the first poll.
+Recognizing the same transaction's own holder, and defining what a nested
+shared-transaction wait should do, is a pending shared-transaction follow-up;
+this slice makes no async parity claim for that case.
 
 The 2.5 exchange test alternates holders on one live file in both directions,
 reaps an expired 2.5 holder and a Rust-crashed holder, checks the unrelated

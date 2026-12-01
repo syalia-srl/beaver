@@ -89,6 +89,16 @@ matches nothing and leaves the owner's row alone. A cancelled wait removes its
 row, and a task that exits while holding leaves a lease that expires after its
 TTL.
 
+A nested `db.transaction()` in the same task is the root transaction, not a
+second writer, so this task's binding follows it: a lock taken inside the
+nested context keeps its row when that context exits. `renew` and `release`
+read the row rather than the acquired flag, so a release that rolled back with
+its transaction leaves the row renewable and releasable by the same owner.
+A blocking wait inside an open transaction is refused after its first poll,
+because that transaction holds the writer and the holder could not release.
+Beaver 2.5 blocked forever in that case when the outer transaction held the
+row; 3.0 raises `ValueError` instead.
+
 Native on-disk databases use WAL with FULL synchronous commits. Separate
 processes can read committed snapshots during a write. Writers wait their
 turn by default. Pass connection_timeout or a per-transaction timeout for a

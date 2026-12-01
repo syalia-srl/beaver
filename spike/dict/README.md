@@ -216,15 +216,23 @@ timeout, a 60-second TTL and a 100 ms poll). Waiters are ordered by `rowid`,
 expired rows are deleted before the front is read, and every poll is its own
 short write transaction, so an async wait never holds a SQLite transaction.
 `renew` and `release` touch only the caller's `waiter_id`; `clear` deletes the
-whole name. A blocking wait inside an open transaction is refused, and a
-transaction-scoped lock's rows roll back with it.
+whole name. A blocking wait inside an open transaction is refused after its
+first poll, and a transaction-scoped lock's rows roll back with it.
 
 One `Lock` is one logical owner. Cloning shares it, so two Rust tasks that
 should contend create one handle each; the Python `AsyncBeaverLock` keeps one
 native handle per task, so two tasks sharing the Python object are two owners.
-`Lock::in_session` and `Lock::in_database` are public and keep the waiter id;
-they refuse another open database and a re-scope while an operation is in
-flight. A nonowner's `renew` or `release` matches no row.
+`Lock::in_session` and `Lock::in_database` are public and keep the waiter id.
+A nested scope in the same task is the root SQLite transaction, not a second
+writer, so a session of any scope in this open database is accepted; a second
+`open` of the same file owns another connection and is refused, as is a
+re-scope while an operation is in flight. A nonowner's `renew` or `release`
+matches no row.
+
+Beaver 2.5 let a nested child wait on a name its own root transaction held and
+blocked forever, because that transaction could never commit to free the row.
+3.0 refuses the wait; matching the same transaction's own holder is a pending
+shared-transaction follow-up.
 
 ```rust
 let lock = db.lock("registry")?;
