@@ -1,12 +1,12 @@
-{"case":"provenance","package":"beaver-dict-spike","version":"0.1.0","commit":"ab645ec","profile":"release","platform":"linux-x86_64"}
-{"case":"emit_one_bus","operations":10000,"seconds":0.663448608,"per_second":15072.75752698542,"p50_ms":0.051315,"p95_ms":0.07811499999999999,"rows":1}
-{"case":"emit_and_dispatch","events":1000,"seconds":0.096716884,"per_second":10339.456345595252,"p50_ms":0.08009899999999999,"p95_ms":0.102601}
-{"case":"fanout_three_streams","events":1000,"streams":3,"deliveries":3000,"seconds":0.068332297,"per_second":43903.104852453595}
-{"case": "provenance", "package": "beaver_spike", "version": "0.1.0", "artifact": "beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl", "artifact_sha256": "a1bb29e0e5ae3cc59071fe0a8785a8a82d053180437c1c3613a440cf59aa2733", "commit": "ab645ec", "python": "3.12.16", "sqlite": "3.46.1", "platform": "linux-x86_64"}
-{"case": "emit_one_bus", "operations": 2000, "seconds": 0.48991875899999116, "per_second": 4082.309491643769, "p50_ms": 0.230447999996386, "p95_ms": 0.2831959999980427}
-{"case": "emit_and_dispatch", "events": 2000, "seconds": 0.7084327679999944, "per_second": 2823.133104989316}
-{"case": "fanout_two_handlers", "events": 2000, "handlers": 2, "seconds": 0.7969489200000055, "per_second": 5019.142255691836}
-{"case": "provenance", "package": "beaver", "version": "2.5.0", "artifact": "beaver_db-2.5.0-py3-none-any.whl", "artifact_sha256": "cd4408be1866bb33f3bbbe3450a16c07128fda4f5b606fba069219adfa0478d3", "commit": "ab645ec", "python": "3.12.16", "sqlite": "3.46.1", "platform": "linux-x86_64"}
-{"case": "emit_one_bus", "operations": 2000, "seconds": 3.8252953429999934, "per_second": 522.8354468524507, "p50_ms": 1.9027069999992818, "p95_ms": 2.358181999994713}
-{"case": "emit_and_dispatch", "events": 2000, "seconds": 3.4188458250000053, "per_second": 584.9927438596903}
-{"case": "fanout_two_handlers", "events": 2000, "handlers": 2, "seconds": 3.6300962319999996, "per_second": 1101.8991630963465}
+{"case":"provenance","package":"beaver-dict-spike","version":"0.1.0","commit":"abdf6bf","profile":"release","platform":"linux-x86_64"}
+{"case":"emit_one_bus","operations":10000,"seconds":0.686886082,"per_second":14558.454832689418,"p50_ms":0.05889,"p95_ms":0.084438,"rows":1}
+{"case":"emit_and_dispatch","events":1000,"seconds":0.098275425,"per_second":10175.483850616774,"p50_ms":0.08287499999999999,"p95_ms":0.11254}
+{"case":"fanout_three_streams","events":1000,"streams":3,"deliveries":3000,"seconds":0.068913498,"per_second":43532.83590393278}
+{"case": "provenance", "package": "beaver_spike", "version": "0.1.0", "artifact": "beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl", "artifact_sha256": "47d0203428d9aee11b24ae1ac9cd0cc9cf0bab3858f253a8a4d172fcb5b37017", "commit": "abdf6bf", "python": "3.12.16", "sqlite": "3.46.1", "platform": "linux-x86_64"}
+{"case": "emit_one_bus", "operations": 2000, "seconds": 0.48076664100000244, "per_second": 4160.02240887589, "p50_ms": 0.22878800001535637, "p95_ms": 0.26155800003380136}
+{"case": "emit_and_dispatch", "events": 2000, "seconds": 0.696714543999974, "per_second": 2870.6161185004266}
+{"case": "fanout_two_handlers", "events": 2000, "handlers": 2, "seconds": 0.7252231229999779, "per_second": 5515.543938330992}
+{"case": "provenance", "package": "beaver", "version": "2.5.0", "artifact": "beaver_db-2.5.0-py3-none-any.whl", "artifact_sha256": "cd4408be1866bb33f3bbbe3450a16c07128fda4f5b606fba069219adfa0478d3", "commit": "abdf6bf", "python": "3.12.16", "sqlite": "3.46.1", "platform": "linux-x86_64"}
+{"case": "emit_one_bus", "operations": 2000, "seconds": 3.443929810000043, "per_second": 580.7319284477447, "p50_ms": 1.6589530000032937, "p95_ms": 2.042400999982874}
+{"case": "emit_and_dispatch", "events": 2000, "seconds": 3.4010299290000034, "per_second": 588.0571596698812}
+{"case": "fanout_two_handlers", "events": 2000, "handlers": 2, "seconds": 3.418683336000015, "per_second": 1170.0410967808873}
