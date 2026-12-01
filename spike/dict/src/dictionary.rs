@@ -206,7 +206,7 @@ impl Dictionary {
         let key = key.to_owned();
         let topic = events::topic(&self.owner.database(), "dict", &self.name);
         let notices = topic
-            .event("set", json!({"key": &key}))
+            .event("set", || Some(json!({"key": &key})))
             .into_iter()
             .collect();
         self.operate_notify(notices, move |c, name, credential, _| {
@@ -295,7 +295,7 @@ impl Dictionary {
 
     pub async fn pop(&self, key: &str, default: Value) -> Result<Value> {
         let topic = events::topic(&self.owner.database(), "dict", &self.name);
-        let notice = topic.event("del", json!({"key": key}));
+        let notice = topic.event("del", || Some(json!({"key": key})));
         let active = notice.is_some();
         let value = self.lookup(key, true, notice).await?;
         if active && value.is_some() {
@@ -308,7 +308,7 @@ impl Dictionary {
         let key = key.to_owned();
         let topic = events::topic(&self.owner.database(), "dict", &self.name);
         let notices = topic
-            .event("del", json!({"key": &key}))
+            .event("del", || Some(json!({"key": &key})))
             .into_iter()
             .collect();
         self.operate_notify(notices, move |c, name, _, _| delete(c, name, &key))
@@ -317,7 +317,7 @@ impl Dictionary {
 
     pub async fn clear(&self) -> Result<()> {
         let topic = events::topic(&self.owner.database(), "dict", &self.name);
-        let notices = topic.event("clear", json!({})).into_iter().collect();
+        let notices = topic.event("clear", || Some(json!({}))).into_iter().collect();
         self.operate_notify(notices, |c, name, _, _| clear(c, name))
             .await
     }

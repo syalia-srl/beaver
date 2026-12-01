@@ -329,7 +329,7 @@ impl Vectors {
         let options = self.options.clone();
         let notices = self
             .topic()
-            .event("set", json!({"id": &id}))
+            .event("set", || Some(json!({"id": &id})))
             .into_iter()
             .collect();
         self.operate_notify(notices, move |c, name, _| {
@@ -445,7 +445,7 @@ impl Vectors {
         let fallback = self.options.metric;
         let notices = self
             .topic()
-            .event("delete", json!({"id": &wanted}))
+            .event("delete", || Some(json!({"id": &wanted})))
             .into_iter()
             .collect();
         self.operate_notify(notices, move |c, name, _| {

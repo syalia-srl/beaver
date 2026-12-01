@@ -101,10 +101,9 @@ impl Graph {
     ) -> Result<()> {
         let notices = self
             .topic()
-            .event(
-                "link",
-                json!({"source": &source, "target": &target, "label": &label}),
-            )
+            .event("link", || {
+                Some(json!({"source": &source, "target": &target, "label": &label}))
+            })
             .into_iter()
             .collect();
         self.operate_notify(notices, move |c, name, _| {
@@ -118,10 +117,9 @@ impl Graph {
         let (source, target, label) = (source.to_owned(), target.to_owned(), label.to_owned());
         let notices = self
             .topic()
-            .event(
-                "unlink",
-                json!({"source": &source, "target": &target, "label": &label}),
-            )
+            .event("unlink", || {
+                Some(json!({"source": &source, "target": &target, "label": &label}))
+            })
             .into_iter()
             .collect();
         self.operate_notify(notices, move |c, name, _| {

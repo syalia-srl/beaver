@@ -104,7 +104,7 @@ impl Docs {
     /// Store or replace one document and rebuild its index rows. The body must
     /// be one JSON value; the text is stored verbatim, as the host wrote it.
     pub async fn index_raw(&self, id: String, body: String, fts: bool, fuzzy: bool) -> Result<()> {
-        let notices = self.topic().event("index", json!({})).into_iter().collect();
+        let notices = self.topic().event("index", || Some(json!({}))).into_iter().collect();
         self.operate_notify(notices, move |c, name, _| {
             insert_document(c, name, &id, &body, fts, fuzzy)
         })
@@ -188,7 +188,7 @@ impl Docs {
         let wanted = id.to_owned();
         let notices = self
             .topic()
-            .event("drop", json!({"target": target}))
+            .event("drop", || Some(json!({"target": target})))
             .into_iter()
             .collect();
         self.operate_notify(notices, move |c, name, _| {

@@ -152,7 +152,7 @@ impl List {
     pub async fn set(&self, index: i64, value: Value) -> Result<()> {
         let notices = self
             .topic()
-            .event("set", json!({"index": index}))
+            .event("set", || Some(json!({"index": index})))
             .into_iter()
             .collect();
         self.operate_notify(notices, move |c, name, _| {
@@ -169,7 +169,7 @@ impl List {
     pub async fn delete(&self, index: i64) -> Result<()> {
         let notices = self
             .topic()
-            .event("del", json!({"index": index}))
+            .event("del", || Some(json!({"index": index})))
             .into_iter()
             .collect();
         self.operate_notify(notices, move |c, name, _| {
@@ -192,14 +192,14 @@ impl List {
     }
 
     pub async fn push(&self, value: Value) -> Result<()> {
-        let notices = self.topic().event("push", json!({})).into_iter().collect();
+        let notices = self.topic().event("push", || Some(json!({}))).into_iter().collect();
         self.write_end(vec![value], vec![], notices).await
     }
 
     pub async fn prepend(&self, value: Value) -> Result<()> {
         let notices = self
             .topic()
-            .event("prepend", json!({}))
+            .event("prepend", || Some(json!({})))
             .into_iter()
             .collect();
         self.write_end(vec![], vec![value], notices).await
@@ -211,9 +211,9 @@ impl List {
         // 2.5's insert delegating to prepend()/push() emitted that event too,
         // and its own insert event afterwards. Both writes share this
         // transaction, so a rollback removes both.
-        let prepend = topic.event("prepend", json!({}));
-        let push = topic.event("push", json!({}));
-        let insert_event = topic.event("insert", json!({"index": index}));
+        let prepend = topic.event("prepend", || Some(json!({})));
+        let push = topic.event("push", || Some(json!({})));
+        let insert_event = topic.event("insert", || Some(json!({"index": index})));
         let name = self.name.clone();
         self.owner
             .operate_notifying(active, move |c, flag| {
@@ -236,12 +236,12 @@ impl List {
     }
 
     pub async fn pop(&self) -> Result<Option<Value>> {
-        let notices = self.topic().event("pop", json!({})).into_iter().collect();
+        let notices = self.topic().event("pop", || Some(json!({}))).into_iter().collect();
         self.remove_end(true, notices).await
     }
 
     pub async fn deque(&self) -> Result<Option<Value>> {
-        let notices = self.topic().event("deque", json!({})).into_iter().collect();
+        let notices = self.topic().event("deque", || Some(json!({}))).into_iter().collect();
         self.remove_end(false, notices).await
     }
 
@@ -262,7 +262,7 @@ impl List {
     }
 
     pub async fn clear(&self) -> Result<()> {
-        let notices = self.topic().event("clear", json!({})).into_iter().collect();
+        let notices = self.topic().event("clear", || Some(json!({}))).into_iter().collect();
         self.operate_notify(notices, |c, name, _| clear(c, name))
             .await
     }
