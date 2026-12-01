@@ -1,0 +1,103 @@
+<SITE>/lib/python/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+........................................................................ [ 19%]
+........................................................................ [ 38%]
+........................................................................ [ 57%]
+........................................................................ [ 76%]
+........................................................................ [ 95%]
+................                                                         [100%]
+=============================== warnings summary ===============================
+<SITE>/lib/python/site-packages/_pytest/config/__init__.py:1636
+  <SITE>/lib/python/site-packages/_pytest/config/__init__.py:1636: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+tests/unit/test_field_indexing.py::test_extract_path_flat
+  tests/unit/test_field_indexing.py:45: PytestWarning: The test <Function test_extract_path_flat> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_extract_path_flat():
+
+tests/unit/test_field_indexing.py::test_extract_path_nested
+  tests/unit/test_field_indexing.py:50: PytestWarning: The test <Function test_extract_path_nested> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_extract_path_nested():
+
+tests/unit/test_field_indexing.py::test_extract_path_absent_field_is_not_found
+  tests/unit/test_field_indexing.py:55: PytestWarning: The test <Function test_extract_path_absent_field_is_not_found> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_extract_path_absent_field_is_not_found():
+
+tests/unit/test_field_indexing.py::test_extract_path_through_none_is_not_found
+  tests/unit/test_field_indexing.py:60: PytestWarning: The test <Function test_extract_path_through_none_is_not_found> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_extract_path_through_none_is_not_found():
+
+tests/unit/test_field_indexing.py::test_extract_path_on_plain_dict
+  tests/unit/test_field_indexing.py:65: PytestWarning: The test <Function test_extract_path_on_plain_dict> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_extract_path_on_plain_dict():
+
+tests/unit/test_field_indexing.py::test_normalize_str_has_no_numeric_form
+  tests/unit/test_field_indexing.py:69: PytestWarning: The test <Function test_normalize_str_has_no_numeric_form> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_normalize_str_has_no_numeric_form():
+
+tests/unit/test_field_indexing.py::test_normalize_int_fills_both
+  tests/unit/test_field_indexing.py:73: PytestWarning: The test <Function test_normalize_int_fills_both> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_normalize_int_fills_both():
+
+tests/unit/test_field_indexing.py::test_normalize_bool_fills_both
+  tests/unit/test_field_indexing.py:77: PytestWarning: The test <Function test_normalize_bool_fills_both> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_normalize_bool_fills_both():
+
+tests/unit/test_field_indexing.py::test_normalize_none_is_a_real_indexable_null
+  tests/unit/test_field_indexing.py:81: PytestWarning: The test <Function test_normalize_none_is_a_real_indexable_null> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_normalize_none_is_a_real_indexable_null():
+
+tests/unit/test_field_indexing.py::test_normalize_rejects_non_scalar
+  tests/unit/test_field_indexing.py:85: PytestWarning: The test <Function test_normalize_rejects_non_scalar> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_normalize_rejects_non_scalar():
+
+tests/unit/test_field_indexing.py::test_compile_scan_filters_emits_json_extract_clauses
+  tests/unit/test_field_indexing.py:258: PytestWarning: The test <Function test_compile_scan_filters_emits_json_extract_clauses> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_compile_scan_filters_emits_json_extract_clauses():
+
+tests/unit/test_field_indexing.py::test_compile_scan_filters_supports_nested_paths
+  tests/unit/test_field_indexing.py:269: PytestWarning: The test <Function test_compile_scan_filters_supports_nested_paths> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_compile_scan_filters_supports_nested_paths():
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.3-final-0 ________________
+
+Name                      Stmts   Miss  Cover
+---------------------------------------------
+beaver/__init__.py           13      0   100%
+beaver/_fracdex.py           21      0   100%
+beaver/api.py                19      0   100%
+beaver/blobs.py             124     12    90%
+beaver/bridge.py             88     14    84%
+beaver/cache.py             143    100    30%
+beaver/channels.py           95      9    91%
+beaver/cli/__init__.py        0      0   100%
+beaver/cli/discovery.py     130     15    88%
+beaver/cli/main.py           61     29    52%
+beaver/client.py            249     17    93%
+beaver/core.py              377     30    92%
+beaver/dicts.py             224     17    92%
+beaver/docs.py              320     45    86%
+beaver/errors.py             26      1    96%
+beaver/events.py             58      1    98%
+beaver/graphs.py             64      5    92%
+beaver/indexing.py          107      0   100%
+beaver/interfaces.py        108      0   100%
+beaver/lists.py             229     18    92%
+beaver/locks.py              88      5    94%
+beaver/logs.py              187     13    93%
+beaver/manager.py            90      8    91%
+beaver/migrate.py           271     34    87%
+beaver/queries.py            41      7    83%
+beaver/queues.py            103      7    93%
+beaver/security.py           67      9    87%
+beaver/server.py            103      3    97%
+beaver/sketches.py          172      8    95%
+beaver/vectors.py           183     25    86%
+---------------------------------------------
+TOTAL                      3761    432    89%
+376 passed, 13 warnings in 70.47s (0:01:10)

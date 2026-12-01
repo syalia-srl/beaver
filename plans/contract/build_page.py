@@ -1,0 +1,763 @@
+"""Render the release-contract page from the manifest and curated notes.
+
+The prose template lives in ``page_body.html``. Every row that names a public
+operation is generated here with a ``data-op`` equal to the manifest ID, plus
+``data-path``, ``data-test`` and ``data-status``. ``inventory.py --check-html``
+proves those four attributes, and the surface counts, match the manifest.
+"""
+
+from __future__ import annotations
+
+import ast
+import html
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+import inventory  # noqa: E402
+
+SPIKE = ROOT / "spike/dict"
+
+TX_READ = {
+    "get",
+    "fetch",
+    "count",
+    "contains",
+    "keys",
+    "values",
+    "items",
+    "peek",
+    "range",
+    "indexes",
+    "explain",
+    "linked",
+    "children",
+    "parents",
+    "edges",
+    "is_system",
+    "query",
+    "search",
+    "near",
+    "history",
+    "listen",
+    "live",
+    "name",
+    "stats",
+    "config",
+    "locked",
+    "read_only",
+    "connection",
+    "cache",
+}
+TX_OVERRIDE = {
+    ("queue", "get"): "W (pop)",
+    ("list", "pop"): "W (pop)",
+    ("list", "deque"): "W (pop)",
+    ("list", "get"): "R",
+    ("docs", "query"): "R",
+    ("lock", "acquire"): "W (lock row)",
+    ("lock", "release"): "W (lock row)",
+    ("lock", "renew"): "W (lock row)",
+    ("lock", "clear"): "W (lock row)",
+    ("events", "attach"): "R (registry)",
+    ("events", "detach"): "R (registry)",
+    ("events", "emit"): "W (channel)",
+    ("channel", "listen"): "R (stream)",
+    ("log", "live"): "R (stream)",
+    ("dict", "batched"): "W (batch tx)",
+    ("list", "batched"): "W (batch tx)",
+    ("log", "batched"): "W (batch tx)",
+    ("blob", "batched"): "W (batch tx)",
+    ("docs", "batched"): "W (batch tx)",
+    ("sketch", "batched"): "W (batch tx)",
+    ("dict", "load"): "W (tx)",
+    ("list", "load"): "W (tx)",
+    ("queue", "load"): "W (tx)",
+    ("log", "load"): "W (tx)",
+    ("blob", "load"): "W (tx)",
+    ("docs", "load"): "W (tx)",
+}
+
+# 2.5 operation -> Rust implementation name(s). None means no counterpart.
+RUST = {
+    "dict": dict(
+        is_system=None,
+        set="set",
+        get="get",
+        delete="delete",
+        fetch="fetch",
+        pop="pop",
+        count="count",
+        contains="contains",
+        clear="clear",
+        keys="keys",
+        values="values",
+        items="items",
+        dump=None,
+        load=None,
+        batched="set_batch",
+    ),
+    "list": dict(
+        dump="dump",
+        load="load",
+        batched="batched / write_batch",
+        count="count",
+        get="get / get_slice",
+        set="set",
+        delete="delete",
+        contains="contains",
+        push="push",
+        prepend="prepend",
+        insert="insert",
+        pop="pop",
+        deque="deque",
+        clear="clear",
+    ),
+    "queue": dict(
+        put="put / put_raw",
+        peek="peek",
+        get="get",
+        count="count",
+        clear="clear",
+        dump="dump",
+        load="load",
+    ),
+    "log": dict(
+        log="append / append_at",
+        range="range",
+        indexes="indexes",
+        explain="explain",
+        reindex="reindex",
+        live="live / next_live",
+        count="count",
+        clear="clear",
+        dump="dump",
+        load="load",
+        batched="append_batch",
+    ),
+    "blob": dict(
+        put="put_raw",
+        fetch="fetch_raw",
+        get="get",
+        set="set_raw",
+        delete="delete",
+        count="count",
+        contains="contains",
+        clear="clear",
+        keys="keys",
+        items="items",
+        dump="dump",
+        load="load",
+        batched="batched (wrapper)",
+    ),
+    "docs": dict(
+        index="index_raw",
+        get="get_raw",
+        get_many="get_many_raw",
+        drop="drop",
+        query="query_raw",
+        search="query_raw",
+        count="count",
+        clear="clear",
+        dump="dump",
+        load="load",
+        batched="index_many_raw",
+    ),
+    "vectors": dict(
+        set="set", get="get", delete="delete", near="near", count="count", clear="clear"
+    ),
+    "sketch": dict(
+        add="add", contains="contains", count="count", batched="add_many", clear="clear"
+    ),
+    "graph": {},
+    "channel": {},
+    "lock": {},
+    "events": {},
+}
+
+# Contracts that changed. The first token is the status shown in the page.
+DIFF = {
+    "dict.load": "diff: atomic import; 2.5 writes row by row (probe: 2.5 keeps 1 of 2 rows, 3.0 keeps 0)",
+    "list.load": "diff: atomic import; 2.5 is row by row",
+    "queue.load": "diff: atomic import; 2.5 is row by row",
+    "log.load": "diff: atomic import with timestamps preserved; 2.5 is row by row",
+    "blob.load": "diff: atomic import; every record must carry a payload",
+    "docs.load": "diff: atomic import; every record needs id and body",
+    "vectors.get": "diff: 3.0 Python returns list[float]; 2.5 returns VectorItem",
+    "vectors.near": "diff: 3.0 returns (list[VectorHit], dict); 2.5 returns list[VectorItem]; browser returns hits",
+    "docs.query": "part: browser has search() but no fluent query()",
+    "dict.is_system": "part: method on 2.5, absent from the 3.0 Python surface",
+    "sketch.contains": "same name; 3.0 adds cached= keyword",
+    "queue.get": "same shape; 3.0 timeout is a float in Python",
+}
+
+PROBE_NOTE = {
+    "dict.get": "KeyError (missing)",
+    "vectors.get": "KeyError (missing)",
+    "vectors.near": "2.5 returns [] for an unknown collection, ValueError on a wrong dimension; 3.0 raises KeyError for an unknown collection",
+    "sketch.count": "0 on missing/empty",
+    "sketch.clear": "None on missing/empty",
+    "queue.get": "TimeoutError when block=True and the timeout expires",
+    "lock.acquire": "False on timeout; True when acquired",
+    "lock.renew": "False unless this instance acquired the lock",
+}
+
+DATA = inventory.build()
+
+
+def esc(value) -> str:
+    return html.escape(str(value), quote=True)
+
+
+def attrs(row: dict) -> str:
+    extra = ""
+    if "signature" in row:
+        extra = f' data-sig="{esc(row["signature"])}"'
+    return (
+        f'data-op="{esc(row["id"])}" data-path="{esc(row["source_path"])}" '
+        f'data-test="{esc(row["test_id"])}" data-status="{esc(row["status"])}"'
+        f"{extra}"
+    )
+
+
+def source(row: dict) -> str:
+    return f'<code>{esc(row["path"])}:{row.get("line", 0)}</code>'
+
+
+def status_tag(status: str) -> str:
+    if status == "executed":
+        return '<span class="tag e">E</span> executed'
+    if status == "enumerated":
+        return '<span class="tag n">N</span> enumerated'
+    return '<span class="tag p">P</span> planned'
+
+
+def evidence(row: dict) -> str:
+    return (
+        f'<a href="#s11"><code>{esc(row["test_id"])}</code></a>'
+        f'<div class="note">{status_tag(row["status"])} · {esc(row["proof"])}</div>'
+    )
+
+
+def returns_cell(row: dict) -> str:
+    value = row["returns"]
+    cls = "ret unannotated" if value == "unannotated" else "ret"
+    cell = f'<span class="{cls}">{esc(value)}</span>'
+    if row.get("returns_note"):
+        cell += f'<div class="note">{esc(row["returns_note"])}</div>'
+    return cell
+
+
+def _py30() -> dict[str, dict[str, dict]]:
+    files = {
+        "dict": (SPIKE / "python/beaver_spike/__init__.py", "AsyncBeaverDict"),
+        "list": (SPIKE / "python/beaver_spike/lists.py", "AsyncBeaverList"),
+        "queue": (SPIKE / "python/beaver_spike/queues.py", "AsyncBeaverQueue"),
+        "log": (SPIKE / "python/beaver_spike/logs.py", "AsyncBeaverLog"),
+        "blob": (SPIKE / "python/beaver_spike/blobs.py", "AsyncBeaverBlob"),
+        "docs": (SPIKE / "python/beaver_spike/docs.py", "AsyncBeaverDocuments"),
+        "vectors": (SPIKE / "python/beaver_spike/vectors.py", "AsyncBeaverVectors"),
+        "sketch": (SPIKE / "python/beaver_spike/sketches.py", "AsyncBeaverSketch"),
+    }
+    out: dict[str, dict[str, dict]] = {}
+    for manager, (path, cls_name) in files.items():
+        tree = ast.parse(path.read_text())
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and node.name == cls_name:
+                out[manager] = {
+                    item.name: {
+                        "signature": ast.unparse(item.args),
+                        "returns": (
+                            ast.unparse(item.returns) if item.returns else "unannotated"
+                        ),
+                    }
+                    for item in node.body
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and not item.name.startswith("_")
+                }
+    return out
+
+
+def _wire() -> dict[tuple[str, str], dict]:
+    return {
+        (row["manager"], row["operation"]): row for row in inventory.server_operations()
+    }
+
+
+def _status(value: str | None, *, missing: str = "—") -> str:
+    if not value:
+        return f'<span class="st no">{missing}</span>'
+    return f'<span class="st ok">{esc(value)}</span>'
+
+
+def _rows(surface: str) -> list[dict]:
+    return [row for row in DATA["rows"] if row["surface"] == surface]
+
+
+def manager_rows() -> str:
+    ops = _rows("manager")
+    py30 = _py30()
+    js30 = DATA["js"]["names"]
+    wire = _wire()
+    out = []
+    for manager in inventory.MANAGER_MODULES:
+        rows = [r for r in ops if r["manager"] == manager]
+        out.append(f'<h3 id="m-{manager}">{manager} · {len(rows)} operations</h3>')
+        out.append(
+            '<table class="matrix"><thead><tr><th>ID / source</th><th>Operation · 2.5 signature → return</th>'
+            "<th>Raises in source / probe</th><th>TX</th><th>Wire / CLI</th>"
+            "<th>3.0 Python</th><th>Browser</th><th>Rust</th><th>Test ID / status</th></tr></thead><tbody>"
+        )
+        for row in rows:
+            name = row["name"]
+            opkey = f"{manager}.{name}"
+            tx = TX_OVERRIDE.get((manager, name)) or ("R" if name in TX_READ else "W")
+            meta = row["meta"]
+            if meta["wire"] == "none":
+                if meta["local_only"]:
+                    wire_cell = (
+                        f'<span class="st local">local only</span>'
+                        f'<div class="note">{esc(meta["local_only"])}</div>'
+                    )
+                else:
+                    if manager in {"graph", "channel", "lock", "events"}:
+                        reason = (
+                            "local by design (C2): retained and public, no 2.5 "
+                            "wire route; local-only in every 3.0 lane"
+                        )
+                    elif manager in {"blob", "docs", "vectors"}:
+                        reason = (
+                            "not a 2.5 wire operation (C14): ordinary data "
+                            "operation; required in all three 3.0 async clients "
+                            "(Python, browser, Rust)"
+                        )
+                    elif name == "is_system":
+                        reason = (
+                            "local introspection (C14): never a 2.5 wire "
+                            "operation; not an ordinary data operation"
+                        )
+                    else:
+                        reason = "no decorator; decision missing"
+                    wire_cell = (
+                        '<span class="st no">none</span>'
+                        f'<div class="note">{esc(reason)}</div>'
+                    )
+            else:
+                route = wire.get((manager, name))
+                wire_cell = (
+                    f'<span class="ret">{esc(route["method"])}</span> '
+                    f'<code>{esc(route["route"])}</code>'
+                    if route
+                    else ""
+                )
+            py = py30.get(manager, {}).get(name)
+            if py:
+                py_cell = _status("yes")
+                if opkey in DIFF:
+                    py_cell += f'<div class="note">{esc(DIFF[opkey])}</div>'
+            else:
+                py_cell = _status(None, missing="not ported")
+            js = js30.get(manager, [])
+            if name in js:
+                js_cell = _status("yes")
+                if opkey in DIFF:
+                    js_cell += f'<div class="note">{esc(DIFF[opkey])}</div>'
+            else:
+                js_cell = _status(None, missing="absent")
+            rust = RUST.get(manager, {}).get(name)
+            rust_cell = _status(rust) if rust else _status(None, missing="absent")
+            raises = ", ".join(row["raises"]) if row["raises"] else ""
+            note = PROBE_NOTE.get(opkey, "")
+            err_cell = (
+                f'<span class="err">{esc(raises)}</span>'
+                if raises
+                else '<span class="note">—</span>'
+            )
+            if note:
+                err_cell += f'<div class="note">{esc(note)}</div>'
+            out.append(
+                f'<tr {attrs(row)}><td><code>{esc(row["id"])}</code>'
+                f'<div class="note">{source(row)}</div></td>'
+                f'<td><code>{esc(name)}({esc(row["signature"])})</code> → '
+                f"{returns_cell(row)}</td>"
+                f'<td>{err_cell}</td><td><span class="st">{esc(tx)}</span></td>'
+                f"<td>{wire_cell}</td><td>{py_cell}</td><td>{js_cell}</td>"
+                f"<td>{rust_cell}</td><td>{evidence(row)}</td></tr>"
+            )
+        out.append("</tbody></table>")
+    return "\n".join(out)
+
+
+def base_rows() -> str:
+    out = [
+        "<table><thead><tr><th>ID / source</th><th>Inherited operation</th><th>Kind</th>"
+        "<th>Signature → return</th><th>Inherited by</th><th>Test ID / status</th></tr></thead><tbody>"
+    ]
+    for row in _rows("base"):
+        out.append(
+            f'<tr {attrs(row)}><td><code>{esc(row["id"])}</code>'
+            f'<div class="note">{source(row)}</div></td>'
+            f'<td><code>{esc(row["name"])}</code></td><td>{esc(row["kind"])}</td>'
+            f'<td><code>{esc(row["signature"])}</code> → {returns_cell(row)}</td>'
+            f'<td>{len(row["inherited_by"])} managers: '
+            f'<code>{esc(", ".join(row["inherited_by"]))}</code></td>'
+            f"<td>{evidence(row)}</td></tr>"
+        )
+    out.append("</tbody></table>")
+    return "\n".join(out)
+
+
+def batch_rows() -> str:
+    out = [
+        "<table><thead><tr><th>ID / source</th><th>Batch scope</th><th>Manager</th>"
+        "<th>Public methods</th><th>Magic</th><th>Returned by</th><th>Test ID / status</th></tr></thead><tbody>"
+    ]
+    for row in _rows("batch"):
+        out.append(
+            f'<tr {attrs(row)}><td><code>{esc(row["id"])}</code>'
+            f'<div class="note">{source(row)}</div></td>'
+            f'<td><code>{esc(row["name"])}</code></td>'
+            f'<td>{esc(row["manager"])}</td><td><code>{esc(row["methods"])}</code></td>'
+            f'<td><code>{esc(", ".join(row["magic"]))}</code></td>'
+            f'<td><code>{esc(row["returned_by"])}</code></td>'
+            f"<td>{evidence(row)}</td></tr>"
+        )
+    out.append("</tbody></table>")
+    return "\n".join(out)
+
+
+def magic_rows() -> str:
+    out = [
+        "<table><thead><tr><th>ID / source</th><th>Idiom</th><th>Methods</th>"
+        "<th>Why it is public</th><th>Used by</th><th>Test ID / status</th></tr></thead><tbody>"
+    ]
+    for row in _rows("magic"):
+        out.append(
+            f'<tr {attrs(row)}><td><code>{esc(row["id"])}</code>'
+            f'<div class="note">{source(row)}</div></td>'
+            f'<td><code>{esc(row["class"])}</code></td>'
+            f'<td><code>{esc(", ".join(row["methods"]))}</code></td>'
+            f'<td>{esc(row["purpose"])}</td><td>{esc(row["used_by"])}</td>'
+            f"<td>{evidence(row)}</td></tr>"
+        )
+    out.append("</tbody></table>")
+    return "\n".join(out)
+
+
+def db_rows() -> str:
+    rows = _rows("db")
+    out = []
+    for cls in ("AsyncBeaverDB", "BeaverDB"):
+        subset = [r for r in rows if r["class"] == cls]
+        out.append(
+            f"<h3>{cls} · {len(subset)} public members</h3><table><thead><tr>"
+            "<th>ID / source</th><th>Member</th><th>Kind</th><th>Returns</th>"
+            "<th>Contract</th><th>Test ID / status</th></tr></thead><tbody>"
+        )
+        for row in subset:
+            note = {
+                "singleton": "cache key includes kwargs in 2.5; issue #43 covers the stale hit",
+                "pubsub_engine": "lazy shared engine; channel.listen depends on it",
+                "indexes": "aggregate log index report",
+                "cache": "returns `DummyCache.singleton()`; source is a stub",
+            }.get(row["name"], "")
+            out.append(
+                f'<tr {attrs(row)}><td><code>{esc(row["id"])}</code>'
+                f'<div class="note">{source(row)}</div></td>'
+                f'<td><code>{esc(row["name"])}({esc(row["signature"])})</code></td>'
+                f'<td>{esc(row["kind"])}</td><td>{returns_cell(row)}</td>'
+                f"<td>{esc(note)}</td><td>{evidence(row)}</td></tr>"
+            )
+        out.append("</tbody></table>")
+    return "\n".join(out)
+
+
+def client_rows() -> str:
+    rows = _rows("client")
+    classes = []
+    for row in rows:
+        if row["class"] not in classes:
+            classes.append(row["class"])
+    out = []
+    for cls in classes:
+        subset = [r for r in rows if r["class"] == cls]
+        out.append(
+            f"<h3>{cls} · {len(subset)} public members</h3><table><thead><tr>"
+            "<th>ID / source</th><th>Member</th><th>Kind</th><th>Raises</th>"
+            "<th>Test ID / status</th></tr></thead><tbody>"
+        )
+        for row in subset:
+            out.append(
+                f'<tr {attrs(row)}><td><code>{esc(row["id"])}</code>'
+                f'<div class="note">{source(row)}</div></td>'
+                f'<td><code>{esc(row["name"])}({esc(row["signature"])})</code></td>'
+                f'<td>{esc(row["kind"])}</td>'
+                f'<td class="err">{esc(", ".join(row["raises"]))}</td>'
+                f"<td>{evidence(row)}</td></tr>"
+            )
+        out.append("</tbody></table>")
+    return "\n".join(out)
+
+
+def export_rows() -> str:
+    out = [
+        "<table><thead><tr><th>ID / source</th><th>Export</th><th>Contract</th>"
+        "<th>Test ID / status</th></tr></thead><tbody>"
+    ]
+    notes = {
+        "connect": "local path → BeaverDB; http(s) → BeaverClient; sync=False → async",
+        "Secret": "PBKDF2 password value type; JSON as {hash,salt}; 3.0 must keep it",
+        "q": "dotted-path filter DSL; Query.__getattr__ builds Filter",
+        "Document": "pydantic document value with id + body",
+        "Event": "event value with event + payload",
+        "BeaverReadOnlyError": "write attempted on read_only=True",
+        "BeaverLegacySchemaError": "1.x tables present; migrate, never open",
+        "BeaverIncompatibleSchemaError": "user_version or application_id refused",
+        "BeaverRemoteError": "remote call failed",
+        "LocalOnlyError": "local-only operation attempted over the wire",
+        "TransactionTimeoutError": "transaction lock timed out",
+        "AsyncBeaverDB": "async engine",
+        "BeaverDB": "sync portal facade",
+    }
+    for row in _rows("export"):
+        out.append(
+            f'<tr {attrs(row)}><td><code>{esc(row["id"])}</code>'
+            f'<div class="note">{source(row)}</div></td>'
+            f'<td><code>{esc(row["name"])}</code></td>'
+            f'<td>{esc(notes.get(row["name"], ""))}</td>'
+            f"<td>{evidence(row)}</td></tr>"
+        )
+    out.append("</tbody></table>")
+    return "\n".join(out)
+
+
+def helper_rows() -> str:
+    out = [
+        "<table><thead><tr><th>ID / source</th><th>Helper</th><th>Signature</th>"
+        "<th>Contract</th><th>Test ID / status</th></tr></thead><tbody>"
+    ]
+    for row in _rows("helper"):
+        out.append(
+            f'<tr {attrs(row)}><td><code>{esc(row["id"])}</code>'
+            f'<div class="note">{source(row)}</div></td>'
+            f'<td><code>{esc(row["name"])}</code></td>'
+            f'<td><code>{esc(row["signature"])}</code> → {returns_cell(row)}</td>'
+            f"<td>{esc(row['purpose'])}</td><td>{evidence(row)}</td></tr>"
+        )
+    out.append("</tbody></table>")
+    return "\n".join(out)
+
+
+def constant_rows() -> str:
+    out = [
+        "<table><thead><tr><th>ID / source</th><th>Constant</th><th>Value</th>"
+        "<th>Contract</th><th>Test ID / status</th></tr></thead><tbody>"
+    ]
+    notes = {
+        "BEAVER_DB_VERSION": "1; bumping it makes old readers refuse the file",
+        "LEGACY_1X_TABLES": "the 1.x table names refused by the 2.5 and 3.0 openers",
+    }
+    for row in _rows("constant"):
+        out.append(
+            f'<tr {attrs(row)}><td><code>{esc(row["id"])}</code>'
+            f'<div class="note">{source(row)}</div></td>'
+            f'<td><code>{esc(row["name"])}</code></td>'
+            f'<td><code>{esc(row["value"])}</code></td>'
+            f'<td>{esc(notes.get(row["name"], ""))}</td>'
+            f"<td>{evidence(row)}</td></tr>"
+        )
+    out.append("</tbody></table>")
+    return "\n".join(out)
+
+
+def protocol_rows() -> str:
+    out = [
+        "<table><thead><tr><th>ID / source</th><th>Protocol</th><th>Members</th>"
+        "<th>Count</th><th>Test ID / status</th></tr></thead><tbody>"
+    ]
+    for row in _rows("protocol"):
+        out.append(
+            f'<tr {attrs(row)}><td><code>{esc(row["id"])}</code>'
+            f'<div class="note">{source(row)}</div></td>'
+            f'<td><code>{esc(row["name"])}</code></td>'
+            f'<td><code>{esc(", ".join(row["members"]))}</code></td>'
+            f'<td>{row["member_count"]}</td><td>{evidence(row)}</td></tr>'
+        )
+    out.append("</tbody></table>")
+    return "\n".join(out)
+
+
+def nested_rows() -> str:
+    out = [
+        "<table><thead><tr><th>ID / source</th><th>Type</th><th>Module</th>"
+        "<th>Public members</th><th>Magic</th><th>Count</th>"
+        "<th>Test ID / status</th></tr></thead><tbody>"
+    ]
+    for row in _rows("nested"):
+        members = ", ".join(row["members"]) or "—"
+        magic = ", ".join(row["magic"]) or "—"
+        out.append(
+            f'<tr {attrs(row)}><td><code>{esc(row["id"])}</code>'
+            f'<div class="note">{source(row)}</div></td>'
+            f'<td><code>{esc(row["name"])}</code></td>'
+            f'<td><code>{esc(row["path"])}</code></td>'
+            f"<td><code>{esc(members)}</code></td>"
+            f'<td><code>{esc(magic)}</code></td><td>{row["member_count"]}</td>'
+            f"<td>{evidence(row)}</td></tr>"
+        )
+    out.append("</tbody></table>")
+    return "\n".join(out)
+
+
+def wire_rows() -> str:
+    out = [
+        '<table class="matrix"><thead><tr><th>ID / source</th><th>Method</th>'
+        "<th>Path</th><th>Manager op</th><th>CLI</th><th>Body</th>"
+        "<th>Test ID / status</th></tr></thead><tbody>"
+    ]
+    for row in _rows("wire"):
+        cli = f'beaver {row["manager"]} {row["cli_name"]}'
+        out.append(
+            f'<tr {attrs(row)}><td><code>{esc(row["id"])}</code>'
+            f'<div class="note">{source(row)}</div></td>'
+            f'<td>{esc(row["method"])}</td><td><code>{esc(row["route"])}</code></td>'
+            f'<td><code>{esc(row["manager"])}.{esc(row["operation"])}</code></td>'
+            f'<td><code>{esc(cli)}</code></td><td>{esc(row["body_param"] or "—")}</td>'
+            f"<td>{evidence(row)}</td></tr>"
+        )
+    out.append("</tbody></table>")
+    return "\n".join(out)
+
+
+def cli_rows() -> str:
+    out = [
+        '<table class="matrix"><thead><tr><th>ID / source</th><th>Invocation</th>'
+        "<th>Contract</th><th>Test ID / status</th></tr></thead><tbody>"
+    ]
+    notes = {
+        "serve": "--db, --host, --port, --api-key; boots uvicorn",
+        "migrate": "source argument, --output/-o, --dry-run; writes a new file, never the source",
+    }
+    for row in _rows("cli"):
+        out.append(
+            f'<tr {attrs(row)}><td><code>{esc(row["id"])}</code>'
+            f'<div class="note">{source(row)}</div></td>'
+            f'<td><code>{esc(row["invocation"])}</code></td>'
+            f'<td>{esc(notes.get(row["command"], "generated from @expose; JSON value or - for stdin"))}</td>'
+            f"<td>{evidence(row)}</td></tr>"
+        )
+    out.append("</tbody></table>")
+    return "\n".join(out)
+
+
+def additions() -> str:
+    base = {
+        m: {r["name"] for r in inventory.manager_ops() if r["manager"] == m}
+        for m in inventory.MANAGER_MODULES
+    }
+    py30 = _py30()
+    out = []
+    total = 0
+    for manager in (
+        "dict",
+        "list",
+        "queue",
+        "log",
+        "blob",
+        "docs",
+        "vectors",
+        "sketch",
+    ):
+        new = sorted(set(py30.get(manager, {})) - base[manager])
+        total += len(new)
+        out.append(
+            f"<tr><td>{manager}</td><td>{len(new)}</td>"
+            f"<td><code>{esc(', '.join(new) or '—')}</code></td></tr>"
+        )
+    out.append(
+        f"<tr><td><strong>total</strong></td><td><strong>{total}</strong></td>"
+        f"<td>{total} manager additions over the 82-operation eight-modality baseline, "
+        "plus <code>AsyncBeaverDB.synchronous</code>, a database method, for "
+        f"{total + 1} additions over 82</td></tr>"
+    )
+    return "\n".join(out)
+
+
+def render() -> str:
+    template = (HERE / "page_body.html").read_text()
+    css = (HERE / "page.css").read_text()
+    counts = DATA["counts"]
+    lock = inventory.locked_pair()
+    values = {
+        "MANAGER_ROWS": manager_rows(),
+        "BASE_ROWS": base_rows(),
+        "BATCH_ROWS": batch_rows(),
+        "MAGIC_ROWS": magic_rows(),
+        "DB_ROWS": db_rows(),
+        "CLIENT_ROWS": client_rows(),
+        "EXPORT_ROWS": export_rows(),
+        "PROTOCOL_ROWS": protocol_rows(),
+        "HELPER_ROWS": helper_rows(),
+        "CONSTANT_ROWS": constant_rows(),
+        "NESTED_ROWS": nested_rows(),
+        "WIRE_ROWS": wire_rows(),
+        "CLI_ROWS": cli_rows(),
+        "ADDITIONS": additions(),
+        "SURFACE_COUNTS": html.escape(json.dumps(counts, sort_keys=True), quote=True),
+        "ROW_COUNT": str(counts["rows"]),
+        "EXECUTED_COUNT": str(counts["executed"]),
+        "ENUMERATED_COUNT": str(counts["enumerated"]),
+        "PLANNED_COUNT": str(counts["planned"]),
+        "MANAGER_COUNT": str(counts["manager_ops"]),
+        "BASE_COUNT": str(counts["base_ops"]),
+        "BATCH_COUNT": str(counts["batch_classes"]),
+        "MAGIC_COUNT": str(counts["magic"]),
+        "NESTED_COUNT": str(counts["nested_types"]),
+        "HELPER_COUNT": str(counts["helpers"]),
+        "CONSTANT_COUNT": str(counts["constants"]),
+        "CLIENT_COUNT": str(counts["client"]),
+        "PROTOCOL_COUNT": str(counts["protocols"]),
+        "PROTOCOL_MEMBERS": str(counts["protocol_members"]),
+        "WIRE_COUNT": str(counts["wire_operations"]),
+        "WIRE_PATHS": str(counts["wire_paths"]),
+        "CLI_COUNT": str(counts["cli_commands"]),
+        "JS_TOTAL": str(counts["js_total"]),
+        "JS_SYMBOL": str(counts["js_symbol_iterators"]),
+        "RUST_MANAGER": str(counts["rust"]["manager"]),
+        "RUST_FACTORY": str(counts["rust"]["factory"]),
+        "RUST_HELPER": str(counts["rust"]["helper"]),
+        "RUST_TOTAL": str(counts["rust"]["total"]),
+        "RUST_CFG": str(counts["rust"]["cfg"]),
+        "LOCK_FASTAPI": lock["fastapi"],
+        "LOCK_STARLETTE": lock["starlette"],
+    }
+    body = template
+    for key, value in values.items():
+        body = body.replace("{{" + key + "}}", value)
+    if "{{" in body:
+        raise SystemExit(
+            "unreplaced marker: " + body[body.index("{{") : body.index("{{") + 40]
+        )
+    page = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        "<title>Beaver 3.0 release contract</title><style>"
+        + css
+        + "</style></head>"
+        + body
+        + "</html>"
+    )
+    target = ROOT / "plans/2026-11-30-beaver-3.0-contract-inventory.html"
+    target.write_text(page)
+    print(
+        f"rendered {target.relative_to(ROOT)} ({len(page)} bytes, "
+        f"{page.count('data-op=')} rows)"
+    )
+    return str(target)
+
+
+if __name__ == "__main__":
+    render()

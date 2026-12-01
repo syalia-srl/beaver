@@ -1,0 +1,127 @@
+{
+ "checks": {
+  "25_has_synchronous": true,
+  "25_load_partial": true,
+  "25_near_unknown_empty": true,
+  "25_secret_value_type": true,
+  "25_six_loads_partial": true,
+  "25_sketch_clear_none": true,
+  "25_sketch_count_zero": true,
+  "30_load_atomic": true,
+  "30_near_unknown_keyerror": true,
+  "30_six_loads_atomic": true,
+  "30_sketch_clear_none": true,
+  "30_sketch_count_zero": true,
+  "30_synchronous_normal": true,
+  "both_wrong_dim_valueerror": true
+ },
+ "ok": true,
+ "phase_25": {
+  "dict_get_missing": {
+   "error": "KeyError: \"Key 'nope' not found in dictionary 'd'\"",
+   "ok": false
+  },
+  "load": {
+   "count_after": 1,
+   "error": "KeyError: 'value'",
+   "first_row": 1
+  },
+  "loads": {
+   "blob": {
+    "count_after": 1,
+    "error": "ValueError: Cannot load blob 'b': dump has no payload. Re-dump the source with payload=True to make it restorable."
+   },
+   "docs": {
+    "count_after": 1,
+    "error": "KeyError: 'body'"
+   },
+   "list": {
+    "count_after": 1,
+    "error": "JSONDecodeError: Expecting value: line 1 column 1 (char 0)"
+   },
+   "log": {
+    "count_after": 1,
+    "error": "KeyError: 'data'"
+   },
+   "queue": {
+    "count_after": 1,
+    "error": "KeyError: 'data'"
+   }
+  },
+  "secret": {
+   "fields": [
+    "hash",
+    "salt"
+   ],
+   "matches_string": true,
+   "rejects_other": true,
+   "str": "********"
+  },
+  "sketch_clear_missing": {
+   "ok": true,
+   "value": null
+  },
+  "sketch_count_missing": {
+   "ok": true,
+   "value": 0
+  },
+  "synchronous": false,
+  "vectors_near_unknown": {
+   "ok": true,
+   "value": []
+  },
+  "vectors_near_wrong_dim": {
+   "error": "ValueError: shapes (1,2) and (3,) not aligned: 2 (dim 1) != 3 (dim 0)",
+   "ok": false
+  }
+ },
+ "phase_30": {
+  "dict_get_missing": {
+   "error": "KeyError: 'nope'",
+   "ok": false
+  },
+  "load": {
+   "count_after": 0,
+   "error": "ValueError: dictionary entry requires a value at line 1 column 93"
+  },
+  "loads": {
+   "blob": {
+    "count_after": 0,
+    "error": "ValueError: Cannot load blob 'b': dump has no payload. Re-dump the source with payload=True to make it restorable."
+   },
+   "docs": {
+    "count_after": 0,
+    "error": "ValueError: document '2' requires a body"
+   },
+   "list": {
+    "count_after": 0,
+    "error": "ValueError: expected ident at line 1 column 2"
+   },
+   "log": {
+    "count_after": 0,
+    "error": "ValueError: log entry requires data"
+   },
+   "queue": {
+    "count_after": 0,
+    "error": "ValueError: queue entry requires priority and data"
+   }
+  },
+  "sketch_clear_missing": {
+   "ok": true,
+   "value": null
+  },
+  "sketch_count_missing": {
+   "ok": true,
+   "value": 0
+  },
+  "synchronous": 1,
+  "vectors_near_unknown": {
+   "error": "KeyError: 'vector collection \"never\"'",
+   "ok": false
+  },
+  "vectors_near_wrong_dim": {
+   "error": "ValueError: collection \"v\" holds 2 dimensions, got a query of 3",
+   "ok": false
+  }
+ }
+}

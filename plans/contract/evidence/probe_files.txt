@@ -1,0 +1,155 @@
+{
+ "25_appid42.db": "ok",
+ "25_uv2.db": "BeaverIncompatibleSchemaError: Database user_version is 2; this beaver only understands up to 1. The database was written by a newer beaver release.",
+ "consumer25_tables": 25,
+ "core25_tables": 23,
+ "migration": {
+  "legacy_version": "1.3.0",
+  "refused_overwrite": true,
+  "source_unchanged": true,
+  "tables_after": 23,
+  "total_rows": 5
+ },
+ "sync": {
+  "batch_count": 2,
+  "dict_get": "dark",
+  "dict_keys": true,
+  "dict_len": 2,
+  "graph_linked": true,
+  "list_index": "first",
+  "list_iter": [
+   "first",
+   "second"
+  ],
+  "list_len": 2,
+  "lock_acquired": true,
+  "missing_raises": true
+ }
+}
+{
+ "30_appid42.db": "BeaverIncompatibleSchemaError: unsupported database format: application_id 42",
+ "30_uv2.db": "BeaverIncompatibleSchemaError: unsupported database format: user_version 2",
+ "consumer": {
+  "dict": "dark",
+  "encrypted": {
+   "role": "admin"
+  },
+  "orders": 1,
+  "secret": {
+   "hash": "tFAMe+pn2M6Q8iMA04jgfDGVuvS24iDm4SgrgqYBdH8=",
+   "salt": "HkXtt1hWpVJU4BSPCqQFFA=="
+  },
+  "shim_rows": 1
+ },
+ "legacy_sketch_rows": [
+  [
+   "seen",
+   1214517
+  ]
+ ],
+ "read_core25": {
+  "blob": "abc",
+  "dict": "dark",
+  "docs": {
+   "title": "alpha"
+  },
+  "encrypted": {
+   "role": "admin"
+  },
+  "list": [
+   "first",
+   "second"
+  ],
+  "log": 1,
+  "queue": 1,
+  "secret": {
+   "hash": "hSddcIuQbzNAvPIHmaMeyzOpL4CsH/tLVkkiAXfyFHw=",
+   "salt": "SfeDHn9Z050nkkmNGa74Hw=="
+  },
+  "sketch": 0,
+  "vector_get": [
+   1.0,
+   0.0,
+   0.0
+  ],
+  "vectors": 2
+ },
+ "read_migrated": {
+  "blob": "abc",
+  "dict": "dark",
+  "list": [
+   "first",
+   "second"
+  ],
+  "log": 1
+ },
+ "sketch30": {
+  "bytes": 17647,
+  "count": 2
+ },
+ "tables_after_30_open": 29,
+ "tables_before_30_open": 23,
+ "vectors30": {
+  "count": 2,
+  "stats": {
+   "arena_bytes": 0.0,
+   "calibrated": false,
+   "collection": "embeddings",
+   "count": 2.0,
+   "dim": 3.0,
+   "exact_bytes": 50331648.0,
+   "indexed": 0.0,
+   "stale": false,
+   "tombstones": 0.0
+  }
+ }
+}
+{
+ "consumer_reopen": {
+  "dict": "dark",
+  "encrypted": {
+   "role": "admin"
+  },
+  "orders": 1,
+  "secret": {
+   "hash": "tFAMe+pn2M6Q8iMA04jgfDGVuvS24iDm4SgrgqYBdH8=",
+   "salt": "HkXtt1hWpVJU4BSPCqQFFA=="
+  },
+  "shim_rows": 1
+ },
+ "read_30_encrypted": {
+  "role": "reader"
+ },
+ "sketch30_read": {
+  "error": "ValueError: Corrupted sketch data. Expected 17583 bytes, got 17647",
+  "ok": false
+ },
+ "writable_tables": {
+  "added": [
+   "__beaver_edges__",
+   "__beaver_lock_waiters__",
+   "__beaver_lsh_config__",
+   "__beaver_lsh_index__",
+   "__beaver_manager_versions__",
+   "__beaver_pubsub_log__"
+  ],
+  "after": 28,
+  "before": 22
+ }
+}
+15 / 15 file-contract checks passed
+ok   25_opens_application_id_42
+ok   30_refuses_application_id_42
+ok   25_refuses_user_version_2
+ok   30_refuses_user_version_2
+ok   30_reads_seven_25_modalities
+ok   30_moves_25_sketch_aside
+ok   30_open_mutates_the_file
+ok   25_reads_30_encrypted_dict
+ok   migration_source_unchanged
+ok   migration_refuses_overwrite
+ok   migrated_copy_opens_in_30
+ok   sketch_30_fails_late_in_25
+ok   writable_25_adds_six_tables
+ok   sync_facade_idioms
+ok   consumer_fixture_reopens

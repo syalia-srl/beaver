@@ -1,0 +1,159 @@
+{
+ "artifact": {
+  "beaver": "2.5.0",
+  "beaver_source": "worktree",
+  "fastapi": "0.165.0",
+  "python": "3.12.3",
+  "starlette": "1.10.0"
+ },
+ "checks": {
+  "manifest_matches_openapi": true,
+  "no_http_requests": true,
+  "operations_expected": true,
+  "paths_expected": true
+ },
+ "http_requests": 0,
+ "methods": {
+  "DELETE": 2,
+  "GET": 14,
+  "POST": 15,
+  "PUT": 2
+ },
+ "ok": true,
+ "operations": 33,
+ "paths": 29,
+ "route_list": [
+  [
+   "/dicts/{name}/clear",
+   "POST"
+  ],
+  [
+   "/dicts/{name}/count",
+   "GET"
+  ],
+  [
+   "/dicts/{name}/{key}",
+   "DELETE"
+  ],
+  [
+   "/dicts/{name}/{key}",
+   "GET"
+  ],
+  [
+   "/dicts/{name}/{key}",
+   "PUT"
+  ],
+  [
+   "/dicts/{name}/{key}/contains",
+   "GET"
+  ],
+  [
+   "/dicts/{name}/{key}/fetch",
+   "GET"
+  ],
+  [
+   "/dicts/{name}/{key}/pop",
+   "POST"
+  ],
+  [
+   "/lists/{name}/clear",
+   "POST"
+  ],
+  [
+   "/lists/{name}/contains",
+   "GET"
+  ],
+  [
+   "/lists/{name}/count",
+   "GET"
+  ],
+  [
+   "/lists/{name}/deque",
+   "POST"
+  ],
+  [
+   "/lists/{name}/insert/{index}",
+   "POST"
+  ],
+  [
+   "/lists/{name}/item/{index}",
+   "DELETE"
+  ],
+  [
+   "/lists/{name}/item/{index}",
+   "GET"
+  ],
+  [
+   "/lists/{name}/item/{index}",
+   "PUT"
+  ],
+  [
+   "/lists/{name}/pop",
+   "POST"
+  ],
+  [
+   "/lists/{name}/prepend",
+   "POST"
+  ],
+  [
+   "/lists/{name}/push",
+   "POST"
+  ],
+  [
+   "/logs/{name}/clear",
+   "POST"
+  ],
+  [
+   "/logs/{name}/count",
+   "GET"
+  ],
+  [
+   "/logs/{name}/indexes",
+   "GET"
+  ],
+  [
+   "/logs/{name}/log",
+   "POST"
+  ],
+  [
+   "/logs/{name}/range",
+   "GET"
+  ],
+  [
+   "/queues/{name}/clear",
+   "POST"
+  ],
+  [
+   "/queues/{name}/count",
+   "GET"
+  ],
+  [
+   "/queues/{name}/get",
+   "POST"
+  ],
+  [
+   "/queues/{name}/peek",
+   "GET"
+  ],
+  [
+   "/queues/{name}/put",
+   "POST"
+  ],
+  [
+   "/sketches/{name}/clear",
+   "POST"
+  ],
+  [
+   "/sketches/{name}/count",
+   "GET"
+  ],
+  [
+   "/sketches/{name}/item/add",
+   "POST"
+  ],
+  [
+   "/sketches/{name}/item/contains",
+   "GET"
+  ]
+ ]
+}

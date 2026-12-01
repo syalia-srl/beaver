@@ -1,0 +1,218 @@
+{
+  "checks": {
+    "T25-BASE-ACQUIRE": {
+      "observed": {
+        "acquired": true,
+        "locked": true
+      },
+      "ok": true
+    },
+    "T25-BASE-CACHE": {
+      "observed": "DummyCache",
+      "ok": true
+    },
+    "T25-BASE-CONNECTION": {
+      "observed": [
+        true,
+        "Connection"
+      ],
+      "ok": true
+    },
+    "T25-BASE-EVENTS": {
+      "observed": "AsyncBeaverEvents",
+      "ok": true
+    },
+    "T25-BASE-INHERITED": {
+      "observed": {
+        "missing": {}
+      },
+      "ok": true
+    },
+    "T25-BASE-LOCKED": {
+      "observed": [
+        false,
+        true
+      ],
+      "ok": true
+    },
+    "T25-BASE-OFF": {
+      "observed": {
+        "detached": true
+      },
+      "ok": true
+    },
+    "T25-BASE-ON": {
+      "observed": {
+        "handler": "EventHandler"
+      },
+      "ok": true
+    },
+    "T25-BASE-RELEASE": {
+      "observed": {
+        "locked": false
+      },
+      "ok": true
+    },
+    "T25-BASE-RENEW": {
+      "observed": {
+        "locked": true,
+        "renewed": true
+      },
+      "ok": true
+    },
+    "T25-BATCH-ASYNC-BLOB-BATCH": {
+      "observed": {
+        "class": "AsyncBlobBatch",
+        "count": 1
+      },
+      "ok": true
+    },
+    "T25-BATCH-ASYNC-DICT-BATCH": {
+      "observed": {
+        "class": "AsyncDictBatch",
+        "count": 2
+      },
+      "ok": true
+    },
+    "T25-BATCH-ASYNC-DOCUMENTS-BATCH": {
+      "observed": {
+        "class": "AsyncDocumentsBatch",
+        "count": 1
+      },
+      "ok": true
+    },
+    "T25-BATCH-ASYNC-LIST-BATCH": {
+      "observed": {
+        "class": "AsyncListBatch",
+        "count": 3
+      },
+      "ok": true
+    },
+    "T25-BATCH-ASYNC-LOG-BATCH": {
+      "observed": {
+        "class": "AsyncLogBatch",
+        "count": 2
+      },
+      "ok": true
+    },
+    "T25-BATCH-ASYNC-SKETCH-BATCH": {
+      "observed": {
+        "class": "AsyncSketchBatch",
+        "count": 1
+      },
+      "ok": true
+    },
+    "T25-MAGIC-APPROXIMATE-SET-CONTAINS": {
+      "observed": {
+        "contains": true,
+        "len": 1
+      },
+      "ok": true
+    },
+    "T25-MAGIC-ASYNC-BEAVER-BASE-AENTER": {
+      "observed": {
+        "locked_after": false,
+        "locked_inside": true
+      },
+      "ok": true
+    },
+    "T25-MAGIC-ASYNC-BEAVER-BLOB-AITER": {
+      "observed": [
+        "k"
+      ],
+      "ok": true
+    },
+    "T25-MAGIC-ASYNC-BEAVER-DB-AENTER": {
+      "observed": {
+        "connected": true
+      },
+      "ok": true
+    },
+    "T25-MAGIC-ASYNC-BEAVER-DICT-AITER": {
+      "observed": [
+        "k"
+      ],
+      "ok": true
+    },
+    "T25-MAGIC-ASYNC-BEAVER-DOCUMENTS-AITER": {
+      "observed": [
+        "d1"
+      ],
+      "ok": true
+    },
+    "T25-MAGIC-ASYNC-BEAVER-LIST-AITER": {
+      "observed": [
+        "a"
+      ],
+      "ok": true
+    },
+    "T25-MAGIC-ASYNC-BEAVER-QUEUE-AITER": {
+      "observed": [
+        "q"
+      ],
+      "ok": true
+    },
+    "T25-MAGIC-ASYNC-BEAVER-VECTORS-AITER": {
+      "observed": [
+        "v1"
+      ],
+      "ok": true
+    },
+    "T25-MAGIC-ASYNC-BLOB-BATCH-AENTER": {
+      "observed": "AsyncBlobBatch",
+      "ok": true
+    },
+    "T25-MAGIC-ASYNC-DICT-BATCH-AENTER": {
+      "observed": "AsyncDictBatch",
+      "ok": true
+    },
+    "T25-MAGIC-ASYNC-DOCUMENTS-BATCH-AENTER": {
+      "observed": "AsyncDocumentsBatch",
+      "ok": true
+    },
+    "T25-MAGIC-ASYNC-LIST-BATCH-AENTER": {
+      "observed": "AsyncListBatch",
+      "ok": true
+    },
+    "T25-MAGIC-ASYNC-LOG-BATCH-AENTER": {
+      "observed": "AsyncLogBatch",
+      "ok": true
+    },
+    "T25-MAGIC-ASYNC-SKETCH-BATCH-AENTER": {
+      "observed": "AsyncSketchBatch",
+      "ok": true
+    },
+    "T25-MAGIC-BEAVER-DB-ENTER": {
+      "observed": {
+        "value": "v"
+      },
+      "ok": true
+    },
+    "T25-MAGIC-DOCUMENT-QUERY-AWAIT": {
+      "observed": {
+        "awaited": [
+          "d1"
+        ],
+        "iterated": [
+          "d1"
+        ]
+      },
+      "ok": true
+    },
+    "T25-MAGIC-TRANSACTION-AENTER": {
+      "observed": {
+        "committed": 1,
+        "rolled_back": null
+      },
+      "ok": true
+    }
+  },
+  "count": 34,
+  "ok": true,
+  "passed": 34,
+  "versions": {
+    "beaver": "2.5.0",
+    "python": "3.12.3",
+    "sqlite": "3.45.1"
+  }
+}
