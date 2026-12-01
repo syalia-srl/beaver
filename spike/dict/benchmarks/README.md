@@ -212,3 +212,34 @@ artifact under test. In the committed 2026-11-30 run, `children` is 1.09×,
 is not in the covering primary-key entry; the engine-only `get` p50 is 95 µs.
 Closing that residual needs a shared read-path change (skip the per-call
 savepoint or amortize the bridge), which is outside this graph slice.
+
+## Channels
+
+One workload on one SQLite file, every publish committed: 2,000 appends,
+`history(100)` and `count` medians over 20 warm calls, then a 500-message live
+stream with a registered listener. Same host, SQLite 3.45.1 and Python 3.12.3.
+The 2.5 artifact is the PyPI wheel
+`beaver_db-2.5.0-py3-none-any.whl` (sha256
+`cd4408be1866bb33f3bbbe3450a16c07128fda4f5b606fba069219adfa0478d3`); the 3.0
+artifact is the release wheel named in the JSONL. Run each with the Python
+that owns the distribution:
+
+```bash
+python benchmarks/channel_python.py beaver /path/to/25.db 2000 500
+python benchmarks/channel_python.py beaver_spike /path/to/30.db 2000 500 /path/to/wheel.whl
+cargo run --release --locked --example channel_bench -- channel-bench.db
+```
+
+| Case | 2.5 wheel | 3.0 wheel | Native 3.0 |
+|---|---|---|---|
+| publish, 2,000 sequential | 266/s, p50 2.94 ms | 963/s, p50 0.53 ms | 3,207/s, p50 0.13 ms |
+| publish, 8 channels | — | — | 3,172/s |
+| history(100), 2,000 rows | 1.61 ms | 1.50 ms | 0.37 ms |
+| count, 2,000 rows | 0.65 ms | 0.62 ms | 1.02 ms |
+| publish + listen, 500 messages | 242/s | 1,173/s | 3,639/s (1,000) |
+
+Raw lines: [channel-python-2026-12-01.jsonl](results/channel-python-2026-12-01.jsonl)
+and [channel-2026-12-01.jsonl](results/channel-2026-12-01.jsonl). The write gap
+is the manager lock plus the Python bridge on the 2.5 side; reads are at
+parity. The native count includes one savepoint read, so it can be slower than
+the wheel's cached path on a small table.

@@ -73,8 +73,8 @@ EXPECTED_CLI = 35
 EXPECTED_ROWS = 452
 # The 3.0 wheel is counted from the executed probe, not from prose. The wheel
 # total must reconcile with the 2.5 manifest: total = 103 - absent + new.
-EXPECTED_PY30_TOTAL = 109
-EXPECTED_PY30_ABSENT = 9
+EXPECTED_PY30_TOTAL = 114
+EXPECTED_PY30_ABSENT = 4
 EXPECTED_PY30_NEW = 15
 EXPECTED_PY30_PER_MANAGER = {
     "dict": 14,
@@ -86,7 +86,7 @@ EXPECTED_PY30_PER_MANAGER = {
     "vectors": 12,
     "sketch": 12,
     "graph": 9,
-    "channel": 0,
+    "channel": 5,
     "lock": 4,
     "events": 0,
 }
@@ -94,6 +94,20 @@ EXPECTED_PY30_PER_MANAGER = {
 EXPECTED_EXECUTED = 162
 EXPECTED_ENUMERATED = 33
 EXPECTED_PLANNED = 257
+
+# The page's current status claims are read from the committed evidence, then
+# asserted here, so a stale number in prose cannot pass as a measured result.
+EVIDENCE = CONTRACT / "evidence"
+EXPECTED_CARGO_LIB = {"suites": 1, "passed": 403, "failed": 0, "ignored": 1}
+EXPECTED_CARGO_TESTS = {"suites": 72, "passed": 585, "failed": 0, "ignored": 16}
+EXPECTED_SHARED = {"lines": 8650, "branches": 1332, "modules": 31}
+
+# Decisions C14 and C2 partition the 52 undecorated 2.5 operations. The page
+# prints these totals in prose, so they are derived and checked here too.
+C14_MANAGERS = ("dict", "blob", "docs", "vectors")
+C2_MANAGERS = ("graph", "channel", "lock", "events")
+EXPECTED_C14 = 31
+EXPECTED_C2 = 21
 
 # Browser counts are named public methods at class-body depth. Calls such as
 # ``checkAbort(signal);`` are not methods; ``getSlice`` and ``writeBatch`` are.
@@ -123,7 +137,7 @@ EXPECTED_RUST_MAPPING = {
     "vectors": 6,
     "sketch": 5,
     "graph": 9,
-    "channel": 0,
+    "channel": 5,
     "lock": 4,
     "events": 0,
 }
@@ -131,12 +145,12 @@ EXPECTED_RUST_MAPPING = {
 # Rust: public (bare ``pub``) functions only. Scope is the nearest top-level
 # impl block; cfg-gated functions are counted in their own column.
 EXPECTED_RUST = {
-    "manager": 154,
-    "factory": 27,
-    "helper": 33,
+    "manager": 161,
+    "factory": 29,
+    "helper": 37,
     "free": 0,
     "nested": 0,
-    "total": 214,
+    "total": 227,
     "cfg": 2,
 }
 
@@ -369,6 +383,7 @@ RUST_FILES = {
     "vectors": "src/vectors.rs",
     "sketch": "src/sketch.rs",
     "graph": "src/graph.rs",
+    "channel": "src/channel.rs",
     "lock": "src/lock.rs",
 }
 RUST_MANAGERS = {
@@ -381,6 +396,7 @@ RUST_MANAGERS = {
     "Vectors",
     "Sketch",
     "Graph",
+    "Channel",
     "Lock",
 }
 RUST_IMPL_RE = re.compile(
@@ -1400,6 +1416,69 @@ def _published_mismatches(published: dict, want: dict) -> list[str]:
     ][:10]
 
 
+def _cargo_summary(name: str) -> dict[str, int]:
+    path = EVIDENCE / name
+    line = path.read_text().strip().splitlines()[-1]
+    match = re.fullmatch(
+        r"(\d+) suites, (\d+) passed, (\d+) failed, (\d+) ignored", line
+    )
+    if not match:
+        raise SystemExit(f"{path} has no cargo summary line: {line!r}")
+    return dict(
+        zip(("suites", "passed", "failed", "ignored"), map(int, match.groups()))
+    )
+
+
+def measured_evidence() -> dict:
+    """Read the displayed counts from committed evidence and assert them.
+
+    Regenerating the evidence is the only way to change these numbers. The
+    page and the check both use this function, so prose cannot drift from the
+    files under ``plans/contract/evidence``.
+    """
+    lib = _cargo_summary("cargo_lib.txt")
+    tests = _cargo_summary("cargo_tests.txt")
+    if lib != EXPECTED_CARGO_LIB:
+        raise SystemExit(f"cargo_lib.txt is {lib}, expected {EXPECTED_CARGO_LIB}")
+    if tests != EXPECTED_CARGO_TESTS:
+        raise SystemExit(f"cargo_tests.txt is {tests}, expected {EXPECTED_CARGO_TESTS}")
+    coverage = (EVIDENCE / "channel_coverage.txt").read_text()
+    pin = re.search(r"^pin: (\d+)/(\d+) lines, (\d+)/(\d+) branches$", coverage, re.M)
+    modules = re.search(r"^modules: (\d+)$", coverage, re.M)
+    if not pin or not modules:
+        raise SystemExit("channel_coverage.txt has no pin or module count")
+    shared = {
+        "lines": int(pin.group(1)),
+        "branches": int(pin.group(3)),
+        "modules": int(modules.group(1)),
+    }
+    if shared != EXPECTED_SHARED:
+        raise SystemExit(
+            f"channel_coverage.txt is {shared}, expected {EXPECTED_SHARED}"
+        )
+    if int(pin.group(1)) != int(pin.group(2)) or int(pin.group(3)) != int(pin.group(4)):
+        raise SystemExit("channel_coverage.txt pin is not 100%")
+    return {"cargo_lib": lib, "cargo_tests": tests, "shared": shared}
+
+
+def decision_counts() -> dict[str, int]:
+    c14 = sum(
+        1 if manager == "dict" else EXPECTED_MANAGER_OPS[manager]
+        for manager in C14_MANAGERS
+    )
+    c2 = sum(EXPECTED_MANAGER_OPS[manager] for manager in C2_MANAGERS)
+    if c14 != EXPECTED_C14 or c2 != EXPECTED_C2:
+        raise SystemExit(f"C14/C2 counts are {c14}/{c2}, expected 31/21")
+    return {"c14": c14, "c2": c2, "total": c14 + c2}
+
+
+def _row_containing(page: str, needle: str) -> str | None:
+    for line in page.splitlines():
+        if f'<td data-label="ID">{needle}</td>' in line:
+            return line
+    return None
+
+
 def check_html(data: dict, page: str) -> list[str]:
     found = _page_rows(page)
     expected = {row["id"]: row for row in data["rows"]}
@@ -1528,6 +1607,43 @@ def check_html(data: dict, page: str) -> list[str]:
                     problems.append(
                         f"visible total {label} is {actual!r}, expected {count}"
                     )
+
+    evidence = measured_evidence()
+    lib = evidence["cargo_lib"]
+    tests = evidence["cargo_tests"]
+    shared = evidence["shared"]
+    lib_text = f"{lib['passed']} passed, {lib['ignored']} ignored"
+    tests_text = (
+        f"{tests['suites']} suites, {tests['passed']} passed, "
+        f"{tests['ignored']} ignored"
+    )
+    for evidence_id, expected_text in (
+        ("B3-E05", lib_text),
+        ("B3-E06", tests_text),
+    ):
+        row = _row_containing(page, evidence_id)
+        if row is None:
+            problems.append(f"missing evidence row {evidence_id}")
+        elif expected_text not in row:
+            problems.append(
+                f"{evidence_id} does not display {expected_text!r}: {row[-160:]!r}"
+            )
+    shared_text = (
+        f"{shared['lines']:,}/{shared['lines']:,} lines and "
+        f"{shared['branches']:,}/{shared['branches']:,} branches"
+    )
+    if shared_text not in page:
+        problems.append(f"page does not display the shared-core pin {shared_text!r}")
+    if f"{shared['modules']} modules" not in page:
+        problems.append(
+            f"page does not display the shared-core module count {shared['modules']}"
+        )
+    decisions = decision_counts()
+    for decision, count in (("C14", decisions["c14"]), ("C2", decisions["c2"])):
+        if f"{decision} is exactly the {count}" not in page:
+            problems.append(f"page does not display {decision} = {count}")
+    if f"none of the {decisions['total']} is a wire operation" not in page:
+        problems.append(f"page does not display the C14+C2 total {decisions['total']}")
     return problems
 
 

@@ -369,3 +369,48 @@ pub async fn exercise_lock() {
     assert!(other.acquire(false).await.unwrap());
     other.release().await.unwrap();
 }
+
+/// Channels have no browser binding yet, but the shared core compiles into
+/// WASM. Publish, read, clear, a rolled-back transaction and one live wait
+/// keep the module measured on this lane.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub async fn exercise_channel() {
+    use beaver_dict::Database;
+    use futures_lite::future;
+    use serde_json::json;
+    use std::time::Duration;
+
+    let database = Database::open(":memory:".into()).await.unwrap();
+    let channel = database.channel("probe").unwrap();
+    channel.publish(&json!({"n": 1})).await.unwrap();
+    channel.publish(&json!({"n": 2})).await.unwrap();
+    assert_eq!(channel.count().await.unwrap(), 2);
+    let history = channel.history(10).await.unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].payload, "{\"n\":1}");
+
+    // A rolled-back publish is not stored.
+    let transaction = database.transaction().await.unwrap();
+    transaction
+        .channel("probe")
+        .unwrap()
+        .publish(&json!({"n": 3}))
+        .await
+        .unwrap();
+    transaction.finish(false).await.unwrap();
+    assert_eq!(channel.count().await.unwrap(), 2);
+
+    // The first poll is empty and takes the timer path; the delayed publish
+    // is picked up on the next poll.
+    let subscription = channel.listen().await.unwrap();
+    let (message, ()) = future::zip(subscription.next(), async {
+        futures_timer::Delay::new(Duration::from_millis(50)).await;
+        channel.publish(&json!({"n": 4})).await.unwrap();
+    })
+    .await;
+    assert_eq!(message.unwrap().payload, "{\"n\":4}");
+    subscription.close();
+    channel.clear().await.unwrap();
+    assert_eq!(channel.count().await.unwrap(), 0);
+}

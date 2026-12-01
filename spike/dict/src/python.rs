@@ -1,6 +1,7 @@
 use super::*;
 
 mod blobs;
+mod channels;
 mod docs;
 mod graphs;
 mod lists;
@@ -12,6 +13,7 @@ mod sqlite;
 mod vectors;
 use crate::python_runtime::{future_into_py, shutdown};
 use blobs::PyBlob;
+use channels::PyChannel;
 use docs::PyDocs;
 use graphs::PyGraph;
 use lists::{PyList, validate_list_json};
@@ -131,6 +133,10 @@ impl Db {
         self.0.blob(name).map(PyBlob).map_err(error)
     }
 
+    fn channel(&self, name: &str) -> PyResult<PyChannel> {
+        self.0.channel(name).map(PyChannel).map_err(error)
+    }
+
     fn graph(&self, name: &str) -> PyResult<PyGraph> {
         self.0.graph(name).map(PyGraph).map_err(error)
     }
@@ -244,6 +250,10 @@ impl Tx {
 
     fn blob(&self, name: &str) -> PyResult<PyBlob> {
         self.0.blob(name).map(PyBlob).map_err(error)
+    }
+
+    fn channel(&self, name: &str) -> PyResult<PyChannel> {
+        self.0.channel(name).map(PyChannel).map_err(error)
     }
 
     fn graph(&self, name: &str) -> PyResult<PyGraph> {

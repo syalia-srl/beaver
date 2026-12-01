@@ -2,8 +2,8 @@
 
 Living inventory of what's real versus missing. The v2 tables below were last
 refreshed during the v2.0 cycle and are kept for the shipped 2.5 package; the
-3.0 core section is current as of 2026-12-01, when locks became its tenth
-modality. The package on PyPI is still 2.5.0.
+3.0 core section is current as of 2026-12-01, when channels became its
+eleventh modality. The package on PyPI is still 2.5.0.
 
 Full release plan: `vault/Atlas/Architecture/2026-05-15-beaver-v2-release-plan.md` in the workspace.
 
@@ -13,14 +13,15 @@ The next engine is one Rust crate under `spike/dict`, with SQLite and the
 shared core compiled for native, Python and WASM. It is built beside the 2.5
 package, not inside it, and does not change what `pip install beaver-db`
 ships today. Modalities ported so far, in order: dict, list, queue, log, blob,
-docs, vectors, sketches, graph, locks. Specs live in `plans/`.
+docs, vectors, sketches, graph, locks, channels. Specs live in `plans/`.
 
 ### Modality parity — 2026-11-30
 
-Eight of the ten ported modalities share the same surfaces: the Rust core, the
-Python wheel, a browser manager, transaction support and the coverage pin.
-Graph and lock are storage slices so far: Rust, the Python wheel, transaction
-support and the coverage pin, with the browser binding still to come.
+Eight of the eleven ported modalities share the same surfaces: the Rust core,
+the Python wheel, a browser manager, transaction support and the coverage pin.
+Graph, lock and channel are storage slices so far: Rust, the Python wheel,
+transaction support and the coverage pin, with the browser binding still to
+come.
 Vectors gained the browser manager and a transaction scope, and `tx.use()`
 adapts a manager created outside a transaction for every modality, sketches
 included. `.batched()` covers dict, list, log, blob, docs and sketches in
@@ -69,18 +70,22 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 | blob at 1M/1% | 1,214,581 B | 1,214,581 B |
 | a million addends end to end | 2.2 s, 100 commits | ≤ 5 s |
 
-Tests: `cargo test --lib` **385 pass, 1 ignored**; the wheel suite **127
-pass**, twelve of them sketch tests, seven graph tests and twenty-two lock
-tests. The integration suite is **70 suites, 543 passed, 13 ignored**, and the
-installed 2.5 reference suites **6 suites, 7 passed**. The shared-core coverage
+Tests: `cargo test --lib` **403 pass, 1 ignored**; the wheel suite **144
+pass**, twelve of them sketch tests, seven graph tests, twenty-two lock tests
+and fifteen channel tests. `cargo test --tests` reports **585 passed, 0 failed, 16 ignored**
+(72 result groups, child workers included), and the installed 2.5 reference
+suites **7 suites, 9 passed**. The shared-core coverage
 gate includes the four sketch modules, the two graph modules and the two lock
 modules. Native covers `graph.rs` **175/175 lines and 20/20 branches**
 and `graph_schema.rs` **53/53 lines and 12/12 branches**. The lock slice adds
 `lock.rs` **303/303 lines and 40/40 branches** and `lock_schema.rs` **54/54
 lines and 12/12 branches**, on both lanes: the WASM probe creates, excludes and
-releases a lock. The native plus Node WASM union pin is **8,312/8,312 lines and
-1,292/1,292 branches** in `coverage/log_core.sh` and `coverage/README.md`,
-measured on the owner-policy sources on 2026-12-01. A WASM build can keep a
+releases a lock. The native plus Node WASM union pin is **8,650/8,650 lines and
+1,332/1,332 branches** in `coverage/log_core.sh` and `coverage/README.md`,
+measured on the channel ordering fix sources on 2026-12-01. The channel slice adds
+`channel.rs` **277/277 lines and 26/26 branches** and `channel_schema.rs`
+**59/59 lines and 12/12 branches**, on both lanes: the WASM probe publishes,
+reads, clears and waits on a channel. A WASM build can keep a
 non-dummy coverage record for
 an unused inline function while dropping its counter array and its
 `__llvm_prf_names` entry, which made `llvm-cov` 22.1.2 reject the whole object
@@ -181,6 +186,77 @@ the artifact under test. `get` is the one remaining read above 2.5: the engine
 call is 95 µs, and the residual is the shared pyo3/tokio bridge plus a
 non-covering metadata lookup. Closing it needs a shared read-path change, which
 is outside this graph slice.
+
+### Channels — ✅ storage and local delivery slice
+
+The released `__beaver_pubsub_log__` table, its primary key and
+`idx_pubsub_channel_timestamp` live in `channel_schema.rs`; `channel.rs`
+implements `publish`, `listen`, `history`, `clear` and `count` over the shared
+`Owner` operation path. `Database::channel` and `Session::channel` mirror the
+2.5 factory, and the wheel adds `db.channel()` with the 2.5 signature and
+typed models. Delivery is local-only by decision C2: there is no browser,
+server, CLI or remote binding, and no `events` port.
+
+One hub per open database keeps the 2.5 `PubSubEngine` contract without a
+background task. A subscription records its registration instant; a
+demand-driven pump reads rows after the high-water timestamp and dispatches
+each row to every subscription that predates it, then the waiter pops its own
+copy. An idle waiter sleeps one 100 ms poll interval and a same-process
+publish wakes it. The wake records a generation before the read, so a publish
+that lands while the read is in flight is not lost between the final pop and
+the sleep. The queue is unbounded, as the released `asyncio.Queue` was: a slow
+consumer grows memory and never blocks a publisher.
+
+`publish` reads its timestamp inside the write operation, after the writer
+lock. Reading it before `BEGIN IMMEDIATE` let a third connection commit a later
+row first; a listener advanced its cursor to that row, then the first publisher
+committed an earlier timestamp and the cursor skipped it. The regression keeps
+the transaction row uncommitted while a third writer commits, proves the
+listener sees the third row first, and then proves it sees the transaction row
+once on commit; the previous wheel timed out on the second delivery. A first
+subscriber on an idle hub also starts at its own registration instant instead
+of rescanning the idle backlog: 50,000 rows took **0.149 s** on the previous
+wheel and **0.0023 s** on this one (median of five; `benchmarks/channel_rescan.py`).
+A subscription retries `LockTimeout`, so another task holding the handle past
+`connection_timeout` does not end the stream; a SQL or schema failure still
+propagates. `AsyncBeaverDB.close()` closes live subscriptions: a blocked
+`next` wakes, the generator's `finally` unregisters it, and a message buffered
+before the close is not delivered.
+
+Measured on installed 2.5.0 and the 3.0 release wheel, 10,000 publishes and a
+1,000-message live stream on one file, same host, SQLite 3.45.1
+(`benchmarks/results/channel-python-2026-12-01-fix.jsonl`): 2.5 **295/s**
+(p50 3.12 ms) against the wheel **1,569/s** (p50 0.57 ms), and live **289/s**
+against **1,480/s**. `history(100)` is 2.53 ms against 1.80 ms and `count`
+1.40 ms against 1.59 ms. The native release engine does **5,532/s**
+(p50 0.13 ms) and a 1,000-message stream at 5,569/s
+(`channel-2026-12-01-fix.jsonl`), at the same workload sizes as the wheels.
+Artifact hashes are in the raw JSONL lines: 2.5
+`cd4408be1866bb33f3bbbe3450a16c07128fda4f5b606fba069219adfa0478d3`,
+3.0 `bc1e24fbc2d708c3549979fc3a9c37b450e94e76961c486f15f011a00dc20934`.
+
+Tests: the Rust integration suite covers multi-subscriber fan-out, empty and
+late subscription, ordering, a dropped wait, transaction commit and rollback,
+refusal to listen inside a transaction, two handles, a third writer against
+both a blocked publish and an open transaction, recoverable connection
+contention and a permanent read failure. The two-process test publishes and
+listens in both directions. The installed 2.5 exchange alternates 2.5 and Rust
+over one file, proves live delivery both ways, byte-compares the unrelated
+dict/list/log rows and compares the schemas. The wheel suite adds typed models,
+cancellation cleanup, the factory and database-close wake/cleanup/no-delivery.
+A differential test runs the same scenarios against both public boundaries and
+compares the results. The channel modules are in the shared-core coverage gate
+at the pin above.
+
+Known limits: delivery is local and no network replay is promised. A row
+stamped earlier than a listener's cursor by a 2.5 or external writer, or by a
+backward wall-clock jump, can be missed; the 3.0 writer lock prevents the
+concurrent-commit case that this slice fixes, not arbitrary clock skew. The
+late-registration differential covers only a row the 2.5 poller had already
+passed through a sentinel on another channel; it does not claim a general
+replay boundary. Cross-process delivery has the 100 ms poll as its latency
+bound; same-process delivery is woken without that timer, subject to normal
+task scheduling.
 
 ### Vectors — ✅ on `main`
 

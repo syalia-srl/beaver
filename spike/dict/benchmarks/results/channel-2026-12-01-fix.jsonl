@@ -1,0 +1,6 @@
+{"case":"publish_one_channel","operations":10000,"seconds":1.807643186,"per_second":5532.065220309469,"p50_ms":0.133327,"p95_ms":0.295967,"rows":10000}
+{"case":"publish_eight_channels","operations":8000,"seconds":1.49837745,"per_second":5339.108647156963}
+{"case":"history_and_count","rows":10000,"history_100_ms":0.437074,"history_100_len":100,"count_ms":0.786646}
+{"case":"publish_and_listen","messages":1000,"publish_seconds":0.178053202,"deliver_seconds":0.0015010689999999938,"end_to_end_seconds":0.179554271,"per_second":5569.3467742686}
+{"case":"artifacts","path":"channel-native-bench.db","integrity":"ok","sqlite":"3.45.1"}
+{"case":"provenance","binary":"release/examples/channel_bench","sha256":"82f6f6c11db7065b0c668658e6c9d2ac309a785eb23f4cb22dc663c2ac35f91b","python":"n/a (Rust)","sqlite":"3.45.1"}

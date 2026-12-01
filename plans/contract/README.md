@@ -24,11 +24,13 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 | `run_evidence.sh` | Re-runs every lane and writes sanitized files to `evidence/`. `set -euo pipefail`; measures the loaded FastAPI/Starlette pair against `uv.lock`, validates the export JSON and its exit code, and pins the cargo suite summaries. |
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
-`coverage/log_core.sh` now includes the graph and lock modules, and
-`evidence/lock_coverage.txt` records the lock slice's 303/303 lines and 40/40
-branches in `lock.rs` plus 54/54 and 12/12 in `lock_schema.rs`, on both lanes.
-The native plus Node WASM union pin is 8,312/8,312 lines and 1,292/1,292
-branches, measured on the owner-policy sources on 2026-12-01. A WASM build can
+`coverage/log_core.sh` includes the graph, lock and channel modules. The
+current native plus Node WASM union pin is **8,650/8,650 lines and
+1,332/1,332 branches over 31 modules**, measured on the channel-ordering
+sources at `5145a77` and recorded in `evidence/channel_coverage.txt`. The
+earlier owner-policy measurement at `6a17a4a` recorded 8,312/1,292 in
+`evidence/lock_coverage.txt`; that file is historical and must not be quoted
+as the current pin. A WASM build can
 keep an uncounted, unnamed coverage record for an unused inline function, which
 made `llvm-cov` 22.1.2 reject the whole object as `malformed instrumentation
 profile data: function name is empty`; the collector prunes exactly those
@@ -45,8 +47,12 @@ make contract-check
 PY25=... PY30=... PY25_OVERLAY=... CHROMIUM=... bash plans/contract/run_evidence.sh
 ```
 
-`make contract-check` runs the row check, the mutation self-test and the
-export-gate self-test. The evidence files are sanitized: `<worktree>`,
+`make contract-check` runs the row/count check (including the visible Rust
+suite summaries, the shared-core pin and the C14/C2 totals), an exact page
+rebuild check, the mutation self-test and the export-gate self-test. It does
+not run the Rust suites, the wheel suite, coverage or the browser probes; those
+lanes write the evidence first and CI does not execute them. The evidence
+files are sanitized: `<worktree>`,
 `<PY25>`, `<PY30>`, `<target>` and `<temp>` replace machine paths. No
 downstream checkout, user database or credential is committed.
 
