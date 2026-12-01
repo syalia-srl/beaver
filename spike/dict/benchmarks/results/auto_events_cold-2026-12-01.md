@@ -18,6 +18,8 @@ Hashes:
 - parent wheel: `113c77b6805617b9aca10bfb6fb468bdf32fb01dc437e1492fdd0c3931a4a27d` (`a2ecd141087451bf16b76a5bde30d971efde3b13`)
 - payload: `d509bff642a353f88582e8a846ecae041c333b79c57a7a24ff310fbdb7e914e9`
 
+The benchmark ran on `a94ef02`; `47e672e` changes only a test call signature.
+
 `dict_set_cold` stores the large value but its event metadata is only the
 key, so it is neutral within run-to-run noise (another run measured 1.011×).
 `log_log_cold` and `channel_publish_cold` carry the whole value in the
