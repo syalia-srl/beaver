@@ -64,6 +64,9 @@ def _stats(pairs) -> dict:
     }
 
 
+from .events import _EventsMixin
+
+
 class AsyncSketchBatch:
     """Buffer adds and send them in one ``add_many`` call on exit."""
 
@@ -87,7 +90,7 @@ class AsyncSketchBatch:
         await self._manager.add_many(pending)
 
 
-class AsyncBeaverSketch:
+class AsyncBeaverSketch(_EventsMixin):
     """One approximate set: a filter, registers, or both.
 
     `error_rate` is the 2.5 alias for naming both dials at once.

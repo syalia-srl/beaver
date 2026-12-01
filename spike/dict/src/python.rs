@@ -3,6 +3,7 @@ use super::*;
 mod blobs;
 mod channels;
 mod docs;
+mod events;
 mod graphs;
 mod lists;
 mod locks;
@@ -15,6 +16,7 @@ use crate::python_runtime::{future_into_py, shutdown};
 use blobs::PyBlob;
 use channels::PyChannel;
 use docs::PyDocs;
+use events::PyEvents;
 use graphs::PyGraph;
 use lists::{PyList, validate_list_json};
 use locks::PyLock;
@@ -137,6 +139,10 @@ impl Db {
         self.0.channel(name).map(PyChannel).map_err(error)
     }
 
+    fn events(&self, topic: &str) -> PyResult<PyEvents> {
+        self.0.events(topic).map(PyEvents).map_err(error)
+    }
+
     fn graph(&self, name: &str) -> PyResult<PyGraph> {
         self.0.graph(name).map(PyGraph).map_err(error)
     }
@@ -254,6 +260,10 @@ impl Tx {
 
     fn channel(&self, name: &str) -> PyResult<PyChannel> {
         self.0.channel(name).map(PyChannel).map_err(error)
+    }
+
+    fn events(&self, topic: &str) -> PyResult<PyEvents> {
+        self.0.events(topic).map(PyEvents).map_err(error)
     }
 
     fn graph(&self, name: &str) -> PyResult<PyGraph> {

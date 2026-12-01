@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
+from .events import _EventsMixin
 
 
 class QueueItem[T](NamedTuple):
@@ -54,7 +55,7 @@ def _entry(record):
     return _priority(record["priority"]), record["data"]
 
 
-class AsyncBeaverQueue[T: BaseModel]:
+class AsyncBeaverQueue[T: BaseModel](_EventsMixin):
     """A persistent producer-consumer queue with a host-side JSON codec."""
 
     def __init__(self, name: str, db: AsyncBeaverDB, model: type[T] | None):

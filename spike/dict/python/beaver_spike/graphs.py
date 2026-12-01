@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
+from .events import _EventsMixin
 
 
 class Edge[T](BaseModel):
@@ -26,7 +27,7 @@ class Edge[T](BaseModel):
     metadata: T | None = None
 
 
-class AsyncBeaverGraph[T: BaseModel]:
+class AsyncBeaverGraph[T: BaseModel](_EventsMixin):
     """A collection of directed edges between string ids."""
 
     def __init__(

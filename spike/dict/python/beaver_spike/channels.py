@@ -33,6 +33,7 @@ from ._native import SessionClosedError
 
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
+from .events import _EventsMixin
 
 
 class ChannelMessage[T](BaseModel):
@@ -43,7 +44,7 @@ class ChannelMessage[T](BaseModel):
     timestamp: float
 
 
-class AsyncBeaverChannel[T: BaseModel]:
+class AsyncBeaverChannel[T: BaseModel](_EventsMixin):
     """One named channel on a database or transaction."""
 
     def __init__(

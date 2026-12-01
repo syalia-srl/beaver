@@ -21,6 +21,7 @@ cargo test --locked --test log -- --ignored
 cargo test --locked --test engine released_25_encryption_and_dump_exchange -- --ignored
 cargo test --locked --test graph -- --ignored
 cargo test --locked --test channel -- --ignored
+cargo test --locked --test events -- --ignored
 cargo test --locked --test lock -- --ignored
 
 mapfile -t binaries < <(jq -r 'select(.reason=="compiler-artifact" and .profile.test and
