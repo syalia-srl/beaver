@@ -1,0 +1,6 @@
+{"case":"link","operations":2000,"ops_s":3498.0,"p50_us":130.418,"p95_us":286.78299999999996}
+{"case":"link-tx","operations":2000,"ops_s":9558.0,"p50_us":76.90599999999999,"p95_us":207.131}
+{"case":"children","operations":5000,"ops_s":10965.0,"p50_us":76.315,"p95_us":177.383}
+{"case":"parents","operations":5000,"ops_s":10470.0,"p50_us":79.412,"p95_us":187.722}
+{"case":"edges","operations":5000,"ops_s":8613.0,"p50_us":94.138,"p95_us":239.217}
+{"case":"get","operations":5000,"ops_s":7039.0,"p50_us":124.46300000000001,"p95_us":268.222}

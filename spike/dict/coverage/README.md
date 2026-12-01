@@ -1,9 +1,9 @@
 # Shared core coverage
 
-`whole_core.py` accounts for exactly twenty-five shared Rust modules: `blob`,
+`whole_core.py` accounts for exactly twenty-seven shared Rust modules: `blob`,
 `blob_schema`, `dictionary`, `docs`, `docs_schema`, `field_index`, `format`,
 `fracdex`, `json`, `lib`, `list`, `list_schema`, `log`, `log_schema`,
-`operation`, `queue`, `queue_schema`, `security`, `sketch`, `sketch_db`,
+`graph`, `graph_schema`, `operation`, `queue`, `queue_schema`, `security`, `sketch`, `sketch_db`,
 `sketch_format`, `sketch_schema`, `vector_graph`, `vectors` and
 `vectors_schema`. The Python, Python runtime and web binding
 modules and the test-only source modules are out of scope. `queue_core.sh`
@@ -46,7 +46,7 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The union gate pins 7,705/7,705 executable lines and 1,204/1,204 branch
+The union gate pins 7,945/7,945 executable lines and 1,240/1,240 branch
 outcomes across all shared modules, the vector graph and its schema and the
 sketch value, manager and schema included. Re-roll the pin with
 `coverage/log_core.sh` after a slice changes any shared source.

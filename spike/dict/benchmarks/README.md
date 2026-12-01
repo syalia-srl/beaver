@@ -111,3 +111,17 @@ after each case; results are appended to `benchmarks/results/vectors-*.jsonl`.
 Embedding cases use 200 cluster centres, because uniform random vectors in 128
 dimensions have no neighbour structure and every approximate index degenerates
 on them.
+
+## Graph baseline
+
+`examples/graph_bench.rs` links two thousand edges one commit at a time, then
+the same count through one transaction, and measures children, parents, edges
+and get over the populated collection. It reports p50/p95 and operations per
+second per case as JSONL, so a rerun with the same arguments is directly
+comparable. It is a small engine baseline, not a capacity estimate.
+
+    TMPDIR=/path/on/data/volume cargo run --release --locked --example graph_bench -- --n 2000 --queries 5000
+
+The 2026-11-30 run is in `results/graph-2026-11-30.jsonl`: 130 µs per
+single-commit link, 77 µs per link inside one transaction, and 76–124 µs p50
+for the four read paths.
