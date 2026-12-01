@@ -6,8 +6,8 @@
 //! separate edge. Traversal is explicit about order so a call sees the same
 //! sequence 2.5's covering primary-key scan returned.
 
-use crate::{Database, Error, Result, Session, operation::Owner};
-use rusqlite::{Connection, OptionalExtension, params};
+use crate::{operation::Owner, Database, Error, Result, Session};
+use rusqlite::{params, Connection, OptionalExtension};
 use std::sync::atomic::AtomicBool;
 
 #[derive(Clone)]
@@ -105,7 +105,8 @@ impl Graph {
         let (source, target, label) = (source.to_owned(), target.to_owned(), label.to_owned());
         self.operate(false, move |c, name, _| {
             let values = params![name, source, target, label];
-            let exists = c.query_row(LINKED, values, |row| row.get(0))?;
+            let mut statement = c.prepare_cached(LINKED)?;
+            let exists = statement.query_row(values, |row| row.get(0))?;
             Ok(exists)
         })
         .await
@@ -118,8 +119,9 @@ impl Graph {
             (source.to_owned(), target.to_owned(), label.to_owned());
         self.operate(false, move |c, name, _| {
             let values = params![name, wanted_source, wanted_target, wanted_label];
-            let metadata = c
-                .query_row(LOOKUP, values, |row| row.get(0))
+            let mut statement = c.prepare_cached(LOOKUP)?;
+            let metadata = statement
+                .query_row(values, |row| row.get(0))
                 .optional()?
                 .ok_or_else(|| missing(&wanted_source, &wanted_target, &wanted_label))?;
             Ok(Edge {
@@ -230,7 +232,8 @@ impl Graph {
 
     pub async fn count(&self) -> Result<u64> {
         self.operate(false, |c, name, _| {
-            let count: i64 = c.query_row(COUNT, [name], |row| row.get(0))?;
+            let mut statement = c.prepare_cached(COUNT)?;
+            let count: i64 = statement.query_row([name], |row| row.get(0))?;
             Ok(count as u64)
         })
         .await

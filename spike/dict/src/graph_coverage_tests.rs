@@ -3,7 +3,7 @@
 //! Separate from `graph.rs` because the shared-core gate refuses inline
 //! `#[cfg(test)]` blocks in the instrumented sources.
 
-use crate::{Database, Error, graph_schema};
+use crate::{graph_schema, Database, Error};
 use rusqlite::Connection;
 
 #[test]
@@ -380,4 +380,175 @@ fn a_manager_can_be_reopened_from_a_file() {
         assert_eq!(graph.count().await.unwrap(), 1);
         assert_eq!(graph.children("a", None).await.unwrap(), ["b"]);
     });
+}
+
+fn snapshot(connection: &Connection) -> (Vec<(String, String, String)>, Vec<Vec<String>>) {
+    let schema = connection
+        .prepare("SELECT type, name, coalesce(sql, '') FROM sqlite_schema ORDER BY type, name")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    let rows = connection
+        .prepare(
+            "SELECT collection, source_item_id, target_item_id, label
+             FROM __beaver_edges__ ORDER BY 1, 2, 3, 4",
+        )
+        .unwrap()
+        .query_map([], |row| {
+            Ok(vec![
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ])
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    (schema, rows)
+}
+
+#[test]
+fn a_foreign_table_without_an_index_is_refused_before_any_repair() {
+    let connection = Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE __beaver_edges__(
+                collection TEXT NOT NULL,
+                source_item_id TEXT NOT NULL,
+                target_item_id TEXT NOT NULL,
+                label TEXT NOT NULL
+            );
+            INSERT INTO __beaver_edges__ VALUES ('g', 'a', 'b', 'L');",
+        )
+        .unwrap();
+    let before = snapshot(&connection);
+
+    // Read-only and writable both refuse the shape, and the writable attempt
+    // must not leave the repaired index behind.
+    for write in [false, true] {
+        let error = graph_schema::initialize(&connection, write).unwrap_err();
+        assert!(
+            matches!(&error, Error::UnsupportedSchema(message) if message.contains("unexpected columns")),
+            "{write}: {error}"
+        );
+        assert_eq!(
+            snapshot(&connection),
+            before,
+            "write={write} mutated the file"
+        );
+        let indexes: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name='idx_edges_target'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(indexes, 0, "write={write} created the reverse index");
+    }
+}
+
+#[test]
+fn a_partial_reverse_index_is_refused_without_mutation() {
+    let connection = Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE __beaver_edges__(
+                collection TEXT NOT NULL, source_item_id TEXT NOT NULL,
+                target_item_id TEXT NOT NULL, label TEXT NOT NULL, metadata TEXT,
+                PRIMARY KEY (collection, source_item_id, target_item_id, label)
+            );
+            CREATE INDEX idx_edges_target
+                ON __beaver_edges__ (collection, target_item_id) WHERE label='L';
+            INSERT INTO __beaver_edges__ VALUES ('g', 'a', 'b', 'L', NULL);",
+        )
+        .unwrap();
+    let before = snapshot(&connection);
+
+    for write in [false, true] {
+        let error = graph_schema::initialize(&connection, write).unwrap_err();
+        assert!(
+            matches!(&error, Error::UnsupportedSchema(message) if message.contains("reverse index")),
+            "{write}: {error}"
+        );
+        assert_eq!(
+            snapshot(&connection),
+            before,
+            "write={write} mutated the file"
+        );
+    }
+}
+
+#[test]
+fn unordered_writes_read_back_in_primary_key_order() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let db = Database::open(":memory:".into()).await.unwrap();
+        let graph = db.graph("order").unwrap();
+        // Insert parents z, a, m and targets z, a, m in the reverse of the
+        // order the primary key must produce.
+        for source in ["z", "a", "m"] {
+            graph
+                .link(source.into(), "order".into(), "L".into(), None)
+                .await
+                .unwrap();
+        }
+        for target in ["z", "a", "m"] {
+            graph
+                .link("source".into(), target.into(), "L".into(), None)
+                .await
+                .unwrap();
+        }
+        assert_eq!(graph.parents("order", None).await.unwrap(), ["a", "m", "z"]);
+        assert_eq!(
+            graph.children("source", None).await.unwrap(),
+            ["a", "m", "z"]
+        );
+        assert_eq!(
+            graph
+                .edges("source", None)
+                .await
+                .unwrap()
+                .iter()
+                .map(|edge| (edge.target.as_str(), edge.label.as_str()))
+                .collect::<Vec<_>>(),
+            [("a", "L"), ("m", "L"), ("z", "L")]
+        );
+    });
+}
+
+#[test]
+fn a_trigger_without_an_index_is_refused_before_repair() {
+    let connection = Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE __beaver_edges__(
+                collection TEXT NOT NULL, source_item_id TEXT NOT NULL,
+                target_item_id TEXT NOT NULL, label TEXT NOT NULL, metadata TEXT,
+                PRIMARY KEY (collection, source_item_id, target_item_id, label)
+            );
+            CREATE TRIGGER block_edges BEFORE INSERT ON __beaver_edges__
+             BEGIN SELECT RAISE(IGNORE); END;
+            INSERT INTO __beaver_edges__ VALUES ('g', 'a', 'b', 'L', NULL);",
+        )
+        .unwrap();
+    let before = snapshot(&connection);
+    let error = graph_schema::initialize(&connection, true).unwrap_err();
+    assert!(
+        matches!(&error, Error::UnsupportedSchema(message) if message.contains("triggers")),
+        "{error}"
+    );
+    assert_eq!(snapshot(&connection), before, "the repair mutated the file");
+    let indexes: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name='idx_edges_target'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(indexes, 0, "the reverse index was built before the refusal");
 }
