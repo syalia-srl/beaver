@@ -570,3 +570,17 @@ async fn reopening_a_file_without_channel_storage_repairs_it() {
     channel.publish(&json!("two")).await.unwrap();
     assert_eq!(channel.count().await.unwrap(), 1);
 }
+
+#[tokio::test]
+async fn closing_discards_a_buffered_message() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("close-buffer.db")).await;
+    let channel = db.channel("c").unwrap();
+    let first = channel.listen().await.unwrap();
+    let second = channel.listen().await.unwrap();
+    channel.publish(&json!("buffered")).await.unwrap();
+    // Drain the pump once so the row sits in both queues, then close one.
+    assert_eq!(next(&first).await, json!("buffered"));
+    second.close();
+    assert!(matches!(second.next().await, Err(Error::Invalid(_))));
+}

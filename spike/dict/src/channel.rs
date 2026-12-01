@@ -270,11 +270,11 @@ impl Subscription {
     /// `close` the subscription to unregister.
     pub async fn next(&self) -> Result<ChannelMessage> {
         loop {
-            if let Some(buffered) = self.hub.pop(self.id) {
-                return Ok(buffered.into_message());
-            }
             if self.closed.load(Ordering::Acquire) {
                 return Err(Error::Invalid("channel subscription is closed".into()));
+            }
+            if let Some(buffered) = self.hub.pop(self.id) {
+                return Ok(buffered.into_message());
             }
             self.hub.pump(&self.database).await?;
             if let Some(buffered) = self.hub.pop(self.id) {

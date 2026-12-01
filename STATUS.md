@@ -72,7 +72,7 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 
 Tests: `cargo test --lib` **401 pass, 1 ignored**; the wheel suite **140
 pass**, twelve of them sketch tests, seven graph tests, twenty-two lock tests
-and eleven channel tests. The integration suite is **72 suites, 577 passed, 16
+and eleven channel tests. The integration suite is **72 suites, 578 passed, 16
 ignored**, and the installed 2.5 reference suites **7 suites, 9 passed**. The shared-core coverage
 gate includes the four sketch modules, the two graph modules and the two lock
 modules. Native covers `graph.rs` **175/175 lines and 20/20 branches**
