@@ -217,7 +217,7 @@ def attrs(row: dict) -> str:
     if "signature" in row:
         extra = f' data-sig="{esc(row["signature"])}"'
     return (
-        f'data-op="{esc(row["id"])}" data-path="{esc(row["path"])}" '
+        f'data-op="{esc(row["id"])}" data-path="{esc(row["source_path"])}" '
         f'data-test="{esc(row["test_id"])}" data-status="{esc(row["status"])}"'
         f"{extra}"
     )
@@ -230,6 +230,8 @@ def source(row: dict) -> str:
 def status_tag(status: str) -> str:
     if status == "executed":
         return '<span class="tag e">E</span> executed'
+    if status == "enumerated":
+        return '<span class="tag n">N</span> enumerated'
     return '<span class="tag p">P</span> planned'
 
 
@@ -323,12 +325,19 @@ def manager_rows() -> str:
                 else:
                     if manager in {"graph", "channel", "lock", "events"}:
                         reason = (
-                            "local by design (C2): retained and explicitly local-only"
+                            "local by design (C2): retained and public, no 2.5 "
+                            "wire route; local-only in every 3.0 lane"
                         )
-                    elif manager in {"blob", "docs", "vectors"} or name == "is_system":
+                    elif manager in {"blob", "docs", "vectors"}:
                         reason = (
-                            "local by design (C14): ordinary data / local introspection; "
-                            "never a 2.5 wire operation"
+                            "not a 2.5 wire operation (C14): ordinary data "
+                            "operation; required in all three 3.0 async clients "
+                            "(Python, browser, Rust)"
+                        )
+                    elif name == "is_system":
+                        reason = (
+                            "local introspection (C14): never a 2.5 wire "
+                            "operation; not an ordinary data operation"
                         )
                     else:
                         reason = "no decorator; decision missing"
@@ -681,6 +690,7 @@ def render() -> str:
     template = (HERE / "page_body.html").read_text()
     css = (HERE / "page.css").read_text()
     counts = DATA["counts"]
+    lock = inventory.locked_pair()
     values = {
         "MANAGER_ROWS": manager_rows(),
         "BASE_ROWS": base_rows(),
@@ -699,6 +709,7 @@ def render() -> str:
         "SURFACE_COUNTS": html.escape(json.dumps(counts, sort_keys=True), quote=True),
         "ROW_COUNT": str(counts["rows"]),
         "EXECUTED_COUNT": str(counts["executed"]),
+        "ENUMERATED_COUNT": str(counts["enumerated"]),
         "PLANNED_COUNT": str(counts["planned"]),
         "MANAGER_COUNT": str(counts["manager_ops"]),
         "BASE_COUNT": str(counts["base_ops"]),
@@ -720,6 +731,8 @@ def render() -> str:
         "RUST_HELPER": str(counts["rust"]["helper"]),
         "RUST_TOTAL": str(counts["rust"]["total"]),
         "RUST_CFG": str(counts["rust"]["cfg"]),
+        "LOCK_FASTAPI": lock["fastapi"],
+        "LOCK_STARLETTE": lock["starlette"],
     }
     body = template
     for key, value in values.items():

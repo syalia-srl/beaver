@@ -1,0 +1,15 @@
+ok   all green: pass
+ok   sole known failure: pass
+ok   extra failure: rejected
+ok   different failure: rejected
+ok   missing check: rejected
+ok   additional check: rejected
+ok   non-boolean check: rejected
+ok   ok inconsistency: rejected
+ok   rc mismatch: rejected
+ok   crash rc: rejected
+ok   malformed json: rejected
+ok   empty file: rejected
+ok   stale file: rejected
+ok   missing file: rejected
+export gate self-test: 14/14 cases behave as expected

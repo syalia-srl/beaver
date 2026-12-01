@@ -10,7 +10,13 @@ probe records the exact conditions on the interpreter that runs it:
   ``AsyncBeaverDB(read_only=True)`` and writable opens;
 * file snapshots with and without ``-shm``;
 * a post-checkpoint control and a fresh schema-in-WAL case;
-* source hashes before and after every open.
+* source hashes before and after every open;
+* an assertion pass over the returned observations, plus one negative control
+  per asserted value so a wrong observation cannot pass.
+
+The values are scoped to the Python, SQLite, aiosqlite and beaver-db versions
+recorded in the JSON. A different SQLite build or writer may checkpoint or
+publish the WAL differently.
 
 Run it with the 2.5 interpreter:
 
@@ -21,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import copy
 import hashlib
 import importlib.metadata
 import json
@@ -163,7 +170,9 @@ def stop_writer(process: subprocess.Popen) -> None:
             process.wait(timeout=5)
 
 
-def observe_sql(path: Path, label: str, uri: str, observations: list[dict]) -> None:
+def observe_sql(
+    path: Path, label: str, uri: str, observations: list[dict], mode: str | None = None
+) -> None:
     before = snapshot(path)
     try:
         result = sql_read(path, uri)
@@ -173,7 +182,7 @@ def observe_sql(path: Path, label: str, uri: str, observations: list[dict]) -> N
     observations.append(
         {
             "name": label,
-            "mode": uri.split("?")[-1],
+            "mode": mode or uri.split("?")[-1],
             "result": result,
             "source_before": before,
             "source_after": after,
@@ -212,6 +221,123 @@ def copy_snapshot(source: Path, target: Path, with_shm: bool) -> None:
             shutil.copy2(shm, target / shm.name)
 
 
+# The values the page quotes. They are asserted against the observations the
+# run actually produced before the probe may report success.
+HOT_EXPECTED = {
+    "normal (default)": ("rows", 2),
+    "normal (mode=ro)": ("rows", 2),
+    "immutable=1": ("rows", 1),
+    "2.5 read_only=True": ("count", 1),
+    "2.5 writable": ("count", 2),
+}
+POST_EXPECTED = {
+    "post-checkpoint normal (default)": ("rows", 2),
+    "post-checkpoint normal (mode=ro)": ("rows", 2),
+    "post-checkpoint immutable": ("rows", 2),
+    "post-checkpoint 2.5 read_only": ("count", 2),
+    "post-checkpoint 2.5 writable": ("count", 2),
+}
+FRESH_READONLY = "fresh immutable=1"
+
+
+def _entry(entries: list[dict], name: str) -> dict | None:
+    return next((entry for entry in entries if entry.get("name") == name), None)
+
+
+def verify(payload: dict) -> tuple[dict[str, bool], list[str]]:
+    """Compare the returned observations with the values the page claims."""
+    checks: dict[str, bool] = {}
+    problems: list[str] = []
+
+    def expect(group: str, name: str, field: str, value, key: str) -> dict | None:
+        entry = _entry(payload.get(group, []), name)
+        observed = None if entry is None else entry.get("result", {}).get(field)
+        ok = entry is not None and observed == value
+        checks[key] = ok
+        if entry is None:
+            problems.append(f"{group}: missing observation {name!r}")
+        elif not ok:
+            problems.append(f"{group}: {name}: {field}={observed!r}, expected {value!r}")
+        return entry
+
+    for name, (field, value) in HOT_EXPECTED.items():
+        expect("observations", name, field, value, f"hot:{name}:{field}")
+    for name, (field, value) in POST_EXPECTED.items():
+        expect("controls", name, field, value, f"post:{name}:{field}")
+
+    fresh = expect(
+        "fresh_schema_in_wal",
+        FRESH_READONLY,
+        "user_version",
+        0,
+        "fresh:immutable:user_version",
+    )
+    tables = None if fresh is None else fresh.get("result", {}).get("tables")
+    checks["fresh:immutable:no_tables"] = tables == 0
+    if tables != 0:
+        problems.append(f"{FRESH_READONLY}: tables={tables!r}, expected 0")
+
+    for group, name, key in (
+        ("observations", "2.5 read_only=True", "hot:readonly:source_unchanged"),
+        (
+            "controls",
+            "post-checkpoint 2.5 read_only",
+            "post:readonly:source_unchanged",
+        ),
+    ):
+        entry = _entry(payload.get(group, []), name)
+        unchanged = None if entry is None else entry.get("source_unchanged")
+        checks[key] = unchanged is True
+        if unchanged is not True:
+            problems.append(f"{group}: {name}: source files changed during the read")
+
+    wal_bytes = payload.get("wal_bytes_before_observations")
+    checks["wal:nonempty_before_observations"] = (
+        isinstance(wal_bytes, int) and wal_bytes > 0
+    )
+    if not checks["wal:nonempty_before_observations"]:
+        problems.append(f"-wal was {wal_bytes!r} bytes before the observations")
+    return checks, problems
+
+
+# Each case tampers with one returned observation and must be rejected. This is
+# the mutation control for the assertions above; it runs on every invocation and
+# costs one deep copy per case, not another database run.
+NEGATIVE_CASES = [
+    ("hot normal rows", "observations", "normal (default)", "rows", 1),
+    ("hot ro rows", "observations", "normal (mode=ro)", "rows", 1),
+    ("hot immutable rows", "observations", "immutable=1", "rows", 2),
+    ("hot 2.5 read-only count", "observations", "2.5 read_only=True", "count", 2),
+    ("hot 2.5 writable count", "observations", "2.5 writable", "count", 1),
+    ("post normal rows", "controls", "post-checkpoint normal (default)", "rows", 1),
+    ("post ro rows", "controls", "post-checkpoint normal (mode=ro)", "rows", 1),
+    ("post immutable rows", "controls", "post-checkpoint immutable", "rows", 1),
+    ("post 2.5 read-only count", "controls", "post-checkpoint 2.5 read_only", "count", 1),
+    ("post 2.5 writable count", "controls", "post-checkpoint 2.5 writable", "count", 1),
+    ("fresh user_version", "fresh_schema_in_wal", FRESH_READONLY, "user_version", 1),
+    ("fresh tables", "fresh_schema_in_wal", FRESH_READONLY, "tables", 23),
+]
+
+
+def negate(payload: dict) -> tuple[int, list[str]]:
+    """Return how many wrong observations were rejected, and the misses."""
+    rejected = 0
+    misses: list[str] = []
+    for label, group, name, field, wrong in NEGATIVE_CASES:
+        tampered = copy.deepcopy(payload)
+        entry = _entry(tampered.get(group, []), name)
+        if entry is None:
+            misses.append(f"{label}: cannot tamper a missing observation")
+            continue
+        entry.setdefault("result", {})[field] = wrong
+        _, problems = verify(tampered)
+        if problems:
+            rejected += 1
+        else:
+            misses.append(f"{label}: wrong {field}={wrong!r} was accepted")
+    return rejected, misses
+
+
 async def main(json_path: Path | None) -> int:
     work = Path(tempfile.mkdtemp(prefix="beaver-wal-"))
     path = work / "hot.db"
@@ -234,6 +360,13 @@ async def main(json_path: Path | None) -> int:
             raise RuntimeError("writer did not leave a non-empty -wal")
         wal_size = wal.stat().st_size
 
+        observe_sql(
+            path,
+            "normal (default)",
+            f"file:{path}",
+            observations,
+            mode="default",
+        )
         observe_sql(path, "normal (mode=ro)", f"file:{path}?mode=ro", observations)
         observe_sql(path, "immutable=1", f"file:{path}?immutable=1", observations)
         await observe_25(path, "2.5 read_only=True", True, observations)
@@ -273,7 +406,14 @@ async def main(json_path: Path | None) -> int:
     finally:
         checkpoint.close()
     checkpointed = snapshot(path)
-    observe_sql(path, "post-checkpoint normal", f"file:{path}?mode=ro", controls)
+    observe_sql(
+        path,
+        "post-checkpoint normal (default)",
+        f"file:{path}",
+        controls,
+        mode="default",
+    )
+    observe_sql(path, "post-checkpoint normal (mode=ro)", f"file:{path}?mode=ro", controls)
     observe_sql(path, "post-checkpoint immutable", f"file:{path}?immutable=1", controls)
     await observe_25(path, "post-checkpoint 2.5 read_only", True, controls)
     await observe_25(path, "post-checkpoint 2.5 writable", False, controls)
@@ -291,12 +431,22 @@ async def main(json_path: Path | None) -> int:
     finally:
         stop_writer(fresh_writer)
 
+    versions = {
+        "python": platform.python_version(),
+        "sqlite": sqlite3.sqlite_version,
+        "aiosqlite": importlib.metadata.version("aiosqlite"),
+        "beaver": importlib.metadata.version("beaver-db"),
+    }
     payload = {
-        "versions": {
-            "python": platform.python_version(),
-            "sqlite": sqlite3.sqlite_version,
-            "aiosqlite": importlib.metadata.version("aiosqlite"),
-            "beaver": importlib.metadata.version("beaver-db"),
+        "versions": versions,
+        "scope": {
+            **versions,
+            "statement": (
+                "The observations below are scoped to the tested Python, SQLite, "
+                "aiosqlite and beaver-db producer versions above. A different "
+                "SQLite build or writer may checkpoint or publish the WAL "
+                "differently, so the page may not generalise these values."
+            ),
         },
         "baseline": baseline,
         "wal_bytes_before_observations": wal_size,
@@ -305,13 +455,32 @@ async def main(json_path: Path | None) -> int:
         "controls": controls,
         "fresh_schema_in_wal": fresh_obs,
         "checkpointed_after": checkpointed,
-        "ok": True,
     }
+    checks, problems = verify(payload)
+    rejected, misses = negate(payload)
+    checks["negative_controls"] = not misses
+    problems.extend(misses)
+    payload["checks"] = checks
+    payload["negative_controls"] = {
+        "rejected": rejected,
+        "total": len(NEGATIVE_CASES),
+    }
+    payload["ok"] = not problems
     text = json.dumps(payload, indent=2, sort_keys=True).replace(str(work), "<temp>")
     if json_path:
         json_path.parent.mkdir(parents=True, exist_ok=True)
         json_path.write_text(text + "\n")
     print(text)
+    print(
+        f"wal assertions: {sum(checks.values())}/{len(checks)} checks; "
+        f"negative controls: {rejected}/{len(NEGATIVE_CASES)} wrong observations "
+        f"rejected; scope: python {versions['python']}, sqlite "
+        f"{versions['sqlite']}, beaver {versions['beaver']}"
+    )
+    if problems:
+        for problem in problems:
+            print(f"FAIL {problem}", file=sys.stderr)
+        return 1
     return 0
 
 

@@ -27,10 +27,70 @@
       "size": null
     }
   },
+  "checks": {
+    "fresh:immutable:no_tables": true,
+    "fresh:immutable:user_version": true,
+    "hot:2.5 read_only=True:count": true,
+    "hot:2.5 writable:count": true,
+    "hot:immutable=1:rows": true,
+    "hot:normal (default):rows": true,
+    "hot:normal (mode=ro):rows": true,
+    "hot:readonly:source_unchanged": true,
+    "negative_controls": true,
+    "post:post-checkpoint 2.5 read_only:count": true,
+    "post:post-checkpoint 2.5 writable:count": true,
+    "post:post-checkpoint immutable:rows": true,
+    "post:post-checkpoint normal (default):rows": true,
+    "post:post-checkpoint normal (mode=ro):rows": true,
+    "post:readonly:source_unchanged": true,
+    "wal:nonempty_before_observations": true
+  },
   "controls": [
     {
+      "mode": "default",
+      "name": "post-checkpoint normal (default)",
+      "result": {
+        "keys": [
+          "after",
+          "before"
+        ],
+        "rows": 2,
+        "tables": 23,
+        "user_version": 1
+      },
+      "source_after": {
+        "hot.db": {
+          "sha": "8cb4be301537a93b",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": null,
+          "size": null
+        },
+        "hot.db-wal": {
+          "sha": null,
+          "size": null
+        }
+      },
+      "source_before": {
+        "hot.db": {
+          "sha": "8cb4be301537a93b",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": null,
+          "size": null
+        },
+        "hot.db-wal": {
+          "sha": null,
+          "size": null
+        }
+      },
+      "source_unchanged": true
+    },
+    {
       "mode": "mode=ro",
-      "name": "post-checkpoint normal",
+      "name": "post-checkpoint normal (mode=ro)",
       "result": {
         "keys": [
           "after",
@@ -210,11 +270,11 @@
           "size": 4096
         },
         "fresh.db-shm": {
-          "sha": "9a9d862c43e3411d",
+          "sha": "4eedeaffd7df3ce0",
           "size": 32768
         },
         "fresh.db-wal": {
-          "sha": "6ed2d058ab158174",
+          "sha": "07de984faeb0484c",
           "size": 482072
         }
       },
@@ -224,11 +284,11 @@
           "size": 4096
         },
         "fresh.db-shm": {
-          "sha": "0f6ec13646405827",
+          "sha": "bc6639e372976464",
           "size": 32768
         },
         "fresh.db-wal": {
-          "sha": "6ed2d058ab158174",
+          "sha": "07de984faeb0484c",
           "size": 482072
         }
       },
@@ -249,11 +309,11 @@
           "size": 4096
         },
         "fresh.db-shm": {
-          "sha": "9a9d862c43e3411d",
+          "sha": "4eedeaffd7df3ce0",
           "size": 32768
         },
         "fresh.db-wal": {
-          "sha": "6ed2d058ab158174",
+          "sha": "07de984faeb0484c",
           "size": 482072
         }
       },
@@ -263,11 +323,11 @@
           "size": 4096
         },
         "fresh.db-shm": {
-          "sha": "9a9d862c43e3411d",
+          "sha": "4eedeaffd7df3ce0",
           "size": 32768
         },
         "fresh.db-wal": {
-          "sha": "6ed2d058ab158174",
+          "sha": "07de984faeb0484c",
           "size": 482072
         }
       },
@@ -286,11 +346,11 @@
           "size": 4096
         },
         "fresh.db-shm": {
-          "sha": "9a9d862c43e3411d",
+          "sha": "4eedeaffd7df3ce0",
           "size": 32768
         },
         "fresh.db-wal": {
-          "sha": "6ed2d058ab158174",
+          "sha": "07de984faeb0484c",
           "size": 482072
         }
       },
@@ -300,11 +360,11 @@
           "size": 4096
         },
         "fresh.db-shm": {
-          "sha": "9a9d862c43e3411d",
+          "sha": "4eedeaffd7df3ce0",
           "size": 32768
         },
         "fresh.db-wal": {
-          "sha": "6ed2d058ab158174",
+          "sha": "07de984faeb0484c",
           "size": 482072
         }
       },
@@ -325,11 +385,11 @@
           "size": 4096
         },
         "fresh.db-shm": {
-          "sha": "9a9d862c43e3411d",
+          "sha": "4eedeaffd7df3ce0",
           "size": 32768
         },
         "fresh.db-wal": {
-          "sha": "6ed2d058ab158174",
+          "sha": "07de984faeb0484c",
           "size": 482072
         }
       },
@@ -339,18 +399,64 @@
           "size": 4096
         },
         "fresh.db-shm": {
-          "sha": "9a9d862c43e3411d",
+          "sha": "4eedeaffd7df3ce0",
           "size": 32768
         },
         "fresh.db-wal": {
-          "sha": "6ed2d058ab158174",
+          "sha": "07de984faeb0484c",
           "size": 482072
         }
       },
       "source_unchanged": true
     }
   ],
+  "negative_controls": {
+    "rejected": 12,
+    "total": 12
+  },
   "observations": [
+    {
+      "mode": "default",
+      "name": "normal (default)",
+      "result": {
+        "keys": [
+          "after",
+          "before"
+        ],
+        "rows": 2,
+        "tables": 23,
+        "user_version": 1
+      },
+      "source_after": {
+        "hot.db": {
+          "sha": "d7c4956756328e34",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "e31405799c1cc485",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "9aa49d6365f8c541",
+          "size": 41232
+        }
+      },
+      "source_before": {
+        "hot.db": {
+          "sha": "d7c4956756328e34",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "4b6b4edff5aaedca",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "9aa49d6365f8c541",
+          "size": 41232
+        }
+      },
+      "source_unchanged": false
+    },
     {
       "mode": "mode=ro",
       "name": "normal (mode=ro)",
@@ -369,11 +475,11 @@
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "9a2810bb18d5a379",
+          "sha": "e31405799c1cc485",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "e36c18c7cdd63677",
+          "sha": "9aa49d6365f8c541",
           "size": 41232
         }
       },
@@ -383,15 +489,15 @@
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "ba23b86cad44fe8e",
+          "sha": "e31405799c1cc485",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "e36c18c7cdd63677",
+          "sha": "9aa49d6365f8c541",
           "size": 41232
         }
       },
-      "source_unchanged": false
+      "source_unchanged": true
     },
     {
       "mode": "immutable=1",
@@ -410,11 +516,11 @@
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "9a2810bb18d5a379",
+          "sha": "e31405799c1cc485",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "e36c18c7cdd63677",
+          "sha": "9aa49d6365f8c541",
           "size": 41232
         }
       },
@@ -424,11 +530,11 @@
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "9a2810bb18d5a379",
+          "sha": "e31405799c1cc485",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "e36c18c7cdd63677",
+          "sha": "9aa49d6365f8c541",
           "size": 41232
         }
       },
@@ -449,11 +555,11 @@
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "9a2810bb18d5a379",
+          "sha": "e31405799c1cc485",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "e36c18c7cdd63677",
+          "sha": "9aa49d6365f8c541",
           "size": 41232
         }
       },
@@ -463,11 +569,11 @@
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "9a2810bb18d5a379",
+          "sha": "e31405799c1cc485",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "e36c18c7cdd63677",
+          "sha": "9aa49d6365f8c541",
           "size": 41232
         }
       },
@@ -488,11 +594,11 @@
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "9a2810bb18d5a379",
+          "sha": "e31405799c1cc485",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "e36c18c7cdd63677",
+          "sha": "9aa49d6365f8c541",
           "size": 41232
         }
       },
@@ -502,11 +608,11 @@
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "9a2810bb18d5a379",
+          "sha": "e31405799c1cc485",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "e36c18c7cdd63677",
+          "sha": "9aa49d6365f8c541",
           "size": 41232
         }
       },
@@ -514,6 +620,13 @@
     }
   ],
   "ok": true,
+  "scope": {
+    "aiosqlite": "0.22.1",
+    "beaver": "2.5.0",
+    "python": "3.12.3",
+    "sqlite": "3.45.1",
+    "statement": "The observations below are scoped to the tested Python, SQLite, aiosqlite and beaver-db producer versions above. A different SQLite build or writer may checkpoint or publish the WAL differently, so the page may not generalise these values."
+  },
   "snapshots": [
     {
       "name": "snapshot db+wal",
@@ -542,11 +655,11 @@
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "494533b3464ecfca",
+          "sha": "53613f6d0f2b889d",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "e36c18c7cdd63677",
+          "sha": "9aa49d6365f8c541",
           "size": 41232
         }
       },
@@ -560,7 +673,7 @@
           "size": null
         },
         "hot.db-wal": {
-          "sha": "e36c18c7cdd63677",
+          "sha": "9aa49d6365f8c541",
           "size": 41232
         }
       },
@@ -593,11 +706,11 @@
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "494533b3464ecfca",
+          "sha": "53613f6d0f2b889d",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "e36c18c7cdd63677",
+          "sha": "9aa49d6365f8c541",
           "size": 41232
         }
       },
@@ -607,11 +720,11 @@
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "9a2810bb18d5a379",
+          "sha": "e31405799c1cc485",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "e36c18c7cdd63677",
+          "sha": "9aa49d6365f8c541",
           "size": 41232
         }
       },
@@ -626,3 +739,4 @@
   },
   "wal_bytes_before_observations": 41232
 }
+wal assertions: 16/16 checks; negative controls: 12/12 wrong observations rejected; scope: python 3.12.3, sqlite 3.45.1, beaver 2.5.0

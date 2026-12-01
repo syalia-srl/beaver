@@ -5,8 +5,8 @@ The release contract page must not drift from the code. This module walks the
 emits stable IDs for every public operation, helper, protocol member, nested
 type, inherited operation, batch scope and magic idiom. ``contract-check``
 compares the page against this manifest in both directions: every manifest row
-must appear once with the same source path, test ID and status, and every page
-row must name a real manifest row.
+must appear once with the same source ``path:line``, test ID and status, and
+every page row must name a real manifest row.
 
 Counts are asserted here, so a silent surface change fails the check instead of
 producing a plausible but incomplete page. ``--root`` lets the mutation
@@ -67,8 +67,13 @@ EXPECTED_NESTED = 70
 EXPECTED_HELPERS = 34
 EXPECTED_CONSTANTS = 2
 EXPECTED_WIRE = 33
+EXPECTED_WIRE_PATHS = 29
 EXPECTED_CLI = 35
 EXPECTED_ROWS = 452
+# The status split is asserted, so a status change cannot silently pass.
+EXPECTED_EXECUTED = 162
+EXPECTED_ENUMERATED = 33
+EXPECTED_PLANNED = 257
 
 # Browser counts are named public methods at class-body depth. Calls such as
 # ``checkAbort(signal);`` are not methods; ``getSlice`` and ``writeBatch`` are.
@@ -352,6 +357,22 @@ def set_root(path: str | Path) -> None:
     PUBLIC_MODULES = sorted(
         p for p in (ROOT / "beaver").glob("*.py") if not p.name.startswith("_")
     )
+
+
+def locked_pair() -> dict[str, str]:
+    """The FastAPI/Starlette versions pinned by ``uv.lock``.
+
+    The page and the 2.5 evidence lane both quote these, so the locked pair is
+    read from the lock file instead of being hand-written in the prose.
+    """
+    text = (ROOT / "uv.lock").read_text()
+    pair: dict[str, str] = {}
+    for name in ("fastapi", "starlette"):
+        match = re.search(rf'^name = "{name}"\nversion = "([^"]+)"', text, re.M)
+        if not match:
+            raise KeyError(f"{name} is not pinned in uv.lock")
+        pair[name] = match.group(1)
+    return pair
 
 
 def slug(value: str) -> str:
@@ -805,13 +826,47 @@ def nested_types() -> list[dict]:
     return rows
 
 
+def wire_prefixes() -> dict[str, str]:
+    """Read the router prefixes from ``create_app`` instead of guessing plurals.
+
+    ``/sketches`` is not ``sketch`` + ``s``; the manifest must use the prefix
+    the app mounts, and the route probe checks the same list against
+    ``app.openapi()``.
+    """
+    tree = ast.parse((ROOT / "beaver/server.py").read_text())
+    prefixes: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr != "include_router":
+            continue
+        prefix = next(
+            (
+                kw.value.value
+                for kw in node.keywords
+                if kw.arg == "prefix" and isinstance(kw.value, ast.Constant)
+            ),
+            None,
+        )
+        first = node.args[0] if node.args else None
+        cls_name = None
+        if isinstance(first, ast.Call) and first.args and isinstance(first.args[0], ast.Name):
+            cls_name = first.args[0].id
+        if prefix and cls_name:
+            prefixes[cls_name] = prefix
+    return prefixes
+
+
 def server_operations() -> list[dict]:
+    prefixes = wire_prefixes()
     rows = []
     for manager, (path, cls_name) in MANAGER_MODULES.items():
         for member in _public_members(_class(path, cls_name)):
             meta = member["meta"]["wire"]
             if meta == "none" or not isinstance(meta, dict):
                 continue
+            if cls_name not in prefixes:
+                raise KeyError(f"{cls_name} has @expose methods but no mounted router")
             rows.append(
                 {
                     "id": f"B3-WIRE-{manager.upper()}-{slug(member['name']).upper()}",
@@ -821,7 +876,7 @@ def server_operations() -> list[dict]:
                     "method": meta.get("method"),
                     "path": path,
                     "line": member["line"],
-                    "route": f"/{manager}s/{{name}}" + (meta.get("path") or ""),
+                    "route": f"{prefixes[cls_name]}/{{name}}" + (meta.get("path") or ""),
                     "cli_name": meta.get("cli_name"),
                     "body_param": meta.get("body_param"),
                 }
@@ -1056,13 +1111,18 @@ def _finalize(rows: list[dict]) -> None:
                 status, proof = "executed", "probe_inherited.py"
         elif surface == "wire":
             status, proof = (
-                "executed",
-                "OpenAPI route enumeration (B3-E21); per-request call planned",
+                "enumerated",
+                "probe_routes.py: app.openapi() enumerates the route; "
+                "no HTTP request executed",
             )
         row["test_id"] = _test_id(row)
         row["status"] = status
         row["proof"] = proof
-        row["source_path"] = f"{row['path']}:{row.get('line', 0)}"
+        line = row.get("line")
+        assert isinstance(line, int) and line > 0, (
+            f"{surface} row {row.get('id')} has no source line"
+        )
+        row["source_path"] = f"{row['path']}:{line}"
         note = RETURN_NOTES.get((surface, row.get("manager"), row.get("name")))
         if note:
             row["returns_note"] = note
@@ -1159,8 +1219,15 @@ def build() -> dict:
     test_ids = [r["test_id"] for r in rows]
     assert len(test_ids) == len(set(test_ids)), "duplicate test IDs"
     assert len(rows) == EXPECTED_ROWS, len(rows)
+    statuses = {row["status"] for row in rows}
+    assert statuses <= {"executed", "enumerated", "planned"}, statuses
     executed = sum(1 for row in rows if row["status"] == "executed")
-    planned = len(rows) - executed
+    enumerated = sum(1 for row in rows if row["status"] == "enumerated")
+    planned = len(rows) - executed - enumerated
+    assert executed == EXPECTED_EXECUTED, executed
+    assert enumerated == EXPECTED_ENUMERATED, enumerated
+    assert planned == EXPECTED_PLANNED, planned
+    assert len({r["route"] for r in wire}) == EXPECTED_WIRE_PATHS
     return {
         "source": "beaver 2.5.0 public Python surface (main at the contract base)",
         "manager_total": len(ops),
@@ -1184,6 +1251,7 @@ def build() -> dict:
             "cli_commands": len(cli),
             "rows": len(rows),
             "executed": executed,
+            "enumerated": enumerated,
             "planned": planned,
             "js_total": js["total"],
             "js_symbol_iterators": js["symbol_iterators"],
@@ -1228,8 +1296,10 @@ def check_html(data: dict, page: str) -> list[str]:
         if op not in expected:
             continue
         want = expected[op]
-        if row.get("path") != want["path"]:
-            problems.append(f"{op}: data-path {row.get('path')!r} != {want['path']!r}")
+        if row.get("path") != want["source_path"]:
+            problems.append(
+                f"{op}: data-path {row.get('path')!r} != {want['source_path']!r}"
+            )
         if row.get("test") != want["test_id"]:
             problems.append(
                 f"{op}: data-test {row.get('test')!r} != {want['test_id']!r}"
@@ -1279,8 +1349,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(
             f"contract rows verified: {len(data['rows'])} stable IDs, "
-            f"{data['counts']['executed']} executed / {data['counts']['planned']} planned, "
-            "source paths, test IDs, statuses and surface counts match"
+            f"{data['counts']['executed']} executed / "
+            f"{data['counts']['enumerated']} enumerated / "
+            f"{data['counts']['planned']} planned, "
+            "source path:line, test IDs, statuses and surface counts match"
         )
         return 0
     if args.json:
@@ -1296,7 +1368,8 @@ def main(argv: list[str] | None = None) -> int:
         f"{c['nested_types']} nested types, {c['helpers']} helpers, "
         f"{c['constants']} constants, {c['wire_operations']} wire ops/{c['wire_paths']} paths, "
         f"{c['cli_commands']} CLI commands; {c['rows']} stable rows "
-        f"({c['executed']} executed / {c['planned']} planned); "
+        f"({c['executed']} executed / {c['enumerated']} enumerated / "
+        f"{c['planned']} planned); "
         f"browser {c['js_total']} named methods + {c['js_symbol_iterators']} symbol iterators; "
         f"Rust {c['rust']}"
     )

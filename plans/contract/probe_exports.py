@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from check_exports import CHECKS
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 
@@ -31,7 +33,7 @@ def run(
             str(out),
         ],
         check=True,
-        cwd=tempfile.gettempdir(),
+        cwd=out.parent,
         env=env,
     )
     return json.loads(out.read_text())
@@ -94,6 +96,12 @@ def main() -> int:
         "checks": checks,
         "ok": all(checks.values()),
     }
+    # The evidence gate (check_exports.py) owns the complete check set. Keep the
+    # two in step: adding a check here without adding it there fails the lane.
+    if set(checks) != CHECKS:
+        raise SystemExit(
+            f"probe check set {sorted(checks)} != gate check set {sorted(CHECKS)}"
+        )
     text = json.dumps(data, indent=1, sort_keys=True)
     if args.json:
         args.json.write_text(text + "\n")

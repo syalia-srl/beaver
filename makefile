@@ -59,6 +59,7 @@ test-all: format-check
 contract-check:
 	python3 plans/contract/inventory.py --check-html plans/2026-11-30-beaver-3.0-contract-inventory.html
 	python3 plans/contract/mutation_test.py
+	python3 plans/contract/check_exports.py --self-test
 
 contract-mutation:
 	python3 plans/contract/mutation_test.py

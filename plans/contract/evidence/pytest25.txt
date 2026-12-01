@@ -1,4 +1,4 @@
-<PY25>/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+<SITE>/lib/python/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
 The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
 
   warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
@@ -9,8 +9,8 @@ The event loop scope for asynchronous fixtures will default to the fixture scope
 ........................................................................ [ 95%]
 ................                                                         [100%]
 =============================== warnings summary ===============================
-<PY25>/lib/python3.12/site-packages/_pytest/config/__init__.py:1636
-  <PY25>/lib/python3.12/site-packages/_pytest/config/__init__.py:1636: PytestConfigWarning: Unknown config option: timeout
+<SITE>/lib/python/site-packages/_pytest/config/__init__.py:1636
+  <SITE>/lib/python/site-packages/_pytest/config/__init__.py:1636: PytestConfigWarning: Unknown config option: timeout
   
     self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
 
@@ -97,7 +97,7 @@ beaver/queues.py            103      7    93%
 beaver/security.py           67      9    87%
 beaver/server.py            103      3    97%
 beaver/sketches.py          172      8    95%
-beaver/vectors.py           183     26    86%
+beaver/vectors.py           183     25    86%
 ---------------------------------------------
-TOTAL                      3761    433    88%
-376 passed, 13 warnings in 70.86s (0:01:10)
+TOTAL                      3761    432    89%
+376 passed, 13 warnings in 70.47s (0:01:10)

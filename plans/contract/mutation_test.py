@@ -7,9 +7,12 @@ clean copy passes, then:
 
 1. deletes ``AsyncBeaverBase.on`` and expects the check to fail;
 2. restores the file, confirms the check passes again;
-3. adds ``AsyncBeaverBase.brand_new_public_op`` and expects the check to fail.
+3. adds ``AsyncBeaverBase.brand_new_public_op`` and expects the check to fail;
+4. changes ``AsyncBeaverDict.clear``'s signature while keeping its ID;
+5. shifts every line in ``beaver/dicts.py`` by one without changing a name.
 
-The working tree is never edited. Exit 0 only when every expectation holds.
+The page check compares ``path:line``, so step 5 must fail even though every
+public name and signature is unchanged. The working tree is never edited. Exit 0 only when every expectation holds.
 """
 
 from __future__ import annotations
@@ -107,6 +110,12 @@ def change_signature(target: Path) -> None:
     path.write_text(text.replace(old, new, 1))
 
 
+def shift_lines(target: Path) -> None:
+    """Move every AST line in dicts.py without changing any name or signature."""
+    path = target / "beaver/dicts.py"
+    path.write_text("# a comment shifts every AST line in this module\n" + path.read_text())
+
+
 def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="beaver-mutation-"))
     try:
@@ -160,11 +169,25 @@ def main() -> int:
         print(f"restored signature: exit {final.returncode}")
         if final.returncode != 0:
             return 1
+
+        shift_lines(work)
+        shifted = run_check(work, page)
+        print(f"shifted dicts.py line numbers, same names: exit {shifted.returncode}")
+        print((shifted.stdout or shifted.stderr).strip().splitlines()[-3:])
+        if shifted.returncode == 0:
+            print("expected a failure after a line-only shift", file=sys.stderr)
+            return 1
+
+        dicts.write_text(original_dicts)
+        final = run_check(work, page)
+        print(f"restored line numbers: exit {final.returncode}")
+        if final.returncode != 0:
+            return 1
     finally:
         shutil.rmtree(work, ignore_errors=True)
     print(
         "mutation self-test passed: clean=0, delete!=0, restore=0, "
-        "add!=0, signature!=0, final=0"
+        "add!=0, signature!=0, shift!=0, final=0"
     )
     return 0
 

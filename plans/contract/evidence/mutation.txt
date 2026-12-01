@@ -7,4 +7,7 @@ added AsyncBeaverBase.brand_new_public_op: exit 1
 changed dict.clear signature, same ID: exit 1
 ["B3-M-DICT-CLEAR: data-sig 'self' != 'self, force: bool=False'"]
 restored signature: exit 0
-mutation self-test passed: clean=0, delete!=0, restore=0, add!=0, signature!=0, final=0
+shifted dicts.py line numbers, same names: exit 1
+["B3-CLI-DICT-COUNT: data-path 'beaver/dicts.py:305' != 'beaver/dicts.py:306'", "B3-CLI-DICT-CONTAINS: data-path 'beaver/dicts.py:318' != 'beaver/dicts.py:319'", "B3-CLI-DICT-CLEAR: data-path 'beaver/dicts.py:328' != 'beaver/dicts.py:329'"]
+restored line numbers: exit 0
+mutation self-test passed: clean=0, delete!=0, restore=0, add!=0, signature!=0, shift!=0, final=0

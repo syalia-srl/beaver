@@ -16,7 +16,7 @@
  ],
  "client_dict_has_secret": false,
  "client_dict_signature": "(self, name: 'str', model=None) -> 'RemoteDict'",
- "file": "<PY25>/lib/python3.12/site-packages/beaver/__init__.py",
+ "file": "<SITE>/lib/python/site-packages/beaver/__init__.py",
  "package": "beaver",
  "public_classes": [
   "AsyncBeaverDB",
@@ -131,7 +131,7 @@
   "TransactionTimeoutError",
   "q"
  ],
- "file": "<PY30>/lib/python3.12/site-packages/beaver_spike/__init__.py",
+ "file": "<SITE>/lib/python/site-packages/beaver_spike/__init__.py",
  "missing_from_all": [
   "AsyncBeaverVectors",
   "AsyncSketchBatch",
@@ -211,3 +211,4 @@ ok   installed_exports_13
 ok   main_exports_13
 ok   star_matches_all
 FAIL wheel_exports_three
+export_exit=1
