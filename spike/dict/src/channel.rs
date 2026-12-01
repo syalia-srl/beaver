@@ -143,10 +143,13 @@ impl Channel {
         let name = self.name.clone();
         let topic = events::topic(&self.database, "channel", &self.name);
         // The 2.5 payload was the Python value; raw text that is not JSON has
-        // no faithful event payload and stores the row without one.
-        let notice = crate::parse_json(&raw)
-            .ok()
-            .and_then(|payload| topic.event("publish", json!({"payload": payload})));
+        // no faithful event payload and stores the row without one. The parse
+        // only runs when the bus is active, so a cold publish of a large raw
+        // payload is not deserialized for nobody.
+        let notice = topic.event("publish", || {
+            let payload = crate::parse_json(&raw).ok()?;
+            Some(json!({"payload": payload}))
+        });
         let stamp = self
             .owner
             .operate(true, move |c, _| {
@@ -173,7 +176,7 @@ impl Channel {
     pub async fn clear(&self) -> Result<()> {
         let name = self.name.clone();
         let topic = events::topic(&self.database, "channel", &self.name);
-        let notice = topic.event("clear", json!({}));
+        let notice = topic.event("clear", || Some(json!({})));
         let active = notice.is_some();
         self.owner
             .operate(true, move |c, _| {
@@ -237,8 +240,7 @@ fn insert(c: &Connection, timestamp: f64, name: &str, raw: &str) -> Result<f64> 
         match c.prepare_cached(INSERT)?.execute(params![stamp, name, raw]) {
             Ok(_) => return Ok(stamp),
             Err(rusqlite::Error::SqliteFailure(code, _))
-                if code.code == rusqlite::ErrorCode::ConstraintViolation
-                    && attempt < COLLISION_RETRIES =>
+                if is_timestamp_collision(code.extended_code) && attempt < COLLISION_RETRIES =>
             {
                 attempt += 1;
                 stamp = f64::from_bits(stamp.to_bits().wrapping_add(1));
@@ -248,9 +250,19 @@ fn insert(c: &Connection, timestamp: f64, name: &str, raw: &str) -> Result<f64> 
     }
 }
 
+/// Only the timestamp primary key may be nudged. A trigger's `RAISE(ABORT)`,
+/// a `CHECK` failure or a type error is an event-write fault, not a collision;
+/// retrying it would hide the error behind 32 identical failures and, in the
+/// automatic-event path, turn a real notification failure into a slow one.
+fn is_timestamp_collision(extended_code: i32) -> bool {
+    extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY
+        || extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+}
+
 /// Append one row with the current wall clock. Automatic mutation events use
-/// this directly inside their manager's write transaction, so the event and
-/// the mutation commit or roll back together.
+/// this directly inside their manager's write transaction, so a successful
+/// event and the mutation commit or roll back together. The caller wraps the
+/// write in an event-only savepoint; see [`crate::events::write`].
 pub(crate) fn append_now(c: &Connection, name: &str, raw: &str) -> Result<f64> {
     insert(c, now()?, name, raw)
 }

@@ -12,7 +12,13 @@
 //!
 //! * `emit` appends one envelope through the [`Owner`] path: a database
 //!   handle commits it, a transaction handle joins the caller's transaction.
-//!   A rollback removes the row and nothing is delivered.
+//!   A rollback removes the row and nothing is delivered. An explicit `emit`
+//!   error reaches the caller.
+//! * An automatic mutation event also joins its mutation's transaction, so a
+//!   successful write keeps the released commit/rollback visibility. Its write
+//!   is best effort, as 2.5's `try/except` was: an event-only statement failure
+//!   is rolled back to its own savepoint and the mutation commits. A
+//!   database-wide failure is not swallowed.
 //! * `subscribe` registers a live channel subscription. Events published
 //!   before it are history, not delivery; the registration boundary is the
 //!   channel's wall-clock instant and inherits the clock-rollback limits
@@ -156,14 +162,20 @@ impl Topic {
         self.active
     }
 
-    pub(crate) fn event(&self, event: &str, payload: Value) -> Option<AutoEvent> {
+    /// Build one automatic event only when the bus is active. The closure is
+    /// not called on the cold path, so a manager does not serialize a payload
+    /// (or parse a large raw value) for a bus nobody opened.
+    pub(crate) fn event<F>(&self, event: &str, payload: F) -> Option<AutoEvent>
+    where
+        F: FnOnce() -> Option<Value>,
+    {
         if !self.active {
             return None;
         }
         Some(AutoEvent {
             channel: self.channel.clone(),
             event: event.to_owned(),
-            payload,
+            payload: payload()?,
         })
     }
 }
@@ -198,11 +210,48 @@ pub(crate) fn topic(db: &Database, kind: &str, name: &str) -> Topic {
 }
 
 /// Write one optional automatic event inside a transaction.
+///
+/// 2.5 wrapped its automatic emit in `try/except` (`beaver/manager.py`): a
+/// failed notification never failed the mutation. The event still shares the
+/// mutation's transaction, so a successful write keeps the released
+/// commit/rollback visibility, but an event-only statement failure is rolled
+/// back to its own savepoint and the mutation commits. A database-wide fault
+/// (disk full, I/O, corruption, a rollback trigger) is not swallowed: the
+/// savepoint rollback or the transaction commit reports it.
 pub(crate) fn write(c: &Connection, event: Option<&AutoEvent>) -> Result<()> {
-    if let Some(event) = event {
-        event.write(c)?;
+    let Some(event) = event else {
+        // No active bus, or no faithful payload: no savepoint is opened.
+        return Ok(());
+    };
+    let savepoint = c.savepoint()?;
+    match event.write(&savepoint) {
+        Ok(()) => {
+            savepoint.commit()?;
+            Ok(())
+        }
+        Err(error) if event_only(&error) => {
+            savepoint.rollback()?;
+            Ok(())
+        }
+        Err(error) => Err(error),
     }
-    Ok(())
+}
+
+/// A statement-local fault of the event row, not the database. A trigger's
+/// `RAISE(ABORT)` arrives as `ConstraintViolation`; an oversized envelope is
+/// `TooBig`; a malformed value is `TypeMismatch`. Everything else is a
+/// transaction-level failure and must reach the caller.
+fn event_only(error: &Error) -> bool {
+    use rusqlite::ErrorCode;
+
+    matches!(
+        error,
+        Error::Sql(rusqlite::Error::SqliteFailure(code, _))
+            if matches!(
+                code.code,
+                ErrorCode::ConstraintViolation | ErrorCode::TooBig | ErrorCode::TypeMismatch
+            )
+    )
 }
 
 /// The exact 2.5 envelope: `id` is a UUID4 hex string, `timestamp` is the wall
