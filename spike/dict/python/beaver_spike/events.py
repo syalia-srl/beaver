@@ -264,10 +264,14 @@ class _EventsMixin:
         name = getattr(self, "_name", None)
         if name is None:
             name = getattr(self, "_lock_name")
-        return self._db.events(
-            f"{self._event_kind}:{name}",
-            model=getattr(self, "_model", None),
-        )
+        # The manager bus is deliberately untyped (#85 handoff, section 8.1).
+        # It carries the user's custom events *and* the automatic mutation
+        # metadata (`{"key": key}`, `{"index": index}`, ...), which is not the
+        # manager's value model. Validating those payloads against `_model` is
+        # what killed a typed manager's listener on 2.5. A caller who wants a
+        # typed payload asks for a typed bus explicitly:
+        # `db.events(name, model=User)`.
+        return self._db.events(f"{self._event_kind}:{name}")
 
     async def on(
         self, event: str, callback: Callable[[Event[Any]], Any]
