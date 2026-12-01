@@ -361,7 +361,9 @@ async def test_three_tasks_sharing_a_handle_never_hold_together(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_release_in_another_tasks_transaction_does_not_remove_the_owner(tmp_path):
+async def test_a_release_in_another_tasks_transaction_does_not_remove_the_owner(
+    tmp_path,
+):
     path = tmp_path / "another-context.db"
     async with AsyncBeaverDB(path) as db:
         shared = db.lock("owner", poll_interval=0.005)
