@@ -1,0 +1,6 @@
+Automatic mutation-event oracle
+Cases: 60
+Envelopes: 2.5 78, 3.0 77
+Recorded differences: vectors.delete.missing
+  vectors.delete.missing: 2.5 deletes a missing vector and emits `delete`; the 3.0 vectors port raises Error::Missing by its own contract, so no event is written.
+Every other case matches on channel, event, payload, id shape, timestamp shape and failure status.

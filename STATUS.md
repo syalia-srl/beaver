@@ -258,7 +258,7 @@ replay boundary. Cross-process delivery has the 100 ms poll as its latency
 bound; same-process delivery is woken without that timer, subject to normal
 task scheduling.
 
-### Events — ✅ storage and dispatch slice
+### Events — ✅ storage, dispatch and automatic mutation events
 
 The released `__events_<topic>__` channel carries the 2.5 envelope
 `{id, event, payload, timestamp}`. `events.rs` maps a topic to that channel,
@@ -286,12 +286,17 @@ not delivery, and the registration boundary inherits the #83 wall-clock limits
 The queue is unbounded, as the released `asyncio.Queue` was. Closing the
 database cancels each bus, closes its subscription and leaves no pending task.
 
-Automatic mutation events (`@emits` in 2.5) are not in this slice. The exact
-remaining matrix — one row per manager method, its event name and payload,
-including `blob.set`'s released double emission — is in
-[issue 84](issues/84-port-events-motor-to-3-0-rust-core.md). Until that follow-up,
-`manager.on("set", ...)` receives `manager.events.emit("set", ...)` but
-`manager.set(...)` does not emit.
+Automatic mutation events (`@emits` in 2.5) are in the shared core too. The
+manager mutates and appends its envelope in the same transaction, so commit
+publishes both and rollback publishes neither; no callback runs under the
+write lock. The released names, payloads, order and duplicates are reproduced,
+including `blob.set`'s `put` then `set` and `list.insert`'s `prepend`/`push`
+plus `insert`. Emission is gated on the manager's bus having been opened in
+the writing process, as 2.5's `_event_manager is not None` was: no bus means
+no row, and another process's listener sees the row only when the writer
+opened its bus. The full 60-case matrix and the one measured difference
+(`vectors.delete` of a missing id raises in 3.0) are recorded in
+[issue 86](issues/86-automatic-mutation-events-in-the-3-0-core.md).
 
 ### Vectors — ✅ on `main`
 

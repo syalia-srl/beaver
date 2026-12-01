@@ -1,0 +1,31 @@
+Measured automatic-event facts not represented in the JSON oracle
+=================================================================
+
+No-listener cost, 2000 sequential dict.set calls on this host:
+  cold (no bus opened):  1.349 s, 0 event rows
+  bus opened, no callback: 1.598 s, 2000 event rows
+The cold path adds no SQL; the gate is one hub-set lookup per mutation.
+
+Committed-only:
+  2.5's same-connection poller delivered an automatic set before a rollback.
+  3.0 delivered it only after commit (wheel test
+  test_transaction_commit_and_rollback; Rust test
+  automatic_events_join_the_mutation_transaction).
+  A rollback left the mutation and its event both absent.
+
+Batch scopes:
+  dict, list, blob, log and docs .batched() wrote no event rows on either side
+  (oracle cases batch.*; wheel test test_batch_scopes_emit_nothing).
+
+Cross-process (true mixed clients):
+  3.0 writer -> installed-2.5 listener: received set {"key": "k"}.
+  2.5 writer -> 3.0 wheel listener: received set {"key": "k"}.
+  3.0 writer with no bus -> 2.5 listener: nothing (killed after 0.8 s).
+  2.5 writer with no bus -> 3.0 listener: nothing (Rust test waits 700 ms).
+  Rust writer -> installed-2.5 listener and 2.5 writer -> Rust listener also
+  passed (cargo test --test events -- --ignored).
+
+Storm bound:
+  With the dict bus, the event channel's publish bus and the next-level publish
+  bus all open, one dict mutation wrote one set row, and one manual emit wrote
+  exactly one publish row; the next level stayed empty.
