@@ -130,7 +130,9 @@ impl Lock {
     }
 
     /// Return this handle to the database scope while keeping its waiter id.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
+    /// Only the Python binding re-scopes a live handle, so the native and WASM
+    /// lanes never compile it.
+    #[cfg(feature = "python")]
     pub(crate) fn in_database(&self, database: &Database) {
         self.rebind(Owner::Database(database.clone()));
     }
@@ -180,15 +182,11 @@ impl Lock {
         let requested_at = now()?;
         let expires_at = requested_at + options.lock_ttl.as_secs_f64();
 
-        match self.claim(requested_at, expires_at).await? {
-            Probe::Front => {
-                self.acquired.store(true, Ordering::Release);
-                return Ok(true);
-            }
-            // 2.5 checks the deadline after the poll, so a free lock is taken
-            // even with `timeout=0`; only a waiter reaches the checks below.
-            Probe::Waiting => {}
-            Probe::Gone => return Ok(false),
+        // 2.5 checks the deadline after the poll, so a free lock is taken even
+        // with `timeout=0`; only a waiter reaches the checks below.
+        if self.claim(requested_at, expires_at).await? {
+            self.acquired.store(true, Ordering::Release);
+            return Ok(true);
         }
 
         if !block {
@@ -201,16 +199,6 @@ impl Lock {
             self.remove().await?;
             return Ok(false);
         }
-        // A blocking wait inside an open transaction would hold a write
-        // transaction across the sleep and prevent the holder from releasing
-        // it. Refuse loudly instead of deadlocking.
-        if self.live_owner().in_transaction().await? {
-            self.remove().await?;
-            return Err(Error::Invalid(
-                "cannot wait for a lock inside an open transaction".into(),
-            ));
-        }
-
         #[cfg(not(target_arch = "wasm32"))]
         let mut registration = Registration::new(self.clone());
 
@@ -290,6 +278,10 @@ impl Lock {
             {
                 return Ok(false);
             }
+            // A blocking wait inside an open transaction would hold its writer
+            // across the sleep and stop the holder from releasing it. This is
+            // the one guard: it also fires when a shared handle is re-scoped
+            // into another task's transaction while this one waits.
             if self.live_owner().in_transaction().await? {
                 return Err(Error::Invalid(
                     "cannot wait for a lock inside an open transaction".into(),
@@ -299,7 +291,10 @@ impl Lock {
         }
     }
 
-    async fn claim(&self, requested_at: f64, expires_at: f64) -> Result<Probe> {
+    /// Whether the first poll put this handle at the front. Joining never
+    /// leaves the queue empty-handed: a missing row is inserted in the same
+    /// transaction that answers the question.
+    async fn claim(&self, requested_at: f64, expires_at: f64) -> Result<bool> {
         let name = self.name.clone();
         let waiter_id = self.waiter_id.clone();
         self.live_owner()
@@ -361,16 +356,12 @@ fn claim(
     waiter_id: &str,
     requested_at: f64,
     expires_at: f64,
-) -> Result<Probe> {
+) -> Result<bool> {
     expire(c, name)?;
     if !present(c, name, waiter_id)? {
         insert(c, name, waiter_id, requested_at, expires_at)?;
     }
-    if front(c, name)?.as_deref() == Some(waiter_id) {
-        Ok(Probe::Front)
-    } else {
-        Ok(Probe::Waiting)
-    }
+    Ok(front(c, name)?.as_deref() == Some(waiter_id))
 }
 
 fn expire(c: &Connection, name: &str) -> Result<()> {

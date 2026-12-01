@@ -6,6 +6,7 @@
 use super::{Probe, Registration, insert, jitter, probe};
 use crate::{Database, Error, LockOptions, lock_schema};
 use rusqlite::Connection;
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use std::{
     path::Path,
     sync::{Arc, Mutex, atomic::Ordering},
@@ -746,6 +747,63 @@ fn missing_lock_storage_is_refused_read_only_and_upgraded_on_a_native_open() {
     });
     let connection = Connection::open(&path).unwrap();
     assert_eq!(indexes(&connection), 2);
+}
+
+#[tokio::test]
+async fn a_poll_that_fails_removes_its_row_and_reports_the_error() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("poll-error.db");
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let holder = db.lock("poll-error").unwrap();
+    assert!(holder.acquire(false).await.unwrap());
+
+    let waiter = Arc::new(
+        db.lock_with("poll-error", options(5, Some(5_000), 5_000))
+            .unwrap(),
+    );
+    let waiting = {
+        let waiter = waiter.clone();
+        tokio::spawn(async move { waiter.acquire(true).await })
+    };
+    wait_rows(&path, 2).await;
+
+    // The first claim already inserted the row. Denying reads now makes every
+    // later poll fail, which is the one way out of the wait loop with an error.
+    db.connection
+        .lock()
+        .await
+        .authorizer(Some(
+            deny_lock_reads as fn(AuthContext<'_>) -> Authorization,
+        ))
+        .unwrap();
+    let error = waiting.await.unwrap().unwrap_err();
+    assert!(matches!(error, Error::Sql(_)), "{error}");
+    // The authorizer also refuses the cleanup delete, so the row survives the
+    // failed wait and the same handle must still be able to release it.
+    assert_eq!(rows(&path), 2);
+    assert!(!waiter.acquired());
+    db.connection
+        .lock()
+        .await
+        .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+        .unwrap();
+
+    holder.release().await.unwrap();
+    waiter.release().await.unwrap();
+    assert_eq!(rows(&path), 0);
+    assert!(waiter.acquire(false).await.unwrap());
+    waiter.release().await.unwrap();
+}
+
+fn deny_lock_reads(context: AuthContext<'_>) -> Authorization {
+    match context.action {
+        AuthAction::Read { table_name, .. } if table_name == "__beaver_lock_waiters__" => {
+            Authorization::Deny
+        }
+        _ => Authorization::Allow,
+    }
 }
 
 #[tokio::test]
