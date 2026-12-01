@@ -303,7 +303,7 @@ def main() -> int:
             print("expected a rebuild failure after a C14 drift", file=sys.stderr)
             return 1
 
-        page.write_text(original_page.replace("8,736/8,736", "8,355/8,355"))
+        page.write_text(original_page.replace("8,728/8,728", "8,355/8,355"))
         stale_pin = run_check(work, page)
         print(f"stale shared-core line pin: exit {stale_pin.returncode}")
         print((stale_pin.stdout or stale_pin.stderr).strip().splitlines()[-3:])

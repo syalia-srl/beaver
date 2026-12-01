@@ -24,10 +24,10 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 | `run_evidence.sh` | Re-runs every lane and writes sanitized files to `evidence/`. `set -euo pipefail`; measures the loaded FastAPI/Starlette pair against `uv.lock`, validates the export JSON and its exit code, and pins the cargo suite summaries. |
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
-`coverage/log_core.sh` includes the graph, lock and channel modules. The
-current native plus Node WASM union pin is **8,736/8,736 lines and
-1,334/1,334 branches over 32 modules**, measured on the channel-ordering
-sources at `5145a77` and recorded in `evidence/channel_coverage.txt`. The
+`coverage/log_core.sh` includes the graph, lock, channel and events modules.
+The current native plus Node WASM union pin is **8,728/8,728 lines and
+1,334/1,334 branches over 32 modules**, measured on the events slice sources
+at `b3a2c27` and recorded in `evidence/channel_coverage.txt`. The
 earlier owner-policy measurement at `6a17a4a` recorded 8,312/1,292 in
 `evidence/lock_coverage.txt`; that file is historical and must not be quoted
 as the current pin. A WASM build can
