@@ -122,6 +122,8 @@ fn print(case: &str, operations: usize, seconds: f64, mut times: Vec<f64>) {
     println!(
         "{}",
         json!({
+            "engine": "native",
+            "profile": "release",
             "case": case,
             "operations": operations,
             "ops_s": (operations as f64 / seconds).round(),

@@ -1,9 +1,9 @@
 # coverage/log_core.sh with graph.rs and graph_schema.rs in the shared-core pin
 lines	native	wasm-probe	combined
-graph.rs	180/180	0/180	180/180
-graph_schema.rs	59/59	43/59	59/59
-Total	7917/7921	3999/7727	7945/7945
+graph.rs	175/175	0/175	175/175
+graph_schema.rs	53/53	39/53	53/53
+Total	7906/7910	3995/7716	7934/7934
 branches	native	wasm-probe	combined
 graph.rs	20/20	0/20	20/20
-graph_schema.rs	14/14	7/14	14/14
-Total	1238/1240	455/1194	1240/1240
+graph_schema.rs	12/12	6/12	12/12
+Total	1236/1238	454/1192	1238/1238

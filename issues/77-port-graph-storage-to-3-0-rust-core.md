@@ -38,7 +38,7 @@ metadata models, directed traversal, composite keys and transaction scoping.
   `db.graphs()`).
 - Rust integration tests, a graph coverage suite and the wheel contract probe.
 - A graph exchange test that alternates installed 2.5 and the Rust engine over
-  one file and proves unrelated tables are byte-identical.
+  one file and proves unrelated tables are row-identical.
 - The graph modules in the pinned shared-core coverage gate, with re-rolled
   line and branch counters.
 - A small repeatable native benchmark (`examples/graph_bench.rs`) and one
@@ -54,14 +54,16 @@ metadata models, directed traversal, composite keys and transaction scoping.
   same pair, and ignore an empty label filter.
 - Traversal order follows the primary-key order: `children` and `edges` by
   `(target, label)`, `parents` by `source`; an explicit `ORDER BY` keeps it
-  deterministic.
+  deterministic, including out-of-order parents `z`, `a`, `m` reading back as
+  `a`, `m`, `z`.
 - `get` raises `KeyError` with `Edge not found: <source> -[<label>]-> <target>`;
   `linked` returns `False`; `unlink` and `clear` are idempotent; `link` and
   `clear` return `None`.
 - Metadata is raw JSON text in the row. 2.5 stores `None` and `{}` as `NULL`,
   `edges()` returns `metadata=None`, and `get()` on a NULL-metadata edge raises
-  `TypeError` (an accident of the 2.5 parser). The 3.0 adapter returns
-  `metadata=None` and records the difference.
+  `TypeError` without a model and `ValidationError` with one (both accidents of
+  the 2.5 parser). The 3.0 adapter returns `metadata=None` in both cases and
+  records the difference.
 - A model passed to `graph(name, model=...)` validates only on read, as in 2.5.
 - Writes inside `db.transaction()` join the transaction and roll back together.
 

@@ -46,7 +46,7 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The union gate pins 7,945/7,945 executable lines and 1,240/1,240 branch
+The union gate pins 7,934/7,934 executable lines and 1,238/1,238 branch
 outcomes across all shared modules, the vector graph and its schema and the
 sketch value, manager and schema included. Re-roll the pin with
 `coverage/log_core.sh` after a slice changes any shared source.

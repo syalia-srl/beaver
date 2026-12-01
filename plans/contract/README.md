@@ -25,7 +25,7 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` now includes the graph modules, and
-`evidence/graph_coverage.txt` records the 7,945/7,945 line and 1,240/1,240
+`evidence/graph_coverage.txt` records the 7,934/7,934 line and 1,238/1,238
 branch union.
 
 ## Reproduce

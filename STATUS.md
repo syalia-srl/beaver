@@ -67,11 +67,15 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 | blob at 1M/1% | 1,214,581 B | 1,214,581 B |
 | a million addends end to end | 2.2 s, 100 commits | ≤ 5 s |
 
-Tests: `cargo test --lib` **354 pass, 1 ignored**; the wheel suite **103
-pass**, twelve of them sketch tests and five graph tests. The shared-core coverage gate now
-includes the four sketch modules and the two graph modules, and the WASM probe
-exercises them; the union is **7,945/7,945 lines and 1,240/1,240 branches**,
-pinned in `coverage/log_core.sh` and `coverage/README.md`.
+Tests: `cargo test --lib` **358 pass, 1 ignored**; the wheel suite **105
+pass** (103 on the previous SHA), twelve of them sketch tests and seven graph
+tests. The shared-core coverage gate includes the four sketch modules and the
+two graph modules. Native covers `graph.rs` **175/175 lines and 20/20 branches**
+and `graph_schema.rs` **53/53 lines and 12/12 branches**. The WASM probe is
+schema-only for graph: `graph.rs` **0/175** (the probe does not call the
+manager) and `graph_schema.rs` **39/53 lines and 6/12 branches**; the union is
+still **7,934/7,934 lines and 1,238/1,238 branches**, pinned in
+`coverage/log_core.sh` and `coverage/README.md`.
 
 The browser binding landed as `db.sketch()` in `web/beaver.js` over
 `WebSketch` in `src/web.rs`; `tests/sketch_browser.py` exercises it in
@@ -90,17 +94,29 @@ label)` key; different labels between one pair stay separate edges, and
 children, parents and edges keep the primary-key order the 2.5 covering scan
 returned. Metadata remains raw JSON text in the row; the Python adapter parses
 it and returns `metadata=None` for a NULL row, which is the one deliberate
-change from 2.5's accidental `TypeError` on `get`.
+change from 2.5's accidental `TypeError` on `get` without a model and `ValidationError` with one; 3.0 returns the `None` it stored.
 
 The Python wheel exposes `db.graph()` and `db.graphs()`, and
 `Session::graph`/`Tx.graph` join a transaction. A 2.5 → Rust → 2.5 → Rust
-exchange test proves the file and the unrelated dict, list and log rows are
-unchanged. The browser, CLI, server and remote adapters are the next phase.
+exchange test proves the unrelated dict, list and log rows are **row-identical**
+before and after each handover; it does not claim the file is byte-identical,
+because SQLite may relocate pages while the rows stay the same. It also writes
+the parents `z`, `a`, `m` out of order and asserts the exact primary-key order
+`a`, `m`, `z`. The browser, CLI, server and remote adapters are the next phase.
 
-Benchmark on one host (`examples/graph_bench.rs`, raw run in
-`benchmarks/results/graph-2026-11-30.jsonl`): 130 µs per single-commit link,
-77 µs per link inside one transaction, and 76–124 µs p50 for children, parents,
-edges and get over 2,000 edges.
+Native benchmark on one host (`examples/graph_bench.rs`, raw run in
+`benchmarks/results/graph-2026-11-30.jsonl`, every line labelled
+`engine=native, profile=release`): 161 µs per single-commit link, 94 µs per
+link inside one transaction, and 95–114 µs p50 for children, parents, edges and
+get over 2,000 edges. The installed-wheel comparison is
+`benchmarks/graph_python.py` (raw run in
+`benchmarks/results/graph-python-2026-11-30.jsonl`, ratio is 3.0 ÷ 2.5):
+link 0.19×, children 1.09×, parents 0.56×, edges 1.02× and get 1.47×. The
+review's 1.6–2.4× read slowdown came from a debug wheel; the release wheel is
+the artifact under test. `get` is the one remaining read above 2.5: the engine
+call is 95 µs, and the residual is the shared pyo3/tokio bridge plus a
+non-covering metadata lookup. Closing it needs a shared read-path change, which
+is outside this graph slice.
 
 ### Vectors — ✅ on `main`
 

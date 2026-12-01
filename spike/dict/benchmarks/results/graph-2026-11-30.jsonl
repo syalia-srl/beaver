@@ -1,6 +1,6 @@
-{"case":"link","operations":2000,"ops_s":3498.0,"p50_us":130.418,"p95_us":286.78299999999996}
-{"case":"link-tx","operations":2000,"ops_s":9558.0,"p50_us":76.90599999999999,"p95_us":207.131}
-{"case":"children","operations":5000,"ops_s":10965.0,"p50_us":76.315,"p95_us":177.383}
-{"case":"parents","operations":5000,"ops_s":10470.0,"p50_us":79.412,"p95_us":187.722}
-{"case":"edges","operations":5000,"ops_s":8613.0,"p50_us":94.138,"p95_us":239.217}
-{"case":"get","operations":5000,"ops_s":7039.0,"p50_us":124.46300000000001,"p95_us":268.222}
+{"engine":"native","profile":"release","case":"link","operations":2000,"ops_s":4620.0,"p50_us":160.57,"p95_us":343.54299999999995}
+{"engine":"native","profile":"release","case":"link-tx","operations":2000,"ops_s":9325.0,"p50_us":94.302,"p95_us":194.713}
+{"engine":"native","profile":"release","case":"children","operations":5000,"ops_s":8748.0,"p50_us":102.64099999999999,"p95_us":208.55}
+{"engine":"native","profile":"release","case":"parents","operations":5000,"ops_s":8628.0,"p50_us":96.083,"p95_us":226.861}
+{"engine":"native","profile":"release","case":"edges","operations":5000,"ops_s":7933.0,"p50_us":114.143,"p95_us":233.432}
+{"engine":"native","profile":"release","case":"get","operations":5000,"ops_s":9129.0,"p50_us":95.237,"p95_us":206.959}

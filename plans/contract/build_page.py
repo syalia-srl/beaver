@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import html
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -20,6 +21,7 @@ sys.path.insert(0, str(HERE))
 import inventory  # noqa: E402
 
 SPIKE = ROOT / "spike/dict"
+PORTED = ("dict", "list", "queue", "log", "blob", "docs", "vectors", "sketch", "graph")
 
 TX_READ = {
     "get",
@@ -201,7 +203,7 @@ DIFF = {
     "docs.query": "part: browser has search() but no fluent query()",
     "dict.is_system": "part: method on 2.5, absent from the 3.0 Python surface",
     "sketch.contains": "same name; 3.0 adds cached= keyword",
-    "graph.get": "diff: 3.0 returns metadata=None for a NULL row; 2.5 raised TypeError",
+    "graph.get": "diff: 3.0 returns metadata=None for a NULL row; 2.5 raised TypeError without a model and ValidationError with one",
     "queue.get": "same shape; 3.0 timeout is a float in Python",
 }
 
@@ -211,7 +213,7 @@ PROBE_NOTE = {
     "vectors.near": "2.5 returns [] for an unknown collection, ValueError on a wrong dimension; 3.0 raises KeyError for an unknown collection",
     "sketch.count": "0 on missing/empty",
     "sketch.clear": "None on missing/empty",
-    "graph.get": "KeyError (missing); 3.0 returns metadata=None for a NULL row",
+    "graph.get": "KeyError (missing); 3.0 returns metadata=None for a NULL row (2.5: TypeError without a model, ValidationError with one)",
     "graph.children": "duplicates stay; empty label means no filter",
     "queue.get": "TimeoutError when block=True and the timeout expires",
     "lock.acquire": "False on timeout; True when acquired",
@@ -673,35 +675,42 @@ def cli_rows() -> str:
     return "\n".join(out)
 
 
-def additions() -> str:
-    base = {
-        m: {r["name"] for r in inventory.manager_ops() if r["manager"] == m}
-        for m in inventory.MANAGER_MODULES
+def _pytest30() -> dict:
+    """The wheel suite's own summary: tests and the adapter coverage total."""
+    text = (HERE / "evidence/pytest30.txt").read_text()
+    tests = re.search(r"(\d+) passed", text)
+    total = re.search(r"^TOTAL\s+(\d+)\s+(\d+)\s+(\d+)%", text, re.MULTILINE)
+    if not tests or not total:
+        raise SystemExit("pytest30.txt has no test or TOTAL summary")
+    statements, missed, _ = (int(value) for value in total.groups())
+    return {
+        "tests": int(tests.group(1)),
+        "statements": statements,
+        "missed": missed,
+        "percent": f"{100 * (statements - missed) / statements:.2f}%",
     }
-    py30 = _py30()
+
+
+def additions() -> str:
+    new = DATA["python30"]["new_per_manager"]
     out = []
     total = 0
-    for manager in (
-        "dict",
-        "list",
-        "queue",
-        "log",
-        "blob",
-        "docs",
-        "vectors",
-        "sketch",
-    ):
-        new = sorted(set(py30.get(manager, {})) - base[manager])
-        total += len(new)
+    for manager in PORTED:
+        names = new.get(manager, [])
+        if not names:
+            continue
+        total += len(names)
         out.append(
-            f"<tr><td>{manager}</td><td>{len(new)}</td>"
-            f"<td><code>{esc(', '.join(new) or '—')}</code></td></tr>"
+            f"<tr><td>{manager}</td><td>{len(names)}</td>"
+            f"<td><code>{esc(', '.join(names) or '—')}</code></td></tr>"
         )
+    baseline = sum(DATA["per_manager"][manager] for manager in PORTED)
     out.append(
         f"<tr><td><strong>total</strong></td><td><strong>{total}</strong></td>"
-        f"<td>{total} manager additions over the 82-operation eight-modality baseline, "
-        "plus <code>AsyncBeaverDB.synchronous</code>, a database method, for "
-        f"{total + 1} additions over 82</td></tr>"
+        f"<td>{total} manager additions over the {baseline}-operation nine-modality "
+        "baseline; subtracting the one absent 2.5 operation "
+        "(<code>is_system</code>) gives "
+        f"{baseline - 1 + total} wheel operations</td></tr>"
     )
     return "\n".join(out)
 
@@ -710,6 +719,20 @@ def render() -> str:
     template = (HERE / "page_body.html").read_text()
     css = (HERE / "page.css").read_text()
     counts = DATA["counts"]
+    py30 = DATA["python30"]
+    tests = _pytest30()
+    baseline = sum(DATA["per_manager"][manager] for manager in PORTED)
+    net = py30["total"] - counts["manager_ops"]
+    wheel = {
+        "total": py30["total"],
+        "present": py30["present"],
+        "absent": py30["absent"],
+        "new": py30["new"],
+        "per_manager": py30["per_manager"],
+        "browser": counts["js_total"],
+    }
+    assert py30["total"] == counts["manager_ops"] - py30["absent"] + py30["new"]
+    assert py30["absent_ops"].count("dict.is_system") == 1
     lock = inventory.locked_pair()
     values = {
         "MANAGER_ROWS": manager_rows(),
@@ -751,6 +774,19 @@ def render() -> str:
         "RUST_HELPER": str(counts["rust"]["helper"]),
         "RUST_TOTAL": str(counts["rust"]["total"]),
         "RUST_CFG": str(counts["rust"]["cfg"]),
+        "PY30_TOTAL": str(py30["total"]),
+        "PY30_PRESENT": str(py30["present"]),
+        "PY30_ABSENT": str(py30["absent"]),
+        "PY30_NEW": str(py30["new"]),
+        "PY30_NET": f"{net:+d}",
+        "PY30_BASELINE": str(baseline),
+        "PY30_PER_MANAGER": "/".join(str(py30["per_manager"][m]) for m in PORTED),
+        "PY30_C2_ABSENT": str(py30["absent"] - 1),
+        "PY30_TESTS": str(tests["tests"]),
+        "PY30_STATEMENTS": f"{tests['statements']:,}",
+        "PY30_MISSED": str(tests["missed"]),
+        "PY30_PERCENT": tests["percent"],
+        "WHEEL_COUNTS": html.escape(json.dumps(wheel, sort_keys=True), quote=True),
         "LOCK_FASTAPI": lock["fastapi"],
         "LOCK_STARLETTE": lock["starlette"],
     }
