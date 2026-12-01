@@ -13,17 +13,17 @@ The next engine is one Rust crate under `spike/dict`, with SQLite and the
 shared core compiled for native, Python and WASM. It is built beside the 2.5
 package, not inside it, and does not change what `pip install beaver-db`
 ships today. Modalities ported so far, in order: dict, list, queue, log, blob,
-docs, vectors, sketches. Specs live in `plans/`.
+docs, vectors, sketches, graph. Specs live in `plans/`.
 
 ### Modality parity — 2026-11-30
 
-All eight ported modalities now have the same surfaces: the Rust core, the
+The first eight ported modalities share the same surfaces: the Rust core, the
 Python wheel, a browser manager, transaction support and the coverage pin.
 Vectors gained the browser manager and a transaction scope, and `tx.use()`
 adapts a manager created outside a transaction for every modality, sketches
 included. `.batched()` covers dict, list, log, blob, docs and sketches in
 Python and in the browser. Of the 2.5 consumer surface (#36), dict, list,
-queue, log and sketch are exposed; blob, docs and vectors are the next three.
+queue, log and sketch are exposed; blob, docs, vectors and graph are the next four.
 `dump`/`load` stay out of scope for vectors and sketches, as they were in 2.5.
 
 ### Sketches — ✅ six slices, on `main`
@@ -67,11 +67,11 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 | blob at 1M/1% | 1,214,581 B | 1,214,581 B |
 | a million addends end to end | 2.2 s, 100 commits | ≤ 5 s |
 
-Tests: `cargo test --lib` **337 pass, 1 ignored**; the wheel suite **98
-pass**, twelve of them sketch tests. The shared-core coverage gate now
-includes the four sketch modules and the WASM probe exercises them; the union
-is **7,705/7,705 lines and 1,204/1,204 branches**, pinned in
-`coverage/log_core.sh` and `coverage/README.md`.
+Tests: `cargo test --lib` **354 pass, 1 ignored**; the wheel suite **103
+pass**, twelve of them sketch tests and five graph tests. The shared-core coverage gate now
+includes the four sketch modules and the two graph modules, and the WASM probe
+exercises them; the union is **7,945/7,945 lines and 1,240/1,240 branches**,
+pinned in `coverage/log_core.sh` and `coverage/README.md`.
 
 The browser binding landed as `db.sketch()` in `web/beaver.js` over
 `WebSketch` in `src/web.rs`; `tests/sketch_browser.py` exercises it in
@@ -80,6 +80,27 @@ The CLI, server and remote client landed as the 2.5 consumer slice (part of
 #36), and the `error_rate` alias, transactions and `batched()` are in. Nothing
 else is open for sketches; the guide's chapter 12 documents the 3.0 surface
 beside the 2.5 calls the published package still runs.
+
+### Graph — ✅ storage slice
+
+One released `__beaver_edges__` table and its `idx_edges_target` index, in
+`graph_schema.rs` and `graph.rs`, with all nine 2.5 operations over the shared
+`Owner` operation path. `link` replaces the same `(collection, source, target,
+label)` key; different labels between one pair stay separate edges, and
+children, parents and edges keep the primary-key order the 2.5 covering scan
+returned. Metadata remains raw JSON text in the row; the Python adapter parses
+it and returns `metadata=None` for a NULL row, which is the one deliberate
+change from 2.5's accidental `TypeError` on `get`.
+
+The Python wheel exposes `db.graph()` and `db.graphs()`, and
+`Session::graph`/`Tx.graph` join a transaction. A 2.5 → Rust → 2.5 → Rust
+exchange test proves the file and the unrelated dict, list and log rows are
+unchanged. The browser, CLI, server and remote adapters are the next phase.
+
+Benchmark on one host (`examples/graph_bench.rs`, raw run in
+`benchmarks/results/graph-2026-11-30.jsonl`): 130 µs per single-commit link,
+77 µs per link inside one transaction, and 76–124 µs p50 for children, parents,
+edges and get over 2,000 edges.
 
 ### Vectors — ✅ on `main`
 

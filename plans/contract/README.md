@@ -23,6 +23,11 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 | `mutation_test.py` | Copies the tree, proves the clean page check passes, then deletes `AsyncBeaverBase.on`, adds a base method, changes a signature and shifts every `dicts.py` line by one. Each must fail. The working tree is never edited. |
 | `run_evidence.sh` | Re-runs every lane and writes sanitized files to `evidence/`. `set -euo pipefail`; measures the loaded FastAPI/Starlette pair against `uv.lock`, validates the export JSON and its exit code, and pins the cargo suite summaries. |
 
+The shared-core coverage lane is separate from `run_evidence.sh`:
+`coverage/log_core.sh` now includes the graph modules, and
+`evidence/graph_coverage.txt` records the 7,945/7,945 line and 1,240/1,240
+branch union.
+
 ## Reproduce
 
 ```bash

@@ -151,15 +151,15 @@ echo "== 3.0 Python adapter suite and coverage"
 echo "== Rust library, integration and reference suites"
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" cargo test --locked --lib ) \
   2>&1 | sanitize > "$EVID/cargo_lib.txt"
-summarize "$EVID/cargo_lib.txt" "1 suites, 339 passed, 0 failed, 1 ignored"
+summarize "$EVID/cargo_lib.txt" "1 suites, 354 passed, 0 failed, 1 ignored"
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" cargo test --locked --tests ) \
   2>&1 | sanitize > "$EVID/cargo_tests.txt"
-summarize "$EVID/cargo_tests.txt" "67 suites, 486 passed, 0 failed, 10 ignored"
+summarize "$EVID/cargo_tests.txt" "68 suites, 503 passed, 0 failed, 11 ignored"
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" \
     BEAVER_REFERENCE_PYTHON="$PY25" REFERENCE_PYTHON="$PY25" \
-    cargo test --locked --test engine --test list --test queue --test log -- --ignored ) \
+    cargo test --locked --test engine --test list --test queue --test log --test graph -- --ignored ) \
   2>&1 | sanitize > "$EVID/cargo_reference.txt"
-summarize "$EVID/cargo_reference.txt" "4 suites, 5 passed, 0 failed, 0 ignored"
+summarize "$EVID/cargo_reference.txt" "5 suites, 6 passed, 0 failed, 0 ignored"
 
 echo "== browser probes"
 ( cd "$ROOT/spike/dict" && for probe in browser list_browser queue_client_browser \

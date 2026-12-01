@@ -37,6 +37,7 @@ RUST_FILES = [
     "spike/dict/src/docs.rs",
     "spike/dict/src/vectors.rs",
     "spike/dict/src/sketch.rs",
+    "spike/dict/src/graph.rs",
 ]
 JS_FILES = ["spike/dict/web/beaver.js"]
 

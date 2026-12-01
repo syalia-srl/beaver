@@ -93,12 +93,12 @@ EXPECTED_JS_SYMBOL_ITERATORS = 3
 # Rust: public (bare ``pub``) functions only. Scope is the nearest top-level
 # impl block; cfg-gated functions are counted in their own column.
 EXPECTED_RUST = {
-    "manager": 137,
-    "factory": 21,
+    "manager": 146,
+    "factory": 23,
     "helper": 33,
     "free": 0,
     "nested": 0,
-    "total": 191,
+    "total": 202,
     "cfg": 2,
 }
 
@@ -330,6 +330,7 @@ RUST_FILES = {
     "docs": "src/docs.rs",
     "vectors": "src/vectors.rs",
     "sketch": "src/sketch.rs",
+    "graph": "src/graph.rs",
 }
 RUST_MANAGERS = {
     "Dictionary",
@@ -340,6 +341,7 @@ RUST_MANAGERS = {
     "Docs",
     "Vectors",
     "Sketch",
+    "Graph",
 }
 RUST_IMPL_RE = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?impl(?:\s*<[^>]*>)?\s+"

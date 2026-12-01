@@ -172,7 +172,17 @@ RUST = {
     "sketch": dict(
         add="add", contains="contains", count="count", batched="add_many", clear="clear"
     ),
-    "graph": {},
+    "graph": dict(
+        link="link",
+        unlink="unlink",
+        linked="linked",
+        get="get",
+        children="children",
+        parents="parents",
+        edges="edges",
+        count="count",
+        clear="clear",
+    ),
     "channel": {},
     "lock": {},
     "events": {},
@@ -191,6 +201,7 @@ DIFF = {
     "docs.query": "part: browser has search() but no fluent query()",
     "dict.is_system": "part: method on 2.5, absent from the 3.0 Python surface",
     "sketch.contains": "same name; 3.0 adds cached= keyword",
+    "graph.get": "diff: 3.0 returns metadata=None for a NULL row; 2.5 raised TypeError",
     "queue.get": "same shape; 3.0 timeout is a float in Python",
 }
 
@@ -200,6 +211,8 @@ PROBE_NOTE = {
     "vectors.near": "2.5 returns [] for an unknown collection, ValueError on a wrong dimension; 3.0 raises KeyError for an unknown collection",
     "sketch.count": "0 on missing/empty",
     "sketch.clear": "None on missing/empty",
+    "graph.get": "KeyError (missing); 3.0 returns metadata=None for a NULL row",
+    "graph.children": "duplicates stay; empty label means no filter",
     "queue.get": "TimeoutError when block=True and the timeout expires",
     "lock.acquire": "False on timeout; True when acquired",
     "lock.renew": "False unless this instance acquired the lock",
@@ -261,6 +274,7 @@ def _py30() -> dict[str, dict[str, dict]]:
         "docs": (SPIKE / "python/beaver_spike/docs.py", "AsyncBeaverDocuments"),
         "vectors": (SPIKE / "python/beaver_spike/vectors.py", "AsyncBeaverVectors"),
         "sketch": (SPIKE / "python/beaver_spike/sketches.py", "AsyncBeaverSketch"),
+        "graph": (SPIKE / "python/beaver_spike/graphs.py", "AsyncBeaverGraph"),
     }
     out: dict[str, dict[str, dict]] = {}
     for manager, (path, cls_name) in files.items():
@@ -323,7 +337,13 @@ def manager_rows() -> str:
                         f'<div class="note">{esc(meta["local_only"])}</div>'
                     )
                 else:
-                    if manager in {"graph", "channel", "lock", "events"}:
+                    if manager == "graph":
+                        reason = (
+                            "local by design (C2): retained and public, no 2.5 "
+                            "wire route; storage in the Rust core, no browser, "
+                            "server or CLI route"
+                        )
+                    elif manager in {"channel", "lock", "events"}:
                         reason = (
                             "local by design (C2): retained and public, no 2.5 "
                             "wire route; local-only in every 3.0 lane"

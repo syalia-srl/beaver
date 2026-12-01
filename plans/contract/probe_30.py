@@ -604,6 +604,62 @@ async def _(db):
     assert isinstance(await db.sketch("s").to_bytes(), bytes)
 
 
+@op("graph.link")
+async def _(db):
+    await db.graph("g").link("a", "b", "knows", {"w": 1})
+
+
+@op("graph.unlink")
+async def _(db):
+    await db.graph("g").link("a", "b", "knows")
+    await db.graph("g").unlink("a", "b", "knows")
+    assert not await db.graph("g").linked("a", "b", "knows")
+
+
+@op("graph.linked")
+async def _(db):
+    await db.graph("g").link("a", "b", "knows")
+    assert await db.graph("g").linked("a", "b", "knows")
+
+
+@op("graph.get")
+async def _(db):
+    await db.graph("g").link("a", "b", "knows", {"w": 1})
+    edge = await db.graph("g").get("a", "b", "knows")
+    assert edge.metadata == {"w": 1}
+
+
+@op("graph.children")
+async def _(db):
+    await db.graph("g").link("a", "b", "knows")
+    assert [x async for x in db.graph("g").children("a")] == ["b"]
+
+
+@op("graph.parents")
+async def _(db):
+    await db.graph("g").link("a", "b", "knows")
+    assert [x async for x in db.graph("g").parents("b")] == ["a"]
+
+
+@op("graph.edges")
+async def _(db):
+    await db.graph("g").link("a", "b", "knows")
+    assert [e async for e in db.graph("g").edges("a")]
+
+
+@op("graph.count")
+async def _(db):
+    await db.graph("g").link("a", "b", "knows")
+    assert await db.graph("g").count() >= 1
+
+
+@op("graph.clear")
+async def _(db):
+    await db.graph("clear").link("a", "b", "x")
+    await db.graph("clear").clear()
+    assert await db.graph("clear").count() == 0
+
+
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", type=Path, help="write the result JSON to this path")
