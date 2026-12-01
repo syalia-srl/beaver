@@ -164,15 +164,30 @@ jobs:
           set -euo pipefail
           output="$LIST_COVERAGE_DIR"
           llvm="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
-          lines=$(awk -F'\t' '$1 == "Total" {split($NF, a, "/"); print a[1]}' \
-            "$output/check/lines.tsv")
-          branches=$(awk -F'\t' '$1 == "Total" {split($NF, a, "/"); print a[1]}' \
-            "$output/check/branches.tsv")
-          test -n "$lines" -a -n "$branches"
+          eval "$(python3 - "$output/check/lines.tsv" "$output/check/branches.tsv" <<'PY'
+          import csv
+          import sys
+
+          def score(path):
+              rows = list(csv.DictReader(open(path), delimiter="\t"))
+              return sum(row["combined"] == "1" for row in rows), len(rows)
+
+          line_hit, line_total = score(sys.argv[1])
+          branch_hit, branch_total = score(sys.argv[2])
+          print(
+              f"line_hit={line_hit} line_total={line_total} "
+              f"branch_hit={branch_hit} branch_total={branch_total}"
+          )
+          PY
+          )"
+          test "$line_hit" = "$line_total"
+          test "$branch_hit" = "$branch_total"
+          test "$line_total" -gt 0
+          test "$branch_total" -gt 0
           # 1. A pin one higher than the measurement must fail.
           if python3 coverage/whole_core.py "$output/manifest.json" "$output/negative-pin" \
               --llvm-cov "$llvm/llvm-cov" --lanes native wasm-probe \
-              --expect-lines "$((lines + 1))" --expect-branches "$branches"; then
+              --expect-lines "$((line_total + 1))" --expect-branches "$branch_total"; then
             echo "negative control 1 failed: wrong line pin passed" >&2
             exit 1
           fi
@@ -182,7 +197,7 @@ jobs:
           if python3 coverage/whole_core.py "$output/manifest-missing-lane.json" \
               "$output/negative-lane" --llvm-cov "$llvm/llvm-cov" \
               --lanes native wasm-probe \
-              --expect-lines "$lines" --expect-branches "$branches"; then
+              --expect-lines "$line_total" --expect-branches "$branch_total"; then
             echo "negative control 2 failed: a missing lane passed" >&2
             exit 1
           fi
@@ -192,7 +207,7 @@ jobs:
           if python3 coverage/whole_core.py "$output/manifest-bad-digest.json" \
               "$output/negative-digest" --llvm-cov "$llvm/llvm-cov" \
               --lanes native wasm-probe \
-              --expect-lines "$lines" --expect-branches "$branches"; then
+              --expect-lines "$line_total" --expect-branches "$branch_total"; then
             echo "negative control 3 failed: a bad source digest passed" >&2
             exit 1
           fi
