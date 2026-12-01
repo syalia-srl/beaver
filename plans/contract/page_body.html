@@ -506,15 +506,7 @@ $PY25 plans/contract/probe_files.py --json plans/contract/evidence/probe_files.j
 <h3>The undecorated operations: C14's 31 and C2's 21</h3>
 <p>C14 disposes of 31 operations and C2 disposes of the other 21. The two groups are disjoint, and “local” means the operation stays importable and callable on the local 3.0 async client, not that it is missing. In 2.5 none of the 52 is a wire operation because none carries <code>@expose</code>.</p>
 <table><thead><tr><th>Group</th><th>Operations</th><th>2.5 wire</th><th>3.0 async clients</th><th>Decision</th></tr></thead><tbody>
-<tr><td data-label="Group"><code>dict.is_system</code></td><td data-label="Operations">1</td><td data-label="2.5 wire">no route (never exposed)</td><td data-label="Clients">Python required; browser/Rust not applicable</td><td data-label="Decision">local introspection; kept as a public method (C4)</td></tr>
-<tr><td data-label="Group">Blob</td><td data-label="Operations">13</td><td data-label="2.5 wire">no route (never exposed)</td><td data-label="Clients">Python, browser and Rust required</td><td data-label="Decision">ordinary data operation (C14)</td></tr>
-<tr><td data-label="Group">Documents</td><td data-label="Operations">11</td><td data-label="2.5 wire">no route (never exposed)</td><td data-label="Clients">Python, browser and Rust required</td><td data-label="Decision">ordinary data operation (C14)</td></tr>
-<tr><td data-label="Group">Vectors</td><td data-label="Operations">6</td><td data-label="2.5 wire">no route (never exposed)</td><td data-label="Clients">Python, browser and Rust required</td><td data-label="Decision">ordinary data operation (C14); <code>near</code>/<code>stats</code> shapes are <code>diff</code></td></tr>
-<tr><td data-label="Group">Graph</td><td data-label="Operations">9</td><td data-label="2.5 wire">no route (never exposed)</td><td data-label="Clients">Python and Rust storage; no browser, server or CLI</td><td data-label="Decision">process-local (C2); storage ported</td></tr>
-<tr><td data-label="Group">Channel</td><td data-label="Operations">5</td><td data-label="2.5 wire">no route (never exposed)</td><td data-label="Clients">Python and Rust local only; no browser, server or CLI</td><td data-label="Decision">process-local (C2)</td></tr>
-<tr><td data-label="Group">Lock</td><td data-label="Operations">4</td><td data-label="2.5 wire">no route (never exposed)</td><td data-label="Clients">Python and Rust local only; no browser, server or CLI</td><td data-label="Decision">process-local (C2)</td></tr>
-<tr><td data-label="Group">Events</td><td data-label="Operations">3</td><td data-label="2.5 wire">no route (never exposed)</td><td data-label="Clients">Python and Rust local only; no browser, server or CLI</td><td data-label="Decision">process-local (C2)</td></tr>
-<tr><td data-label="Group"><strong>total</strong></td><td data-label="Operations"><strong>52</strong></td><td data-label="2.5 wire">0 routes</td><td data-label="Clients">31 data/introspection + 21 local-only</td><td data-label="Decision">C14 31 + C2 21</td></tr>
+{{GROUP_ROWS}}
 </tbody></table>
 <h3>Open questions</h3>
 <ul class="tight">

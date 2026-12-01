@@ -1,11 +1,11 @@
 # Shared core coverage
 
-`whole_core.py` accounts for exactly twenty-nine shared Rust modules: `blob`,
+`whole_core.py` accounts for exactly thirty-one shared Rust modules: `blob`,
 `blob_schema`, `channel`, `channel_schema`, `dictionary`, `docs`, `docs_schema`,
 `field_index`, `format`, `fracdex`, `json`, `lib`, `list`, `list_schema`, `log`,
-`log_schema`, `graph`, `graph_schema`, `operation`, `queue`, `queue_schema`,
-`security`, `sketch`, `sketch_db`, `sketch_format`, `sketch_schema`,
-`vector_graph`, `vectors` and `vectors_schema`. The Python, Python runtime and web binding
+`log_schema`, `graph`, `graph_schema`, `lock`, `lock_schema`, `operation`,
+`queue`, `queue_schema`, `security`, `sketch`, `sketch_db`, `sketch_format`,
+`sketch_schema`, `vector_graph`, `vectors` and `vectors_schema`. The Python, Python runtime and web binding
 modules and the test-only source modules are out of scope. `queue_core.sh`
 builds the native and Node worker lanes and enforces the exact queue-slice
 counters. The five-lane integration adds the two installed Python extensions
@@ -46,16 +46,16 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The union gate pins 8,618/8,618 executable lines and 1,328/1,328 branch
+The union gate pins 8,650/8,650 executable lines and 1,332/1,332 branch
 outcomes across all shared modules, the vector graph and its schema, the sketch
 value, manager and schema, the lock manager and schema and the channel manager
 and schema included. The pin is the measured union of the native and Node WASM
-lanes on the channel-slice sources on 2026-12-01: native 8,587/8,591 lines and
-1,326/1,328 branches, the WASM lane's additional executable rows, and its
+lanes on the channel ordering fix sources on 2026-12-01: native 8,619/8,623 lines and
+1,330/1,332 branches, the WASM lane's additional executable rows, and its
 coverage of the four native line misses and two branch misses. The WASM probe
 creates, excludes and releases a lock and publishes, reads, clears and waits on
 a channel, so both modules are measured on both lanes rather than only
-natively. `channel.rs` is 245/245 lines and 22/22 branches, and
+natively. `channel.rs` is 277/277 lines and 26/26 branches, and
 `channel_schema.rs` is 59/59 and 12/12, combined across the lanes.
 A WASM build can emit a non-dummy coverage record for an
 unused inline function while omitting both its counter array and its

@@ -788,6 +788,101 @@ def reach_rows() -> str:
     return "\n".join(out)
 
 
+def group_rows() -> str:
+    """Render C14's 31 and C2's 21 from the actual client mappings.
+
+    The old Events row said "Python and Rust local only" although events has no
+    3.0 Python, browser or Rust counterpart. Deriving the clients cell from the
+    same mappings the matrix uses makes that class of prose drift fail while the
+    page is built, not after a reviewer reads it.
+    """
+    py30 = DATA["python30"]["per_manager"]
+    browser = DATA["counts"]["js_per_manager"]
+    wire = DATA["counts"]["wire_per_manager"]
+    rust = rust_mapping_counts()
+    per_manager = DATA["per_manager"]
+    c14 = 1 + per_manager["blob"] + per_manager["docs"] + per_manager["vectors"]
+    c2 = (
+        per_manager["graph"]
+        + per_manager["channel"]
+        + per_manager["lock"]
+        + per_manager["events"]
+    )
+    assert c14 == 31, c14
+    assert c2 == 21, c2
+    assert rust["events"] == 0 and py30["events"] == 0 and browser.get("events", 0) == 0
+    assert wire["events"] == 0
+    for manager in ("graph", "channel", "lock"):
+        assert py30[manager] > 0 and rust[manager] > 0, manager
+        assert browser.get(manager, 0) == 0 and wire[manager] == 0, manager
+    rows = [
+        (
+            "<code>dict.is_system</code>",
+            1,
+            "Python required; browser/Rust not applicable",
+            "local introspection; kept as a public method (C4)",
+        ),
+        (
+            "Blob",
+            per_manager["blob"],
+            "Python, browser and Rust required",
+            "ordinary data operation (C14)",
+        ),
+        (
+            "Documents",
+            per_manager["docs"],
+            "Python, browser and Rust required",
+            "ordinary data operation (C14)",
+        ),
+        (
+            "Vectors",
+            per_manager["vectors"],
+            "Python, browser and Rust required",
+            "ordinary data operation (C14); <code>near</code>/<code>stats</code> shapes are <code>diff</code>",
+        ),
+        (
+            "Graph",
+            per_manager["graph"],
+            "Python and Rust storage; no browser, server or CLI",
+            "process-local (C2); storage ported",
+        ),
+        (
+            "Channel",
+            per_manager["channel"],
+            "Python and Rust local only; no browser, server or CLI",
+            "process-local (C2)",
+        ),
+        (
+            "Lock",
+            per_manager["lock"],
+            "Python and Rust local only; no browser, server or CLI",
+            "process-local (C2)",
+        ),
+        (
+            "Events",
+            per_manager["events"],
+            "2.5 Python only; no 3.0 Python, browser, Rust, server or CLI",
+            "process-local (C2)",
+        ),
+    ]
+    out = [
+        f'<tr><td data-label="Group">{name}</td>'
+        f'<td data-label="Operations">{count}</td>'
+        '<td data-label="2.5 wire">no route (never exposed)</td>'
+        f'<td data-label="Clients">{clients}</td>'
+        f'<td data-label="Decision">{decision}</td></tr>'
+        for name, count, clients, decision in rows
+    ]
+    out.append(
+        '<tr><td data-label="Group"><strong>total</strong></td>'
+        f'<td data-label="Operations"><strong>{c14 + c2}</strong></td>'
+        '<td data-label="2.5 wire">0 routes</td>'
+        '<td data-label="Clients">31 data/introspection + 21 local-only</td>'
+        '<td data-label="Decision">C14 31 + C2 21</td></tr>'
+    )
+    return "\n".join(out)
+
+
 def render() -> str:
     template = (HERE / "page_body.html").read_text()
     css = (HERE / "page.css").read_text()
@@ -823,6 +918,7 @@ def render() -> str:
         "CLI_ROWS": cli_rows(),
         "ADDITIONS": additions(),
         "REACH_ROWS": reach_rows(),
+        "GROUP_ROWS": group_rows(),
         "SURFACE_COUNTS": html.escape(json.dumps(counts, sort_keys=True), quote=True),
         "ROW_COUNT": str(counts["rows"]),
         "EXECUTED_COUNT": str(counts["executed"]),
