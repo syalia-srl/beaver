@@ -73,7 +73,7 @@ async def run(args):
                 "version": getattr(module, "__version__", "unknown"),
                 "artifact": Path(args.artifact).name if args.artifact else None,
                 "artifact_sha256": digest_file(args.artifact),
-                "commit": commit(),
+                "commit": args.commit or commit(),
                 "python": platform.python_version(),
                 "sqlite": sqlite3.sqlite_version,
                 "platform": f"{platform.system().lower()}-{platform.machine()}",
@@ -144,6 +144,7 @@ def parse_args():
     parser.add_argument("--package", required=True)
     parser.add_argument("--artifact")
     parser.add_argument("--label", required=True)
+    parser.add_argument("--commit")
     parser.add_argument("--database", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--bytes", type=int, default=256 * 1024)

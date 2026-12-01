@@ -187,6 +187,8 @@ jobs:
             --head-wheel "$RUNNER_TEMP"/head-dist/*.whl \
             --parent-python "$RUNNER_TEMP/parent-env/bin/python" \
             --parent-wheel "$RUNNER_TEMP"/parent-dist/*.whl \
+            --head-commit "${{ github.sha }}" \
+            --parent-commit "${{ inputs.parent_sha }}" \
             --script "$GITHUB_WORKSPACE/spike/dict/benchmarks/auto_events_cold.py" \
             --rounds 3 --iterations 100 --bytes 262144 \
             --out "$RUNNER_TEMP/auto_events_cold.json"

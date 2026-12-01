@@ -34,6 +34,8 @@ def run_side(args, side, round_number, root):
         str(wheel),
         "--label",
         side,
+        "--commit",
+        getattr(args, f"{side}_commit"),
         "--database",
         str(database),
         "--out",
@@ -65,6 +67,8 @@ def main():
     parser.add_argument("--head-wheel", required=True)
     parser.add_argument("--parent-python", required=True)
     parser.add_argument("--parent-wheel", required=True)
+    parser.add_argument("--head-commit", required=True)
+    parser.add_argument("--parent-commit", required=True)
     parser.add_argument("--script", required=True)
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--iterations", type=int, default=100)
