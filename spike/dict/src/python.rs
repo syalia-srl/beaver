@@ -2,6 +2,7 @@ use super::*;
 
 mod blobs;
 mod docs;
+mod graphs;
 mod lists;
 mod logs;
 mod queues;
@@ -11,6 +12,7 @@ mod vectors;
 use crate::python_runtime::{future_into_py, shutdown};
 use blobs::PyBlob;
 use docs::PyDocs;
+use graphs::PyGraph;
 use lists::{PyList, validate_list_json};
 use logs::PyLog;
 use pyo3::{
@@ -127,6 +129,10 @@ impl Db {
         self.0.blob(name).map(PyBlob).map_err(error)
     }
 
+    fn graph(&self, name: &str) -> PyResult<PyGraph> {
+        self.0.graph(name).map(PyGraph).map_err(error)
+    }
+
     fn docs(&self, name: &str) -> PyResult<PyDocs> {
         self.0.docs(name).map(PyDocs).map_err(error)
     }
@@ -220,6 +226,10 @@ impl Tx {
 
     fn blob(&self, name: &str) -> PyResult<PyBlob> {
         self.0.blob(name).map(PyBlob).map_err(error)
+    }
+
+    fn graph(&self, name: &str) -> PyResult<PyGraph> {
+        self.0.graph(name).map(PyGraph).map_err(error)
     }
 
     fn docs(&self, name: &str) -> PyResult<PyDocs> {

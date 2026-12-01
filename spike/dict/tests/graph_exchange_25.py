@@ -1,0 +1,68 @@
+"""Reference side of the Rust graph exchange test.
+
+Run with a Python that has beaver-db==2.5.0 installed:
+
+    python tests/graph_exchange_25.py write FILE
+    python tests/graph_exchange_25.py verify FILE
+
+``write`` leaves graph edges plus unrelated dict, list and log rows. ``verify``
+checks the edges the Rust engine wrote, its own still-fresh rows, the unrelated
+data, and adds one last edge for the Rust side to read.
+"""
+
+import asyncio
+import sys
+
+from beaver import AsyncBeaverDB
+
+
+async def write(db):
+    graph = db.graph("shared")
+    await graph.link("alice", "bob", "follows", {"since": 2020, "note": "café"})
+    await graph.link("alice", "carol", "follows", {"since": 2021})
+    await graph.link("alice", "carol", "works_with")
+    await graph.link("dave", "alice", "follows", {"since": 2019})
+    await graph.link("alice", "bob", "blocks", {"why": "duplicate pair"})
+
+    await db.dict("shared").set("value", {"kind": "unrelated", "n": 1})
+    todo = db.list("todo")
+    await todo.push("first")
+    await todo.push("second")
+    await db.log("audit").log({"actor": "2.5", "n": 1})
+
+
+async def verify(db):
+    graph = db.graph("shared")
+    assert await graph.count() == 5, await graph.count()
+    replaced = await graph.get("alice", "bob", "follows")
+    assert replaced.metadata == {"since": 2022}
+    assert await graph.linked("rust", "alice", "linked")
+    rust = await graph.get("rust", "alice", "linked")
+    assert rust.metadata == {"from": "rust"}
+    assert not await graph.linked("alice", "carol", "works_with")
+
+    assert [x async for x in graph.children("alice")] == ["bob", "bob", "carol"]
+    assert [x async for x in graph.parents("alice")] == ["dave", "rust"]
+    labels = sorted([e.label async for e in graph.edges("alice")])
+    assert labels == ["blocks", "follows", "follows"]
+
+    assert await db.dict("shared").get("value") == {"kind": "unrelated", "n": 1}
+    assert [x async for x in db.list("todo")] == ["first", "second"]
+    rows = await db.log("audit").range()
+    assert [row.data for row in rows] == [{"actor": "2.5", "n": 1}]
+
+    await graph.link("final", "alice", "closes")
+
+
+async def main():
+    phase, path = sys.argv[1:]
+    async with AsyncBeaverDB(path) as db:
+        if phase == "write":
+            await write(db)
+        elif phase == "verify":
+            await verify(db)
+        else:
+            raise SystemExit(f"unknown phase {phase!r}")
+
+
+asyncio.run(main())

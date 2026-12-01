@@ -8,6 +8,8 @@ mod docs_schema;
 mod field_index;
 mod format;
 mod fracdex;
+mod graph;
+mod graph_schema;
 mod json;
 mod list;
 mod list_schema;
@@ -29,6 +31,7 @@ pub use blob::{Blob, BlobItem};
 pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry};
 pub use docs::{Doc, DocQuery, Docs, ScoredDoc};
 pub use format::{Format, LoadStrategy, StagedOutput};
+pub use graph::{Edge, Graph};
 pub use json::{deserialize_json_value, parse_json, parse_json_slice, parse_list_json};
 pub use list::{List, ListBatch, ListSlice};
 pub use log::{
@@ -630,6 +633,7 @@ fn initialize(connection: &Connection, write: bool) -> Result<bool> {
         || !queue_schema::initialize(&transaction, write)?
         || !log_schema::initialize(&transaction, write)?
         || !blob_schema::initialize(&transaction, write)?
+        || !graph_schema::initialize(&transaction, write)?
         || !docs_schema::initialize(&transaction, write)?
         || !vectors_schema::initialize(&transaction, write)?
         || !sketch_schema::initialize(&transaction, write)?
