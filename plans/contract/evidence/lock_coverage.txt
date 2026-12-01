@@ -1,22 +1,49 @@
-# lock.rs and lock_schema.rs, native lane (2026-12-01)
+# lock.rs and lock_schema.rs, native lane (2026-12-01, head 84b75a5)
 lines	native	combined
-lock.rs	209/209	209/209
+lock.rs	211/211	211/211
 lock_schema.rs	54/54	54/54
-Total	263/263	263/263
+Total	265/265	265/265
 
 branches	native	combined
 lock.rs	28/28	28/28
 lock_schema.rs	12/12	12/12
 Total	40/40	40/40
 
-# All shared sources, native lane
-lines	8179/8183
-branches	1277/1280
-# The four missed lines and three branch outcomes are WASM-only paths:
-# dictionary.rs:149, lib.rs:498, operation.rs:16, operation.rs:66;
-# dictionary.rs:224, lib.rs:497, lib.rs:640.
-# WASM lane: blocked on this host. llvm-cov 22.1.2 reports
-# "malformed instrumentation profile data: function name is empty" while
-# loading coverage.wasm; the same command fails on the unmodified 229b268
-# graph worktree. The union pin keeps the last green lane's 24 WASM-only rows:
-# 8,207/8,207 lines and 1,280/1,280 branches.
+# All shared sources, native + Node WASM union (fresh lanes, 2026-12-01)
+lines	native	wasm-probe	combined
+Total	8181/8185	4036/7860	8209/8209
+branches	native	wasm-probe	combined
+Total	1278/1280	461/1216	1280/1280
+
+# The native lane misses four lines and two branch outcomes; the WASM lane
+# covers them, so the union is 8,209/8,209 lines and 1,280/1,280 branches.
+# Missed natively: dictionary.rs:149, lib.rs:498, operation.rs:16,66;
+# dictionary.rs:224 false, lib.rs:497 true.
+#
+# Toolchain: rustc 1.96.0 (ac68faa20 2026-05-25), LLVM
+# 22.1.2-rust-1.96.0-stable, wasm-bindgen 0.2.130, Node v22.22.2,
+# clang 18.1.3, target wasm32-unknown-unknown. Installed reference:
+# Beaver 2.5.0 in the isolated venv.
+#
+# Command:
+#   CARGO_TARGET_DIR=<existing target> \
+#   LIST_COVERAGE_DIR=<fresh directory> \
+#   BEAVER_REFERENCE_PYTHON=<beaver-2.5.0 venv>/bin/python \
+#   bash coverage/log_core.sh
+#
+# The shared target held a pre-lock wasm rlib whose dep-info did not list
+# lock.rs; cargo reused it and the collector failed loudly with "modules
+# without mappings". The passing run follows
+#   cargo clean -p beaver-dict-spike --target wasm32-unknown-unknown
+# so the wasm library is rebuilt from head. The lane then reports
+# "3155 LLVM counter arrays with 9076 counters".
+#
+# WASM export repair: a wasm build can keep a non-dummy __llvm_covfun record
+# for an unused inline function while dropping both its counter array and its
+# __llvm_prf_names entry. llvm-cov 22.1.2 then refuses the whole object with
+# "malformed instrumentation profile data: function name is empty". The head
+# build has 30 such records, all in coverage/wasm_probe.rs; the 229b268 graph
+# tree has 13, all in log.rs. wasm_profile.py prune drops exactly the records
+# that name neither a counter array nor a profile name; every counted record
+# is exported, and the exact union total fails if an executable row disappears.
+# The lane reports "3295 coverage records, dropped 30 uncounted unnamed records".

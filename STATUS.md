@@ -74,14 +74,15 @@ pass**, twelve of them sketch tests, seven graph tests and nine lock tests. The
 integration suite is **70 suites, 536 passed, 13 ignored**, and the installed
 2.5 reference suites **6 suites, 7 passed**. The shared-core coverage gate includes the four sketch modules, the two graph
 modules and the two lock modules. Native covers `graph.rs` **175/175 lines and 20/20 branches**
-and `graph_schema.rs` **53/53 lines and 12/12 branches**. The lock slice adds `lock.rs` **209/209 lines and 28/28 branches** and
+and `graph_schema.rs` **53/53 lines and 12/12 branches**. The lock slice adds `lock.rs` **211/211 lines and 28/28 branches** and
 `lock_schema.rs` **54/54 lines and 12/12 branches** on the native lane. The
-union pin moves to **8,207/8,207 lines and 1,280/1,280 branches** in
-`coverage/log_core.sh` and `coverage/README.md`. The WASM lane could not be
-exported on this host on 2026-12-01: `llvm-cov` 22.1.2 rejects it with
-`malformed instrumentation profile data: function name is empty`, and the same
-command fails on the unmodified 229b268 graph worktree, so the pin keeps the 24
-WASM-only rows of the last green lane.
+native plus Node WASM union pin is **8,209/8,209 lines and 1,280/1,280
+branches** in `coverage/log_core.sh` and `coverage/README.md`, measured at
+`84b75a5` on 2026-12-01. A WASM build can keep a non-dummy coverage record for
+an unused inline function while dropping its counter array and its
+`__llvm_prf_names` entry, which made `llvm-cov` 22.1.2 reject the whole object
+as `malformed instrumentation profile data: function name is empty`; the
+collector now prunes exactly those uncounted unnamed records before export.
 
 The browser binding landed as `db.sketch()` in `web/beaver.js` over
 `WebSketch` in `src/web.rs`; `tests/sketch_browser.py` exercises it in

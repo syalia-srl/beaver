@@ -46,16 +46,21 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The union gate pins 8,207/8,207 executable lines and 1,280/1,280 branch
+The union gate pins 8,209/8,209 executable lines and 1,280/1,280 branch
 outcomes across all shared modules, the vector graph and its schema, the sketch
-value, manager and schema, and the lock manager and schema included. The pin
-adds the lock slice's 263 native lines and 40 native branch outcomes to the
-7,934/1,238 union of the previous snapshot, plus the ten native lines the slice
-added to `lib.rs` and `operation.rs`; it keeps the 24 WASM-only rows that the
-last green WASM lane contributed. On 2026-12-01 the WASM lane could not be
-exported on this host: `llvm-cov` 22.1.2 rejects the profile with `malformed
-instrumentation profile data: function name is empty`, and the same command
-fails on the unmodified 229b268 graph worktree. The native lane is measured in
+value, manager and schema, and the lock manager and schema included. The pin is
+the measured union of the native and Node WASM lanes at `84b75a5` on
+2026-12-01: native 8,181/8,185 lines and 1,278/1,280 branches, the WASM lane's
+24 additional executable rows, and its coverage of the four native line misses
+and two branch misses. A WASM build can emit a non-dummy coverage record for an
+unused inline function while omitting both its counter array and its
+`__llvm_prf_names` entry; `llvm-cov` 22.1.2 then refuses the whole object with
+`malformed instrumentation profile data: function name is empty`. The head
+build has 30 such records (all in `coverage/wasm_probe.rs`); the unmodified
+graph tree at `229b268` has 13 (all in `log.rs`). `wasm_profile.py prune` drops
+only records that name neither a counter array nor a profile name before
+export, leaves every counted record in place, and the exact union total fails
+if a row disappears. The measurement is recorded in
 `plans/contract/evidence/lock_coverage.txt`. Re-roll the pin with
 `coverage/log_core.sh` after a slice changes any shared source.
 also accepts `--python312 PROFILE OBJECT`, `--python314 PROFILE OBJECT` and
