@@ -1,3 +1,11 @@
+---
+number: 81
+title: "Port channel storage to the 3.0 Rust core: five operations, factory and local delivery"
+state: open
+labels:
+- enhancement
+---
+
 # Port channel storage to the 3.0 Rust core: five operations, factory, local delivery
 
 ## 1. Summary
