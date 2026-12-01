@@ -1,7 +1,9 @@
 #[cfg(not(target_arch = "wasm32"))]
 use crate::format::file_output;
 use crate::{
-    Database, Error, Format, LoadStrategy, Result, Session, check_cancel, delay, field_index,
+    Database, Error, Format, LoadStrategy, Result, Session, check_cancel, delay,
+    events::{self, AutoEvent},
+    field_index,
     format::{StagedOutput, publish, read_queue_items},
     log_schema,
     operation::Owner,
@@ -193,6 +195,21 @@ impl Log {
             .await
     }
 
+    async fn operate_notify<T: Send + 'static>(
+        &self,
+        notices: Vec<AutoEvent>,
+        operation: impl FnOnce(&Connection, &str, &AtomicBool) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let name = self.name.clone();
+        self.owner
+            .operate_notify(notices, move |c, flag| operation(c, &name, flag))
+            .await
+    }
+
+    fn topic(&self) -> events::Topic {
+        events::topic(&self.owner.database(), KIND, &self.name)
+    }
+
     async fn ensure_declared(&self) -> Result<()> {
         if self.indexed.is_empty() || self.declared.load(Ordering::Acquire) {
             return Ok(());
@@ -234,9 +251,16 @@ impl Log {
     /// Store host-serialized text verbatim. The host owns payload validity.
     pub async fn append_raw(&self, data: String, timestamp: Option<f64>) -> Result<()> {
         self.ensure_declared().await?;
-        self.operate(true, move |c, name, flag| {
+        let topic = self.topic();
+        // 2.5 always had a Python value to put in the envelope. A raw append
+        // that is not JSON has no faithful event payload, so it stores the row
+        // and writes no event rather than inventing a different value.
+        let notice = crate::parse_json(&data)
+            .ok()
+            .and_then(|value| topic.event("log", json!({"data": value})));
+        self.operate_notify(notice.into_iter().collect(), move |c, name, flag| {
             let fields = field_index::declared_fields(c, KIND, name)?;
-            append_one(c, name, &data, timestamp, &fields, flag)
+            append_one(c, &name, &data, timestamp, &fields, flag)
         })
         .await
     }
@@ -348,7 +372,9 @@ impl Log {
     }
 
     pub async fn clear(&self) -> Result<()> {
-        self.operate(true, |c, name, _| clear_rows(c, name)).await
+        let notices = self.topic().event("clear", json!({})).into_iter().collect();
+        self.operate_notify(notices, |c, name, _| clear_rows(c, name))
+            .await
     }
 
     pub async fn indexes(&self) -> Result<Vec<FieldIndex>> {

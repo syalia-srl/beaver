@@ -321,3 +321,337 @@ async fn installed_25_live_delivery_both_directions() {
         assert!(child.wait().unwrap().success());
     }
 }
+
+#[tokio::test]
+async fn automatic_events_follow_the_released_matrix() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("auto.db")).await;
+
+    let dict = db.dict("d");
+    assert!(history(&db, "dict:d").await.is_empty());
+    // Opening the bus is 2.5's activation boundary: a mutation now writes a
+    // row even with no callback attached.
+    db.events("dict:d").unwrap();
+    dict.set("a", json!(1), None).await.unwrap();
+    dict.set("a", json!(1), None).await.unwrap();
+    dict.delete("a").await.unwrap();
+    let rows = history(&db, "dict:d").await;
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["event"], "set");
+    assert_eq!(rows[1]["event"], "set");
+    assert_eq!(rows[2]["event"], "del");
+    assert_eq!(rows[2]["payload"], json!({"key": "a"}));
+
+    // A failed delete writes nothing, and a clear writes one row even empty.
+    assert!(dict.delete("missing").await.is_err());
+    assert_eq!(history(&db, "dict:d").await.len(), 3);
+    dict.clear().await.unwrap();
+    let rows = history(&db, "dict:d").await;
+    assert_eq!(rows.last().unwrap()["event"], "clear");
+}
+
+#[tokio::test]
+async fn automatic_events_cover_the_list_duplicates_and_no_ops() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("auto-list.db")).await;
+    db.events("list:l").unwrap();
+    let list = db.list("l");
+
+    list.push(json!("a")).await.unwrap();
+    list.insert(0, json!("b")).await.unwrap();
+    list.insert(5, json!("c")).await.unwrap();
+    list.pop().await.unwrap();
+    list.pop().await.unwrap();
+    list.pop().await.unwrap();
+    list.pop().await.unwrap();
+    let rows = history(&db, "list:l").await;
+    let names: Vec<_> = rows
+        .iter()
+        .map(|row| row["event"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "push", "prepend", "insert", "push", "insert", "pop", "pop", "pop", "pop"
+        ]
+    );
+    assert_eq!(rows[2]["payload"], json!({"index": 0}));
+    assert_eq!(rows[4]["payload"], json!({"index": 5}));
+}
+
+#[tokio::test]
+async fn automatic_events_cover_blob_set_and_batch_silence() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("auto-blob.db")).await;
+    db.events("blob:b").unwrap();
+    let blob = db.blob("b").unwrap();
+    blob.set_raw("k".into(), vec![1]).await.unwrap();
+    let rows = history(&db, "blob:b").await;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["event"], "put");
+    assert_eq!(rows[1]["event"], "set");
+    assert_eq!(rows[0]["payload"], json!({"key": "k"}));
+    assert_eq!(rows[1]["payload"], json!({"key": "k"}));
+
+    // The released batch scope used raw SQL and emitted nothing.
+    db.dict("d");
+    db.events("dict:d").unwrap();
+    db.dict("d")
+        .set_batch(vec![("a".into(), json!(1), None)])
+        .await
+        .unwrap();
+    assert!(history(&db, "dict:d").await.is_empty());
+    db.list("l")
+        .write_batch(vec![json!("a")], vec![])
+        .await
+        .unwrap();
+    db.events("list:l").unwrap();
+    db.list("l")
+        .write_batch(vec![json!("b")], vec![])
+        .await
+        .unwrap();
+    // The bus opened after the first batch; only the second writes nothing
+    // either, because write_batch is the batch path.
+    assert!(history(&db, "list:l").await.is_empty());
+}
+
+#[tokio::test]
+async fn automatic_events_join_the_mutation_transaction() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("auto-tx.db")).await;
+    db.events("dict:d").unwrap();
+
+    let transaction = db.transaction().await.unwrap();
+    transaction
+        .dict("d")
+        .set("a", json!(1), None)
+        .await
+        .unwrap();
+    transaction.finish(false).await.unwrap();
+    assert!(history(&db, "dict:d").await.is_empty());
+
+    let transaction = db.transaction().await.unwrap();
+    transaction
+        .dict("d")
+        .set("a", json!(1), None)
+        .await
+        .unwrap();
+    transaction.finish(true).await.unwrap();
+    let rows = history(&db, "dict:d").await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["event"], "set");
+}
+
+#[tokio::test]
+async fn a_bus_callback_sees_an_automatic_event_after_commit() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("auto-live.db")).await;
+    let stream = db.events("dict:d").unwrap().subscribe().await.unwrap();
+    db.dict("d").set("a", json!(1), None).await.unwrap();
+    let record = next(&stream).await;
+    assert_eq!(record.event, "set");
+    assert_eq!(record.payload, json!({"key": "a"}));
+}
+
+#[tokio::test]
+async fn a_publish_subscriber_cannot_storm_the_bus() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("auto-storm.db")).await;
+    db.events("dict:d").unwrap();
+    db.events("channel:__events_dict:d__").unwrap();
+    db.events("channel:__events_channel:__events_dict:d____")
+        .unwrap();
+
+    // An automatic event is an internal row, not a user publish: it does not
+    // fire the bus channel's own publish event even when that bus is open.
+    db.dict("d").set("a", json!(1), None).await.unwrap();
+    let automatic = history(&db, "dict:d").await;
+    assert_eq!(automatic.len(), 1);
+    assert_eq!(automatic[0]["event"], "set");
+
+    // A user emit through the bus is one channel publish, so the open channel
+    // bus sees exactly one publish event, and the next level sees none from
+    // that internal write.
+    db.events("dict:d")
+        .unwrap()
+        .emit(&envelope("manual", json!(1)))
+        .await
+        .unwrap();
+    let publishes = history(&db, "channel:__events_dict:d__").await;
+    assert_eq!(publishes.len(), 1);
+    assert_eq!(publishes[0]["event"], "publish");
+    assert!(
+        history(&db, "channel:__events_channel:__events_dict:d____")
+            .await
+            .is_empty()
+    );
+}
+
+fn reference_background_args(
+    python: &Path,
+    path: &Path,
+    action: &str,
+    ready: &Path,
+    go: &Path,
+    extra: &[&str],
+) -> std::process::Child {
+    Command::new(python)
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/events_exchange_25.py"
+        ))
+        .arg(action)
+        .arg(path)
+        .arg(ready)
+        .arg(go)
+        .args(extra)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn the 2.5 automatic-event reference")
+}
+
+fn reference_output(child: std::process::Child, what: &str) -> Value {
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{what} failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires REFERENCE_PYTHON with beaver-db==2.5.0"]
+async fn installed_25_receives_a_rust_automatic_event() {
+    let python = PathBuf::from(std::env::var_os("REFERENCE_PYTHON").expect("set REFERENCE_PYTHON"));
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("auto-rust-write.db");
+    let ready = directory.path().join("ready");
+    let go = directory.path().join("go");
+
+    let child = reference_background(&python, &path, "auto-listen", &ready, &go);
+    wait_for_file(&ready);
+    {
+        let db = open(&path).await;
+        db.events("dict:x").unwrap();
+        db.dict("x").set("k", json!({"n": 1}), None).await.unwrap();
+    }
+    std::fs::write(&go, "go").unwrap();
+    let printed = reference_output(child, "2.5 auto-listen");
+    assert_eq!(
+        printed["received"],
+        json!([{"event": "set", "payload": {"key": "k"}}])
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires REFERENCE_PYTHON with beaver-db==2.5.0"]
+async fn rust_receives_an_installed_25_automatic_event() {
+    let python = PathBuf::from(std::env::var_os("REFERENCE_PYTHON").expect("set REFERENCE_PYTHON"));
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("auto-rust-listen.db");
+    let ready = directory.path().join("ready");
+    let go = directory.path().join("go");
+
+    let db = open(&path).await;
+    let stream = db.events("dict:x").unwrap().subscribe().await.unwrap();
+    let mut child = reference_background_args(&python, &path, "auto-write", &ready, &go, &[]);
+    std::fs::write(&go, "go").unwrap();
+    let record = next(&stream).await;
+    assert_eq!(record.event, "set");
+    assert_eq!(record.payload, json!({"key": "k"}));
+    assert!(child.wait().unwrap().success());
+}
+
+#[tokio::test]
+#[ignore = "requires REFERENCE_PYTHON with beaver-db==2.5.0"]
+async fn an_installed_25_writer_without_a_bus_writes_nothing() {
+    let python = PathBuf::from(std::env::var_os("REFERENCE_PYTHON").expect("set REFERENCE_PYTHON"));
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("auto-cold.db");
+    let ready = directory.path().join("ready");
+    let go = directory.path().join("go");
+
+    let db = open(&path).await;
+    let stream = db.events("dict:x").unwrap().subscribe().await.unwrap();
+    let mut child = reference_background_args(&python, &path, "auto-write", &ready, &go, &["1"]);
+    std::fs::write(&go, "go").unwrap();
+    assert!(child.wait().unwrap().success());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(700), stream.next())
+            .await
+            .is_err(),
+        "2.5 wrote an automatic event without opening its bus"
+    );
+    assert!(history(&db, "dict:x").await.is_empty());
+}
+
+#[tokio::test]
+async fn automatic_events_cover_every_ported_manager() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("auto-all.db")).await;
+
+    db.events("queue:q").unwrap();
+    let queue = db.queue("q").unwrap();
+    queue.put(json!({"x": 1}), 1.0).await.unwrap();
+    queue.get(false, None).await.unwrap();
+    let queued = history(&db, "queue:q").await;
+    assert_eq!(
+        queued
+            .iter()
+            .map(|row| row["event"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["put", "get"]
+    );
+
+    db.events("log:l").unwrap();
+    let log = db.log("l").unwrap();
+    log.append(json!({"x": 1})).await.unwrap();
+    log.clear().await.unwrap();
+    let logged = history(&db, "log:l").await;
+    assert_eq!(logged[0]["payload"], json!({"data": {"x": 1}}));
+    assert_eq!(logged[1]["event"], "clear");
+
+    db.events("documents:d").unwrap();
+    let docs = db.docs("d").unwrap();
+    docs.index_raw("x".into(), r#"{"text":"hi"}"#.into(), true, false)
+        .await
+        .unwrap();
+    docs.drop("x").await.unwrap();
+    let documented = history(&db, "documents:d").await;
+    assert_eq!(documented[0]["event"], "index");
+    assert_eq!(documented[1]["payload"], json!({"target": "x"}));
+
+    db.events("vectors:v").unwrap();
+    let vectors = db.vectors("v").unwrap();
+    vectors.set("a", vec![1.0, 0.0]).await.unwrap();
+    vectors.delete("a").await.unwrap();
+    let vectorized = history(&db, "vectors:v").await;
+    assert_eq!(vectorized[0]["payload"], json!({"id": "a"}));
+    assert_eq!(vectorized[1]["payload"], json!({"id": "a"}));
+
+    db.events("graph:g").unwrap();
+    let graph = db.graph("g").unwrap();
+    graph
+        .link("a".into(), "b".into(), "l".into(), None)
+        .await
+        .unwrap();
+    graph.unlink("a", "b", "l").await.unwrap();
+    let graphed = history(&db, "graph:g").await;
+    assert_eq!(
+        graphed[0]["payload"],
+        json!({"source": "a", "target": "b", "label": "l"})
+    );
+    assert_eq!(graphed[1]["event"], "unlink");
+
+    db.events("channel:c").unwrap();
+    let channel = db.channel("c").unwrap();
+    channel.publish(&json!({"x": 1})).await.unwrap();
+    channel.clear().await.unwrap();
+    let channelled = history(&db, "channel:c").await;
+    assert_eq!(channelled[0]["payload"], json!({"payload": {"x": 1}}));
+    assert_eq!(channelled[1]["event"], "clear");
+}

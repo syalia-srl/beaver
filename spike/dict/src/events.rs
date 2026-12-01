@@ -25,7 +25,9 @@
 //! slice decided (#81, C2). No schema is created or changed here.
 
 use crate::{Channel, Database, Error, Result, Session, Subscription};
-use serde_json::Value;
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use std::fmt::Write as _;
 
 /// The prefix 2.5 gives the channel that carries one topic's events.
 pub const CHANNEL_PREFIX: &str = "__events_";
@@ -65,6 +67,11 @@ impl Database {
     /// open, as `Channel::listen` does.
     pub fn events(&self, topic: &str) -> Result<Events> {
         let channel = self.channel(&channel_name(topic)?)?;
+        // 2.5 emitted a mutation's event only when the manager's bus had been
+        // created in the writing process (`beaver/manager.py:216-225`). The
+        // registered fact is what an automatic mutation checks, so a mutation
+        // with no bus open pays one set lookup and writes no row.
+        self.channels().activate(channel.name());
         Ok(Events {
             channel,
             topic: topic.into(),
@@ -76,6 +83,7 @@ impl Session {
     /// The event bus for `topic`, scoped to this transaction.
     pub fn events(&self, topic: &str) -> Result<Events> {
         let channel = self.channel(&channel_name(topic)?)?;
+        self.database().channels().activate(channel.name());
         Ok(Events {
             channel,
             topic: topic.into(),
@@ -131,6 +139,94 @@ impl EventStream {
     pub fn close(&self) {
         self.subscription.close();
     }
+}
+
+/// The automatic mutations a manager may append. Construction is gated on the
+/// process having opened the topic's bus, so `None` means "write no row", not
+/// "no listener": 2.5 wrote a row for a bus that existed even with no callback
+/// attached, and the oracle records that distinction.
+#[derive(Clone)]
+pub(crate) struct Topic {
+    channel: String,
+    active: bool,
+}
+
+impl Topic {
+    pub(crate) fn active(&self) -> bool {
+        self.active
+    }
+
+    pub(crate) fn event(&self, event: &str, payload: Value) -> Option<AutoEvent> {
+        if !self.active {
+            return None;
+        }
+        Some(AutoEvent {
+            channel: self.channel.clone(),
+            event: event.to_owned(),
+            payload,
+        })
+    }
+}
+
+/// One envelope an automatic mutation appends in the mutation's SQL
+/// transaction.
+pub(crate) struct AutoEvent {
+    channel: String,
+    event: String,
+    payload: Value,
+}
+
+impl AutoEvent {
+    /// Append inside the caller's transaction. This writes one channel row; it
+    /// never calls a callback and never uses `Channel::publish`, so an automatic
+    /// event cannot trigger another automatic `publish` event (the 2.5 storm a
+    /// user could build by subscribing to the bus channel's own events).
+    pub(crate) fn write(&self, c: &Connection) -> Result<()> {
+        let raw = envelope(&self.event, &self.payload)?;
+        crate::channel::append_now(c, &self.channel, &raw)?;
+        Ok(())
+    }
+}
+
+/// The automatic-event topic for one manager, with its activation bit read
+/// once. `kind` is the 2.5 class prefix: `dict`, `list`, `queue`, `log`,
+/// `blob`, `documents`, `vectors`, `graph`, `channel`.
+pub(crate) fn topic(db: &Database, kind: &str, name: &str) -> Topic {
+    let channel = channel_name(&format!("{kind}:{name}")).unwrap_or_default();
+    let active = !channel.is_empty() && db.channels().is_active(&channel);
+    Topic { channel, active }
+}
+
+/// Write one optional automatic event inside a transaction.
+pub(crate) fn write(c: &Connection, event: Option<&AutoEvent>) -> Result<()> {
+    if let Some(event) = event {
+        event.write(c)?;
+    }
+    Ok(())
+}
+
+/// The exact 2.5 envelope: `id` is a UUID4 hex string, `timestamp` is the wall
+/// clock as a float, and the field order is the released model's.
+fn envelope(event: &str, payload: &Value) -> Result<String> {
+    let value = json!({
+        "id": event_id()?,
+        "event": event,
+        "payload": payload,
+        "timestamp": crate::security::now(),
+    });
+    Ok(serde_json::to_string(&value)?)
+}
+
+fn event_id() -> Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes).map_err(|_| Error::Randomness)?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let mut id = String::with_capacity(32);
+    for byte in bytes {
+        let _ = write!(id, "{byte:02x}");
+    }
+    Ok(id)
 }
 
 /// `__events_<topic>__`, with the released separator. A topic is a manager's

@@ -191,7 +191,9 @@ class AsyncBeaverDocuments(Generic[T], _EventsMixin):
             if isinstance(id_or_document, Document)
             else id_or_document
         )
-        await self._handle().drop(id)
+        # 2.5's automatic payload was `str(id_or_document)`, so a Document
+        # keeps its repr and a plain id is the text itself.
+        await self._handle().drop(id, str(id_or_document))
 
     def query(self) -> DocumentQuery[T]:
         return DocumentQuery(self)

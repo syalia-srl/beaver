@@ -1,6 +1,9 @@
 use crate::{
     Database, Error, Format, LoadStrategy, Result, Session, check_cancel, delay,
-    format::read_queue_items, operation::Owner, parse_json, work,
+    events::{self, AutoEvent},
+    format::read_queue_items,
+    operation::Owner,
+    parse_json, work,
 };
 use futures_lite::future::race;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -67,6 +70,21 @@ impl Queue {
             .await
     }
 
+    async fn operate_notify<T: Send + 'static>(
+        &self,
+        notices: Vec<AutoEvent>,
+        operation: impl FnOnce(&Connection, &str, &AtomicBool) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let name = self.name.clone();
+        self.owner
+            .operate_notify(notices, move |c, flag| operation(c, &name, flag))
+            .await
+    }
+
+    fn topic(&self) -> events::Topic {
+        events::topic(&self.owner.database(), "queue", &self.name)
+    }
+
     pub async fn put(&self, data: Value, priority: f64) -> Result<()> {
         self.put_typed(data, priority).await
     }
@@ -82,7 +100,8 @@ impl Queue {
 
     /// Store pre-serialized host JSON verbatim. The host owns validation.
     pub async fn put_raw(&self, data: String, priority: f64) -> Result<()> {
-        self.operate(true, move |c, name, _| insert(c, name, priority, &data))
+        let notices = self.topic().event("put", json!({})).into_iter().collect();
+        self.operate_notify(notices, move |c, name, _| insert(c, name, priority, &data))
             .await
     }
 
@@ -222,21 +241,30 @@ impl Queue {
         convert: std::sync::Arc<impl Fn(QueueItem<String>) -> Result<T> + Send + Sync + 'static>,
         deadline: Option<(Instant, Duration)>,
     ) -> Result<Option<T>> {
-        self.operate(true, move |c, name, flag| {
-            let Some((id, item)) = c.query_row(HEAD, [name], read_row).optional()? else {
-                return Ok(None);
-            };
-            let converted = convert(item)?;
-            check_cancel(flag)?;
-            if deadline.is_some_and(|(start, limit)| start.elapsed() >= limit) {
-                return Err(Error::QueueTimeout);
-            }
-            if c.execute("DELETE FROM __beaver_priority_queues__ WHERE rowid=?", [id])? != 1 {
-                return Err(Error::Invalid("queue head was not deleted".into()));
-            }
-            Ok(Some(converted))
-        })
-        .await
+        let topic = self.topic();
+        let notice = topic.event("get", json!({}));
+        let active = notice.is_some();
+        let result = self
+            .operate(true, move |c, name, flag| {
+                let Some((id, item)) = c.query_row(HEAD, [name], read_row).optional()? else {
+                    return Ok(None);
+                };
+                let converted = convert(item)?;
+                check_cancel(flag)?;
+                if deadline.is_some_and(|(start, limit)| start.elapsed() >= limit) {
+                    return Err(Error::QueueTimeout);
+                }
+                if c.execute("DELETE FROM __beaver_priority_queues__ WHERE rowid=?", [id])? != 1 {
+                    return Err(Error::Invalid("queue head was not deleted".into()));
+                }
+                events::write(c, notice.as_ref())?;
+                Ok(Some(converted))
+            })
+            .await?;
+        if active && result.is_some() {
+            self.owner.database().channels().wake();
+        }
+        Ok(result)
     }
 
     pub async fn count(&self) -> Result<u64> {

@@ -143,6 +143,12 @@ impl Db {
         self.0.events(topic).map(PyEvents).map_err(error)
     }
 
+    /// Enable automatic mutation events for `topic` in this process, as
+    /// accessing `manager.events` did in 2.5. Idempotent and cheap.
+    fn mark_events(&self, topic: &str) -> PyResult<()> {
+        self.0.events(topic).map(|_| ()).map_err(error)
+    }
+
     fn graph(&self, name: &str) -> PyResult<PyGraph> {
         self.0.graph(name).map(PyGraph).map_err(error)
     }
@@ -264,6 +270,12 @@ impl Tx {
 
     fn events(&self, topic: &str) -> PyResult<PyEvents> {
         self.0.events(topic).map(PyEvents).map_err(error)
+    }
+
+    /// Enable automatic mutation events for `topic` in this process, as
+    /// accessing `manager.events` did in 2.5. Idempotent and cheap.
+    fn mark_events(&self, topic: &str) -> PyResult<()> {
+        self.0.events(topic).map(|_| ()).map_err(error)
     }
 
     fn graph(&self, name: &str) -> PyResult<PyGraph> {

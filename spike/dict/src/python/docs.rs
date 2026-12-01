@@ -57,9 +57,18 @@ impl PyDocs {
         })
     }
 
-    fn drop<'py>(&self, py: Python<'py>, id: String) -> PyResult<Bound<'py, PyAny>> {
+    #[pyo3(signature = (id, target=None))]
+    fn drop<'py>(
+        &self,
+        py: Python<'py>,
+        id: String,
+        target: Option<String>,
+    ) -> PyResult<Bound<'py, PyAny>> {
         let docs = self.0.clone();
-        future_into_py(py, async move { docs.drop(&id).await.map_err(error) })
+        future_into_py(py, async move {
+            let target = target.unwrap_or_else(|| id.clone());
+            docs.drop_with_target(&id, &target).await.map_err(error)
+        })
     }
 
     #[pyo3(signature = (filters, fts=None, on=Vec::new(), fuzzy=None, sort=String::new(), limit=None, offset=None))]

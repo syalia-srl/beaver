@@ -1,8 +1,9 @@
 use crate::vector_graph::{
     Graph, Node, Precision, Sampled, decode_links, encode_links, exact_distance,
 };
-use crate::{Database, Error, Result, Session, check_cancel, operation::Owner};
+use crate::{Database, Error, Result, Session, check_cancel, events, operation::Owner};
 use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::json;
 use std::{
     cmp::Ordering,
     collections::{BinaryHeap, HashMap, VecDeque},
@@ -297,6 +298,21 @@ impl Vectors {
             .await
     }
 
+    async fn operate_notify<T: Send + 'static>(
+        &self,
+        notices: Vec<events::AutoEvent>,
+        operation: impl FnOnce(&Connection, &str, &AtomicFlag) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let name = self.name.clone();
+        self.owner
+            .operate_notify(notices, move |c, flag| operation(c, &name, flag))
+            .await
+    }
+
+    fn topic(&self) -> events::Topic {
+        events::topic(&self.owner.database(), "vectors", &self.name)
+    }
+
     /// Store a vector, replacing the item if it exists. The dimension comes
     /// from the first write and is enforced afterwards.
     pub async fn set(&self, id: &str, vector: Vec<f32>) -> Result<()> {
@@ -311,7 +327,12 @@ impl Vectors {
     ) -> Result<()> {
         let id = id.to_owned();
         let options = self.options.clone();
-        self.operate(true, move |c, name, _| {
+        let notices = self
+            .topic()
+            .event("set", json!({"id": &id}))
+            .into_iter()
+            .collect();
+        self.operate_notify(notices, move |c, name, _| {
             write_vector(c, name, &options, &id, &vector, metadata.as_deref())?;
             let config = effective_config(c, name, options.metric)?
                 .ok_or_else(|| Error::Missing(format!("vector collection {name:?}")))?;
@@ -422,7 +443,12 @@ impl Vectors {
     pub async fn delete(&self, id: &str) -> Result<()> {
         let wanted = id.to_owned();
         let fallback = self.options.metric;
-        self.operate(true, move |c, name, _| {
+        let notices = self
+            .topic()
+            .event("delete", json!({"id": &wanted}))
+            .into_iter()
+            .collect();
+        self.operate_notify(notices, move |c, name, _| {
             if c.execute(DELETE_ITEM, params![name, wanted])? == 0 {
                 return Err(Error::Missing(wanted));
             }

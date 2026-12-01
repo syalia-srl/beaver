@@ -6,8 +6,9 @@
 //! separate edge. Traversal is explicit about order so a call sees the same
 //! sequence 2.5's covering primary-key scan returned.
 
-use crate::{operation::Owner, Database, Error, Result, Session};
-use rusqlite::{params, Connection, OptionalExtension};
+use crate::{Database, Error, Result, Session, events, operation::Owner};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::json;
 use std::sync::atomic::AtomicBool;
 
 #[derive(Clone)]
@@ -75,6 +76,21 @@ impl Graph {
             .await
     }
 
+    async fn operate_notify<T: Send + 'static>(
+        &self,
+        notices: Vec<events::AutoEvent>,
+        operation: impl FnOnce(&Connection, &str, &AtomicBool) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let name = self.name.clone();
+        self.owner
+            .operate_notify(notices, move |c, flag| operation(c, &name, flag))
+            .await
+    }
+
+    fn topic(&self) -> events::Topic {
+        events::topic(&self.owner.database(), "graph", &self.name)
+    }
+
     /// Create or replace one directed edge and its metadata text.
     pub async fn link(
         &self,
@@ -83,7 +99,15 @@ impl Graph {
         label: String,
         metadata: Option<String>,
     ) -> Result<()> {
-        self.operate(true, move |c, name, _| {
+        let notices = self
+            .topic()
+            .event(
+                "link",
+                json!({"source": &source, "target": &target, "label": &label}),
+            )
+            .into_iter()
+            .collect();
+        self.operate_notify(notices, move |c, name, _| {
             insert(c, name, &source, &target, &label, metadata.as_deref())
         })
         .await
@@ -92,7 +116,15 @@ impl Graph {
     /// Remove one edge. Removing a missing edge is a no-op, as in 2.5.
     pub async fn unlink(&self, source: &str, target: &str, label: &str) -> Result<()> {
         let (source, target, label) = (source.to_owned(), target.to_owned(), label.to_owned());
-        self.operate(true, move |c, name, _| {
+        let notices = self
+            .topic()
+            .event(
+                "unlink",
+                json!({"source": &source, "target": &target, "label": &label}),
+            )
+            .into_iter()
+            .collect();
+        self.operate_notify(notices, move |c, name, _| {
             let values = params![name, source, target, label];
             c.execute(UNLINK, values)?;
             Ok(())

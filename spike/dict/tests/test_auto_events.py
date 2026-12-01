@@ -1,0 +1,304 @@
+"""Automatic mutation events through the 3.0 wheel and against installed 2.5."""
+
+import asyncio
+import json
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+from beaver_spike import AsyncBeaverDB, Document
+
+
+REFERENCE = Path(__file__).with_name("events_exchange_25.py")
+PY25 = os.environ.get("REFERENCE_PYTHON")
+needs_25 = pytest.mark.skipif(not PY25, reason="set REFERENCE_PYTHON to beaver-db==2.5.0")
+
+
+def pubsub(path):
+    with sqlite3.connect(path) as connection:
+        return [
+            (channel, json.loads(payload))
+            for channel, payload in connection.execute(
+                "SELECT channel_name, message_payload FROM __beaver_pubsub_log__"
+                " WHERE channel_name LIKE '__events_%' ORDER BY timestamp"
+            )
+        ]
+
+
+async def wait_until(predicate, timeout=5.0, interval=0.005):
+    deadline = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < deadline:
+        if predicate():
+            return True
+        await asyncio.sleep(interval)
+    return predicate()
+
+
+async def spawn_reference(action, path, ready, go, *extra):
+    return await asyncio.create_subprocess_exec(
+        PY25,
+        str(REFERENCE),
+        action,
+        str(path),
+        str(ready),
+        str(go),
+        *extra,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+
+
+@pytest.mark.asyncio
+async def test_manager_on_receives_each_released_event(tmp_path):
+    cases = [
+        ("dict", "set", lambda m: m.set("a", 1), {"key": "a"}),
+        ("list", "push", lambda m: m.push("a"), {}),
+        ("queue", "put", lambda m: m.put({"x": 1}, 1), {}),
+        ("log", "log", lambda m: m.log({"x": 1}), {"data": {"x": 1}}),
+        ("blob", "put", lambda m: m.put("k", b"one"), {"key": "k"}),
+        ("docs", "index", lambda m: m.index(id="x", body={"text": "hi"}), {}),
+        ("vectors", "set", lambda m: m.set("a", [1.0, 0.0]), {"id": "a"}),
+        (
+            "graph",
+            "link",
+            lambda m: m.link("a", "b", "l"),
+            {"source": "a", "target": "b", "label": "l"},
+        ),
+        ("channel", "publish", lambda m: m.publish({"x": 1}), {"payload": {"x": 1}}),
+    ]
+    async with AsyncBeaverDB(tmp_path / "on.db") as db:
+        for kind, event, mutate, payload in cases:
+            manager = getattr(db, kind)("x")
+            seen = []
+            handler = await manager.on(event, lambda e, seen=seen: seen.append(e.payload))
+            await mutate(manager)
+            assert await wait_until(lambda: seen), (kind, event)
+            assert seen == [payload], (kind, event, seen)
+            await handler.off()
+            await mutate(manager)
+            await asyncio.sleep(0.05)
+            assert seen == [payload], (kind, event, seen)
+
+
+@pytest.mark.asyncio
+async def test_manager_off_removes_before_the_next_mutation(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "off.db") as db:
+        manager = db.dict("d")
+        seen = []
+        callback = lambda e: seen.append(e.payload)
+        handler = await manager.on("set", callback)
+        await manager.set("a", 1)
+        assert await wait_until(lambda: seen)
+        await manager.off("set", callback)
+        await manager.set("b", 2)
+        await asyncio.sleep(0.1)
+        assert seen == [{"key": "a"}]
+        await handler.off()
+
+
+@pytest.mark.asyncio
+async def test_no_bus_writes_no_row_and_a_created_bus_writes_one(tmp_path):
+    path = tmp_path / "bus.db"
+    async with AsyncBeaverDB(path) as db:
+        manager = db.dict("d")
+        await manager.set("a", 1)
+        assert pubsub(path) == []
+        _ = manager.events  # 2.5's activation boundary, no callback needed
+        await manager.set("a", 1)
+    rows = pubsub(path)
+    assert [event["event"] for _, event in rows] == ["set"]
+    assert rows[0][1]["payload"] == {"key": "a"}
+
+
+@pytest.mark.asyncio
+async def test_duplicates_match_the_released_compositions(tmp_path):
+    path = tmp_path / "dup.db"
+    async with AsyncBeaverDB(path) as db:
+        blob = db.blob("b")
+        seen = []
+        await blob.on("put", lambda e: seen.append(("put", e.payload)))
+        await blob.on("set", lambda e: seen.append(("set", e.payload)))
+        await blob.set("k", b"one")
+        assert await wait_until(lambda: len(seen) == 2)
+        assert seen == [("put", {"key": "k"}), ("set", {"key": "k"})]
+
+        listed = db.list("l")
+        order = []
+        for event in ("push", "prepend", "insert"):
+            await listed.on(event, lambda e, event=event: order.append(event))
+        await listed.insert(0, "a")
+        assert await wait_until(lambda: len(order) == 2)
+        assert order == ["prepend", "insert"]
+        await listed.insert(5, "b")
+        assert await wait_until(lambda: len(order) == 4)
+        assert order == ["prepend", "insert", "push", "insert"]
+
+        docs = db.docs("d")
+        targets = []
+        await docs.on("drop", lambda e: targets.append(e.payload["target"]))
+        doc = await docs.index(id="x", body={"text": "hi"})
+        await docs.drop(doc)
+        assert await wait_until(lambda: targets)
+        assert targets == [str(doc)]
+
+
+@pytest.mark.asyncio
+async def test_failed_calls_write_nothing(tmp_path):
+    path = tmp_path / "failed.db"
+    async with AsyncBeaverDB(path) as db:
+        manager = db.dict("d")
+        _ = manager.events
+        with pytest.raises(KeyError):
+            await manager.delete("missing")
+        listed = db.list("l")
+        _ = listed.events
+        with pytest.raises(IndexError):
+            await listed.delete(0)
+        blob = db.blob("b")
+        _ = blob.events
+        with pytest.raises(KeyError):
+            await blob.delete("missing")
+        vectors = db.vectors("v")
+        _ = vectors.events
+        with pytest.raises(KeyError):
+            await vectors.delete("missing")
+    assert pubsub(path) == []
+
+
+@pytest.mark.asyncio
+async def test_batch_scopes_emit_nothing(tmp_path):
+    path = tmp_path / "batch.db"
+    async with AsyncBeaverDB(path) as db:
+        dictionary = db.dict("d")
+        _ = dictionary.events
+        async with dictionary.batched() as batch:
+            batch.set("a", 1)
+            batch.set("b", 2)
+        listed = db.list("l")
+        _ = listed.events
+        async with listed.batched() as batch:
+            batch.push("a")
+            batch.push("b")
+        blob = db.blob("b")
+        _ = blob.events
+        async with blob.batched() as batch:
+            batch.put("a", b"one")
+        log = db.log("l")
+        _ = log.events
+        async with log.batched() as batch:
+            batch.log({"x": 1})
+        docs = db.docs("d")
+        _ = docs.events
+        async with docs.batched() as batch:
+            batch.index(id="a", body={"text": "one"})
+    assert pubsub(path) == []
+
+
+@pytest.mark.asyncio
+async def test_transaction_commit_and_rollback(tmp_path):
+    path = tmp_path / "tx.db"
+    async with AsyncBeaverDB(path) as db:
+        manager = db.dict("d")
+        seen = []
+        await manager.on("set", lambda e: seen.append(e.payload))
+        async with db.transaction():
+            await manager.set("a", 1)
+            await asyncio.sleep(0.15)
+            assert seen == []
+        assert await wait_until(lambda: seen)
+        assert seen == [{"key": "a"}]
+        assert pubsub(path)[0][1]["payload"] == {"key": "a"}
+
+        seen.clear()
+        with pytest.raises(RuntimeError):
+            async with db.transaction():
+                await manager.set("b", 2)
+                raise RuntimeError("rollback")
+        await asyncio.sleep(0.2)
+        assert seen == []
+    assert len(pubsub(path)) == 1
+
+
+@pytest.mark.asyncio
+async def test_two_handles_on_one_file(tmp_path):
+    path = tmp_path / "handles.db"
+    async with AsyncBeaverDB(path) as writer, AsyncBeaverDB(path) as reader:
+        seen = []
+        await reader.dict("d").on("set", lambda e: seen.append(e.payload))
+        await writer.dict("d").set("a", 1)
+        assert pubsub(path) == []
+        _ = writer.dict("d").events  # the writer's process must have the bus open
+        await writer.dict("d").set("b", 2)
+        assert await wait_until(lambda: seen)
+        assert seen == [{"key": "b"}]
+
+
+@pytest.mark.asyncio
+@needs_25
+async def test_installed_25_receives_a_wheel_automatic_event(tmp_path):
+    path, ready, go = tmp_path / "a.db", tmp_path / "ready", tmp_path / "go"
+    child = await spawn_reference("auto-listen", path, ready, go)
+    async with AsyncBeaverDB(path) as db:
+        assert await wait_until(ready.exists)
+        db.events("dict:x")
+        await db.dict("x").set("k", {"n": 1})
+    go.write_text("go")
+    stdout, stderr = await asyncio.wait_for(child.communicate(), 30)
+    assert child.returncode == 0, stderr.decode()
+    assert json.loads(stdout)["received"] == [
+        {"event": "set", "payload": {"key": "k"}}
+    ]
+
+
+@pytest.mark.asyncio
+@needs_25
+async def test_wheel_receives_an_installed_25_automatic_event(tmp_path):
+    path, ready, go = tmp_path / "b.db", tmp_path / "ready", tmp_path / "go"
+    async with AsyncBeaverDB(path) as db:
+        seen = []
+        await db.dict("x").on(
+            "set", lambda e: seen.append({"event": e.event, "payload": e.payload})
+        )
+        child = await spawn_reference("auto-write", path, ready, go)
+        assert await wait_until(ready.exists)
+        go.write_text("go")
+        assert await wait_until(lambda: seen)
+        assert seen == [{"event": "set", "payload": {"key": "k"}}]
+    stdout, stderr = await asyncio.wait_for(child.communicate(), 30)
+    assert child.returncode == 0, stderr.decode()
+
+
+@pytest.mark.asyncio
+@needs_25
+async def test_installed_25_writer_without_a_bus_delivers_nothing(tmp_path):
+    path, ready, go = tmp_path / "c.db", tmp_path / "ready", tmp_path / "go"
+    async with AsyncBeaverDB(path) as db:
+        seen = []
+        await db.dict("x").on("set", lambda e: seen.append(e.payload))
+        child = await spawn_reference("auto-write", path, ready, go, "1")
+        assert await wait_until(ready.exists)
+        go.write_text("go")
+        stdout, stderr = await asyncio.wait_for(child.communicate(), 30)
+        assert child.returncode == 0, stderr.decode()
+        await asyncio.sleep(0.7)
+        assert seen == []
+        assert pubsub(path) == []
+
+
+@pytest.mark.asyncio
+@needs_25
+async def test_wheel_writer_without_a_bus_delivers_nothing(tmp_path):
+    path, ready, go = tmp_path / "d.db", tmp_path / "ready", tmp_path / "go"
+    child = await spawn_reference("auto-listen", path, ready, go)
+    async with AsyncBeaverDB(path) as db:
+        assert await wait_until(ready.exists)
+        await db.dict("x").set("k", {"n": 1})  # no db.events / manager.events
+    go.write_text("go")
+    await asyncio.sleep(0.8)
+    assert child.returncode is None, "the 2.5 listener ended before its timeout"
+    child.terminate()
+    await child.wait()
+    assert pubsub(path) == []

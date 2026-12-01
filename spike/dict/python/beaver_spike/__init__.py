@@ -119,6 +119,8 @@ class AsyncBeaverDB:
         async with self._lifecycle:
             if self._db is None:
                 self._db = await open_db(self.path, self._timeout, self._synchronous)
+                for name, _model in self._event_buses:
+                    self._db.mark_events(name)
         return self
 
     async def close(self):
@@ -187,6 +189,11 @@ class AsyncBeaverDB:
         if bus is None:
             bus = AsyncBeaverEvents(name, self, model)
             self._event_buses[key] = bus
+            # 2.5 wrote a mutation's event once the manager's bus existed, even
+            # with no callback attached. Mark that boundary in the native hub;
+            # before `connect()` the connect path marks every cached bus.
+            if self._db is not None:
+                self._db.mark_events(name)
         return bus
 
     def graphs[T: BaseModel](
