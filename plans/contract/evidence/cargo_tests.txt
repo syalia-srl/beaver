@@ -1,1211 +1,1213 @@
-﻿2026-12-01T18:56:48.1098568Z ##[group]Run cargo test --release --locked --tests -- --test-threads=1
-cargo test --release --locked --tests -- --test-threads=1
-shell: /usr/bin/bash -e {0}
-env:
-  RUST_VERSION: 1.96.0
-  WASM_BINDGEN_VERSION: 0.2.130
-  NODE_VERSION: 22
-  REFERENCE_PYTHON_VERSION: 3.12
-  REFERENCE_BEAVER: beaver-db[security]==2.5.0
-  CARGO_HOME: <cargo-home>
-  CARGO_INCREMENTAL: 0
-  CARGO_TERM_COLOR: always
-##[endgroup]
-   Compiling beaver-dict-spike v0.1.0 (<worktree>/spike/dict)
-warning: variable does not need to be mutable
-   --> src/vector_graph_tests.rs:166:13
-    |
-166 |         let mut point = |rng: &mut SplitMix64| -> Vec<f32> {
-    |             ----^^^^^
-    |             |
-    |             help: remove this `mut`
-    |
-    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
-
-warning: type `vector_graph::Precision` is more private than the item `vectors::Config::precision`
-   --> src/vectors.rs:83:5
-    |
- 83 |     pub precision: Precision,
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^ field `vectors::Config::precision` is reachable at visibility `pub`
-    |
-note: but type `vector_graph::Precision` is only usable at visibility `pub(crate)`
-   --> src/vector_graph.rs:114:1
-    |
-114 | pub(crate) enum Precision {
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^
-    = note: `#[warn(private_interfaces)]` on by default
-
-warning: unused `std::result::Result` that must be used
-   --> src/docs_coverage_tests.rs:668:5
-    |
-668 |     raw.close();
-    |     ^^^^^^^^^^^
-    |
-    = note: this `Result` may be an `Err` variant, which should be handled
-    = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
-help: use `let _ = ...` to ignore the resulting value
-    |
-668 |     let _ = raw.close();
-    |     +++++++
-
-warning: `beaver-dict-spike` (lib test) generated 3 warnings (run `cargo fix --lib -p beaver-dict-spike --tests` to apply 1 suggestion)
-warning: type `Precision` is more private than the item `vectors::Config::precision`
-   --> src/vectors.rs:83:5
-    |
- 83 |     pub precision: Precision,
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^ field `vectors::Config::precision` is reachable at visibility `pub`
-    |
-note: but type `Precision` is only usable at visibility `pub(crate)`
-   --> src/vector_graph.rs:114:1
-    |
-114 | pub(crate) enum Precision {
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^
-    = note: `#[warn(private_interfaces)]` on by default
-
-warning: methods `len` and `values` are never used
-   --> src/vector_graph.rs:166:19
-    |
-151 | impl Sampled {
-    | ------------ methods in this implementation
-...
-166 |     pub(crate) fn len(&self) -> usize {
-    |                   ^^^
-...
-241 |     pub(crate) fn values(&self, node: u32) -> Vec<f32> {
-    |                   ^^^^^^
-    |
-    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
-
-warning: method `values_of` is never used
-   --> src/vector_graph.rs:435:19
-    |
-340 | impl Graph {
-    | ---------- method in this implementation
-...
-435 |     pub(crate) fn values_of(&self, node: u32) -> Vec<f32> {
-    |                   ^^^^^^^^^
-
-warning: `beaver-dict-spike` (lib) generated 3 warnings
-warning: unused `Result` that must be used
-   --> tests/docs.rs:505:5
-    |
-505 |     raw.close();
-    |     ^^^^^^^^^^^
-    |
-    = note: this `Result` may be an `Err` variant, which should be handled
-    = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
-help: use `let _ = ...` to ignore the resulting value
-    |
-505 |     let _ = raw.close();
-    |     +++++++
-
-warning: unused `Result` that must be used
-   --> tests/docs.rs:574:5
-    |
-574 |     raw.close();
-    |     ^^^^^^^^^^^
-    |
-    = note: this `Result` may be an `Err` variant, which should be handled
-help: use `let _ = ...` to ignore the resulting value
-    |
-574 |     let _ = raw.close();
-    |     +++++++
-
-warning: unused `Result` that must be used
-   --> tests/docs.rs:627:9
-    |
-627 |         raw.close();
-    |         ^^^^^^^^^^^
-    |
-    = note: this `Result` may be an `Err` variant, which should be handled
-help: use `let _ = ...` to ignore the resulting value
-    |
-627 |         let _ = raw.close();
-    |         +++++++
-
-warning: unused `Result` that must be used
-   --> tests/docs.rs:677:9
-    |
-677 |         raw.close();
-    |         ^^^^^^^^^^^
-    |
-    = note: this `Result` may be an `Err` variant, which should be handled
-help: use `let _ = ...` to ignore the resulting value
-    |
-677 |         let _ = raw.close();
-    |         +++++++
-
-warning: unused `Result` that must be used
-   --> tests/docs.rs:701:5
-    |
-701 |     raw.close();
-    |     ^^^^^^^^^^^
-    |
-    = note: this `Result` may be an `Err` variant, which should be handled
-help: use `let _ = ...` to ignore the resulting value
-    |
-701 |     let _ = raw.close();
-    |     +++++++
-
-warning: `beaver-dict-spike` (test "docs") generated 5 warnings
-    Finished `release` profile [optimized] target(s) in 1m 19s
-     Running unittests src/lib.rs (target/release/deps/beaver_dict-493fa67967c8b5a2)
-
-running 429 tests
-test blob::coverage_tests::a_cancelled_reader_checks_the_flag_on_every_record ... ok
-test blob::coverage_tests::a_failing_reader_stops_the_load ... ok
-test blob::coverage_tests::delete_and_dump_report_denied_statements ... ok
-test blob::coverage_tests::dumps_report_sink_and_metadata_failures ... ok
-test blob::coverage_tests::entries_are_validated_before_decoding ... ok
-test blob::coverage_tests::read_errors_surface_from_every_query ... ok
-test blob::coverage_tests::rejected_inserts_and_deletes_are_reported ... ok
-test blob::coverage_tests::schema_column_check_propagates_function_error ... ok
-test blob::coverage_tests::schema_index_check_propagates_authorizer_error ... ok
-test blob::coverage_tests::schema_index_lookup_propagates_authorization_error ... ok
-test blob::coverage_tests::schema_read_only_missing_table_and_creation_failure ... ok
-test blob::coverage_tests::schema_rejects_a_primary_key_out_of_order ... ok
-test channel::coverage_tests::a_buffered_row_keeps_a_hand_edited_payload_for_the_host_to_parse ... ok
-test channel::coverage_tests::a_closed_subscription_reports_closed ... ok
-test channel::coverage_tests::a_wake_that_lands_before_the_sleep_is_not_lost ... ok
-test channel::coverage_tests::an_idle_hub_resets_its_mark_for_the_next_first_subscriber ... ok
-test channel::coverage_tests::history_keeps_a_hand_edited_payload_for_the_host_to_parse ... ok
-test channel::coverage_tests::insert_nudges_timestamp_collisions_and_then_reports_them ... ok
-test channel::coverage_tests::insert_reports_a_missing_table ... ok
-test channel::coverage_tests::insert_reports_a_non_constraint_write_error ... ok
-test channel::coverage_tests::names_and_registration_metadata_are_visible ... ok
-test channel::coverage_tests::now_is_after_the_epoch ... ok
-test channel::coverage_tests::only_lock_timeouts_are_recoverable ... ok
-test channel::coverage_tests::publish_returns_the_stored_timestamp ... ok
-test channel::coverage_tests::schema_creates_the_released_shape_and_accepts_it_again ... ok
-test channel::coverage_tests::schema_refuses_a_foreign_table_a_view_and_a_trigger ... ok
-test channel::coverage_tests::schema_refuses_a_wrong_or_misnamed_index ... ok
-test channel::coverage_tests::schema_refuses_wrong_columns_and_key ... ok
-test channel::coverage_tests::schema_repairs_a_missing_index_only_when_it_may_write ... ok
-test channel::coverage_tests::the_registry_reports_missing_ids_without_panicking ... ok
-test docs::coverage_tests::a_dump_without_items_imports_nothing ... ok
-test docs::coverage_tests::a_limit_without_an_offset_is_a_valid_page ... ok
-test docs::coverage_tests::a_plain_table_is_not_an_fts_index ... ok
-test docs::coverage_tests::an_older_database_gains_the_document_tables ... ok
-test docs::coverage_tests::batched_writes_can_be_cancelled_and_skip_bad_arguments ... ok
-test docs::coverage_tests::compile_covers_every_builder_branch ... ok
-test docs::coverage_tests::delete_uses_the_match_index_only_for_tokenized_ids ... ok
-test docs::coverage_tests::denied_index_writes_surface_as_sql_errors ... ok
-test docs::coverage_tests::denied_statements_surface_as_sql_errors ... ok
-test docs::coverage_tests::double_quoted_porter_is_accepted ... ok
-test docs::coverage_tests::dump_propagates_a_failing_sink ... ok
-test docs::coverage_tests::entry_requires_id_and_body ... ok
-test docs::coverage_tests::filter_values_map_to_sql_scalars ... ok
-test docs::coverage_tests::flatten_walks_models_like_the_released_client ... ok
-test docs::coverage_tests::fts_id_filters_escape_quotes_and_skip_tokenless_ids ... ok
-test docs::coverage_tests::indexes_can_be_skipped_per_document ... ok
-test docs::coverage_tests::invalid_json_bodies_are_reported ... ok
-test docs::coverage_tests::numbers_outside_the_f64_range_are_refused ... ok
-test docs::coverage_tests::read_items_skips_blank_lines_and_stops_on_cancel ... ok
-test docs::coverage_tests::rejected_rows_and_clears_are_reported ... ok
-test docs::coverage_tests::schema_refuses_a_wide_or_untokenized_index ... ok
-test docs::coverage_tests::schema_refuses_views_and_bad_indexes ... ok
-test docs::coverage_tests::schema_reports_missing_tables_without_writing ... ok
-test docs::coverage_tests::trigrams_cover_short_and_unicode_text ... ok
-test docs::coverage_tests::wrong_trigram_columns_are_refused ... ok
-test durability_tests::a_rollback_journal_keeps_the_default_synchronous_level ... ok
-test durability_tests::default_connection_commits_at_normal_durability ... ok
-test durability_tests::explicit_normal_matches_the_default ... ok
-test durability_tests::in_memory_database_sets_no_synchronous_pragma ... ok
-test durability_tests::opt_in_connection_commits_at_full_durability ... ok
-test events::coverage_tests::a_callback_that_closes_the_bus_stops_the_loop_at_its_next_turn ... ok
-test events::coverage_tests::a_closed_bus_is_replaced_by_a_fresh_one_and_the_old_one_refuses ... ok
-test events::coverage_tests::a_damaged_pubsub_table_is_reported_and_stops_the_driver ... ok
-test events::coverage_tests::a_malformed_row_is_consumed_so_the_next_event_arrives ... ok
-test events::coverage_tests::a_malformed_row_is_reported_and_the_bus_continues ... ok
-test events::coverage_tests::a_panicking_callback_with_a_string_payload_is_reported ... ok
-test events::coverage_tests::a_panicking_reporter_and_non_string_panics_are_isolated ... ok
-test events::coverage_tests::a_second_driver_is_refused_and_cancelling_one_closes_the_bus ... ok
-test events::coverage_tests::a_session_bus_emits_and_refuses_after_close ... ok
-test events::coverage_tests::a_subscription_receives_new_events_and_not_history ... ok
-test events::coverage_tests::an_envelope_without_id_or_timestamp_is_still_readable ... ok
-test events::coverage_tests::channel_name_uses_the_released_prefix_and_refuses_an_empty_topic ... ok
-test events::coverage_tests::closing_a_stream_unregisters_it_and_next_reports_closed ... ok
-test events::coverage_tests::closing_the_bus_while_the_driver_waits_to_subscribe_returns_ok ... ok
-test events::coverage_tests::dispatch_returns_when_the_last_handle_is_dropped ... ok
-test events::coverage_tests::dispatching_a_transaction_bus_inside_one_is_refused ... ok
-test events::coverage_tests::dropping_a_driver_after_its_bus_is_gone_is_safe ... ok
-test events::coverage_tests::emit_publishes_one_envelope_with_the_released_fields ... ok
-test events::coverage_tests::emit_refuses_a_non_object_a_missing_event_and_a_missing_payload ... ok
-test events::coverage_tests::payload_as_decodes_and_reports_a_mismatch ... ok
-test events::coverage_tests::removing_an_unknown_registration_is_a_no_op ... ok
-test events::coverage_tests::session_emit_joins_the_transaction_and_rollback_removes_it ... ok
-test events::coverage_tests::subscribe_inside_a_transaction_is_refused ... ok
-test events::coverage_tests::the_callback_lifecycle_and_its_accessors ... ok
-test events::coverage_tests::two_streams_each_get_every_event_in_order ... ok
-test field_index::coverage_tests::a_table_where_an_index_belongs_is_rejected ... ok
-test field_index::coverage_tests::build_rows_skips_absent_fields_and_index_item_replaces ... ok
-test field_index::coverage_tests::column_probe_propagates_pragma_authorization_error ... ok
-test field_index::coverage_tests::downgrade_fields_clears_only_the_named_fields ... ok
-test field_index::coverage_tests::extract_walks_objects_and_stops_at_non_objects ... ok
-test field_index::coverage_tests::field_indexes_report_counts_and_completeness ... ok
-test field_index::coverage_tests::filter_numbers_outside_the_f64_range_are_rejected ... ok
-test field_index::coverage_tests::indexed_items_propagates_authorization_error ... ok
-test field_index::coverage_tests::initialize_is_idempotent_and_handles_read_mode ... ok
-test field_index::coverage_tests::initialize_rejects_incompatible_objects ... ok
-test field_index::coverage_tests::manifest_column_probe_propagates_pragma_authorization_error ... ok
-test field_index::coverage_tests::manifest_declare_complete_and_downgrade ... ok
-test field_index::coverage_tests::manifest_layout_failures_are_rejected ... ok
-test field_index::coverage_tests::missing_indexes_are_reported_in_read_mode ... ok
-test field_index::coverage_tests::normalize_covers_every_scalar_and_rejects_composites ... ok
-test field_index::coverage_tests::normalize_keeps_unsigned_integers_beyond_i64 ... ok
-test field_index::coverage_tests::numbers_beyond_the_finite_f64_range_are_rejected ... ok
-test field_index::coverage_tests::numeric_bool_false_and_float_text ... ok
-test field_index::coverage_tests::numeric_lookup_with_wrong_columns_is_rejected ... ok
-test field_index::coverage_tests::operators_parse_and_render ... ok
-test field_index::coverage_tests::plan_filters_covers_every_operator_and_value_kind ... ok
-test field_index::coverage_tests::sql_values_cover_scalars_and_reject_composites ... ok
-test field_index::coverage_tests::wrong_primary_key_and_no_primary_key_are_rejected ... ok
-test fracdex::tests::rejects_reversed_and_equal_bounds ... ok
-test graph::coverage_tests::a_foreign_table_is_refused_by_name ... ok
-test graph::coverage_tests::a_foreign_table_without_an_index_is_refused_before_any_repair ... ok
-test graph::coverage_tests::a_manager_can_be_reopened_from_a_file ... ok
-test graph::coverage_tests::a_name_must_be_nonempty ... ok
-test graph::coverage_tests::a_nocase_primary_key_is_refused ... ok
-test graph::coverage_tests::a_partial_reverse_index_is_refused_without_mutation ... ok
-test graph::coverage_tests::a_read_only_caller_cannot_add_missing_graph_storage ... ok
-test graph::coverage_tests::a_transaction_scopes_writes_and_a_rollback_discards_them ... ok
-test graph::coverage_tests::a_trigger_that_drops_the_row_is_loud ... ok
-test graph::coverage_tests::a_trigger_without_an_index_is_refused_before_repair ... ok
-test graph::coverage_tests::a_view_is_refused ... ok
-test graph::coverage_tests::a_wrong_primary_key_is_refused ... ok
-test graph::coverage_tests::a_wrong_reverse_index_is_refused ... ok
-test graph::coverage_tests::an_extra_trigger_is_refused ... ok
-test graph::coverage_tests::an_index_name_on_a_table_is_refused ... ok
-test graph::coverage_tests::linking_the_same_key_replaces_and_labels_stay_separate ... ok
-test graph::coverage_tests::metadata_text_is_raw_and_a_missing_edge_names_the_triple ... ok
-test graph::coverage_tests::the_released_schema_is_created_and_reread ... ok
-test graph::coverage_tests::unordered_writes_read_back_in_primary_key_order ... ok
-test list_coverage_tests::credential_creation_propagates_namespace_lookup_denial ... ok
-test list_coverage_tests::dictionary_index_and_trigger_introspection_propagates_denials ... ok
-test list_coverage_tests::dictionary_json_parser_keeps_last_duplicate_property ... ok
-test list_coverage_tests::dictionary_keyset_pages_and_cursor_exhaustion ... ok
-test list_coverage_tests::dictionary_scan_propagates_output_failure_without_consuming_rows ... ok
-test list_coverage_tests::dictionary_schema_checks_incomplete_and_extra_columns_and_version ... ok
-test list_coverage_tests::dictionary_schema_rejects_mismatched_column_attributes ... ok
-test list_coverage_tests::dictionary_schema_rejects_trigger_with_valid_primary_key ... ok
-test list_coverage_tests::dictionary_security_rejects_empty_secret_bad_metadata_and_stale_handles ... ok
-test list_coverage_tests::dictionary_sqlite_denials_propagate_and_release_the_lease ... ok
-test list_coverage_tests::dropping_transaction_outside_tokio_rolls_back ... ok
-test list_coverage_tests::exhausted_sqlite_retry_budget_stops_immediately ... ok
-test list_coverage_tests::expired_dictionary_cleanup_propagates_write_denial ... ok
-test list_coverage_tests::fractional_key_rejects_non_base62_bounds ... ok
-test list_coverage_tests::invalidated_sqlite_transaction_cannot_run_or_finish_as_autocommit ... ok
-test list_coverage_tests::json_deserializer_accepts_serde_numeric_visitors_without_losing_precision ... ok
-test list_coverage_tests::json_deserializer_reports_unsupported_serde_input ... ok
-test list_coverage_tests::lease_rejects_connection_already_in_transaction ... ok
-test list_coverage_tests::list_json_dump_propagates_sqlite_clock_error ... ok
-test list_coverage_tests::list_schema_creation_propagates_read_only_error ... ok
-test list_coverage_tests::list_schema_propagates_authorizer_errors ... ok
-test list_coverage_tests::list_schema_propagates_introspection_errors ... ok
-test list_coverage_tests::native_acquire_surfaces_sqlite_transaction_authorization_error ... ok
-test list_coverage_tests::native_busy_callback_sees_cancellation_on_first_attempt ... ok
-test list_coverage_tests::native_open_rejects_immutable_rollback_journal_database ... ok
-test list_coverage_tests::native_open_rejects_non_database_bytes ... ok
-test list_coverage_tests::native_open_retries_wal_upgrade_with_a_reserved_writer ... ok
-test list_coverage_tests::native_open_retries_while_a_rollback_journal_reader_is_active ... ok
-test list_coverage_tests::rejected_security_metadata_insert_is_atomic ... ok
-test list_coverage_tests::rejected_transactions_leave_connection_usable ... ok
-test list_coverage_tests::rollback_journal_reader_cannot_promote_past_reserved_writer ... ok
-test lock::coverage_tests::a_busy_writer_turns_into_a_lock_timeout_without_a_row ... ok
-test lock::coverage_tests::a_clear_while_waiting_reports_false ... ok
-test lock::coverage_tests::a_committed_transaction_keeps_the_row_and_the_same_handle_renews_and_releases ... ok
-test lock::coverage_tests::a_dropped_acquire_removes_its_waiter ... ok
-test lock::coverage_tests::a_fourth_collision_is_returned_instead_of_looping_forever ... ok
-test lock::coverage_tests::a_missing_index_is_repaired_only_when_writing ... ok
-test lock::coverage_tests::a_poll_that_fails_removes_its_row_and_reports_the_error ... ok
-test lock::coverage_tests::a_primary_key_collision_is_nudged_and_a_trigger_is_loud ... ok
-test lock::coverage_tests::a_public_rescope_keeps_the_owner_and_refuses_another_database ... ok
-test lock::coverage_tests::a_rolled_back_acquire_reclaims_the_same_identity ... ok
-test lock::coverage_tests::a_rolled_back_release_leaves_the_row_for_the_same_handle ... ok
-test lock::coverage_tests::a_timeout_returns_false_and_removes_the_waiter ... ok
-test lock::coverage_tests::a_transaction_scopes_its_lock_rows_and_refuses_a_blocking_wait ... ok
-test lock::coverage_tests::acquire_is_reentrant_and_release_is_a_noop_when_idle ... ok
-test lock::coverage_tests::acquire_outside_release_inside_a_committing_transaction ... ok
-test lock::coverage_tests::an_empty_name_is_refused_before_any_row ... ok
-test lock::coverage_tests::clear_deletes_every_row_and_flips_only_the_caller ... ok
-test lock::coverage_tests::dropping_an_armed_registration_outside_a_runtime_is_silent ... ok
-test lock::coverage_tests::expiry_steals_a_crashed_holder_and_release_stays_owner_scoped ... ok
-test lock::coverage_tests::jitter_stays_within_ten_percent_of_the_interval ... ok
-test lock::coverage_tests::manager_names_and_internal_settings_are_ordinary_locks ... ok
-test lock::coverage_tests::missing_lock_storage_is_refused_read_only_and_upgraded_on_a_native_open ... ok
-test lock::coverage_tests::probe_reports_front_missing_and_waiting_with_expiry ... ok
-test lock::coverage_tests::renew_extends_only_the_owner_row ... ok
-test lock::coverage_tests::the_schema_is_created_and_foreign_shapes_are_refused ... ok
-test lock::coverage_tests::two_handles_exclude_and_nonblocking_leaves_the_first_in_place ... ok
-test lock::coverage_tests::waiters_acquire_in_insertion_order ... ok
-test log::coverage_tests::append_batch_typed_and_append_typed_paths ... ok
-test log::coverage_tests::append_propagates_free_slot_probe_authorization_error ... ok
-test log::coverage_tests::append_propagates_insert_prepare_authorization_error ... ok
-test log::coverage_tests::append_propagates_untouched_probe_authorization_error ... ok
-test log::coverage_tests::append_raw_if_empty_batch_and_empty_reindex_are_noops ... ok
-test log::coverage_tests::batch_append_propagates_max_timestamp_authorization_error ... ok
-test log::coverage_tests::bump_advances_normal_large_negative_and_exhausted_values ... ok
-test log::coverage_tests::cancel_token_latches ... ok
-test log::coverage_tests::count_propagates_select_authorization_error ... ok
-test log::coverage_tests::cursor_typed_and_parse_errors ... ok
-test log::coverage_tests::cursor_typed_some_value_and_negative_large_collision ... ok
-test log::coverage_tests::duplicate_detection_accepts_primary_and_unique_constraints ... ok
-test log::coverage_tests::duplicate_helper_rejects_non_sqlite_errors ... ok
-test log::coverage_tests::duplicate_rejects_sqlite_failures_that_are_not_constraints ... ok
-test log::coverage_tests::duplicate_retry_steps_over_our_row_and_keeps_foreign_errors ... ok
-test log::coverage_tests::explain_and_range_reject_composite_filter_values ... ok
-test log::coverage_tests::first_append_does_not_trust_a_residual_payload_row ... ok
-test log::coverage_tests::first_append_does_not_trust_a_stray_projection ... ok
-test log::coverage_tests::json_dump_propagates_metadata_serialization_error ... ok
-test log::coverage_tests::json_lines_dump_propagates_read_authorization_error ... ok
-test log::coverage_tests::live_none_boundary_and_zero_interval_make_progress ... ok
-test log::coverage_tests::live_since_propagates_read_authorization_error ... ok
-test log::coverage_tests::load_raw_overwrite_with_no_entries_clears ... ok
-test log::coverage_tests::nonportable_export_and_names ... ok
-test log::coverage_tests::occupied_propagates_a_denied_prepare ... ok
-test log::coverage_tests::order_and_range_builder_cover_both_directions ... ok
-test log::coverage_tests::range_limit_and_offset_reject_unrepresentable_values ... ok
-test log::coverage_tests::raw_invalid_payload_degrades_complete_instead_of_failing ... ok
-test log::coverage_tests::reindex_accepts_an_explicit_subset ... ok
-test log::coverage_tests::reindex_propagates_payload_read_authorization_error ... ok
-test log::coverage_tests::stored_nonfinite_timestamp_blocks_batches_and_dumps ... ok
-test log::coverage_tests::timestamp_validation_and_clock ... ok
-test log::coverage_tests::trigger_abort_is_propagated_without_a_retry ... ok
-test log::coverage_tests::trigger_written_row_rolls_back_with_the_failing_statement ... ok
-test log::coverage_tests::unrelated_unique_violation_is_returned_without_a_bump ... ok
-test log_schema::coverage_tests::accepts_the_released_index_layout ... ok
-test log_schema::coverage_tests::column_probe_propagates_pragma_authorization_error ... ok
-test log_schema::coverage_tests::coverage_column_probe_propagates_pragma_authorization_error ... ok
-test log_schema::coverage_tests::coverage_stamp_that_is_not_a_table_is_rejected ... ok
-test log_schema::coverage_tests::coverage_stamp_with_unexpected_columns_is_rejected ... ok
-test log_schema::coverage_tests::create_order_index_propagates_a_read_only_error ... ok
-test log_schema::coverage_tests::create_read_and_idempotent_paths ... ok
-test log_schema::coverage_tests::create_table_propagates_a_read_only_error ... ok
-test log_schema::coverage_tests::missing_coverage_stamp_is_reported_only_in_read_mode ... ok
-test log_schema::coverage_tests::missing_field_tables_are_reported_and_created ... ok
-test log_schema::coverage_tests::missing_order_index_is_repaired_only_in_write_mode ... ok
-test log_schema::coverage_tests::missing_trigger_is_reported_only_in_read_mode ... ok
-test log_schema::coverage_tests::object_that_is_not_a_trigger_is_rejected ... ok
-test log_schema::coverage_tests::order_index_existence_probe_propagates_authorization_error ... ok
-test log_schema::coverage_tests::order_index_lookup_propagates_pragma_authorization_error ... ok
-test log_schema::coverage_tests::partial_order_index_is_rejected ... ok
-test log_schema::coverage_tests::rejects_views_and_wrong_columns ... ok
-test log_schema::coverage_tests::rejects_wrong_primary_key_and_order_index ... ok
-test log_schema::coverage_tests::trigger_probe_propagates_authorization_error ... ok
-test log_schema::coverage_tests::trigger_with_a_different_body_is_rejected ... ok
-test queue::coverage_tests::blocked_get_propagates_has_item_authorization_error ... ok
-test queue::coverage_tests::count_propagates_read_authorization_error ... ok
-test queue::coverage_tests::expired_deadline_after_decoding_preserves_the_item ... ok
-test queue::coverage_tests::json_dump_propagates_clock_query_error ... ok
-test queue::coverage_tests::json_dump_propagates_metadata_write_error ... ok
-test queue::coverage_tests::schema_column_check_propagates_function_error ... ok
-test queue::coverage_tests::schema_index_check_propagates_authorizer_error ... ok
-test queue::coverage_tests::schema_index_creation_propagates_read_only_error ... ok
-test queue::coverage_tests::schema_index_lookup_propagates_authorization_error ... ok
-test queue::coverage_tests::schema_read_only_missing_table_and_creation_failure ... ok
-test sketch_coverage_tests::a_full_counter_stops_using_linear_counting ... ok
-test sketch_coverage_tests::a_full_filter_never_misses_and_lies_about_one_in_a_hundred ... ok
-test sketch_coverage_tests::a_merge_of_a_filter_and_a_counter_names_both_sides ... ok
-test sketch_coverage_tests::a_payload_that_does_not_match_its_shape_is_refused ... ok
-test sketch_coverage_tests::a_sketch_can_carry_one_part_and_refuses_the_other_question ... ok
-test sketch_coverage_tests::a_sketch_reports_which_parts_it_carries ... ok
-test sketch_coverage_tests::a_small_count_uses_linear_counting ... ok
-test sketch_coverage_tests::a_zero_tail_takes_the_cap_the_word_allows ... ok
-test sketch_coverage_tests::default_shape_is_the_documented_size ... ok
-test sketch_coverage_tests::merging_is_refused_across_shapes_and_encodings ... ok
-test sketch_coverage_tests::merging_two_halves_is_the_whole ... ok
-test sketch_coverage_tests::saturation_is_reported_not_hidden ... ok
-test sketch_coverage_tests::schema::a_case_insensitive_primary_key_is_refused ... ok
-test sketch_coverage_tests::schema::a_denied_columns_probe_is_an_error ... ok
-test sketch_coverage_tests::schema::a_denied_delete_leaves_the_legacy_row_in_place ... ok
-test sketch_coverage_tests::schema::a_denied_key_probe_is_an_error ... ok
-test sketch_coverage_tests::schema::a_denied_legacy_probe_is_an_error ... ok
-test sketch_coverage_tests::schema::a_denied_pending_probe_is_an_error ... ok
-test sketch_coverage_tests::schema::a_denied_state_probe_is_an_error ... ok
-test sketch_coverage_tests::schema::a_denied_trigger_probe_is_an_error ... ok
-test sketch_coverage_tests::schema::a_foreign_state_table_is_refused ... ok
-test sketch_coverage_tests::schema::a_foreign_table_is_refused_instead_of_read ... ok
-test sketch_coverage_tests::schema::a_malformed_live_table_is_reported ... ok
-test sketch_coverage_tests::schema::a_malformed_state_table_is_reported ... ok
-test sketch_coverage_tests::schema::a_payload_that_was_not_moved_is_refused_by_name ... ok
-test sketch_coverage_tests::schema::a_read_only_open_reports_missing_tables_without_writing ... ok
-test sketch_coverage_tests::schema::a_side_table_that_rejects_the_move_is_an_error ... ok
-test sketch_coverage_tests::schema::a_stored_sketch_loads_back ... ok
-test sketch_coverage_tests::schema::a_trigger_on_the_live_table_is_refused ... ok
-test sketch_coverage_tests::schema::a_two_five_payload_is_moved_aside_not_read ... ok
-test sketch_coverage_tests::schema::a_view_in_place_of_the_state_table_is_refused ... ok
-test sketch_coverage_tests::schema::a_view_in_place_of_the_table_is_refused ... ok
-test sketch_coverage_tests::schema::opening_a_file_creates_both_tables ... ok
-test sketch_coverage_tests::store::a_corrupt_stored_payload_is_refused_on_refresh ... ok
-test sketch_coverage_tests::store::a_count_only_shape_is_accepted_when_the_options_agree ... ok
-test sketch_coverage_tests::store::a_different_shape_cannot_be_merged ... ok
-test sketch_coverage_tests::store::a_failed_flush_keeps_the_addends_for_the_next_try ... ok
-test sketch_coverage_tests::store::a_failed_flush_with_nothing_pending_keeps_the_window ... ok
-test sketch_coverage_tests::store::a_flush_that_cannot_write_the_blob_is_an_error ... ok
-test sketch_coverage_tests::store::a_flush_whose_revision_cannot_be_read_is_an_error ... ok
-test sketch_coverage_tests::store::a_flush_with_nothing_pending_writes_nothing ... ok
-test sketch_coverage_tests::store::a_full_shape_is_refused_against_a_filter_only_one ... ok
-test sketch_coverage_tests::store::a_late_write_is_picked_up_on_the_next_read ... ok
-test sketch_coverage_tests::store::a_member_arriving_while_pending_is_not_lost ... ok
-test sketch_coverage_tests::store::a_merge_into_a_fresh_sketch_opens_its_window ... ok
-test sketch_coverage_tests::store::a_name_must_not_be_empty ... ok
-test sketch_coverage_tests::store::a_new_manager_refuses_a_stored_shape_that_differs ... ok
-test sketch_coverage_tests::store::a_second_of_pending_work_is_flushed_on_the_next_add ... ok
-test sketch_coverage_tests::store::a_second_process_sees_a_flush ... ok
-test sketch_coverage_tests::store::a_second_writer_keeps_both_sides_of_a_union ... ok
-test sketch_coverage_tests::store::a_store_reports_its_name_and_options ... ok
-test sketch_coverage_tests::store::add_many_handles_an_empty_list_and_closes_the_window ... ok
-test sketch_coverage_tests::store::add_many_keeps_an_open_window ... ok
-test sketch_coverage_tests::store::an_add_does_not_touch_the_file_until_a_flush ... ok
-test sketch_coverage_tests::store::clear_deletes_the_row_and_the_arena ... ok
-test sketch_coverage_tests::store::contains_many_answers_with_and_without_the_revision ... ok
-test sketch_coverage_tests::store::every_part_of_the_shape_is_compared ... ok
-test sketch_coverage_tests::store::explicit_options_that_agree_are_accepted ... ok
-test sketch_coverage_tests::store::explicit_options_that_differ_are_refused ... ok
-test sketch_coverage_tests::store::flush_every_writes_without_an_explicit_flush ... ok
-test sketch_coverage_tests::store::flush_sketches_writes_every_arena ... ok
-test sketch_coverage_tests::store::merge_through_the_manager_is_the_union ... ok
-test sketch_coverage_tests::store::two_managers_share_one_arena ... ok
-test sketch_coverage_tests::the_bytes_do_not_depend_on_the_order_items_arrived ... ok
-test sketch_coverage_tests::the_count_lands_within_its_dial ... ok
-test sketch_coverage_tests::the_header_refuses_the_shape_fields_by_name ... ok
-test sketch_coverage_tests::the_header_refuses_what_does_not_parse ... ok
-test sketch_coverage_tests::the_sizing_formulas_hold_their_bounds ... ok
-test sketch_coverage_tests::the_sizing_refuses_impossible_budgets ... ok
-test sketch_coverage_tests::the_small_register_counts_use_their_own_alpha ... ok
-test sketch_coverage_tests::transactions::a_commit_keeps_pending_addends_for_the_next_flush ... ok
-test sketch_coverage_tests::transactions::a_flush_inside_a_committed_transaction_is_visible ... ok
-test sketch_coverage_tests::transactions::a_rolled_back_add_never_appears ... ok
-test sketch_coverage_tests::transactions::a_rolled_back_clear_restores_the_sketch ... ok
-test sketch_coverage_tests::transactions::a_rolled_back_flush_restores_the_arena ... ok
-test sketch_coverage_tests::transactions::a_rolled_back_merge_leaves_both_sides ... ok
-test sketch_coverage_tests::transactions::a_session_with_a_timeout_opens_and_closes ... ok
-test sketch_coverage_tests::transactions::a_transaction_cannot_merge_a_sketch_from_outside ... ok
-test sketch_coverage_tests::transactions::flushing_every_sketch_writes_the_pending_addends ... ok
-test vector_graph_tests::a_deleted_node_is_skipped_but_keeps_its_edges ... ok
-test vector_graph_tests::a_link_above_a_nodes_level_is_ignored ... ok
-test vector_graph_tests::a_node_inserted_after_a_build_is_findable ... ok
-test vector_graph_tests::a_prepared_query_measures_against_the_store ... ok
-test vector_graph_tests::a_search_from_a_deleted_entry_falls_back_to_a_live_node ... ok
-test vector_graph_tests::a_search_layer_skips_a_repeated_entry_and_trims_the_beam ... ok
-test vector_graph_tests::a_visit_stamp_that_wraps_clears_the_marks ... ok
-test vector_graph_tests::an_insert_with_the_wrong_dimension_is_refused ... ok
-test vector_graph_tests::an_int8_store_counts_its_rows_and_reads_its_values_back ... ok
-test vector_graph_tests::both_precisions_rank_the_same_neighbours ... ok
-test vector_graph_tests::cosine_against_a_zero_vector_is_maximal ... ok
-test vector_graph_tests::deleting_an_unknown_node_is_refused ... ok
-test vector_graph_tests::deleting_every_candidate_falls_back_to_a_live_node ... ok
-test vector_graph_tests::every_metric_costs_the_codes_the_same_way ... ok
-test vector_graph_tests::levels_are_reproducible_from_the_seed ... ok
-test vector_graph_tests::links_round_trip_through_the_packed_form ... ok
-test vector_graph_tests::parameters_are_refused_when_they_cannot_work ... ok
-test vector_graph_tests::quantize_saturates_at_the_code_range ... ok
-test vector_graph_tests::the_dimension_cap_is_checked ... ok
-test vector_graph_tests::the_first_insert_becomes_the_entry_point ... ok
-test vector_graph_tests::the_ladder_reaches_high_recall_on_clustered_data ... ignored, release-only measurement
-test vector_graph_tests::the_walk_stops_at_its_visit_budget ... ok
-test vectors::coverage_tests::a_broad_filter_walks_and_a_selective_one_scans ... ok
-test vectors::coverage_tests::a_build_above_the_arena_budget_codes_the_values_and_refuses_a_short_row ... ok
-test vectors::coverage_tests::a_calibration_primary_key_with_the_wrong_collation_is_refused ... ok
-test vectors::coverage_tests::a_calibration_table_with_the_wrong_columns_is_refused ... ok
-test vectors::coverage_tests::a_configuration_primary_key_with_the_wrong_collation_is_refused ... ok
-test vectors::coverage_tests::a_configuration_table_with_the_wrong_columns_is_refused ... ok
-test vectors::coverage_tests::a_curve_goes_stale_when_the_collection_moves ... ok
-test vectors::coverage_tests::a_deleted_vector_leaves_the_graph_results ... ok
-test vectors::coverage_tests::a_file_backed_collection_reuses_its_arena_and_drops_it_on_write ... ok
-test vectors::coverage_tests::a_filter_below_one_percent_scans_instead_of_walking ... ok
-test vectors::coverage_tests::a_filter_restricts_an_exact_scan ... ok
-test vectors::coverage_tests::a_filter_that_matches_nothing_ends_the_walk_early ... ok
-test vectors::coverage_tests::a_filtered_scan_refuses_a_short_row ... ok
-test vectors::coverage_tests::a_foreign_commit_invalidates_the_cached_arena ... ok
-test vectors::coverage_tests::a_foreign_commit_invalidates_the_cached_graph ... ok
-test vectors::coverage_tests::a_foreign_table_shape_is_refused ... ok
-test vectors::coverage_tests::a_graph_row_that_does_not_match_the_configuration_is_refused ... ok
-test vectors::coverage_tests::a_legacy_2_5_file_opens_and_reports_its_lsh_tables ... ok
-test vectors::coverage_tests::a_legacy_row_that_is_not_whole_floats_names_the_problem ... ok
-test vectors::coverage_tests::a_node_item_index_of_the_wrong_shape_is_refused ... ok
-test vectors::coverage_tests::a_node_item_index_that_is_not_partial_is_refused ... ok
-test vectors::coverage_tests::a_node_primary_key_with_the_wrong_collation_is_refused ... ok
-test vectors::coverage_tests::a_node_table_with_the_wrong_columns_is_refused ... ok
-test vectors::coverage_tests::a_read_only_open_reports_a_missing_node_index ... ok
-test vectors::coverage_tests::a_read_only_open_reports_the_missing_vector_tables ... ok
-test vectors::coverage_tests::a_recall_target_without_a_curve_names_the_fix ... ok
-test vectors::coverage_tests::a_second_connection_sees_writes_through_the_data_version ... ok
-test vectors::coverage_tests::a_second_index_build_replaces_the_first ... ok
-test vectors::coverage_tests::a_second_search_reads_the_count_from_the_arena ... ok
-test vectors::coverage_tests::a_session_exposes_the_same_vector_collection ... ok
-test vectors::coverage_tests::a_trigger_on_the_values_table_is_refused ... ok
-test vectors::coverage_tests::a_values_primary_key_with_the_wrong_collation_is_refused ... ok
-test vectors::coverage_tests::a_vector_written_after_the_index_is_searchable ... ok
-test vectors::coverage_tests::a_view_in_place_of_a_table_is_refused ... ok
-test vectors::coverage_tests::a_walk_outside_the_filter_falls_back_to_the_scan_above_the_byte_rule ... ok
-test vectors::coverage_tests::a_walk_that_keeps_too_few_falls_back_to_the_scan ... ok
-test vectors::coverage_tests::a_write_adopts_a_legacy_collection_with_a_configuration ... ok
-test vectors::coverage_tests::a_write_the_table_ignores_is_reported ... ok
-test vectors::coverage_tests::above_the_budget_asks_for_an_index ... ok
-test vectors::coverage_tests::an_arena_row_of_zeros_is_kept_as_is ... ok
-test vectors::coverage_tests::an_arena_row_with_the_wrong_length_is_refused ... ok
-test vectors::coverage_tests::an_empty_collection_answers_with_nothing ... ok
-test vectors::coverage_tests::an_empty_query_is_refused ... ok
-test vectors::coverage_tests::an_index_without_values_or_a_dimension_names_the_gap ... ok
-test vectors::coverage_tests::an_unreachable_target_reports_saturation_instead_of_pretending ... ok
-test vectors::coverage_tests::bytes_set_matches_float_set ... ok
-test vectors::coverage_tests::calibrating_a_collection_that_is_not_there_names_it ... ok
-test vectors::coverage_tests::calibrating_the_exact_tier_is_refused ... ok
-test vectors::coverage_tests::calibrating_with_k_above_the_row_count_is_refused ... ok
-test vectors::coverage_tests::calibration_measures_the_graph_and_near_honours_it ... ok
-test vectors::coverage_tests::cosine_and_inner_product_rank_as_documented ... ok
-test vectors::coverage_tests::delete_count_and_clear ... ok
-test vectors::coverage_tests::delete_empties_a_legacy_collection_one_row_at_a_time ... ok
-test vectors::coverage_tests::dimension_is_fixed_by_the_first_write ... ok
-test vectors::coverage_tests::euclidean_scan_returns_true_neighbours ... ok
-test vectors::coverage_tests::k_is_clamped_and_ties_break_by_id ... ok
-test vectors::coverage_tests::metric_names_parse_and_refuse_unknown_ones ... ok
-test vectors::coverage_tests::names_must_be_nonempty ... ok
-test vectors::coverage_tests::near_reports_its_cost_and_metadata ... ok
-test vectors::coverage_tests::normalisation_keeps_a_zero_vector_and_decoding_refuses_partial_floats ... ok
-test vectors::coverage_tests::opened_dimension_is_enforced ... ok
-test vectors::coverage_tests::recall_meets_the_default_width ... ok
-test vectors::coverage_tests::rejects_vectors_that_cannot_be_ranked ... ok
-test vectors::coverage_tests::replacing_a_vector_retires_the_old_node ... ok
-test vectors::coverage_tests::rows_a_foreign_writer_added_are_not_silently_indexed ... ok
-test vectors::coverage_tests::set_get_roundtrip_keeps_bytes_and_metadata ... ok
-test vectors::coverage_tests::set_many_batches_a_load_and_checks_every_row ... ok
-test vectors::coverage_tests::set_many_maintains_an_existing_index ... ok
-test vectors::coverage_tests::set_many_respects_the_opened_dimension ... ok
-test vectors::coverage_tests::stats_reports_the_scan_tier_and_an_empty_collection ... ok
-test vectors::coverage_tests::the_arena_precision_follows_the_float32_budget ... ok
-test vectors::coverage_tests::the_cache_evicts_the_oldest_entry_over_its_budget ... ok
-test vectors::coverage_tests::the_code_scale_follows_the_values_or_defaults_when_empty ... ok
-test vectors::coverage_tests::the_graph_answers_with_exact_distances ... ok
-test vectors::coverage_tests::the_helpers_survive_a_connection_without_the_vector_tables ... ok
-test vectors::coverage_tests::the_index_survives_a_reopen_without_rebuilding ... ok
-test vectors::coverage_tests::ties_in_the_top_k_are_broken_by_id ... ok
-
-test result: ok. 428 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 8.46s
-
-     Running tests/blob.rs (target/release/deps/blob-fe2bea9b9fe0519b)
-
-running 8 tests
-test a_foreign_schema_is_reported_not_used ... ok
-test a_missing_blob_table_is_created_on_the_next_open ... ok
-test arbitrary_bytes_survive_the_file ... ok
-test dumps_carry_metadata_and_payload_only_on_request ... ok
-test loads_apply_atomically_in_both_formats ... ok
-test store_round_trip_and_identity ... ok
-test the_released_file_is_read_and_written_faithfully ... ok
-test writes_join_the_caller_transaction ... ok
-
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
-
-     Running tests/blob_process.rs (target/release/deps/blob_process-dbf639cc879b6f9b)
-
-running 4 tests
-test a_killed_writer_leaves_no_torn_row ... 
-running 1 test
-ok
-test a_waiting_writer_times_out_and_then_succeeds ... 
-running 1 test
-
-running 1 test
-test blob_process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.10s
-
-test blob_process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.01s
-
-ok
-test blob_process_worker ... ignored, child entry point; launched by the blob process tests
-test concurrent_writers_keep_every_row ... 
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-test blob_process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s
-
-test blob_process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s
-
-test blob_process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.02s
-
-test blob_process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.03s
-
-ok
-
-test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.08s
-
-     Running tests/channel.rs (target/release/deps/channel-d826f6222336877e)
-
-running 24 tests
-test a_blocked_publish_stamps_after_the_writer_that_blocked_it ... ok
-test a_first_resubscriber_ignores_an_idle_backlog ... ok
-test a_late_subscription_does_not_replay_history ... ok
-test a_later_pump_skips_rows_older_than_a_new_subscription ... ok
-test a_listener_does_not_skip_a_transaction_row_committed_after_a_third_writer ... ok
-test a_permanent_read_failure_is_returned_to_the_listener ... ok
-test a_subscription_survives_connection_contention_until_the_transaction_ends ... ok
-test a_transaction_commit_delivers_after_the_commit ... ok
-test a_transaction_publishes_and_rolls_back_without_delivery ... ok
-test a_waiting_subscription_is_woken_by_a_later_publish ... ok
-test an_unpolled_backlog_is_not_replayed_to_a_new_subscriber ... ok
-test channel_names_are_nonempty_and_history_is_isolated ... ok
-test closing_a_subscription_unregisters_it ... ok
-test closing_discards_a_buffered_message ... ok
-test dropping_a_wait_keeps_the_subscription_and_its_message ... ok
-test installed_25_channel_files_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
-test installed_25_live_delivery_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
-test listening_inside_an_open_transaction_is_refused ... ok
-test publish_history_count_and_clear_keep_channel_rows_separate ... ok
-test reopening_a_file_without_channel_storage_repairs_it ... ok
-test reopening_a_file_without_list_storage_repairs_it ... ok
-test subscriptions_are_ordered_by_channel_and_ignore_other_channels ... ok
-test two_database_handles_on_one_file_deliver_to_each_other ... ok
-test two_subscribers_each_get_every_message_in_order ... ok
-
-test result: ok. 22 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.83s
-
-     Running tests/channel_process.rs (target/release/deps/channel_process-e0e18fe54e6d1ffc)
-
-running 3 tests
-test a_child_process_delivers_to_the_parent_listener ... ok
-test channel_worker ... ignored, child entry point; launched by the multiprocess tests
-test the_parent_publishes_to_a_child_listener ... ok
-
-test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.22s
-
-     Running tests/docs.rs (target/release/deps/docs-c6071d245717a469)
-
-running 14 tests
-test a_broken_row_fails_the_dump_instead_of_vanishing ... ok
-test a_foreign_fts_or_trigram_shape_is_refused ... ok
-test a_writable_open_adds_the_document_tables ... ok
-test batches_and_transaction_scopes ... ok
-test bodies_must_be_json_and_are_stored_verbatim ... ok
-test dump_and_load_both_formats ... ok
-test factory_and_document_round_trip ... ok
-test filter_values_must_be_scalars ... ok
-test filters_sort_and_pages_match_the_released_sql ... ok
-test foreign_document_schema_is_refused ... ok
-test full_text_search_stems_and_restricts_fields ... ok
-test fuzzy_search_counts_prefix_trigrams ... ok
-test load_rejects_bad_documents_without_touching_the_store ... ok
-test schema_is_created_additively_and_checked ... ok
-
-test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
-
-     Running tests/docs_process.rs (target/release/deps/docs_process-92dcbea8ec030680)
-
-running 4 tests
-test a_killed_writer_leaves_no_torn_document ... 
-running 1 test
-ok
-test a_waiting_writer_times_out_and_then_succeeds ... 
-running 1 test
-
-running 1 test
-test docs_process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.10s
-
-test docs_process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.01s
-
-ok
-test concurrent_writers_keep_every_document_and_index_row ... 
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-test docs_process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.02s
-
-test docs_process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.03s
-
-test docs_process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.04s
-
-test docs_process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.06s
-
-ok
-test docs_process_worker ... ignored, child entry point; launched by the document process tests
-
-test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.11s
-
-     Running tests/engine.rs (target/release/deps/engine-3f4cb485b48ac1d0)
-
-running 10 tests
-test canceled_import_rolls_back_while_input_is_pending ... ok
-test encrypted_dictionary_fails_closed ... ok
-test expiration_matches_25_and_is_transactional ... ok
-test import_strategies_and_snapshot_exports ... ok
-test json_properties_and_numbers_survive_storage_and_interchange ... ok
-test malformed_import_preserves_rows_after_reopen ... ok
-test nesting_timeout_abort_and_rollback_across_connections ... ok
-test released_25_encryption_and_dump_exchange ... ignored, requires REFERENCE_PYTHON with beaver-db[security]==2.5.0
-test schema_refusals_and_namespace_protection ... ok
-test typed_roundtrip_and_keyset_pages ... ok
-
-test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.30s
-
-     Running tests/events.rs (target/release/deps/events-fa495dcf3a13263d)
-
-running 5 tests
-test a_closed_stream_unregisters_and_a_new_one_starts_at_its_own_instant ... ok
-test installed_25_exchange_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
-test installed_25_live_delivery_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
-test topics_do_not_cross_and_events_keep_their_order ... ok
-test two_handles_on_one_file_deliver_events ... ok
-
-test result: ok. 3 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.02s
-
-     Running tests/events_lifecycle.rs (target/release/deps/events_lifecycle-cb28f70ed70f6822)
-
-running 18 tests
-test a_callback_can_detach_itself_and_detach_another_without_skipping ... ok
-test a_failing_async_callback_is_reported_and_the_next_one_still_runs ... ok
-test a_second_driver_is_refused_and_cancelling_one_closes_the_bus ... ok
-test an_async_callback_is_awaited_in_order_and_can_emit_and_detach_itself ... ok
-test attach_is_ready_before_the_driver_and_preserves_a_later_emit ... ok
-test callback_errors_and_panics_are_isolated_and_reported ... ok
-test cancelling_the_driver_drops_an_awaited_async_callback_and_closes_the_bus ... ok
-test close_refuses_emit_and_attach_and_writes_no_rows ... ok
-test dropping_the_last_handle_stops_the_driver_and_releases_the_subscription ... ok
-test dropping_the_last_handle_while_a_callback_runs_stops_the_driver ... ok
-test events_are_committed_only ... ok
-test no_replay_but_history_is_kept ... ok
-test off_after_the_last_handle_dropped_is_a_no_op ... ok
-test raw_envelopes_keep_their_text_and_missing_fields_get_the_released_defaults ... ok
-test reentrant_emit_from_a_callback_does_not_hold_the_connection ... ok
-test self_detach_inside_a_callback_is_idempotent_and_safe ... ok
-test two_handles_for_one_topic_share_one_registry ... ok
-test typed_payloads_round_trip_and_the_record_carries_the_envelope_fields ... ok
-
-test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.76s
-
-     Running tests/events_process.rs (target/release/deps/events_process-64283c338171d715)
-
-running 3 tests
-test a_child_process_emits_to_the_parent_listener ... ok
-test events_worker ... ignored, child entry point; launched by the multiprocess tests
-test the_parent_emits_to_a_child_listener ... ok
-
-test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.22s
-
-     Running tests/graph.rs (target/release/deps/graph-75b6fe896d73909b)
-
-running 3 tests
-test a_transaction_commits_and_rolls_back_graph_writes ... ok
-test installed_25_graph_exchange_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
-test link_traverse_and_clear_on_a_file ... ok
-
-test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s
-
-     Running tests/list.rs (target/release/deps/list-8ce3b4ba7ef3459d)
-
-running 14 tests
-test accepted_nesting_round_trips_through_both_formats ... ok
-test dropped_load_rolls_back_without_replaying_input ... ok
-test dump_errors_at_every_partial_write_boundary ... ok
-test dump_load_and_malformed_inputs_are_atomic ... ok
-test fractional_key_regressions_and_contention ... ok
-test installed_beaver_25_lists_exchange_both_directions ... ignored, requires installed beaver-db==2.5.0; set BEAVER_REFERENCE_PYTHON
-test list_and_dictionary_share_nested_transactions_and_savepoints ... ok
-test live_sql_errors_propagate_without_losing_items ... ok
-test ordering_indexing_membership_and_batches ... ok
-test partial_mixed_schema_and_legacy_detection ... ok
-test random_operations_match_a_vector ... ok
-test sql_constraint_after_first_import_row_preserves_outer_transaction ... ok
-test staged_publication_and_corrupt_rows ... ok
-test stale_read_transaction_times_out_while_writer_still_holds_the_lock ... ok
-
-test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.32s
-
-     Running tests/lock.rs (target/release/deps/lock-b6eadf2810a1d461)
-
-running 7 tests
-test a_cleared_lock_does_not_leave_a_waiter_behind ... ok
-test a_missing_table_is_created_on_open ... ok
-test a_public_handle_keeps_one_owner_across_scopes_and_refuses_a_foreign_database ... ok
-test a_short_lease_expires_for_a_second_connection ... ok
-test a_transaction_rolls_back_its_lock_row ... ok
-test installed_25_lock_exchange_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
-test two_engines_on_one_file_exclude_each_other ... ok
-
-test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.21s
-
-     Running tests/lock_process.rs (target/release/deps/lock_process-500a527fa9c691ac)
-
-running 4 tests
-test a_cancelled_waiter_process_leaves_no_row ... ok
-test an_expired_holder_process_does_not_block_the_next ... ok
-test independent_processes_admit_one_holder_at_a_time ... ok
-test lock_worker ... ignored, child entry point; launched by the multiprocess tests
-
-test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.89s
-
-     Running tests/log.rs (target/release/deps/log-b8b858debf387bfe)
-
-running 28 tests
-test a_colliding_backdated_append_stays_before_later_entries ... ok
-test an_already_stale_released_index_is_not_trusted ... ok
-test append_range_order_collisions_and_raw_payloads ... ok
-test batches_are_atomic_monotonic_and_indexed ... ok
-test collision_seek_returns_the_first_free_step_in_a_dense_log ... ok
-test concurrent_in_process_writers_share_one_file ... ok
-test default_reindex_on_a_narrow_handle_preserves_other_declared_fields ... ok
-test dump_load_json_jsonl_and_atomic_failures ... ok
-test external_replacement_invalidates_only_the_committed_log ... ok
-test failed_batch_rolls_back_rows_and_index ... ok
-test filters_agree_between_scan_index_and_mixed_types ... ok
-test installed_25_log_files_and_dumps_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
-test installed_25_writer_cannot_hide_rows_from_a_rust_index ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
-test live_boundary_cancellation_and_lock_release ... ok
-test live_cursor_starts_when_first_polled_and_cancels ... ok
-test missing_log_tables_are_repaired_on_open ... ok
-test raw_sql_update_preserves_filtered_visibility_for_open_and_reopened_readers ... ok
-test reindex_failure_and_clear_keep_flags_honest ... ok
-test reindexing_one_field_preserves_queries_on_the_other_field ... ok
-test repairing_a_python_keyed_row_drops_the_conflicting_float_alias ... ok
-test schema_preserves_released_rows_and_shared_side_tables ... ok
-test scoped_transactions_cover_all_modalities_and_rollback ... ok
-test selective_reindex_completes_a_new_field_on_a_covered_index ... ok
-test selective_reindex_failure_keeps_the_other_projection_and_flags ... ok
-test selective_reindex_of_a_stale_released_file_keeps_scanning_until_a_full_rebuild ... ok
-test stale_index_from_a_foreign_writer_never_hides_rows ... ok
-test unrelated_sql_failure_does_not_spin ... ok
-test writes_by_another_handle_keep_a_complete_index_fresh ... ok
-
-test result: ok. 26 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.41s
-
-     Running tests/log_process.rs (target/release/deps/log_process-c64850b69fbf91fb)
-
-running 4 tests
-test equal_timestamps_across_rust_batch_and_raw_producers ... 
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.02s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.03s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.04s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.04s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.05s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.06s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.06s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.07s
-
-ok
-test killed_writer_rolls_back_rows_and_index_and_reopens ... 
-running 1 test
-ok
-test process_worker ... ignored, child entry point; launched by the log process tests
-test transaction_timeout_and_dropped_append_recover ... 
-running 1 test
-
-running 1 test
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.15s
-
-ok
-
-test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.33s
-
-     Running tests/multiprocess.rs (target/release/deps/multiprocess-24a3916fada1b322)
-
-running 7 tests
-test deferred_writer_waits_before_first_read_and_reports_stale_snapshot ... ok
-test process_worker ... ignored, child entry point; launched by the multiprocess tests
-test queue_process_race_and_crash_recovery ... 
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.05s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.13s
-
-
-running 1 test
-
-running 1 test
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.08s
-
-ok
-test reader_overlaps_writer_and_waiting_write_survives_crash ... 
-running 1 test
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s
-
-
-running 1 test
-
-running 1 test
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
-
-
-running 1 test
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 5.31s
-
-ok
-test simultaneous_mixed_bootstrap_append_and_removal_account_for_each_item ... 
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.09s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.10s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.11s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.14s
-
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.10s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.13s
-
-ok
-test simultaneous_open_and_mixed_hot_key_increments ... 
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.02s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.02s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.02s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.05s
-
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.02s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.05s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.06s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.06s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.07s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.07s
-
-ok
-test standalone_deadline_and_expiry_cleanup_under_contention ... ok
-
-test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.25s
-
-     Running tests/native.rs (target/release/deps/native-9e40c8152711aac8)
-
-running 1 test
-test public_dictionary_contract ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-
-     Running tests/queue.rs (target/release/deps/queue-fac8917d2b15b1ba)
-
-running 7 tests
-test a_failed_write_releases_the_connection_before_the_next_call ... ok
-test atomic_scopes_and_sql_errors ... ok
-test existing_database_repairs_missing_index_and_rejects_wrong_schema ... ok
-test installed_25_queue_files_both_directions ... ignored, requires the independently installed beaver-db 2.5.0 reference
-test nonfinite_sqlite_fields_stay_on_the_native_raw_path ... ok
-test snapshots_order_codec_and_exchange ... ok
-test waiting_and_deadline_under_writer_contention ... ok
-
-test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.28s
-
-75 suites, 633 passed, 0 failed, 19 ignored
+2026-12-01T19:42:11.4028286Z ##[group]Run cargo test --release --locked --tests -- --test-threads=1
+2026-12-01T19:42:11.4028862Z [36;1mcargo test --release --locked --tests -- --test-threads=1[0m
+2026-12-01T19:42:11.4060878Z shell: /usr/bin/bash -e {0}
+2026-12-01T19:42:11.4061137Z env:
+2026-12-01T19:42:11.4061337Z   RUST_VERSION: 1.96.0
+2026-12-01T19:42:11.4061575Z   WASM_BINDGEN_VERSION: 0.2.130
+2026-12-01T19:42:11.4061826Z   NODE_VERSION: 22
+2026-12-01T19:42:11.4062053Z   REFERENCE_PYTHON_VERSION: 3.12
+2026-12-01T19:42:11.4062351Z   REFERENCE_BEAVER: beaver-db[security]==2.5.0
+2026-12-01T19:42:11.4062665Z   CARGO_HOME: <cargo-home>
+2026-12-01T19:42:11.4062925Z   CARGO_INCREMENTAL: 0
+2026-12-01T19:42:11.4063194Z   CARGO_TERM_COLOR: always
+2026-12-01T19:42:11.4063426Z ##[endgroup]
+2026-12-01T19:42:11.4856971Z [1m[92m   Compiling[0m beaver-dict-spike v0.1.0 (<worktree>/spike/dict)
+2026-12-01T19:42:11.4858437Z [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+2026-12-01T19:42:11.4859519Z    [1m[94m--> [0msrc/vector_graph_tests.rs:166:13
+2026-12-01T19:42:11.4860269Z     [1m[94m|[0m
+2026-12-01T19:42:11.4861084Z [1m[94m166[0m [1m[94m|[0m         let mut point = |rng: &mut SplitMix64| -> Vec<f32> {
+2026-12-01T19:42:11.4862058Z     [1m[94m|[0m             [1m[94m----[0m[1m[33m^^^^^[0m
+2026-12-01T19:42:11.4862787Z     [1m[94m|[0m             [1m[94m|[0m
+2026-12-01T19:42:11.4863483Z     [1m[94m|[0m             [1m[94mhelp: remove this `mut`[0m
+2026-12-01T19:42:11.4863980Z     [1m[94m|[0m
+2026-12-01T19:42:11.4864479Z     [1m[94m= [0m[1mnote[0m: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+2026-12-01T19:42:11.4865270Z 
+2026-12-01T19:42:11.4866225Z [1m[33mwarning[0m[1m: type `vector_graph::Precision` is more private than the item `vectors::Config::precision`[0m
+2026-12-01T19:42:11.4866939Z    [1m[94m--> [0msrc/vectors.rs:83:5
+2026-12-01T19:42:11.4867322Z     [1m[94m|[0m
+2026-12-01T19:42:11.4867696Z [1m[94m 83[0m [1m[94m|[0m     pub precision: Precision,
+2026-12-01T19:42:11.4868523Z     [1m[94m|[0m     [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[33mfield `vectors::Config::precision` is reachable at visibility `pub`[0m
+2026-12-01T19:42:11.4869140Z     [1m[94m|[0m
+2026-12-01T19:42:11.4869686Z [1m[92mnote[0m: but type `vector_graph::Precision` is only usable at visibility `pub(crate)`
+2026-12-01T19:42:11.4870264Z    [1m[94m--> [0msrc/vector_graph.rs:114:1
+2026-12-01T19:42:11.4870567Z     [1m[94m|[0m
+2026-12-01T19:42:11.4870873Z [1m[94m114[0m [1m[94m|[0m pub(crate) enum Precision {
+2026-12-01T19:42:11.4871258Z     [1m[94m|[0m [1m[92m^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+2026-12-01T19:42:11.4871729Z     [1m[94m= [0m[1mnote[0m: `#[warn(private_interfaces)]` on by default
+2026-12-01T19:42:11.4872054Z 
+2026-12-01T19:42:11.4872418Z [1m[33mwarning[0m[1m: unused `std::result::Result` that must be used[0m
+2026-12-01T19:42:11.4872871Z    [1m[94m--> [0msrc/docs_coverage_tests.rs:668:5
+2026-12-01T19:42:11.4873195Z     [1m[94m|[0m
+2026-12-01T19:42:11.4873465Z [1m[94m668[0m [1m[94m|[0m     raw.close();
+2026-12-01T19:42:11.4873802Z     [1m[94m|[0m     [1m[33m^^^^^^^^^^^[0m
+2026-12-01T19:42:11.4874094Z     [1m[94m|[0m
+2026-12-01T19:42:11.4874496Z     [1m[94m= [0m[1mnote[0m: this `Result` may be an `Err` variant, which should be handled
+2026-12-01T19:42:11.4875460Z     [1m[94m= [0m[1mnote[0m: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+2026-12-01T19:42:11.4876008Z [1m[96mhelp[0m: use `let _ = ...` to ignore the resulting value
+2026-12-01T19:42:11.4876375Z     [1m[94m|[0m
+2026-12-01T19:42:11.4876683Z [1m[94m668[0m [1m[94m| [0m    [92mlet _ = [0mraw.close();
+2026-12-01T19:42:11.4877045Z     [1m[94m|[0m     [92m+++++++[0m
+2026-12-01T19:42:11.4877463Z 
+2026-12-01T19:42:11.4878016Z [1m[33mwarning[0m: `beaver-dict-spike` (lib test) generated 3 warnings (run `cargo fix --lib -p beaver-dict-spike --tests` to apply 1 suggestion)
+2026-12-01T19:42:13.2642068Z [1m[33mwarning[0m[1m: type `Precision` is more private than the item `vectors::Config::precision`[0m
+2026-12-01T19:42:13.2643144Z    [1m[94m--> [0msrc/vectors.rs:83:5
+2026-12-01T19:42:13.2643640Z     [1m[94m|[0m
+2026-12-01T19:42:13.2644241Z [1m[94m 83[0m [1m[94m|[0m     pub precision: Precision,
+2026-12-01T19:42:13.2645637Z     [1m[94m|[0m     [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[33mfield `vectors::Config::precision` is reachable at visibility `pub`[0m
+2026-12-01T19:42:13.2646538Z     [1m[94m|[0m
+2026-12-01T19:42:13.2647194Z [1m[92mnote[0m: but type `Precision` is only usable at visibility `pub(crate)`
+2026-12-01T19:42:13.2647974Z    [1m[94m--> [0msrc/vector_graph.rs:114:1
+2026-12-01T19:42:13.2648483Z     [1m[94m|[0m
+2026-12-01T19:42:13.2649007Z [1m[94m114[0m [1m[94m|[0m pub(crate) enum Precision {
+2026-12-01T19:42:13.2649677Z     [1m[94m|[0m [1m[92m^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+2026-12-01T19:42:13.2650422Z     [1m[94m= [0m[1mnote[0m: `#[warn(private_interfaces)]` on by default
+2026-12-01T19:42:13.2650883Z 
+2026-12-01T19:42:13.2702984Z [1m[33mwarning[0m[1m: methods `len` and `values` are never used[0m
+2026-12-01T19:42:13.2703771Z    [1m[94m--> [0msrc/vector_graph.rs:166:19
+2026-12-01T19:42:13.2704291Z     [1m[94m|[0m
+2026-12-01T19:42:13.2704930Z [1m[94m151[0m [1m[94m|[0m impl Sampled {
+2026-12-01T19:42:13.2705569Z     [1m[94m|[0m [1m[94m------------[0m [1m[94mmethods in this implementation[0m
+2026-12-01T19:42:13.2706008Z [1m[94m...[0m
+2026-12-01T19:42:13.2706358Z [1m[94m166[0m [1m[94m|[0m     pub(crate) fn len(&self) -> usize {
+2026-12-01T19:42:13.2706941Z     [1m[94m|[0m                   [1m[33m^^^[0m
+2026-12-01T19:42:13.2707460Z [1m[94m...[0m
+2026-12-01T19:42:13.2708121Z [1m[94m241[0m [1m[94m|[0m     pub(crate) fn values(&self, node: u32) -> Vec<f32> {
+2026-12-01T19:42:13.2708908Z     [1m[94m|[0m                   [1m[33m^^^^^^[0m
+2026-12-01T19:42:13.2709440Z     [1m[94m|[0m
+2026-12-01T19:42:13.2710115Z     [1m[94m= [0m[1mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+2026-12-01T19:42:13.2710662Z 
+2026-12-01T19:42:13.2711001Z [1m[33mwarning[0m[1m: method `values_of` is never used[0m
+2026-12-01T19:42:13.2711674Z    [1m[94m--> [0msrc/vector_graph.rs:435:19
+2026-12-01T19:42:13.2712179Z     [1m[94m|[0m
+2026-12-01T19:42:13.2712605Z [1m[94m340[0m [1m[94m|[0m impl Graph {
+2026-12-01T19:42:13.2713334Z     [1m[94m|[0m [1m[94m----------[0m [1m[94mmethod in this implementation[0m
+2026-12-01T19:42:13.2713986Z [1m[94m...[0m
+2026-12-01T19:42:13.2714816Z [1m[94m435[0m [1m[94m|[0m     pub(crate) fn values_of(&self, node: u32) -> Vec<f32> {
+2026-12-01T19:42:13.2715623Z     [1m[94m|[0m                   [1m[33m^^^^^^^^^[0m
+2026-12-01T19:42:13.2715986Z 
+2026-12-01T19:42:18.6786557Z [1m[33mwarning[0m: `beaver-dict-spike` (lib) generated 3 warnings
+2026-12-01T19:42:49.5886455Z [1m[33mwarning[0m[1m: unused `Result` that must be used[0m
+2026-12-01T19:42:49.5915364Z    [1m[94m--> [0mtests/docs.rs:505:5
+2026-12-01T19:42:49.5945289Z     [1m[94m|[0m
+2026-12-01T19:42:49.5965553Z [1m[94m505[0m [1m[94m|[0m     raw.close();
+2026-12-01T19:42:49.5985253Z     [1m[94m|[0m     [1m[33m^^^^^^^^^^^[0m
+2026-12-01T19:42:49.5985896Z     [1m[94m|[0m
+2026-12-01T19:42:49.5986742Z     [1m[94m= [0m[1mnote[0m: this `Result` may be an `Err` variant, which should be handled
+2026-12-01T19:42:49.5988071Z     [1m[94m= [0m[1mnote[0m: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+2026-12-01T19:42:49.5989201Z [1m[96mhelp[0m: use `let _ = ...` to ignore the resulting value
+2026-12-01T19:42:49.5989949Z     [1m[94m|[0m
+2026-12-01T19:42:49.5990557Z [1m[94m505[0m [1m[94m| [0m    [92mlet _ = [0mraw.close();
+2026-12-01T19:42:49.5991761Z     [1m[94m|[0m     [92m+++++++[0m
+2026-12-01T19:42:49.5992093Z 
+2026-12-01T19:42:49.5992581Z [1m[33mwarning[0m[1m: unused `Result` that must be used[0m
+2026-12-01T19:42:49.6035634Z    [1m[94m--> [0mtests/docs.rs:574:5
+2026-12-01T19:42:49.6065165Z     [1m[94m|[0m
+2026-12-01T19:42:49.6095200Z [1m[94m574[0m [1m[94m|[0m     raw.close();
+2026-12-01T19:42:49.6129151Z     [1m[94m|[0m     [1m[33m^^^^^^^^^^^[0m
+2026-12-01T19:42:49.6155103Z     [1m[94m|[0m
+2026-12-01T19:42:49.6185582Z     [1m[94m= [0m[1mnote[0m: this `Result` may be an `Err` variant, which should be handled
+2026-12-01T19:42:49.6215477Z [1m[96mhelp[0m: use `let _ = ...` to ignore the resulting value
+2026-12-01T19:42:49.6245172Z     [1m[94m|[0m
+2026-12-01T19:42:49.6275338Z [1m[94m574[0m [1m[94m| [0m    [92mlet _ = [0mraw.close();
+2026-12-01T19:42:49.6305192Z     [1m[94m|[0m     [92m+++++++[0m
+2026-12-01T19:42:49.6334839Z 
+2026-12-01T19:42:49.6365552Z [1m[33mwarning[0m[1m: unused `Result` that must be used[0m
+2026-12-01T19:42:49.6395191Z    [1m[94m--> [0mtests/docs.rs:627:9
+2026-12-01T19:42:49.6425102Z     [1m[94m|[0m
+2026-12-01T19:42:49.6455254Z [1m[94m627[0m [1m[94m|[0m         raw.close();
+2026-12-01T19:42:49.6485258Z     [1m[94m|[0m         [1m[33m^^^^^^^^^^^[0m
+2026-12-01T19:42:49.6515139Z     [1m[94m|[0m
+2026-12-01T19:42:49.6545501Z     [1m[94m= [0m[1mnote[0m: this `Result` may be an `Err` variant, which should be handled
+2026-12-01T19:42:49.6575443Z [1m[96mhelp[0m: use `let _ = ...` to ignore the resulting value
+2026-12-01T19:42:49.6596015Z     [1m[94m|[0m
+2026-12-01T19:42:49.6626421Z [1m[94m627[0m [1m[94m| [0m        [92mlet _ = [0mraw.close();
+2026-12-01T19:42:49.6656176Z     [1m[94m|[0m         [92m+++++++[0m
+2026-12-01T19:42:49.6664883Z 
+2026-12-01T19:42:49.6665445Z [1m[33mwarning[0m[1m: unused `Result` that must be used[0m
+2026-12-01T19:42:49.6666185Z    [1m[94m--> [0mtests/docs.rs:677:9
+2026-12-01T19:42:49.6666743Z     [1m[94m|[0m
+2026-12-01T19:42:49.6667222Z [1m[94m677[0m [1m[94m|[0m         raw.close();
+2026-12-01T19:42:49.6667822Z     [1m[94m|[0m         [1m[33m^^^^^^^^^^^[0m
+2026-12-01T19:42:49.6668366Z     [1m[94m|[0m
+2026-12-01T19:42:49.6669008Z     [1m[94m= [0m[1mnote[0m: this `Result` may be an `Err` variant, which should be handled
+2026-12-01T19:42:49.6669914Z [1m[96mhelp[0m: use `let _ = ...` to ignore the resulting value
+2026-12-01T19:42:49.6670563Z     [1m[94m|[0m
+2026-12-01T19:42:49.6671088Z [1m[94m677[0m [1m[94m| [0m        [92mlet _ = [0mraw.close();
+2026-12-01T19:42:49.6671741Z     [1m[94m|[0m         [92m+++++++[0m
+2026-12-01T19:42:49.6672073Z 
+2026-12-01T19:42:49.6672463Z [1m[33mwarning[0m[1m: unused `Result` that must be used[0m
+2026-12-01T19:42:49.6673121Z    [1m[94m--> [0mtests/docs.rs:701:5
+2026-12-01T19:42:49.6685273Z     [1m[94m|[0m
+2026-12-01T19:42:49.6725290Z [1m[94m701[0m [1m[94m|[0m     raw.close();
+2026-12-01T19:42:49.6755240Z     [1m[94m|[0m     [1m[33m^^^^^^^^^^^[0m
+2026-12-01T19:42:49.6785136Z     [1m[94m|[0m
+2026-12-01T19:42:49.6815536Z     [1m[94m= [0m[1mnote[0m: this `Result` may be an `Err` variant, which should be handled
+2026-12-01T19:42:49.6845384Z [1m[96mhelp[0m: use `let _ = ...` to ignore the resulting value
+2026-12-01T19:42:49.6875155Z     [1m[94m|[0m
+2026-12-01T19:42:49.6905371Z [1m[94m701[0m [1m[94m| [0m    [92mlet _ = [0mraw.close();
+2026-12-01T19:42:49.6925385Z     [1m[94m|[0m     [92m+++++++[0m
+2026-12-01T19:42:49.6954949Z 
+2026-12-01T19:43:05.1036683Z [1m[33mwarning[0m: `beaver-dict-spike` (test "docs") generated 5 warnings
+2026-12-01T19:43:35.0785431Z [1m[92m    Finished[0m `release` profile [optimized] target(s) in 1m 23s
+2026-12-01T19:43:35.0852473Z [1m[92m     Running[0m unittests src/lib.rs (target/release/deps/beaver_dict-493fa67967c8b5a2)
+2026-12-01T19:43:35.0869858Z 
+2026-12-01T19:43:35.0870152Z running 429 tests
+2026-12-01T19:43:35.0872078Z test blob::coverage_tests::a_cancelled_reader_checks_the_flag_on_every_record ... ok
+2026-12-01T19:43:35.0919774Z test blob::coverage_tests::a_failing_reader_stops_the_load ... ok
+2026-12-01T19:43:35.0960735Z test blob::coverage_tests::delete_and_dump_report_denied_statements ... ok
+2026-12-01T19:43:35.1001653Z test blob::coverage_tests::dumps_report_sink_and_metadata_failures ... ok
+2026-12-01T19:43:35.1002461Z test blob::coverage_tests::entries_are_validated_before_decoding ... ok
+2026-12-01T19:43:35.1044480Z test blob::coverage_tests::read_errors_surface_from_every_query ... ok
+2026-12-01T19:43:35.1085240Z test blob::coverage_tests::rejected_inserts_and_deletes_are_reported ... ok
+2026-12-01T19:43:35.1090021Z test blob::coverage_tests::schema_column_check_propagates_function_error ... ok
+2026-12-01T19:43:35.1094759Z test blob::coverage_tests::schema_index_check_propagates_authorizer_error ... ok
+2026-12-01T19:43:35.1099044Z test blob::coverage_tests::schema_index_lookup_propagates_authorization_error ... ok
+2026-12-01T19:43:35.1139812Z test blob::coverage_tests::schema_read_only_missing_table_and_creation_failure ... ok
+2026-12-01T19:43:35.1142951Z test blob::coverage_tests::schema_rejects_a_primary_key_out_of_order ... ok
+2026-12-01T19:43:35.1144287Z test channel::coverage_tests::a_buffered_row_keeps_a_hand_edited_payload_for_the_host_to_parse ... ok
+2026-12-01T19:43:35.1182682Z test channel::coverage_tests::a_closed_subscription_reports_closed ... ok
+2026-12-01T19:43:35.1183790Z test channel::coverage_tests::a_wake_that_lands_before_the_sleep_is_not_lost ... ok
+2026-12-01T19:43:35.1185110Z test channel::coverage_tests::an_idle_hub_resets_its_mark_for_the_next_first_subscriber ... ok
+2026-12-01T19:43:35.1189866Z test channel::coverage_tests::history_keeps_a_hand_edited_payload_for_the_host_to_parse ... ok
+2026-12-01T19:43:35.1194876Z test channel::coverage_tests::insert_nudges_timestamp_collisions_and_then_reports_them ... ok
+2026-12-01T19:43:35.1196274Z test channel::coverage_tests::insert_reports_a_missing_table ... ok
+2026-12-01T19:43:35.1200423Z test channel::coverage_tests::insert_reports_a_non_constraint_write_error ... ok
+2026-12-01T19:43:35.1238371Z test channel::coverage_tests::names_and_registration_metadata_are_visible ... ok
+2026-12-01T19:43:35.1239240Z test channel::coverage_tests::now_is_after_the_epoch ... ok
+2026-12-01T19:43:35.1240224Z test channel::coverage_tests::only_lock_timeouts_are_recoverable ... ok
+2026-12-01T19:43:35.1280028Z test channel::coverage_tests::publish_returns_the_stored_timestamp ... ok
+2026-12-01T19:43:35.1285589Z test channel::coverage_tests::schema_creates_the_released_shape_and_accepts_it_again ... ok
+2026-12-01T19:43:35.1292038Z test channel::coverage_tests::schema_refuses_a_foreign_table_a_view_and_a_trigger ... ok
+2026-12-01T19:43:35.1302168Z test channel::coverage_tests::schema_refuses_a_wrong_or_misnamed_index ... ok
+2026-12-01T19:43:35.1307624Z test channel::coverage_tests::schema_refuses_wrong_columns_and_key ... ok
+2026-12-01T19:43:35.1313285Z test channel::coverage_tests::schema_repairs_a_missing_index_only_when_it_may_write ... ok
+2026-12-01T19:43:35.1314385Z test channel::coverage_tests::the_registry_reports_missing_ids_without_panicking ... ok
+2026-12-01T19:43:35.1356656Z test docs::coverage_tests::a_dump_without_items_imports_nothing ... ok
+2026-12-01T19:43:35.1397228Z test docs::coverage_tests::a_limit_without_an_offset_is_a_valid_page ... ok
+2026-12-01T19:43:35.1401478Z test docs::coverage_tests::a_plain_table_is_not_an_fts_index ... ok
+2026-12-01T19:43:35.1565853Z test docs::coverage_tests::an_older_database_gains_the_document_tables ... ok
+2026-12-01T19:43:35.1605692Z test docs::coverage_tests::batched_writes_can_be_cancelled_and_skip_bad_arguments ... ok
+2026-12-01T19:43:35.1606748Z test docs::coverage_tests::compile_covers_every_builder_branch ... ok
+2026-12-01T19:43:35.1652241Z test docs::coverage_tests::delete_uses_the_match_index_only_for_tokenized_ids ... ok
+2026-12-01T19:43:35.1690027Z test docs::coverage_tests::denied_index_writes_surface_as_sql_errors ... ok
+2026-12-01T19:43:35.1731832Z test docs::coverage_tests::denied_statements_surface_as_sql_errors ... ok
+2026-12-01T19:43:35.1740610Z test docs::coverage_tests::double_quoted_porter_is_accepted ... ok
+2026-12-01T19:43:35.1782797Z test docs::coverage_tests::dump_propagates_a_failing_sink ... ok
+2026-12-01T19:43:35.1783597Z test docs::coverage_tests::entry_requires_id_and_body ... ok
+2026-12-01T19:43:35.1784762Z test docs::coverage_tests::filter_values_map_to_sql_scalars ... ok
+2026-12-01T19:43:35.1786164Z test docs::coverage_tests::flatten_walks_models_like_the_released_client ... ok
+2026-12-01T19:43:35.1787111Z test docs::coverage_tests::fts_id_filters_escape_quotes_and_skip_tokenless_ids ... ok
+2026-12-01T19:43:35.1830214Z test docs::coverage_tests::indexes_can_be_skipped_per_document ... ok
+2026-12-01T19:43:35.1831075Z test docs::coverage_tests::invalid_json_bodies_are_reported ... ok
+2026-12-01T19:43:35.1831953Z test docs::coverage_tests::numbers_outside_the_f64_range_are_refused ... ok
+2026-12-01T19:43:35.1833350Z test docs::coverage_tests::read_items_skips_blank_lines_and_stops_on_cancel ... ok
+2026-12-01T19:43:35.1875686Z test docs::coverage_tests::rejected_rows_and_clears_are_reported ... ok
+2026-12-01T19:43:35.1887274Z test docs::coverage_tests::schema_refuses_a_wide_or_untokenized_index ... ok
+2026-12-01T19:43:35.1891684Z test docs::coverage_tests::schema_refuses_views_and_bad_indexes ... ok
+2026-12-01T19:43:35.1908232Z test docs::coverage_tests::schema_reports_missing_tables_without_writing ... ok
+2026-12-01T19:43:35.1909416Z test docs::coverage_tests::trigrams_cover_short_and_unicode_text ... ok
+2026-12-01T19:43:35.1916016Z test docs::coverage_tests::wrong_trigram_columns_are_refused ... ok
+2026-12-01T19:43:35.1918974Z test durability_tests::a_rollback_journal_keeps_the_default_synchronous_level ... ok
+2026-12-01T19:43:35.1989377Z test durability_tests::default_connection_commits_at_normal_durability ... ok
+2026-12-01T19:43:35.2054863Z test durability_tests::explicit_normal_matches_the_default ... ok
+2026-12-01T19:43:35.2125102Z test durability_tests::in_memory_database_sets_no_synchronous_pragma ... ok
+2026-12-01T19:43:35.2193471Z test durability_tests::opt_in_connection_commits_at_full_durability ... ok
+2026-12-01T19:43:35.2273292Z test events::coverage_tests::a_callback_that_closes_the_bus_stops_the_loop_at_its_next_turn ... ok
+2026-12-01T19:43:35.2337314Z test events::coverage_tests::a_closed_bus_is_replaced_by_a_fresh_one_and_the_old_one_refuses ... ok
+2026-12-01T19:43:35.4438452Z test events::coverage_tests::a_damaged_pubsub_table_is_reported_and_stops_the_driver ... ok
+2026-12-01T19:43:35.4519227Z test events::coverage_tests::a_malformed_row_is_consumed_so_the_next_event_arrives ... ok
+2026-12-01T19:43:35.4659817Z test events::coverage_tests::a_malformed_row_is_reported_and_the_bus_continues ... ok
+2026-12-01T19:43:35.4800584Z test events::coverage_tests::a_panicking_callback_with_a_string_payload_is_reported ... ok
+2026-12-01T19:43:35.4938670Z test events::coverage_tests::a_panicking_reporter_and_non_string_panics_are_isolated ... ok
+2026-12-01T19:43:35.5513361Z test events::coverage_tests::a_second_driver_is_refused_and_cancelling_one_closes_the_bus ... ok
+2026-12-01T19:43:35.5592133Z test events::coverage_tests::a_session_bus_emits_and_refuses_after_close ... ok
+2026-12-01T19:43:35.5668733Z test events::coverage_tests::a_subscription_receives_new_events_and_not_history ... ok
+2026-12-01T19:43:35.5743265Z test events::coverage_tests::an_envelope_without_id_or_timestamp_is_still_readable ... ok
+2026-12-01T19:43:35.5744322Z test events::coverage_tests::channel_name_uses_the_released_prefix_and_refuses_an_empty_topic ... ok
+2026-12-01T19:43:35.5804176Z test events::coverage_tests::closing_a_stream_unregisters_it_and_next_reports_closed ... ok
+2026-12-01T19:43:35.6385718Z test events::coverage_tests::closing_the_bus_while_the_driver_waits_to_subscribe_returns_ok ... ok
+2026-12-01T19:43:35.6469941Z test events::coverage_tests::dispatch_returns_when_the_last_handle_is_dropped ... ok
+2026-12-01T19:43:35.6527580Z test events::coverage_tests::dispatching_a_transaction_bus_inside_one_is_refused ... ok
+2026-12-01T19:43:35.6585390Z test events::coverage_tests::dropping_a_driver_after_its_bus_is_gone_is_safe ... ok
+2026-12-01T19:43:35.6655195Z test events::coverage_tests::emit_publishes_one_envelope_with_the_released_fields ... ok
+2026-12-01T19:43:35.6720395Z test events::coverage_tests::emit_refuses_a_non_object_a_missing_event_and_a_missing_payload ... ok
+2026-12-01T19:43:35.6721832Z test events::coverage_tests::payload_as_decodes_and_reports_a_mismatch ... ok
+2026-12-01T19:43:35.6780934Z test events::coverage_tests::removing_an_unknown_registration_is_a_no_op ... ok
+2026-12-01T19:43:35.6852722Z test events::coverage_tests::session_emit_joins_the_transaction_and_rollback_removes_it ... ok
+2026-12-01T19:43:35.6909340Z test events::coverage_tests::subscribe_inside_a_transaction_is_refused ... ok
+2026-12-01T19:43:35.7042924Z test events::coverage_tests::the_callback_lifecycle_and_its_accessors ... ok
+2026-12-01T19:43:35.7115938Z test events::coverage_tests::two_streams_each_get_every_event_in_order ... ok
+2026-12-01T19:43:35.7120213Z test field_index::coverage_tests::a_table_where_an_index_belongs_is_rejected ... ok
+2026-12-01T19:43:35.7129373Z test field_index::coverage_tests::build_rows_skips_absent_fields_and_index_item_replaces ... ok
+2026-12-01T19:43:35.7136287Z test field_index::coverage_tests::column_probe_propagates_pragma_authorization_error ... ok
+2026-12-01T19:43:35.7141935Z test field_index::coverage_tests::downgrade_fields_clears_only_the_named_fields ... ok
+2026-12-01T19:43:35.7143142Z test field_index::coverage_tests::extract_walks_objects_and_stops_at_non_objects ... ok
+2026-12-01T19:43:35.7149438Z test field_index::coverage_tests::field_indexes_report_counts_and_completeness ... ok
+2026-12-01T19:43:35.7150509Z test field_index::coverage_tests::filter_numbers_outside_the_f64_range_are_rejected ... ok
+2026-12-01T19:43:35.7155153Z test field_index::coverage_tests::indexed_items_propagates_authorization_error ... ok
+2026-12-01T19:43:35.7161662Z test field_index::coverage_tests::initialize_is_idempotent_and_handles_read_mode ... ok
+2026-12-01T19:43:35.7178214Z test field_index::coverage_tests::initialize_rejects_incompatible_objects ... ok
+2026-12-01T19:43:35.7183802Z test field_index::coverage_tests::manifest_column_probe_propagates_pragma_authorization_error ... ok
+2026-12-01T19:43:35.7189538Z test field_index::coverage_tests::manifest_declare_complete_and_downgrade ... ok
+2026-12-01T19:43:35.7202451Z test field_index::coverage_tests::manifest_layout_failures_are_rejected ... ok
+2026-12-01T19:43:35.7209562Z test field_index::coverage_tests::missing_indexes_are_reported_in_read_mode ... ok
+2026-12-01T19:43:35.7210767Z test field_index::coverage_tests::normalize_covers_every_scalar_and_rejects_composites ... ok
+2026-12-01T19:43:35.7212086Z test field_index::coverage_tests::normalize_keeps_unsigned_integers_beyond_i64 ... ok
+2026-12-01T19:43:35.7213104Z test field_index::coverage_tests::numbers_beyond_the_finite_f64_range_are_rejected ... ok
+2026-12-01T19:43:35.7214060Z test field_index::coverage_tests::numeric_bool_false_and_float_text ... ok
+2026-12-01T19:43:35.7220205Z test field_index::coverage_tests::numeric_lookup_with_wrong_columns_is_rejected ... ok
+2026-12-01T19:43:35.7221133Z test field_index::coverage_tests::operators_parse_and_render ... ok
+2026-12-01T19:43:35.7222235Z test field_index::coverage_tests::plan_filters_covers_every_operator_and_value_kind ... ok
+2026-12-01T19:43:35.7223392Z test field_index::coverage_tests::sql_values_cover_scalars_and_reject_composites ... ok
+2026-12-01T19:43:35.7227890Z test field_index::coverage_tests::wrong_primary_key_and_no_primary_key_are_rejected ... ok
+2026-12-01T19:43:35.7228797Z test fracdex::tests::rejects_reversed_and_equal_bounds ... ok
+2026-12-01T19:43:35.7231440Z test graph::coverage_tests::a_foreign_table_is_refused_by_name ... ok
+2026-12-01T19:43:35.7235873Z test graph::coverage_tests::a_foreign_table_without_an_index_is_refused_before_any_repair ... ok
+2026-12-01T19:43:35.7336075Z test graph::coverage_tests::a_manager_can_be_reopened_from_a_file ... ok
+2026-12-01T19:43:35.7380550Z test graph::coverage_tests::a_name_must_be_nonempty ... ok
+2026-12-01T19:43:35.7385362Z test graph::coverage_tests::a_nocase_primary_key_is_refused ... ok
+2026-12-01T19:43:35.7391563Z test graph::coverage_tests::a_partial_reverse_index_is_refused_without_mutation ... ok
+2026-12-01T19:43:35.7492388Z test graph::coverage_tests::a_read_only_caller_cannot_add_missing_graph_storage ... ok
+2026-12-01T19:43:35.7535110Z test graph::coverage_tests::a_transaction_scopes_writes_and_a_rollback_discards_them ... ok
+2026-12-01T19:43:35.7539305Z test graph::coverage_tests::a_trigger_that_drops_the_row_is_loud ... ok
+2026-12-01T19:43:35.7543906Z test graph::coverage_tests::a_trigger_without_an_index_is_refused_before_repair ... ok
+2026-12-01T19:43:35.7546886Z test graph::coverage_tests::a_view_is_refused ... ok
+2026-12-01T19:43:35.7550542Z test graph::coverage_tests::a_wrong_primary_key_is_refused ... ok
+2026-12-01T19:43:35.7554992Z test graph::coverage_tests::a_wrong_reverse_index_is_refused ... ok
+2026-12-01T19:43:35.7560622Z test graph::coverage_tests::an_extra_trigger_is_refused ... ok
+2026-12-01T19:43:35.7567157Z test graph::coverage_tests::an_index_name_on_a_table_is_refused ... ok
+2026-12-01T19:43:35.7617407Z test graph::coverage_tests::linking_the_same_key_replaces_and_labels_stay_separate ... ok
+2026-12-01T19:43:35.7660174Z test graph::coverage_tests::metadata_text_is_raw_and_a_missing_edge_names_the_triple ... ok
+2026-12-01T19:43:35.7665867Z test graph::coverage_tests::the_released_schema_is_created_and_reread ... ok
+2026-12-01T19:43:35.7713866Z test graph::coverage_tests::unordered_writes_read_back_in_primary_key_order ... ok
+2026-12-01T19:43:35.7749791Z test list_coverage_tests::credential_creation_propagates_namespace_lookup_denial ... ok
+2026-12-01T19:43:35.7819414Z test list_coverage_tests::dictionary_index_and_trigger_introspection_propagates_denials ... ok
+2026-12-01T19:43:35.7820510Z test list_coverage_tests::dictionary_json_parser_keeps_last_duplicate_property ... ok
+2026-12-01T19:43:35.7862109Z test list_coverage_tests::dictionary_keyset_pages_and_cursor_exhaustion ... ok
+2026-12-01T19:43:35.7901645Z test list_coverage_tests::dictionary_scan_propagates_output_failure_without_consuming_rows ... ok
+2026-12-01T19:43:35.7972099Z test list_coverage_tests::dictionary_schema_checks_incomplete_and_extra_columns_and_version ... ok
+2026-12-01T19:43:35.7978890Z test list_coverage_tests::dictionary_schema_rejects_mismatched_column_attributes ... ok
+2026-12-01T19:43:35.8032020Z test list_coverage_tests::dictionary_schema_rejects_trigger_with_valid_primary_key ... ok
+2026-12-01T19:43:35.8198006Z test list_coverage_tests::dictionary_security_rejects_empty_secret_bad_metadata_and_stale_handles ... ok
+2026-12-01T19:43:35.8241123Z test list_coverage_tests::dictionary_sqlite_denials_propagate_and_release_the_lease ... ok
+2026-12-01T19:43:35.8280896Z test list_coverage_tests::dropping_transaction_outside_tokio_rolls_back ... ok
+2026-12-01T19:43:35.8282023Z test list_coverage_tests::exhausted_sqlite_retry_budget_stops_immediately ... ok
+2026-12-01T19:43:35.8321863Z test list_coverage_tests::expired_dictionary_cleanup_propagates_write_denial ... ok
+2026-12-01T19:43:35.8322915Z test list_coverage_tests::fractional_key_rejects_non_base62_bounds ... ok
+2026-12-01T19:43:35.8363153Z test list_coverage_tests::invalidated_sqlite_transaction_cannot_run_or_finish_as_autocommit ... ok
+2026-12-01T19:43:35.8364739Z test list_coverage_tests::json_deserializer_accepts_serde_numeric_visitors_without_losing_precision ... ok
+2026-12-01T19:43:35.8366151Z test list_coverage_tests::json_deserializer_reports_unsupported_serde_input ... ok
+2026-12-01T19:43:35.8404473Z test list_coverage_tests::lease_rejects_connection_already_in_transaction ... ok
+2026-12-01T19:43:35.8443873Z test list_coverage_tests::list_json_dump_propagates_sqlite_clock_error ... ok
+2026-12-01T19:43:35.8465128Z test list_coverage_tests::list_schema_creation_propagates_read_only_error ... ok
+2026-12-01T19:43:35.8473299Z test list_coverage_tests::list_schema_propagates_authorizer_errors ... ok
+2026-12-01T19:43:35.8477757Z test list_coverage_tests::list_schema_propagates_introspection_errors ... ok
+2026-12-01T19:43:35.8516724Z test list_coverage_tests::native_acquire_surfaces_sqlite_transaction_authorization_error ... ok
+2026-12-01T19:43:35.8522023Z test list_coverage_tests::native_busy_callback_sees_cancellation_on_first_attempt ... ok
+2026-12-01T19:43:35.8598975Z test list_coverage_tests::native_open_rejects_immutable_rollback_journal_database ... ok
+2026-12-01T19:43:35.8634417Z test list_coverage_tests::native_open_rejects_non_database_bytes ... ok
+2026-12-01T19:43:35.9142943Z test list_coverage_tests::native_open_retries_wal_upgrade_with_a_reserved_writer ... ok
+2026-12-01T19:43:35.9716953Z test list_coverage_tests::native_open_retries_while_a_rollback_journal_reader_is_active ... ok
+2026-12-01T19:43:36.0006942Z test list_coverage_tests::rejected_security_metadata_insert_is_atomic ... ok
+2026-12-01T19:43:36.0051196Z test list_coverage_tests::rejected_transactions_leave_connection_usable ... ok
+2026-12-01T19:43:36.0074262Z test list_coverage_tests::rollback_journal_reader_cannot_promote_past_reserved_writer ... ok
+2026-12-01T19:43:36.0672999Z test lock::coverage_tests::a_busy_writer_turns_into_a_lock_timeout_without_a_row ... ok
+2026-12-01T19:43:36.0811364Z test lock::coverage_tests::a_clear_while_waiting_reports_false ... ok
+2026-12-01T19:43:36.0900082Z test lock::coverage_tests::a_committed_transaction_keeps_the_row_and_the_same_handle_renews_and_releases ... ok
+2026-12-01T19:43:36.1827656Z test lock::coverage_tests::a_dropped_acquire_removes_its_waiter ... ok
+2026-12-01T19:43:36.1830569Z test lock::coverage_tests::a_fourth_collision_is_returned_instead_of_looping_forever ... ok
+2026-12-01T19:43:36.1836066Z test lock::coverage_tests::a_missing_index_is_repaired_only_when_writing ... ok
+2026-12-01T19:43:36.1985778Z test lock::coverage_tests::a_poll_that_fails_removes_its_row_and_reports_the_error ... ok
+2026-12-01T19:43:36.1989677Z test lock::coverage_tests::a_primary_key_collision_is_nudged_and_a_trigger_is_loud ... ok
+2026-12-01T19:43:36.2229213Z test lock::coverage_tests::a_public_rescope_keeps_the_owner_and_refuses_another_database ... ok
+2026-12-01T19:43:36.2311555Z test lock::coverage_tests::a_rolled_back_acquire_reclaims_the_same_identity ... ok
+2026-12-01T19:43:36.2394404Z test lock::coverage_tests::a_rolled_back_release_leaves_the_row_for_the_same_handle ... ok
+2026-12-01T19:43:36.3099854Z test lock::coverage_tests::a_timeout_returns_false_and_removes_the_waiter ... ok
+2026-12-01T19:43:36.3188914Z test lock::coverage_tests::a_transaction_scopes_its_lock_rows_and_refuses_a_blocking_wait ... ok
+2026-12-01T19:43:36.3230346Z test lock::coverage_tests::acquire_is_reentrant_and_release_is_a_noop_when_idle ... ok
+2026-12-01T19:43:36.3309308Z test lock::coverage_tests::acquire_outside_release_inside_a_committing_transaction ... ok
+2026-12-01T19:43:36.3346686Z test lock::coverage_tests::an_empty_name_is_refused_before_any_row ... ok
+2026-12-01T19:43:36.3421196Z test lock::coverage_tests::clear_deletes_every_row_and_flips_only_the_caller ... ok
+2026-12-01T19:43:36.3462549Z test lock::coverage_tests::dropping_an_armed_registration_outside_a_runtime_is_silent ... ok
+2026-12-01T19:43:36.4760937Z test lock::coverage_tests::expiry_steals_a_crashed_holder_and_release_stays_owner_scoped ... ok
+2026-12-01T19:43:36.4762181Z test lock::coverage_tests::jitter_stays_within_ten_percent_of_the_interval ... ok
+2026-12-01T19:43:36.4806456Z test lock::coverage_tests::manager_names_and_internal_settings_are_ordinary_locks ... ok
+2026-12-01T19:43:36.4993055Z test lock::coverage_tests::missing_lock_storage_is_refused_read_only_and_upgraded_on_a_native_open ... ok
+2026-12-01T19:43:36.4996933Z test lock::coverage_tests::probe_reports_front_missing_and_waiting_with_expiry ... ok
+2026-12-01T19:43:36.6599292Z test lock::coverage_tests::renew_extends_only_the_owner_row ... ok
+2026-12-01T19:43:36.6622648Z test lock::coverage_tests::the_schema_is_created_and_foreign_shapes_are_refused ... ok
+2026-12-01T19:43:36.6708540Z test lock::coverage_tests::two_handles_exclude_and_nonblocking_leaves_the_first_in_place ... ok
+2026-12-01T19:43:36.6999945Z test lock::coverage_tests::waiters_acquire_in_insertion_order ... ok
+2026-12-01T19:43:36.7041959Z test log::coverage_tests::append_batch_typed_and_append_typed_paths ... ok
+2026-12-01T19:43:36.7080361Z test log::coverage_tests::append_propagates_free_slot_probe_authorization_error ... ok
+2026-12-01T19:43:36.7119019Z test log::coverage_tests::append_propagates_insert_prepare_authorization_error ... ok
+2026-12-01T19:43:36.7158102Z test log::coverage_tests::append_propagates_untouched_probe_authorization_error ... ok
+2026-12-01T19:43:36.7195974Z test log::coverage_tests::append_raw_if_empty_batch_and_empty_reindex_are_noops ... ok
+2026-12-01T19:43:36.7233859Z test log::coverage_tests::batch_append_propagates_max_timestamp_authorization_error ... ok
+2026-12-01T19:43:36.7235502Z test log::coverage_tests::bump_advances_normal_large_negative_and_exhausted_values ... ok
+2026-12-01T19:43:36.7236336Z test log::coverage_tests::cancel_token_latches ... ok
+2026-12-01T19:43:36.7273546Z test log::coverage_tests::count_propagates_select_authorization_error ... ok
+2026-12-01T19:43:36.7312332Z test log::coverage_tests::cursor_typed_and_parse_errors ... ok
+2026-12-01T19:43:36.7355114Z test log::coverage_tests::cursor_typed_some_value_and_negative_large_collision ... ok
+2026-12-01T19:43:36.7359759Z test log::coverage_tests::duplicate_detection_accepts_primary_and_unique_constraints ... ok
+2026-12-01T19:43:36.7361105Z test log::coverage_tests::duplicate_helper_rejects_non_sqlite_errors ... ok
+2026-12-01T19:43:36.7404991Z test log::coverage_tests::duplicate_rejects_sqlite_failures_that_are_not_constraints ... ok
+2026-12-01T19:43:36.7444479Z test log::coverage_tests::duplicate_retry_steps_over_our_row_and_keeps_foreign_errors ... ok
+2026-12-01T19:43:36.7482565Z test log::coverage_tests::explain_and_range_reject_composite_filter_values ... ok
+2026-12-01T19:43:36.7593234Z test log::coverage_tests::first_append_does_not_trust_a_residual_payload_row ... ok
+2026-12-01T19:43:36.7706703Z test log::coverage_tests::first_append_does_not_trust_a_stray_projection ... ok
+2026-12-01T19:43:36.7746453Z test log::coverage_tests::json_dump_propagates_metadata_serialization_error ... ok
+2026-12-01T19:43:36.7786490Z test log::coverage_tests::json_lines_dump_propagates_read_authorization_error ... ok
+2026-12-01T19:43:36.7931000Z test log::coverage_tests::live_none_boundary_and_zero_interval_make_progress ... ok
+2026-12-01T19:43:36.7969082Z test log::coverage_tests::live_since_propagates_read_authorization_error ... ok
+2026-12-01T19:43:36.8009852Z test log::coverage_tests::load_raw_overwrite_with_no_entries_clears ... ok
+2026-12-01T19:43:36.8049738Z test log::coverage_tests::nonportable_export_and_names ... ok
+2026-12-01T19:43:36.8088385Z test log::coverage_tests::occupied_propagates_a_denied_prepare ... ok
+2026-12-01T19:43:36.8089582Z test log::coverage_tests::order_and_range_builder_cover_both_directions ... ok
+2026-12-01T19:43:36.8127603Z test log::coverage_tests::range_limit_and_offset_reject_unrepresentable_values ... ok
+2026-12-01T19:43:36.8170692Z test log::coverage_tests::raw_invalid_payload_degrades_complete_instead_of_failing ... ok
+2026-12-01T19:43:36.8212447Z test log::coverage_tests::reindex_accepts_an_explicit_subset ... ok
+2026-12-01T19:43:36.8253502Z test log::coverage_tests::reindex_propagates_payload_read_authorization_error ... ok
+2026-12-01T19:43:36.8331364Z test log::coverage_tests::stored_nonfinite_timestamp_blocks_batches_and_dumps ... ok
+2026-12-01T19:43:36.8332373Z test log::coverage_tests::timestamp_validation_and_clock ... ok
+2026-12-01T19:43:36.8373388Z test log::coverage_tests::trigger_abort_is_propagated_without_a_retry ... ok
+2026-12-01T19:43:36.8414129Z test log::coverage_tests::trigger_written_row_rolls_back_with_the_failing_statement ... ok
+2026-12-01T19:43:36.8455181Z test log::coverage_tests::unrelated_unique_violation_is_returned_without_a_bump ... ok
+2026-12-01T19:43:36.8463750Z test log_schema::coverage_tests::accepts_the_released_index_layout ... ok
+2026-12-01T19:43:36.8472766Z test log_schema::coverage_tests::column_probe_propagates_pragma_authorization_error ... ok
+2026-12-01T19:43:36.8481993Z test log_schema::coverage_tests::coverage_column_probe_propagates_pragma_authorization_error ... ok
+2026-12-01T19:43:36.8485849Z test log_schema::coverage_tests::coverage_stamp_that_is_not_a_table_is_rejected ... ok
+2026-12-01T19:43:36.8489527Z test log_schema::coverage_tests::coverage_stamp_with_unexpected_columns_is_rejected ... ok
+2026-12-01T19:43:36.8507045Z test log_schema::coverage_tests::create_order_index_propagates_a_read_only_error ... ok
+2026-12-01T19:43:36.8522992Z test log_schema::coverage_tests::create_read_and_idempotent_paths ... ok
+2026-12-01T19:43:36.8524066Z test log_schema::coverage_tests::create_table_propagates_a_read_only_error ... ok
+2026-12-01T19:43:36.8533474Z test log_schema::coverage_tests::missing_coverage_stamp_is_reported_only_in_read_mode ... ok
+2026-12-01T19:43:36.8548704Z test log_schema::coverage_tests::missing_field_tables_are_reported_and_created ... ok
+2026-12-01T19:43:36.8561398Z test log_schema::coverage_tests::missing_order_index_is_repaired_only_in_write_mode ... ok
+2026-12-01T19:43:36.8577756Z test log_schema::coverage_tests::missing_trigger_is_reported_only_in_read_mode ... ok
+2026-12-01T19:43:36.8595378Z test log_schema::coverage_tests::object_that_is_not_a_trigger_is_rejected ... ok
+2026-12-01T19:43:36.8596953Z test log_schema::coverage_tests::order_index_existence_probe_propagates_authorization_error ... ok
+2026-12-01T19:43:36.8605738Z test log_schema::coverage_tests::order_index_lookup_propagates_pragma_authorization_error ... ok
+2026-12-01T19:43:36.8609374Z test log_schema::coverage_tests::partial_order_index_is_rejected ... ok
+2026-12-01T19:43:36.8612959Z test log_schema::coverage_tests::rejects_views_and_wrong_columns ... ok
+2026-12-01T19:43:36.8621515Z test log_schema::coverage_tests::rejects_wrong_primary_key_and_order_index ... ok
+2026-12-01T19:43:36.8631208Z test log_schema::coverage_tests::trigger_probe_propagates_authorization_error ... ok
+2026-12-01T19:43:36.8641217Z test log_schema::coverage_tests::trigger_with_a_different_body_is_rejected ... ok
+2026-12-01T19:43:36.8681306Z test queue::coverage_tests::blocked_get_propagates_has_item_authorization_error ... ok
+2026-12-01T19:43:36.8719155Z test queue::coverage_tests::count_propagates_read_authorization_error ... ok
+2026-12-01T19:43:36.8758379Z test queue::coverage_tests::expired_deadline_after_decoding_preserves_the_item ... ok
+2026-12-01T19:43:36.8797809Z test queue::coverage_tests::json_dump_propagates_clock_query_error ... ok
+2026-12-01T19:43:36.8836522Z test queue::coverage_tests::json_dump_propagates_metadata_write_error ... ok
+2026-12-01T19:43:36.8840173Z test queue::coverage_tests::schema_column_check_propagates_function_error ... ok
+2026-12-01T19:43:36.8843927Z test queue::coverage_tests::schema_index_check_propagates_authorizer_error ... ok
+2026-12-01T19:43:36.8880673Z test queue::coverage_tests::schema_index_creation_propagates_read_only_error ... ok
+2026-12-01T19:43:36.8891559Z test queue::coverage_tests::schema_index_lookup_propagates_authorization_error ... ok
+2026-12-01T19:43:36.8899579Z test queue::coverage_tests::schema_read_only_missing_table_and_creation_failure ... ok
+2026-12-01T19:43:36.8901922Z test sketch_coverage_tests::a_full_counter_stops_using_linear_counting ... ok
+2026-12-01T19:43:36.9222825Z test sketch_coverage_tests::a_full_filter_never_misses_and_lies_about_one_in_a_hundred ... ok
+2026-12-01T19:43:36.9224044Z test sketch_coverage_tests::a_merge_of_a_filter_and_a_counter_names_both_sides ... ok
+2026-12-01T19:43:36.9234770Z test sketch_coverage_tests::a_payload_that_does_not_match_its_shape_is_refused ... ok
+2026-12-01T19:43:36.9235868Z test sketch_coverage_tests::a_sketch_can_carry_one_part_and_refuses_the_other_question ... ok
+2026-12-01T19:43:36.9237230Z test sketch_coverage_tests::a_sketch_reports_which_parts_it_carries ... ok
+2026-12-01T19:43:36.9238491Z test sketch_coverage_tests::a_small_count_uses_linear_counting ... ok
+2026-12-01T19:43:36.9239713Z test sketch_coverage_tests::a_zero_tail_takes_the_cap_the_word_allows ... ok
+2026-12-01T19:43:36.9249038Z test sketch_coverage_tests::default_shape_is_the_documented_size ... ok
+2026-12-01T19:43:36.9257882Z test sketch_coverage_tests::merging_is_refused_across_shapes_and_encodings ... ok
+2026-12-01T19:43:36.9681331Z test sketch_coverage_tests::merging_two_halves_is_the_whole ... ok
+2026-12-01T19:43:36.9684800Z test sketch_coverage_tests::saturation_is_reported_not_hidden ... ok
+2026-12-01T19:43:36.9744851Z test sketch_coverage_tests::schema::a_case_insensitive_primary_key_is_refused ... ok
+2026-12-01T19:43:36.9749732Z test sketch_coverage_tests::schema::a_denied_columns_probe_is_an_error ... ok
+2026-12-01T19:43:36.9756855Z test sketch_coverage_tests::schema::a_denied_delete_leaves_the_legacy_row_in_place ... ok
+2026-12-01T19:43:36.9761701Z test sketch_coverage_tests::schema::a_denied_key_probe_is_an_error ... ok
+2026-12-01T19:43:36.9768058Z test sketch_coverage_tests::schema::a_denied_legacy_probe_is_an_error ... ok
+2026-12-01T19:43:36.9773278Z test sketch_coverage_tests::schema::a_denied_pending_probe_is_an_error ... ok
+2026-12-01T19:43:36.9779418Z test sketch_coverage_tests::schema::a_denied_state_probe_is_an_error ... ok
+2026-12-01T19:43:36.9785562Z test sketch_coverage_tests::schema::a_denied_trigger_probe_is_an_error ... ok
+2026-12-01T19:43:36.9882791Z test sketch_coverage_tests::schema::a_foreign_state_table_is_refused ... ok
+2026-12-01T19:43:36.9927404Z test sketch_coverage_tests::schema::a_foreign_table_is_refused_instead_of_read ... ok
+2026-12-01T19:43:36.9947345Z test sketch_coverage_tests::schema::a_malformed_live_table_is_reported ... ok
+2026-12-01T19:43:36.9978463Z test sketch_coverage_tests::schema::a_malformed_state_table_is_reported ... ok
+2026-12-01T19:43:37.0047714Z test sketch_coverage_tests::schema::a_payload_that_was_not_moved_is_refused_by_name ... ok
+2026-12-01T19:43:37.0063970Z test sketch_coverage_tests::schema::a_read_only_open_reports_missing_tables_without_writing ... ok
+2026-12-01T19:43:37.0128137Z test sketch_coverage_tests::schema::a_side_table_that_rejects_the_move_is_an_error ... ok
+2026-12-01T19:43:37.0319759Z test sketch_coverage_tests::schema::a_stored_sketch_loads_back ... ok
+2026-12-01T19:43:37.0411225Z test sketch_coverage_tests::schema::a_trigger_on_the_live_table_is_refused ... ok
+2026-12-01T19:43:37.0533794Z test sketch_coverage_tests::schema::a_two_five_payload_is_moved_aside_not_read ... ok
+2026-12-01T19:43:37.0649614Z test sketch_coverage_tests::schema::a_view_in_place_of_the_state_table_is_refused ... ok
+2026-12-01T19:43:37.0700956Z test sketch_coverage_tests::schema::a_view_in_place_of_the_table_is_refused ... ok
+2026-12-01T19:43:37.0762436Z test sketch_coverage_tests::schema::opening_a_file_creates_both_tables ... ok
+2026-12-01T19:43:37.0871721Z test sketch_coverage_tests::store::a_corrupt_stored_payload_is_refused_on_refresh ... ok
+2026-12-01T19:43:37.0944025Z test sketch_coverage_tests::store::a_count_only_shape_is_accepted_when_the_options_agree ... ok
+2026-12-01T19:43:37.1015084Z test sketch_coverage_tests::store::a_different_shape_cannot_be_merged ... ok
+2026-12-01T19:43:37.1087496Z test sketch_coverage_tests::store::a_failed_flush_keeps_the_addends_for_the_next_try ... ok
+2026-12-01T19:43:37.1169720Z test sketch_coverage_tests::store::a_failed_flush_with_nothing_pending_keeps_the_window ... ok
+2026-12-01T19:43:37.1245118Z test sketch_coverage_tests::store::a_flush_that_cannot_write_the_blob_is_an_error ... ok
+2026-12-01T19:43:37.1326052Z test sketch_coverage_tests::store::a_flush_whose_revision_cannot_be_read_is_an_error ... ok
+2026-12-01T19:43:37.1383920Z test sketch_coverage_tests::store::a_flush_with_nothing_pending_writes_nothing ... ok
+2026-12-01T19:43:37.1473351Z test sketch_coverage_tests::store::a_full_shape_is_refused_against_a_filter_only_one ... ok
+2026-12-01T19:43:37.1585075Z test sketch_coverage_tests::store::a_late_write_is_picked_up_on_the_next_read ... ok
+2026-12-01T19:43:37.1682806Z test sketch_coverage_tests::store::a_member_arriving_while_pending_is_not_lost ... ok
+2026-12-01T19:43:37.1781454Z test sketch_coverage_tests::store::a_merge_into_a_fresh_sketch_opens_its_window ... ok
+2026-12-01T19:43:37.1835428Z test sketch_coverage_tests::store::a_name_must_not_be_empty ... ok
+2026-12-01T19:43:37.1925839Z test sketch_coverage_tests::store::a_new_manager_refuses_a_stored_shape_that_differs ... ok
+2026-12-01T19:43:38.3023509Z test sketch_coverage_tests::store::a_second_of_pending_work_is_flushed_on_the_next_add ... ok
+2026-12-01T19:43:38.3137857Z test sketch_coverage_tests::store::a_second_process_sees_a_flush ... ok
+2026-12-01T19:43:38.3258671Z test sketch_coverage_tests::store::a_second_writer_keeps_both_sides_of_a_union ... ok
+2026-12-01T19:43:38.3312278Z test sketch_coverage_tests::store::a_store_reports_its_name_and_options ... ok
+2026-12-01T19:43:39.4418392Z test sketch_coverage_tests::store::add_many_handles_an_empty_list_and_closes_the_window ... ok
+2026-12-01T19:43:39.4478831Z test sketch_coverage_tests::store::add_many_keeps_an_open_window ... ok
+2026-12-01T19:43:39.4560086Z test sketch_coverage_tests::store::an_add_does_not_touch_the_file_until_a_flush ... ok
+2026-12-01T19:43:39.4660509Z test sketch_coverage_tests::store::clear_deletes_the_row_and_the_arena ... ok
+2026-12-01T19:43:39.4716683Z test sketch_coverage_tests::store::contains_many_answers_with_and_without_the_revision ... ok
+2026-12-01T19:43:39.4825958Z test sketch_coverage_tests::store::every_part_of_the_shape_is_compared ... ok
+2026-12-01T19:43:39.4915272Z test sketch_coverage_tests::store::explicit_options_that_agree_are_accepted ... ok
+2026-12-01T19:43:39.4998808Z test sketch_coverage_tests::store::explicit_options_that_differ_are_refused ... ok
+2026-12-01T19:43:39.5072371Z test sketch_coverage_tests::store::flush_every_writes_without_an_explicit_flush ... ok
+2026-12-01T19:43:39.5178874Z test sketch_coverage_tests::store::flush_sketches_writes_every_arena ... ok
+2026-12-01T19:43:39.5274966Z test sketch_coverage_tests::store::merge_through_the_manager_is_the_union ... ok
+2026-12-01T19:43:39.5352447Z test sketch_coverage_tests::store::two_managers_share_one_arena ... ok
+2026-12-01T19:43:39.5384001Z test sketch_coverage_tests::the_bytes_do_not_depend_on_the_order_items_arrived ... ok
+2026-12-01T19:43:39.5523486Z test sketch_coverage_tests::the_count_lands_within_its_dial ... ok
+2026-12-01T19:43:39.5549893Z test sketch_coverage_tests::the_header_refuses_the_shape_fields_by_name ... ok
+2026-12-01T19:43:39.5623563Z test sketch_coverage_tests::the_header_refuses_what_does_not_parse ... ok
+2026-12-01T19:43:39.5624816Z test sketch_coverage_tests::the_sizing_formulas_hold_their_bounds ... ok
+2026-12-01T19:43:39.5625839Z test sketch_coverage_tests::the_sizing_refuses_impossible_budgets ... ok
+2026-12-01T19:43:39.5626949Z test sketch_coverage_tests::the_small_register_counts_use_their_own_alpha ... ok
+2026-12-01T19:43:39.5703090Z test sketch_coverage_tests::transactions::a_commit_keeps_pending_addends_for_the_next_flush ... ok
+2026-12-01T19:43:39.5781093Z test sketch_coverage_tests::transactions::a_flush_inside_a_committed_transaction_is_visible ... ok
+2026-12-01T19:43:39.5840269Z test sketch_coverage_tests::transactions::a_rolled_back_add_never_appears ... ok
+2026-12-01T19:43:39.5920885Z test sketch_coverage_tests::transactions::a_rolled_back_clear_restores_the_sketch ... ok
+2026-12-01T19:43:39.5982408Z test sketch_coverage_tests::transactions::a_rolled_back_flush_restores_the_arena ... ok
+2026-12-01T19:43:39.6078651Z test sketch_coverage_tests::transactions::a_rolled_back_merge_leaves_both_sides ... ok
+2026-12-01T19:43:39.6134831Z test sketch_coverage_tests::transactions::a_session_with_a_timeout_opens_and_closes ... ok
+2026-12-01T19:43:39.6194218Z test sketch_coverage_tests::transactions::a_transaction_cannot_merge_a_sketch_from_outside ... ok
+2026-12-01T19:43:39.6272169Z test sketch_coverage_tests::transactions::flushing_every_sketch_writes_the_pending_addends ... ok
+2026-12-01T19:43:39.6273896Z test vector_graph_tests::a_deleted_node_is_skipped_but_keeps_its_edges ... ok
+2026-12-01T19:43:39.6275408Z test vector_graph_tests::a_link_above_a_nodes_level_is_ignored ... ok
+2026-12-01T19:43:39.6290921Z test vector_graph_tests::a_node_inserted_after_a_build_is_findable ... ok
+2026-12-01T19:43:39.6292098Z test vector_graph_tests::a_prepared_query_measures_against_the_store ... ok
+2026-12-01T19:43:39.6293352Z test vector_graph_tests::a_search_from_a_deleted_entry_falls_back_to_a_live_node ... ok
+2026-12-01T19:43:39.6294887Z test vector_graph_tests::a_search_layer_skips_a_repeated_entry_and_trims_the_beam ... ok
+2026-12-01T19:43:39.6296211Z test vector_graph_tests::a_visit_stamp_that_wraps_clears_the_marks ... ok
+2026-12-01T19:43:39.6297389Z test vector_graph_tests::an_insert_with_the_wrong_dimension_is_refused ... ok
+2026-12-01T19:43:39.6298655Z test vector_graph_tests::an_int8_store_counts_its_rows_and_reads_its_values_back ... ok
+2026-12-01T19:43:39.6299911Z test vector_graph_tests::both_precisions_rank_the_same_neighbours ... ok
+2026-12-01T19:43:39.6300994Z test vector_graph_tests::cosine_against_a_zero_vector_is_maximal ... ok
+2026-12-01T19:43:39.6301951Z test vector_graph_tests::deleting_an_unknown_node_is_refused ... ok
+2026-12-01T19:43:39.6302975Z test vector_graph_tests::deleting_every_candidate_falls_back_to_a_live_node ... ok
+2026-12-01T19:43:39.6304044Z test vector_graph_tests::every_metric_costs_the_codes_the_same_way ... ok
+2026-12-01T19:43:39.6305161Z test vector_graph_tests::levels_are_reproducible_from_the_seed ... ok
+2026-12-01T19:43:39.6306131Z test vector_graph_tests::links_round_trip_through_the_packed_form ... ok
+2026-12-01T19:43:39.6307153Z test vector_graph_tests::parameters_are_refused_when_they_cannot_work ... ok
+2026-12-01T19:43:39.6308152Z test vector_graph_tests::quantize_saturates_at_the_code_range ... ok
+2026-12-01T19:43:39.6309044Z test vector_graph_tests::the_dimension_cap_is_checked ... ok
+2026-12-01T19:43:39.6309968Z test vector_graph_tests::the_first_insert_becomes_the_entry_point ... ok
+2026-12-01T19:43:39.6311138Z test vector_graph_tests::the_ladder_reaches_high_recall_on_clustered_data ... ignored, release-only measurement
+2026-12-01T19:43:39.6312197Z test vector_graph_tests::the_walk_stops_at_its_visit_budget ... ok
+2026-12-01T19:43:40.7411001Z test vectors::coverage_tests::a_broad_filter_walks_and_a_selective_one_scans ... ok
+2026-12-01T19:43:40.7567627Z test vectors::coverage_tests::a_build_above_the_arena_budget_codes_the_values_and_refuses_a_short_row ... ok
+2026-12-01T19:43:40.7616760Z test vectors::coverage_tests::a_calibration_primary_key_with_the_wrong_collation_is_refused ... ok
+2026-12-01T19:43:40.7661730Z test vectors::coverage_tests::a_calibration_table_with_the_wrong_columns_is_refused ... ok
+2026-12-01T19:43:40.7703537Z test vectors::coverage_tests::a_configuration_primary_key_with_the_wrong_collation_is_refused ... ok
+2026-12-01T19:43:40.7746638Z test vectors::coverage_tests::a_configuration_table_with_the_wrong_columns_is_refused ... ok
+2026-12-01T19:43:40.9007816Z test vectors::coverage_tests::a_curve_goes_stale_when_the_collection_moves ... ok
+2026-12-01T19:43:40.9273024Z test vectors::coverage_tests::a_deleted_vector_leaves_the_graph_results ... ok
+2026-12-01T19:43:40.9392373Z test vectors::coverage_tests::a_file_backed_collection_reuses_its_arena_and_drops_it_on_write ... ok
+2026-12-01T19:43:40.9733683Z test vectors::coverage_tests::a_filter_below_one_percent_scans_instead_of_walking ... ok
+2026-12-01T19:43:40.9775704Z test vectors::coverage_tests::a_filter_restricts_an_exact_scan ... ok
+2026-12-01T19:43:40.9899488Z test vectors::coverage_tests::a_filter_that_matches_nothing_ends_the_walk_early ... ok
+2026-12-01T19:43:40.9940317Z test vectors::coverage_tests::a_filtered_scan_refuses_a_short_row ... ok
+2026-12-01T19:43:41.0025610Z test vectors::coverage_tests::a_foreign_commit_invalidates_the_cached_arena ... ok
+2026-12-01T19:43:41.0184900Z test vectors::coverage_tests::a_foreign_commit_invalidates_the_cached_graph ... ok
+2026-12-01T19:43:41.0226174Z test vectors::coverage_tests::a_foreign_table_shape_is_refused ... ok
+2026-12-01T19:43:41.0267563Z test vectors::coverage_tests::a_graph_row_that_does_not_match_the_configuration_is_refused ... ok
+2026-12-01T19:43:41.0367145Z test vectors::coverage_tests::a_legacy_2_5_file_opens_and_reports_its_lsh_tables ... ok
+2026-12-01T19:43:41.0540702Z test vectors::coverage_tests::a_legacy_row_that_is_not_whole_floats_names_the_problem ... ok
+2026-12-01T19:43:41.0597059Z test vectors::coverage_tests::a_node_item_index_of_the_wrong_shape_is_refused ... ok
+2026-12-01T19:43:41.0653887Z test vectors::coverage_tests::a_node_item_index_that_is_not_partial_is_refused ... ok
+2026-12-01T19:43:41.0698645Z test vectors::coverage_tests::a_node_primary_key_with_the_wrong_collation_is_refused ... ok
+2026-12-01T19:43:41.0741782Z test vectors::coverage_tests::a_node_table_with_the_wrong_columns_is_refused ... ok
+2026-12-01T19:43:41.0840357Z test vectors::coverage_tests::a_read_only_open_reports_a_missing_node_index ... ok
+2026-12-01T19:43:41.0955977Z test vectors::coverage_tests::a_read_only_open_reports_the_missing_vector_tables ... ok
+2026-12-01T19:43:41.1468416Z test vectors::coverage_tests::a_recall_target_without_a_curve_names_the_fix ... ok
+2026-12-01T19:43:41.1573796Z test vectors::coverage_tests::a_second_connection_sees_writes_through_the_data_version ... ok
+2026-12-01T19:43:41.1783038Z test vectors::coverage_tests::a_second_index_build_replaces_the_first ... ok
+2026-12-01T19:43:41.1862960Z test vectors::coverage_tests::a_second_search_reads_the_count_from_the_arena ... ok
+2026-12-01T19:43:41.1901227Z test vectors::coverage_tests::a_session_exposes_the_same_vector_collection ... ok
+2026-12-01T19:43:41.1952589Z test vectors::coverage_tests::a_trigger_on_the_values_table_is_refused ... ok
+2026-12-01T19:43:41.2005262Z test vectors::coverage_tests::a_values_primary_key_with_the_wrong_collation_is_refused ... ok
+2026-12-01T19:43:41.2361153Z test vectors::coverage_tests::a_vector_written_after_the_index_is_searchable ... ok
+2026-12-01T19:43:41.2400618Z test vectors::coverage_tests::a_view_in_place_of_a_table_is_refused ... ok
+2026-12-01T19:43:42.3155124Z test vectors::coverage_tests::a_walk_outside_the_filter_falls_back_to_the_scan_above_the_byte_rule ... ok
+2026-12-01T19:43:42.4079908Z test vectors::coverage_tests::a_walk_that_keeps_too_few_falls_back_to_the_scan ... ok
+2026-12-01T19:43:42.4173731Z test vectors::coverage_tests::a_write_adopts_a_legacy_collection_with_a_configuration ... ok
+2026-12-01T19:43:42.4212172Z test vectors::coverage_tests::a_write_the_table_ignores_is_reported ... ok
+2026-12-01T19:43:42.4254781Z test vectors::coverage_tests::above_the_budget_asks_for_an_index ... ok
+2026-12-01T19:43:42.4292645Z test vectors::coverage_tests::an_arena_row_of_zeros_is_kept_as_is ... ok
+2026-12-01T19:43:42.4330424Z test vectors::coverage_tests::an_arena_row_with_the_wrong_length_is_refused ... ok
+2026-12-01T19:43:42.4367439Z test vectors::coverage_tests::an_empty_collection_answers_with_nothing ... ok
+2026-12-01T19:43:42.4402253Z test vectors::coverage_tests::an_empty_query_is_refused ... ok
+2026-12-01T19:43:42.4437547Z test vectors::coverage_tests::an_index_without_values_or_a_dimension_names_the_gap ... ok
+2026-12-01T19:43:42.4995278Z test vectors::coverage_tests::an_unreachable_target_reports_saturation_instead_of_pretending ... ok
+2026-12-01T19:43:42.5033444Z test vectors::coverage_tests::bytes_set_matches_float_set ... ok
+2026-12-01T19:43:42.5069774Z test vectors::coverage_tests::calibrating_a_collection_that_is_not_there_names_it ... ok
+2026-12-01T19:43:42.5109110Z test vectors::coverage_tests::calibrating_the_exact_tier_is_refused ... ok
+2026-12-01T19:43:42.5150705Z test vectors::coverage_tests::calibrating_with_k_above_the_row_count_is_refused ... ok
+2026-12-01T19:43:42.8490298Z test vectors::coverage_tests::calibration_measures_the_graph_and_near_honours_it ... ok
+2026-12-01T19:43:42.8538367Z test vectors::coverage_tests::cosine_and_inner_product_rank_as_documented ... ok
+2026-12-01T19:43:42.8580829Z test vectors::coverage_tests::delete_count_and_clear ... ok
+2026-12-01T19:43:42.8688701Z test vectors::coverage_tests::delete_empties_a_legacy_collection_one_row_at_a_time ... ok
+2026-12-01T19:43:42.8727528Z test vectors::coverage_tests::dimension_is_fixed_by_the_first_write ... ok
+2026-12-01T19:43:42.8768163Z test vectors::coverage_tests::euclidean_scan_returns_true_neighbours ... ok
+2026-12-01T19:43:42.8810023Z test vectors::coverage_tests::k_is_clamped_and_ties_break_by_id ... ok
+2026-12-01T19:43:42.8811261Z test vectors::coverage_tests::metric_names_parse_and_refuse_unknown_ones ... ok
+2026-12-01T19:43:42.8845182Z test vectors::coverage_tests::names_must_be_nonempty ... ok
+2026-12-01T19:43:42.8882842Z test vectors::coverage_tests::near_reports_its_cost_and_metadata ... ok
+2026-12-01T19:43:42.8883675Z test vectors::coverage_tests::normalisation_keeps_a_zero_vector_and_decoding_refuses_partial_floats ... ok
+2026-12-01T19:43:42.8919770Z test vectors::coverage_tests::opened_dimension_is_enforced ... ok
+2026-12-01T19:43:43.4545207Z test vectors::coverage_tests::recall_meets_the_default_width ... ok
+2026-12-01T19:43:43.4591584Z test vectors::coverage_tests::rejects_vectors_that_cannot_be_ranked ... ok
+2026-12-01T19:43:43.4998525Z test vectors::coverage_tests::replacing_a_vector_retires_the_old_node ... ok
+2026-12-01T19:43:43.5035839Z test vectors::coverage_tests::rows_a_foreign_writer_added_are_not_silently_indexed ... ok
+2026-12-01T19:43:43.5076607Z test vectors::coverage_tests::set_get_roundtrip_keeps_bytes_and_metadata ... ok
+2026-12-01T19:43:43.5117182Z test vectors::coverage_tests::set_many_batches_a_load_and_checks_every_row ... ok
+2026-12-01T19:43:43.5238812Z test vectors::coverage_tests::set_many_maintains_an_existing_index ... ok
+2026-12-01T19:43:43.5276498Z test vectors::coverage_tests::set_many_respects_the_opened_dimension ... ok
+2026-12-01T19:43:43.5316023Z test vectors::coverage_tests::stats_reports_the_scan_tier_and_an_empty_collection ... ok
+2026-12-01T19:43:43.5317418Z test vectors::coverage_tests::the_arena_precision_follows_the_float32_budget ... ok
+2026-12-01T19:43:43.5318304Z test vectors::coverage_tests::the_cache_evicts_the_oldest_entry_over_its_budget ... ok
+2026-12-01T19:43:43.5319851Z test vectors::coverage_tests::the_code_scale_follows_the_values_or_defaults_when_empty ... ok
+2026-12-01T19:43:43.5883638Z test vectors::coverage_tests::the_graph_answers_with_exact_distances ... ok
+2026-12-01T19:43:43.5885927Z test vectors::coverage_tests::the_helpers_survive_a_connection_without_the_vector_tables ... ok
+2026-12-01T19:43:43.6228510Z test vectors::coverage_tests::the_index_survives_a_reopen_without_rebuilding ... ok
+2026-12-01T19:43:43.6245643Z test vectors::coverage_tests::ties_in_the_top_k_are_broken_by_id ... ok
+2026-12-01T19:43:43.6246179Z 
+2026-12-01T19:43:43.6246576Z test result: ok. 428 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 8.54s
+2026-12-01T19:43:43.6246962Z 
+2026-12-01T19:43:43.6267858Z [1m[92m     Running[0m tests/blob.rs (target/release/deps/blob-fe2bea9b9fe0519b)
+2026-12-01T19:43:43.6282242Z 
+2026-12-01T19:43:43.6285253Z running 8 tests
+2026-12-01T19:43:43.6476460Z test a_foreign_schema_is_reported_not_used ... ok
+2026-12-01T19:43:43.6611443Z test a_missing_blob_table_is_created_on_the_next_open ... ok
+2026-12-01T19:43:43.6847221Z test arbitrary_bytes_survive_the_file ... ok
+2026-12-01T19:43:43.6919273Z test dumps_carry_metadata_and_payload_only_on_request ... ok
+2026-12-01T19:43:43.7043821Z test loads_apply_atomically_in_both_formats ... ok
+2026-12-01T19:43:43.7123842Z test store_round_trip_and_identity ... ok
+2026-12-01T19:43:43.7221982Z test the_released_file_is_read_and_written_faithfully ... ok
+2026-12-01T19:43:43.7298360Z test writes_join_the_caller_transaction ... ok
+2026-12-01T19:43:43.7298898Z 
+2026-12-01T19:43:43.7299480Z test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+2026-12-01T19:43:43.7300045Z 
+2026-12-01T19:43:43.7304124Z [1m[92m     Running[0m tests/blob_process.rs (target/release/deps/blob_process-dbf639cc879b6f9b)
+2026-12-01T19:43:43.7317381Z 
+2026-12-01T19:43:43.7317580Z running 4 tests
+2026-12-01T19:43:43.7331947Z test a_killed_writer_leaves_no_torn_row ... 
+2026-12-01T19:43:43.7332765Z running 1 test
+2026-12-01T19:43:43.7481539Z ok
+2026-12-01T19:43:43.7494278Z test a_waiting_writer_times_out_and_then_succeeds ... 
+2026-12-01T19:43:43.7495007Z running 1 test
+2026-12-01T19:43:43.7597278Z 
+2026-12-01T19:43:43.7597507Z running 1 test
+2026-12-01T19:43:43.8640174Z test blob_process_worker ... ok
+2026-12-01T19:43:43.8640623Z 
+2026-12-01T19:43:43.8641086Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.10s
+2026-12-01T19:43:43.8641603Z 
+2026-12-01T19:43:45.7577528Z test blob_process_worker ... ok
+2026-12-01T19:43:45.7578037Z 
+2026-12-01T19:43:45.7578563Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.01s
+2026-12-01T19:43:45.7579463Z 
+2026-12-01T19:43:45.7660898Z ok
+2026-12-01T19:43:45.7661808Z test blob_process_worker ... ignored, child entry point; launched by the blob process tests
+2026-12-01T19:43:45.7695804Z test concurrent_writers_keep_every_row ... 
+2026-12-01T19:43:45.7696451Z running 1 test
+2026-12-01T19:43:45.7696668Z 
+2026-12-01T19:43:45.7696771Z running 1 test
+2026-12-01T19:43:45.7696897Z 
+2026-12-01T19:43:45.7696988Z running 1 test
+2026-12-01T19:43:45.7697117Z 
+2026-12-01T19:43:45.7697201Z running 1 test
+2026-12-01T19:43:45.7834114Z test blob_process_worker ... ok
+2026-12-01T19:43:45.7834453Z 
+2026-12-01T19:43:45.7835050Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.02s
+2026-12-01T19:43:45.7835675Z 
+2026-12-01T19:43:45.7847190Z test blob_process_worker ... ok
+2026-12-01T19:43:45.7847648Z 
+2026-12-01T19:43:45.7848340Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.02s
+2026-12-01T19:43:45.7848990Z 
+2026-12-01T19:43:45.7888925Z test blob_process_worker ... ok
+2026-12-01T19:43:45.7889283Z 
+2026-12-01T19:43:45.7889731Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.02s
+2026-12-01T19:43:45.7890392Z 
+2026-12-01T19:43:45.7976049Z test blob_process_worker ... ok
+2026-12-01T19:43:45.7976479Z 
+2026-12-01T19:43:45.7977069Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.03s
+2026-12-01T19:43:45.7977886Z 
+2026-12-01T19:43:45.8075154Z ok
+2026-12-01T19:43:45.8075372Z 
+2026-12-01T19:43:45.8075848Z test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.08s
+2026-12-01T19:43:45.8076501Z 
+2026-12-01T19:43:45.8079818Z [1m[92m     Running[0m tests/channel.rs (target/release/deps/channel-d826f6222336877e)
+2026-12-01T19:43:45.8092785Z 
+2026-12-01T19:43:45.8092983Z running 24 tests
+2026-12-01T19:43:45.9700182Z test a_blocked_publish_stamps_after_the_writer_that_blocked_it ... ok
+2026-12-01T19:43:46.3211530Z test a_first_resubscriber_ignores_an_idle_backlog ... ok
+2026-12-01T19:43:46.3288382Z test a_late_subscription_does_not_replay_history ... ok
+2026-12-01T19:43:46.3360577Z test a_later_pump_skips_rows_older_than_a_new_subscription ... ok
+2026-12-01T19:43:46.5020549Z test a_listener_does_not_skip_a_transaction_row_committed_after_a_third_writer ... ok
+2026-12-01T19:43:46.5102193Z test a_permanent_read_failure_is_returned_to_the_listener ... ok
+2026-12-01T19:43:46.6421310Z test a_subscription_survives_connection_contention_until_the_transaction_ends ... ok
+2026-12-01T19:43:46.6493383Z test a_transaction_commit_delivers_after_the_commit ... ok
+2026-12-01T19:43:46.6571073Z test a_transaction_publishes_and_rolls_back_without_delivery ... ok
+2026-12-01T19:43:46.6854472Z test a_waiting_subscription_is_woken_by_a_later_publish ... ok
+2026-12-01T19:43:46.6928740Z test an_unpolled_backlog_is_not_replayed_to_a_new_subscriber ... ok
+2026-12-01T19:43:46.6999373Z test channel_names_are_nonempty_and_history_is_isolated ... ok
+2026-12-01T19:43:46.7056279Z test closing_a_subscription_unregisters_it ... ok
+2026-12-01T19:43:46.7125940Z test closing_discards_a_buffered_message ... ok
+2026-12-01T19:43:46.7206865Z test dropping_a_wait_keeps_the_subscription_and_its_message ... ok
+2026-12-01T19:43:46.7208412Z test installed_25_channel_files_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
+2026-12-01T19:43:46.7209499Z test installed_25_live_delivery_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
+2026-12-01T19:43:46.7267469Z test listening_inside_an_open_transaction_is_refused ... ok
+2026-12-01T19:43:46.7343718Z test publish_history_count_and_clear_keep_channel_rows_separate ... ok
+2026-12-01T19:43:46.7479774Z test reopening_a_file_without_channel_storage_repairs_it ... ok
+2026-12-01T19:43:46.7602081Z test reopening_a_file_without_list_storage_repairs_it ... ok
+2026-12-01T19:43:46.7681822Z test subscriptions_are_ordered_by_channel_and_ignore_other_channels ... ok
+2026-12-01T19:43:46.7774432Z test two_database_handles_on_one_file_deliver_to_each_other ... ok
+2026-12-01T19:43:46.7873842Z test two_subscribers_each_get_every_message_in_order ... ok
+2026-12-01T19:43:46.7874455Z 
+2026-12-01T19:43:46.7875219Z test result: ok. 22 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.98s
+2026-12-01T19:43:46.7875991Z 
+2026-12-01T19:43:46.7878080Z [1m[92m     Running[0m tests/channel_process.rs (target/release/deps/channel_process-e0e18fe54e6d1ffc)
+2026-12-01T19:43:46.7891577Z 
+2026-12-01T19:43:46.7891752Z running 3 tests
+2026-12-01T19:43:46.8986554Z test a_child_process_delivers_to_the_parent_listener ... ok
+2026-12-01T19:43:46.8987573Z test channel_worker ... ignored, child entry point; launched by the multiprocess tests
+2026-12-01T19:43:47.0123967Z test the_parent_publishes_to_a_child_listener ... ok
+2026-12-01T19:43:47.0124351Z 
+2026-12-01T19:43:47.0124935Z test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.22s
+2026-12-01T19:43:47.0125470Z 
+2026-12-01T19:43:47.0127736Z [1m[92m     Running[0m tests/docs.rs (target/release/deps/docs-c6071d245717a469)
+2026-12-01T19:43:47.0141300Z 
+2026-12-01T19:43:47.0141517Z running 14 tests
+2026-12-01T19:43:47.0265392Z test a_broken_row_fails_the_dump_instead_of_vanishing ... ok
+2026-12-01T19:43:47.0467754Z test a_foreign_fts_or_trigram_shape_is_refused ... ok
+2026-12-01T19:43:47.0550503Z test a_writable_open_adds_the_document_tables ... ok
+2026-12-01T19:43:47.0597831Z test batches_and_transaction_scopes ... ok
+2026-12-01T19:43:47.0639320Z test bodies_must_be_json_and_are_stored_verbatim ... ok
+2026-12-01T19:43:47.0706546Z test dump_and_load_both_formats ... ok
+2026-12-01T19:43:47.0755795Z test factory_and_document_round_trip ... ok
+2026-12-01T19:43:47.0799684Z test filter_values_must_be_scalars ... ok
+2026-12-01T19:43:47.0849134Z test filters_sort_and_pages_match_the_released_sql ... ok
+2026-12-01T19:43:47.0967293Z test foreign_document_schema_is_refused ... ok
+2026-12-01T19:43:47.1013481Z test full_text_search_stems_and_restricts_fields ... ok
+2026-12-01T19:43:47.1063640Z test fuzzy_search_counts_prefix_trigrams ... ok
+2026-12-01T19:43:47.1113995Z test load_rejects_bad_documents_without_touching_the_store ... ok
+2026-12-01T19:43:47.1298026Z test schema_is_created_additively_and_checked ... ok
+2026-12-01T19:43:47.1298488Z 
+2026-12-01T19:43:47.1298938Z test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+2026-12-01T19:43:47.1299535Z 
+2026-12-01T19:43:47.1302568Z [1m[92m     Running[0m tests/docs_process.rs (target/release/deps/docs_process-92dcbea8ec030680)
+2026-12-01T19:43:47.1316599Z 
+2026-12-01T19:43:47.1316933Z running 4 tests
+2026-12-01T19:43:47.1330798Z test a_killed_writer_leaves_no_torn_document ... 
+2026-12-01T19:43:47.1331365Z running 1 test
+2026-12-01T19:43:47.1473436Z ok
+2026-12-01T19:43:47.1486415Z test a_waiting_writer_times_out_and_then_succeeds ... 
+2026-12-01T19:43:47.1486988Z running 1 test
+2026-12-01T19:43:47.1589843Z 
+2026-12-01T19:43:47.1590053Z running 1 test
+2026-12-01T19:43:47.2634313Z test docs_process_worker ... ok
+2026-12-01T19:43:47.2635204Z 
+2026-12-01T19:43:47.2635583Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.10s
+2026-12-01T19:43:47.2636067Z 
+2026-12-01T19:43:49.1575153Z test docs_process_worker ... ok
+2026-12-01T19:43:49.1575564Z 
+2026-12-01T19:43:49.1575912Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.01s
+2026-12-01T19:43:49.1576375Z 
+2026-12-01T19:43:49.1644923Z ok
+2026-12-01T19:43:49.1675512Z test concurrent_writers_keep_every_document_and_index_row ... 
+2026-12-01T19:43:49.1676051Z running 1 test
+2026-12-01T19:43:49.1676313Z 
+2026-12-01T19:43:49.1676462Z running 1 test
+2026-12-01T19:43:49.1676603Z 
+2026-12-01T19:43:49.1676688Z running 1 test
+2026-12-01T19:43:49.1676808Z 
+2026-12-01T19:43:49.1676893Z running 1 test
+2026-12-01T19:43:49.1809683Z test docs_process_worker ... ok
+2026-12-01T19:43:49.1810360Z 
+2026-12-01T19:43:49.1810875Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s
+2026-12-01T19:43:49.1811279Z 
+2026-12-01T19:43:49.1939688Z test docs_process_worker ... ok
+2026-12-01T19:43:49.1940035Z 
+2026-12-01T19:43:49.1940678Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.03s
+2026-12-01T19:43:49.1941168Z 
+2026-12-01T19:43:49.2110304Z test docs_process_worker ... ok
+2026-12-01T19:43:49.2110557Z 
+2026-12-01T19:43:49.2110887Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.04s
+2026-12-01T19:43:49.2111358Z 
+2026-12-01T19:43:49.2308129Z test docs_process_worker ... ok
+2026-12-01T19:43:49.2308379Z 
+2026-12-01T19:43:49.2308709Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.06s
+2026-12-01T19:43:49.2309177Z 
+2026-12-01T19:43:49.2453204Z ok
+2026-12-01T19:43:49.2453980Z test docs_process_worker ... ignored, child entry point; launched by the document process tests
+2026-12-01T19:43:49.2454830Z 
+2026-12-01T19:43:49.2455144Z test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.11s
+2026-12-01T19:43:49.2455540Z 
+2026-12-01T19:43:49.2457738Z [1m[92m     Running[0m tests/engine.rs (target/release/deps/engine-3f4cb485b48ac1d0)
+2026-12-01T19:43:49.2470371Z 
+2026-12-01T19:43:49.2470555Z running 10 tests
+2026-12-01T19:43:49.2517233Z test canceled_import_rolls_back_while_input_is_pending ... ok
+2026-12-01T19:43:49.2945541Z test encrypted_dictionary_fails_closed ... ok
+2026-12-01T19:43:49.3302311Z test expiration_matches_25_and_is_transactional ... ok
+2026-12-01T19:43:49.3436892Z test import_strategies_and_snapshot_exports ... ok
+2026-12-01T19:43:49.3627738Z test json_properties_and_numbers_survive_storage_and_interchange ... ok
+2026-12-01T19:43:49.4056178Z test malformed_import_preserves_rows_after_reopen ... ok
+2026-12-01T19:43:49.5306978Z test nesting_timeout_abort_and_rollback_across_connections ... ok
+2026-12-01T19:43:49.5308150Z test released_25_encryption_and_dump_exchange ... ignored, requires REFERENCE_PYTHON with beaver-db[security]==2.5.0
+2026-12-01T19:43:49.5436369Z test schema_refusals_and_namespace_protection ... ok
+2026-12-01T19:43:49.5477769Z test typed_roundtrip_and_keyset_pages ... ok
+2026-12-01T19:43:49.5478226Z 
+2026-12-01T19:43:49.5478746Z test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.30s
+2026-12-01T19:43:49.5479310Z 
+2026-12-01T19:43:49.5482007Z [1m[92m     Running[0m tests/events.rs (target/release/deps/events-fa495dcf3a13263d)
+2026-12-01T19:43:49.5495961Z 
+2026-12-01T19:43:49.5496266Z running 5 tests
+2026-12-01T19:43:49.5577207Z test a_closed_stream_unregisters_and_a_new_one_starts_at_its_own_instant ... ok
+2026-12-01T19:43:49.5578411Z test installed_25_exchange_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
+2026-12-01T19:43:49.5579462Z test installed_25_live_delivery_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
+2026-12-01T19:43:49.5655192Z test topics_do_not_cross_and_events_keep_their_order ... ok
+2026-12-01T19:43:49.5750688Z test two_handles_on_one_file_deliver_events ... ok
+2026-12-01T19:43:49.5751259Z 
+2026-12-01T19:43:49.5751824Z test result: ok. 3 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.03s
+2026-12-01T19:43:49.5752930Z 
+2026-12-01T19:43:49.5754682Z [1m[92m     Running[0m tests/events_lifecycle.rs (target/release/deps/events_lifecycle-cb28f70ed70f6822)
+2026-12-01T19:43:49.5766353Z 
+2026-12-01T19:43:49.5766517Z running 20 tests
+2026-12-01T19:43:49.5968403Z test a_callback_can_detach_itself_and_detach_another_without_skipping ... ok
+2026-12-01T19:43:49.6152848Z test a_failing_async_callback_is_reported_and_the_next_one_still_runs ... ok
+2026-12-01T19:43:49.6350662Z test a_panic_while_polling_an_async_callback_is_isolated_and_reported ... ok
+2026-12-01T19:43:49.6561826Z test a_panicking_failure_handler_does_not_stop_delivery ... ok
+2026-12-01T19:43:49.7134403Z test a_second_driver_is_refused_and_cancelling_one_closes_the_bus ... ok
+2026-12-01T19:43:49.7517231Z test an_async_callback_is_awaited_in_order_and_can_emit_and_detach_itself ... ok
+2026-12-01T19:43:49.7659657Z test attach_is_ready_before_the_driver_and_preserves_a_later_emit ... ok
+2026-12-01T19:43:49.7854163Z test callback_errors_and_panics_are_isolated_and_reported ... ok
+2026-12-01T19:43:49.7983401Z test cancelling_the_driver_drops_an_awaited_async_callback_and_closes_the_bus ... ok
+2026-12-01T19:43:49.8120027Z test close_refuses_emit_and_attach_and_writes_no_rows ... ok
+2026-12-01T19:43:49.8189208Z test dropping_the_last_handle_stops_the_driver_and_releases_the_subscription ... ok
+2026-12-01T19:43:49.8256789Z test dropping_the_last_handle_while_a_callback_runs_stops_the_driver ... ok
+2026-12-01T19:43:49.9908194Z test events_are_committed_only ... ok
+2026-12-01T19:43:50.1553060Z test no_replay_but_history_is_kept ... ok
+2026-12-01T19:43:50.1612696Z test off_after_the_last_handle_dropped_is_a_no_op ... ok
+2026-12-01T19:43:50.1686823Z test raw_envelopes_keep_their_text_and_missing_fields_get_the_released_defaults ... ok
+2026-12-01T19:43:50.1813695Z test reentrant_emit_from_a_callback_does_not_hold_the_connection ... ok
+2026-12-01T19:43:50.3471253Z test self_detach_inside_a_callback_is_idempotent_and_safe ... ok
+2026-12-01T19:43:50.3605334Z test two_handles_for_one_topic_share_one_registry ... ok
+2026-12-01T19:43:50.3805782Z test typed_payloads_round_trip_and_the_record_carries_the_envelope_fields ... ok
+2026-12-01T19:43:50.3806297Z 
+2026-12-01T19:43:50.3806670Z test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s
+2026-12-01T19:43:50.3807215Z 
+2026-12-01T19:43:50.3813723Z [1m[92m     Running[0m tests/events_process.rs (target/release/deps/events_process-64283c338171d715)
+2026-12-01T19:43:50.3826896Z 
+2026-12-01T19:43:50.3827117Z running 3 tests
+2026-12-01T19:43:50.4921069Z test a_child_process_emits_to_the_parent_listener ... ok
+2026-12-01T19:43:50.4921849Z test events_worker ... ignored, child entry point; launched by the multiprocess tests
+2026-12-01T19:43:50.6059976Z test the_parent_emits_to_a_child_listener ... ok
+2026-12-01T19:43:50.6060375Z 
+2026-12-01T19:43:50.6060736Z test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.22s
+2026-12-01T19:43:50.6061270Z 
+2026-12-01T19:43:50.6063918Z [1m[92m     Running[0m tests/graph.rs (target/release/deps/graph-75b6fe896d73909b)
+2026-12-01T19:43:50.6077006Z 
+2026-12-01T19:43:50.6077231Z running 3 tests
+2026-12-01T19:43:50.6126214Z test a_transaction_commits_and_rolls_back_graph_writes ... ok
+2026-12-01T19:43:50.6127392Z test installed_25_graph_exchange_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
+2026-12-01T19:43:50.6242492Z test link_traverse_and_clear_on_a_file ... ok
+2026-12-01T19:43:50.6243086Z 
+2026-12-01T19:43:50.6243724Z test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.02s
+2026-12-01T19:43:50.6244797Z 
+2026-12-01T19:43:50.6246151Z [1m[92m     Running[0m tests/list.rs (target/release/deps/list-8ce3b4ba7ef3459d)
+2026-12-01T19:43:50.6259231Z 
+2026-12-01T19:43:50.6259428Z running 14 tests
+2026-12-01T19:43:50.6314281Z test accepted_nesting_round_trips_through_both_formats ... ok
+2026-12-01T19:43:50.6354185Z test dropped_load_rolls_back_without_replaying_input ... ok
+2026-12-01T19:43:50.6458220Z test dump_errors_at_every_partial_write_boundary ... ok
+2026-12-01T19:43:50.6549287Z test dump_load_and_malformed_inputs_are_atomic ... ok
+2026-12-01T19:43:50.7024415Z test fractional_key_regressions_and_contention ... ok
+2026-12-01T19:43:50.7025636Z test installed_beaver_25_lists_exchange_both_directions ... ignored, requires installed beaver-db==2.5.0; set BEAVER_REFERENCE_PYTHON
+2026-12-01T19:43:50.7444497Z test list_and_dictionary_share_nested_transactions_and_savepoints ... ok
+2026-12-01T19:43:50.7594328Z test live_sql_errors_propagate_without_losing_items ... ok
+2026-12-01T19:43:50.7648364Z test ordering_indexing_membership_and_batches ... ok
+2026-12-01T19:43:50.8152635Z test partial_mixed_schema_and_legacy_detection ... ok
+2026-12-01T19:43:50.9369565Z test random_operations_match_a_vector ... ok
+2026-12-01T19:43:50.9464894Z test sql_constraint_after_first_import_row_preserves_outer_transaction ... ok
+2026-12-01T19:43:50.9546515Z test staged_publication_and_corrupt_rows ... ok
+2026-12-01T19:43:50.9948346Z test stale_read_transaction_times_out_while_writer_still_holds_the_lock ... ok
+2026-12-01T19:43:50.9949087Z 
+2026-12-01T19:43:50.9949460Z test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.37s
+2026-12-01T19:43:50.9952350Z [1m[92m     Running[0m tests/lock.rs (target/release/deps/lock-b6eadf2810a1d461)
+2026-12-01T19:43:50.9952825Z 
+2026-12-01T19:43:50.9966434Z 
+2026-12-01T19:43:50.9966615Z running 7 tests
+2026-12-01T19:43:51.0049667Z test a_cleared_lock_does_not_leave_a_waiter_behind ... ok
+2026-12-01T19:43:51.0147844Z test a_missing_table_is_created_on_open ... ok
+2026-12-01T19:43:51.0379221Z test a_public_handle_keeps_one_owner_across_scopes_and_refuses_a_foreign_database ... ok
+2026-12-01T19:43:51.1995795Z test a_short_lease_expires_for_a_second_connection ... ok
+2026-12-01T19:43:51.2075312Z test a_transaction_rolls_back_its_lock_row ... ok
+2026-12-01T19:43:51.2076339Z test installed_25_lock_exchange_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
+2026-12-01T19:43:51.2190909Z test two_engines_on_one_file_exclude_each_other ... ok
+2026-12-01T19:43:51.2191416Z 
+2026-12-01T19:43:51.2192002Z test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.22s
+2026-12-01T19:43:51.2192721Z 
+2026-12-01T19:43:51.2196009Z [1m[92m     Running[0m tests/lock_process.rs (target/release/deps/lock_process-500a527fa9c691ac)
+2026-12-01T19:43:51.2209700Z 
+2026-12-01T19:43:51.2209934Z running 4 tests
+2026-12-01T19:43:51.6571392Z test a_cancelled_waiter_process_leaves_no_row ... ok
+2026-12-01T19:43:51.9741899Z test an_expired_holder_process_does_not_block_the_next ... ok
+2026-12-01T19:43:52.1047389Z test independent_processes_admit_one_holder_at_a_time ... ok
+2026-12-01T19:43:52.1048426Z test lock_worker ... ignored, child entry point; launched by the multiprocess tests
+2026-12-01T19:43:52.1049041Z 
+2026-12-01T19:43:52.1049407Z test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.88s
+2026-12-01T19:43:52.1049826Z 
+2026-12-01T19:43:52.1050840Z [1m[92m     Running[0m tests/log.rs (target/release/deps/log-b8b858debf387bfe)
+2026-12-01T19:43:52.1065495Z 
+2026-12-01T19:43:52.1065703Z running 28 tests
+2026-12-01T19:43:52.1146757Z test a_colliding_backdated_append_stays_before_later_entries ... ok
+2026-12-01T19:43:52.1279550Z test an_already_stale_released_index_is_not_trusted ... ok
+2026-12-01T19:43:52.1334130Z test append_range_order_collisions_and_raw_payloads ... ok
+2026-12-01T19:43:52.1464451Z test batches_are_atomic_monotonic_and_indexed ... ok
+2026-12-01T19:43:52.1679863Z test collision_seek_returns_the_first_free_step_in_a_dense_log ... ok
+2026-12-01T19:43:52.2017324Z test concurrent_in_process_writers_share_one_file ... ok
+2026-12-01T19:43:52.2146519Z test default_reindex_on_a_narrow_handle_preserves_other_declared_fields ... ok
+2026-12-01T19:43:52.2283166Z test dump_load_json_jsonl_and_atomic_failures ... ok
+2026-12-01T19:43:52.2583413Z test external_replacement_invalidates_only_the_committed_log ... ok
+2026-12-01T19:43:52.2833513Z test failed_batch_rolls_back_rows_and_index ... ok
+2026-12-01T19:43:52.2992210Z test filters_agree_between_scan_index_and_mixed_types ... ok
+2026-12-01T19:43:52.2993641Z test installed_25_log_files_and_dumps_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
+2026-12-01T19:43:52.2995691Z test installed_25_writer_cannot_hide_rows_from_a_rust_index ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
+2026-12-01T19:43:52.4197230Z test live_boundary_cancellation_and_lock_release ... ok
+2026-12-01T19:43:52.4239054Z test live_cursor_starts_when_first_polled_and_cancels ... ok
+2026-12-01T19:43:52.4388734Z test missing_log_tables_are_repaired_on_open ... ok
+2026-12-01T19:43:52.4491757Z test raw_sql_update_preserves_filtered_visibility_for_open_and_reopened_readers ... ok
+2026-12-01T19:43:52.4582250Z test reindex_failure_and_clear_keep_flags_honest ... ok
+2026-12-01T19:43:52.4663826Z test reindexing_one_field_preserves_queries_on_the_other_field ... ok
+2026-12-01T19:43:52.4826017Z test repairing_a_python_keyed_row_drops_the_conflicting_float_alias ... ok
+2026-12-01T19:43:52.4973495Z test schema_preserves_released_rows_and_shared_side_tables ... ok
+2026-12-01T19:43:52.5063520Z test scoped_transactions_cover_all_modalities_and_rollback ... ok
+2026-12-01T19:43:52.5150163Z test selective_reindex_completes_a_new_field_on_a_covered_index ... ok
+2026-12-01T19:43:52.5254375Z test selective_reindex_failure_keeps_the_other_projection_and_flags ... ok
+2026-12-01T19:43:52.5423037Z test selective_reindex_of_a_stale_released_file_keeps_scanning_until_a_full_rebuild ... ok
+2026-12-01T19:43:52.5534724Z test stale_index_from_a_foreign_writer_never_hides_rows ... ok
+2026-12-01T19:43:52.5613577Z test unrelated_sql_failure_does_not_spin ... ok
+2026-12-01T19:43:52.5659011Z test writes_by_another_handle_keep_a_complete_index_fresh ... ok
+2026-12-01T19:43:52.5659537Z 
+2026-12-01T19:43:52.5659995Z test result: ok. 26 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.46s
+2026-12-01T19:43:52.5660428Z 
+2026-12-01T19:43:52.5663818Z [1m[92m     Running[0m tests/log_process.rs (target/release/deps/log_process-c64850b69fbf91fb)
+2026-12-01T19:43:52.5677761Z 
+2026-12-01T19:43:52.5677913Z running 4 tests
+2026-12-01T19:43:52.5765574Z test equal_timestamps_across_rust_batch_and_raw_producers ... 
+2026-12-01T19:43:52.5766249Z running 1 test
+2026-12-01T19:43:52.5766479Z 
+2026-12-01T19:43:52.5766633Z running 1 test
+2026-12-01T19:43:52.5766850Z 
+2026-12-01T19:43:52.5767001Z running 1 test
+2026-12-01T19:43:52.5767208Z 
+2026-12-01T19:43:52.5767357Z running 1 test
+2026-12-01T19:43:52.5778730Z 
+2026-12-01T19:43:52.5779206Z running 1 test
+2026-12-01T19:43:52.5782063Z 
+2026-12-01T19:43:52.5782252Z running 1 test
+2026-12-01T19:43:52.5784907Z 
+2026-12-01T19:43:52.5785084Z running 1 test
+2026-12-01T19:43:52.5788752Z 
+2026-12-01T19:43:52.5788942Z running 1 test
+2026-12-01T19:43:52.6045480Z test process_worker ... ok
+2026-12-01T19:43:52.6045997Z 
+2026-12-01T19:43:52.6046635Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.03s
+2026-12-01T19:43:52.6047289Z 
+2026-12-01T19:43:52.6065907Z test process_worker ... ok
+2026-12-01T19:43:52.6066283Z 
+2026-12-01T19:43:52.6066935Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.03s
+2026-12-01T19:43:52.6067620Z 
+2026-12-01T19:43:52.6079401Z test process_worker ... ok
+2026-12-01T19:43:52.6079737Z 
+2026-12-01T19:43:52.6080187Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.03s
+2026-12-01T19:43:52.6080735Z 
+2026-12-01T19:43:52.6255809Z test process_worker ... ok
+2026-12-01T19:43:52.6256143Z 
+2026-12-01T19:43:52.6256586Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.05s
+2026-12-01T19:43:52.6257565Z 
+2026-12-01T19:43:52.6361543Z test process_worker ... ok
+2026-12-01T19:43:52.6361849Z 
+2026-12-01T19:43:52.6362683Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.06s
+2026-12-01T19:43:52.6363115Z 
+2026-12-01T19:43:52.6395184Z test process_worker ... ok
+2026-12-01T19:43:52.6395498Z 
+2026-12-01T19:43:52.6395950Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.06s
+2026-12-01T19:43:52.6396562Z 
+2026-12-01T19:43:52.6499728Z test process_worker ... ok
+2026-12-01T19:43:52.6500040Z 
+2026-12-01T19:43:52.6500487Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.07s
+2026-12-01T19:43:52.6501117Z 
+2026-12-01T19:43:52.6593216Z test process_worker ... ok
+2026-12-01T19:43:52.6593538Z 
+2026-12-01T19:43:52.6593844Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.08s
+2026-12-01T19:43:52.6594282Z 
+2026-12-01T19:43:52.6662001Z ok
+2026-12-01T19:43:52.6755029Z test killed_writer_rolls_back_rows_and_index_and_reopens ... 
+2026-12-01T19:43:52.6755760Z running 1 test
+2026-12-01T19:43:52.6868987Z ok
+2026-12-01T19:43:52.6869425Z test process_worker ... ignored, child entry point; launched by the log process tests
+2026-12-01T19:43:52.6940994Z test transaction_timeout_and_dropped_append_recover ... 
+2026-12-01T19:43:52.6941552Z running 1 test
+2026-12-01T19:43:52.6992949Z 
+2026-12-01T19:43:52.6993240Z running 1 test
+2026-12-01T19:43:52.8530757Z test process_worker ... ok
+2026-12-01T19:43:52.8531224Z 
+2026-12-01T19:43:52.8531832Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.15s
+2026-12-01T19:43:52.8532723Z 
+2026-12-01T19:43:52.9117412Z ok
+2026-12-01T19:43:52.9117684Z 
+2026-12-01T19:43:52.9118276Z test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.34s
+2026-12-01T19:43:52.9118809Z 
+2026-12-01T19:43:52.9122142Z [1m[92m     Running[0m tests/multiprocess.rs (target/release/deps/multiprocess-24a3916fada1b322)
+2026-12-01T19:43:52.9135146Z 
+2026-12-01T19:43:52.9135310Z running 7 tests
+2026-12-01T19:43:53.0158804Z test deferred_writer_waits_before_first_read_and_reports_stale_snapshot ... ok
+2026-12-01T19:43:53.0160271Z test process_worker ... ignored, child entry point; launched by the multiprocess tests
+2026-12-01T19:43:53.0179420Z test queue_process_race_and_crash_recovery ... 
+2026-12-01T19:43:53.0180431Z running 1 test
+2026-12-01T19:43:53.0180924Z 
+2026-12-01T19:43:53.0181274Z running 1 test
+2026-12-01T19:43:53.0182051Z 
+2026-12-01T19:43:53.0182216Z running 1 test
+2026-12-01T19:43:53.0187439Z 
+2026-12-01T19:43:53.0187626Z running 1 test
+2026-12-01T19:43:53.0197002Z 
+2026-12-01T19:43:53.0197186Z running 1 test
+2026-12-01T19:43:53.0210056Z 
+2026-12-01T19:43:53.0210372Z running 1 test
+2026-12-01T19:43:53.0407489Z test process_worker ... ok
+2026-12-01T19:43:53.0407970Z 
+2026-12-01T19:43:53.0415909Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.02s
+2026-12-01T19:43:53.0417156Z 
+2026-12-01T19:43:53.0616462Z test process_worker ... ok
+2026-12-01T19:43:53.0616907Z 
+2026-12-01T19:43:53.0617582Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+2026-12-01T19:43:53.0618476Z 
+2026-12-01T19:43:53.0637465Z test process_worker ... ok
+2026-12-01T19:43:53.0637852Z 
+2026-12-01T19:43:53.0638458Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+2026-12-01T19:43:53.0639026Z 
+2026-12-01T19:43:53.0707756Z test process_worker ... ok
+2026-12-01T19:43:53.0708007Z 
+2026-12-01T19:43:53.0708368Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.05s
+2026-12-01T19:43:53.0708876Z 
+2026-12-01T19:43:53.1391033Z test process_worker ... ok
+2026-12-01T19:43:53.1391352Z 
+2026-12-01T19:43:53.1391787Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+2026-12-01T19:43:53.1392736Z 
+2026-12-01T19:43:53.1482544Z test process_worker ... ok
+2026-12-01T19:43:53.1482878Z 
+2026-12-01T19:43:53.1483662Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.13s
+2026-12-01T19:43:53.1484392Z 
+2026-12-01T19:43:53.1552027Z 
+2026-12-01T19:43:53.1552366Z running 1 test
+2026-12-01T19:43:53.1604081Z 
+2026-12-01T19:43:53.1604249Z running 1 test
+2026-12-01T19:43:53.2441707Z test process_worker ... ok
+2026-12-01T19:43:53.2442114Z 
+2026-12-01T19:43:53.2442677Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.08s
+2026-12-01T19:43:53.2443490Z 
+2026-12-01T19:43:53.2473018Z ok
+2026-12-01T19:43:53.2487841Z test reader_overlaps_writer_and_waiting_write_survives_crash ... 
+2026-12-01T19:43:53.2488487Z running 1 test
+2026-12-01T19:43:53.2573391Z test process_worker ... ok
+2026-12-01T19:43:53.2573708Z 
+2026-12-01T19:43:53.2574161Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s
+2026-12-01T19:43:53.2575048Z 
+2026-12-01T19:43:53.2612172Z 
+2026-12-01T19:43:53.2612576Z running 1 test
+2026-12-01T19:43:53.2665201Z 
+2026-12-01T19:43:53.2665472Z running 1 test
+2026-12-01T19:43:53.2695074Z test process_worker ... ok
+2026-12-01T19:43:53.2695428Z 
+2026-12-01T19:43:53.2695947Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+2026-12-01T19:43:53.2696677Z 
+2026-12-01T19:43:53.2718224Z 
+2026-12-01T19:43:53.2718445Z running 1 test
+2026-12-01T19:43:58.5810865Z test process_worker ... ok
+2026-12-01T19:43:58.5811278Z 
+2026-12-01T19:43:58.5811769Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 5.31s
+2026-12-01T19:43:58.5812330Z 
+2026-12-01T19:43:58.5829638Z ok
+2026-12-01T19:43:58.5850515Z test simultaneous_mixed_bootstrap_append_and_removal_account_for_each_item ... 
+2026-12-01T19:43:58.5851690Z running 1 test
+2026-12-01T19:43:58.5852117Z 
+2026-12-01T19:43:58.5852334Z running 1 test
+2026-12-01T19:43:58.5852605Z 
+2026-12-01T19:43:58.5852757Z running 1 test
+2026-12-01T19:43:58.5854374Z 
+2026-12-01T19:43:58.5854830Z running 1 test
+2026-12-01T19:43:58.6588200Z test process_worker ... ok
+2026-12-01T19:43:58.6588543Z 
+2026-12-01T19:43:58.6588989Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.07s
+2026-12-01T19:43:58.6589647Z 
+2026-12-01T19:43:58.6818334Z test process_worker ... ok
+2026-12-01T19:43:58.6818661Z 
+2026-12-01T19:43:58.6819100Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.10s
+2026-12-01T19:43:58.6819732Z 
+2026-12-01T19:43:58.7016921Z test process_worker ... ok
+2026-12-01T19:43:58.7017360Z 
+2026-12-01T19:43:58.7018028Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+2026-12-01T19:43:58.7018876Z 
+2026-12-01T19:43:58.7487822Z test process_worker ... ok
+2026-12-01T19:43:58.7488147Z 
+2026-12-01T19:43:58.7488617Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.16s
+2026-12-01T19:43:58.7489179Z 
+2026-12-01T19:43:58.7555268Z 
+2026-12-01T19:43:58.7580682Z running 1 test
+2026-12-01T19:43:58.7582781Z 
+2026-12-01T19:43:58.7583151Z running 1 test
+2026-12-01T19:43:58.7583629Z 
+2026-12-01T19:43:58.7583979Z running 1 test
+2026-12-01T19:43:58.7584382Z 
+2026-12-01T19:43:58.7584933Z running 1 test
+2026-12-01T19:43:58.7985188Z test process_worker ... ok
+2026-12-01T19:43:58.7985520Z 
+2026-12-01T19:43:58.7985968Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+2026-12-01T19:43:58.7986640Z 
+2026-12-01T19:43:58.8460480Z test process_worker ... ok
+2026-12-01T19:43:58.8460838Z 
+2026-12-01T19:43:58.8461334Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.09s
+2026-12-01T19:43:58.8461746Z 
+2026-12-01T19:43:58.8719211Z test process_worker ... ok
+2026-12-01T19:43:58.8719579Z 
+2026-12-01T19:43:58.8719875Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+2026-12-01T19:43:58.8720528Z 
+2026-12-01T19:43:58.9106157Z test process_worker ... ok
+2026-12-01T19:43:58.9106553Z 
+2026-12-01T19:43:58.9107484Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.16s
+2026-12-01T19:43:58.9108022Z 
+2026-12-01T19:43:58.9180032Z ok
+2026-12-01T19:43:58.9210293Z test simultaneous_open_and_mixed_hot_key_increments ... 
+2026-12-01T19:43:58.9211508Z running 1 test
+2026-12-01T19:43:58.9211993Z 
+2026-12-01T19:43:58.9212225Z running 1 test
+2026-12-01T19:43:58.9212462Z 
+2026-12-01T19:43:58.9212609Z running 1 test
+2026-12-01T19:43:58.9212842Z 
+2026-12-01T19:43:58.9212959Z running 1 test
+2026-12-01T19:43:58.9219982Z 
+2026-12-01T19:43:58.9220410Z running 1 test
+2026-12-01T19:43:58.9230207Z 
+2026-12-01T19:43:58.9230573Z running 1 test
+2026-12-01T19:43:58.9232922Z 
+2026-12-01T19:43:58.9233323Z running 1 test
+2026-12-01T19:43:58.9235395Z 
+2026-12-01T19:43:58.9235601Z running 1 test
+2026-12-01T19:43:58.9507722Z test process_worker ... ok
+2026-12-01T19:43:58.9509470Z 
+2026-12-01T19:43:58.9510528Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
+2026-12-01T19:43:58.9511171Z 
+2026-12-01T19:43:58.9512900Z test process_worker ... ok
+2026-12-01T19:43:58.9513202Z 
+2026-12-01T19:43:58.9513653Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
+2026-12-01T19:43:58.9514269Z 
+2026-12-01T19:43:58.9517735Z test process_worker ... ok
+2026-12-01T19:43:58.9518058Z 
+2026-12-01T19:43:58.9518709Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
+2026-12-01T19:43:58.9519579Z 
+2026-12-01T19:43:58.9554255Z test process_worker ... ok
+2026-12-01T19:43:58.9554738Z 
+2026-12-01T19:43:58.9555174Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+2026-12-01T19:43:58.9555836Z 
+2026-12-01T19:43:58.9556765Z test process_worker ... ok
+2026-12-01T19:43:58.9557043Z 
+2026-12-01T19:43:58.9557463Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
+2026-12-01T19:43:58.9558161Z 
+2026-12-01T19:43:58.9582355Z test process_worker ... ok
+2026-12-01T19:43:58.9582650Z 
+2026-12-01T19:43:58.9583108Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+2026-12-01T19:43:58.9583757Z 
+2026-12-01T19:43:58.9627693Z test process_worker ... ok
+2026-12-01T19:43:58.9628007Z 
+2026-12-01T19:43:58.9628483Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+2026-12-01T19:43:58.9629175Z 
+2026-12-01T19:43:58.9651472Z test process_worker ... ok
+2026-12-01T19:43:58.9651790Z 
+2026-12-01T19:43:58.9652234Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+2026-12-01T19:43:58.9652889Z 
+2026-12-01T19:43:58.9720261Z 
+2026-12-01T19:43:58.9720722Z running 1 test
+2026-12-01T19:43:58.9721154Z 
+2026-12-01T19:43:58.9721501Z running 1 test
+2026-12-01T19:43:58.9722561Z 
+2026-12-01T19:43:58.9722759Z running 1 test
+2026-12-01T19:43:58.9730976Z 
+2026-12-01T19:43:58.9731183Z running 1 test
+2026-12-01T19:43:58.9738610Z 
+2026-12-01T19:43:58.9739057Z running 1 test
+2026-12-01T19:43:58.9748736Z 
+2026-12-01T19:43:58.9749175Z running 1 test
+2026-12-01T19:43:58.9750270Z 
+2026-12-01T19:43:58.9750414Z running 1 test
+2026-12-01T19:43:58.9764333Z 
+2026-12-01T19:43:58.9764836Z running 1 test
+2026-12-01T19:43:59.0017153Z test process_worker ... ok
+2026-12-01T19:43:59.0017508Z 
+2026-12-01T19:43:59.0018099Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
+2026-12-01T19:43:59.0018776Z 
+2026-12-01T19:43:59.0138775Z test process_worker ... ok
+2026-12-01T19:43:59.0139123Z 
+2026-12-01T19:43:59.0139406Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+2026-12-01T19:43:59.0139784Z 
+2026-12-01T19:43:59.0175647Z test process_worker ... ok
+2026-12-01T19:43:59.0175976Z 
+2026-12-01T19:43:59.0176457Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+2026-12-01T19:43:59.0177452Z 
+2026-12-01T19:43:59.0337910Z test process_worker ... ok
+2026-12-01T19:43:59.0338515Z 
+2026-12-01T19:43:59.0339344Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.06s
+2026-12-01T19:43:59.0340139Z 
+2026-12-01T19:43:59.0365894Z test process_worker ... ok
+2026-12-01T19:43:59.0366222Z 
+2026-12-01T19:43:59.0366696Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.06s
+2026-12-01T19:43:59.0367364Z 
+2026-12-01T19:43:59.0375771Z test process_worker ... ok
+2026-12-01T19:43:59.0376356Z 
+2026-12-01T19:43:59.0377127Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.06s
+2026-12-01T19:43:59.0377826Z 
+2026-12-01T19:43:59.0421946Z test process_worker ... ok
+2026-12-01T19:43:59.0422177Z 
+2026-12-01T19:43:59.0422453Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.07s
+2026-12-01T19:43:59.0422838Z 
+2026-12-01T19:43:59.0503867Z test process_worker ... ok
+2026-12-01T19:43:59.0504230Z 
+2026-12-01T19:43:59.0504924Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.07s
+2026-12-01T19:43:59.0505487Z 
+2026-12-01T19:43:59.0530639Z ok
+2026-12-01T19:43:59.2197401Z test standalone_deadline_and_expiry_cleanup_under_contention ... ok
+2026-12-01T19:43:59.2197875Z 
+2026-12-01T19:43:59.2198252Z test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.31s
+2026-12-01T19:43:59.2198808Z 
+2026-12-01T19:43:59.2201981Z [1m[92m     Running[0m tests/native.rs (target/release/deps/native-9e40c8152711aac8)
+2026-12-01T19:43:59.2215699Z 
+2026-12-01T19:43:59.2215914Z running 1 test
+2026-12-01T19:43:59.2270053Z test public_dictionary_contract ... ok
+2026-12-01T19:43:59.2270524Z 
+2026-12-01T19:43:59.2271103Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+2026-12-01T19:43:59.2271662Z 
+2026-12-01T19:43:59.2273124Z [1m[92m     Running[0m tests/queue.rs (target/release/deps/queue-fac8917d2b15b1ba)
+2026-12-01T19:43:59.2285959Z 
+2026-12-01T19:43:59.2286144Z running 7 tests
+2026-12-01T19:43:59.2367762Z test a_failed_write_releases_the_connection_before_the_next_call ... ok
+2026-12-01T19:43:59.2486816Z test atomic_scopes_and_sql_errors ... ok
+2026-12-01T19:43:59.2644713Z test existing_database_repairs_missing_index_and_rejects_wrong_schema ... ok
+2026-12-01T19:43:59.2645746Z test installed_25_queue_files_both_directions ... ignored, requires the independently installed beaver-db 2.5.0 reference
+2026-12-01T19:43:59.2724386Z test nonfinite_sqlite_fields_stay_on_the_native_raw_path ... ok
+2026-12-01T19:43:59.2827505Z test snapshots_order_codec_and_exchange ... ok
+2026-12-01T19:43:59.5176069Z test waiting_and_deadline_under_writer_contention ... ok
+2026-12-01T19:43:59.5176472Z 
+2026-12-01T19:43:59.5176827Z test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.29s
+2026-12-01T19:43:59.5177380Z 
+75 suites, 635 passed, 0 failed, 19 ignored

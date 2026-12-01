@@ -309,9 +309,9 @@ The first instrumented run on the merged sources left ten `events.rs` lines and
 six branch outcomes uncovered; each now has a named test in
 `src/events_coverage_tests.rs` or `tests/events_lifecycle.rs`, and the channel's
 unreachable `BusClosed`/`SessionClosed` arm in `next()` is removed rather than
-left unmetered. The gate then measured **9,020/9,020 lines and 1,376/1,376
-branches over 32 modules** at `ab645ec`; `events.rs` is **369/369 lines and
-44/44 branches** on the native lane. The native lane misses four lines and two
+left unmetered. The gate then measured **9,035/9,035 lines and 1,374/1,374
+branches over 32 modules** at `f0f2f9c`; `events.rs` is **384/384 lines and
+42/42 branches** on the native lane. The native lane misses four lines and two
 branch outcomes in other modules, all hit by the WASM lane, so the union is
 100%. The pin, `evidence/channel_coverage.txt` and the contract page were
 re-rolled from that run, not derived. The contract surface counts were re-rolled
