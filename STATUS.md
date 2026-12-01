@@ -81,13 +81,14 @@ modules, the two channel modules and `events.rs`. Native covers `graph.rs`
 and `graph_schema.rs` **53/53 lines and 12/12 branches**. The lock slice adds
 `lock.rs` **303/303 lines and 40/40 branches** and `lock_schema.rs` **54/54
 lines and 12/12 branches**, on both lanes: the WASM probe creates, excludes and
-releases a lock. The native plus Node WASM union pin is **8,728/8,728 lines and
-1,334/1,334 branches** in `coverage/log_core.sh` and `coverage/README.md`,
-measured on the events slice sources at `b3a2c27` on 2026-12-01. The channel slice adds
+releases a lock. The native plus Node WASM union pin is **9,020/9,020 lines and
+1,376/1,376 branches** in `coverage/log_core.sh` and `coverage/README.md`,
+measured on the merged events core and lifecycle sources at `ab645ec` on
+2026-12-01. The channel slice adds
 `channel.rs` **277/277 lines and 26/26 branches** and `channel_schema.rs`
 **59/59 lines and 12/12 branches**, on both lanes: the WASM probe publishes,
-reads, clears and waits on a channel. The events slice adds `events.rs`
-**78/78 lines and 2/2 branches** on the native lane. A WASM build can keep a
+reads, clears and waits on a channel. The events core and lifecycle add
+`events.rs` **369/369 lines and 44/44 branches** on the native lane. A WASM build can keep a
 non-dummy coverage record for
 an unused inline function while dropping its counter array and its
 `__llvm_prf_names` entry, which made `llvm-cov` 22.1.2 reject the whole object

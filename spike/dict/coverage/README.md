@@ -47,23 +47,25 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The union gate pins 8,728/8,728 executable lines and 1,334/1,334 branch
+The union gate pins 9,020/9,020 executable lines and 1,376/1,376 branch
 outcomes across all shared modules, the vector graph and its schema, the sketch
 value, manager and schema, the lock manager and schema, the channel manager and
 schema and the events manager included. The pin is the measured union of the
-native and Node WASM lanes on the events slice sources at `b3a2c27` on
-2026-12-01: native 8,697/8,701 lines and 1,332/1,334 branches, the WASM lane's
+native and Node WASM lanes on the events core plus lifecycle sources at
+`ab645ec` on 2026-12-01: native 8,989/8,993 lines and 1,374/1,376 branches, the
+WASM lane's
 additional executable rows, and its coverage of the four native line misses and
 two branch misses. The WASM probe creates, excludes and releases a lock and
 publishes, reads, clears and waits on a channel, so both modules are measured
 on both lanes rather than only natively. `channel.rs` is 277/277 lines and
 26/26 branches, `channel_schema.rs` is 59/59 and 12/12, combined across the
-lanes, and `events.rs` is 78/78 lines and 2/2 branches on the native lane.
+lanes, and `events.rs` is 369/369 lines and 44/44 branches on the native
+lane.
 A WASM build can emit a non-dummy coverage record for an
 unused inline function while omitting both its counter array and its
 `__llvm_prf_names` entry; `llvm-cov` 22.1.2 then refuses the whole object with
 `malformed instrumentation profile data: function name is empty`. The head
-build at `b3a2c27` emitted 3,528 coverage records and had none to drop; the
+channel build at `b3a2c27` emitted 3,528 coverage records and had none to drop; the
 earlier graph tree at `229b268` had 13 (all in `log.rs`). `wasm_profile.py prune` drops
 only records that name neither a counter array nor a profile name before
 export, leaves every counted record in place, and the exact union total fails

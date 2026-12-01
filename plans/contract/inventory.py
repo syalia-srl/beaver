@@ -98,9 +98,9 @@ EXPECTED_PLANNED = 257
 # The page's current status claims are read from the committed evidence, then
 # asserted here, so a stale number in prose cannot pass as a measured result.
 EVIDENCE = CONTRACT / "evidence"
-EXPECTED_CARGO_LIB = {"suites": 1, "passed": 413, "failed": 0, "ignored": 1}
-EXPECTED_CARGO_TESTS = {"suites": 74, "passed": 600, "failed": 0, "ignored": 19}
-EXPECTED_SHARED = {"lines": 8728, "branches": 1334, "modules": 32}
+EXPECTED_CARGO_LIB = {"suites": 1, "passed": 428, "failed": 0, "ignored": 1}
+EXPECTED_CARGO_TESTS = {"suites": 75, "passed": 633, "failed": 0, "ignored": 19}
+EXPECTED_SHARED = {"lines": 9020, "branches": 1376, "modules": 32}
 
 # Decisions C14 and C2 partition the 52 undecorated 2.5 operations. The page
 # prints these totals in prose, so they are derived and checked here too.

@@ -1,24 +1,25 @@
 beaver shared core: native + Node WASM union gate
-head: b3a2c27 (events slice sources)
+head: ab645ec (events core merged with the lifecycle sources)
 run: coverage/log_core.sh on fresh lanes, Core coverage workflow, 2026-12-01
 modules: 32
-pin: 8728/8728 lines, 1334/1334 branches
-native lane: 8697/8701 lines, 1332/1334 branches
-wasm-probe lane: 4475/8468 lines, 488/1282 branches
-combined: 8728/8728 lines, 1334/1334 branches
-events.rs: combined 78/78 lines, 2/2 branches (native lane)
+pin: 9020/9020 lines, 1376/1376 branches
+native lane: 8989/8993 lines, 1374/1376 branches
+wasm-probe lane: 4475/8760 lines, 487/1324 branches
+combined: 9020/9020 lines, 1376/1376 branches
+events.rs: combined 369/369 lines, 44/44 branches (native lane)
 channel.rs: combined 277/277 lines, 26/26 branches
 channel_schema.rs: combined 59/59 lines, 12/12 branches
-native misses: dictionary.rs:149, lib.rs:512, operation.rs:16, operation.rs:66;
-dictionary.rs:224 false, lib.rs:511 true. The WASM lane hits all six and
+native misses: dictionary.rs:149, lib.rs:516, operation.rs:16, operation.rs:66;
+dictionary.rs:224 false, lib.rs:515 true. The WASM lane hits all six and
 contributes the rows the native lane does not instantiate, so the union is 100%.
 audit: the gate TSVs were recomputed independently from the two lane LCOV files
 and from check/native.json plus check/wasm-probe.json; both unions match.
-note: the earlier 8736 pin was an extrapolation (8650 + 86) and is wrong. The
-measured events.rs module has 78 executable lines, not 86, so the measured union
-is 8728. This file replaces the PARTIAL placeholder and the derivation.
+note: the earlier 8728 pin was the pre-lifecycle events-slice measurement. The
+lifecycle sources grew events.rs to 369 executable lines, removed one
+unreachable channel-close arm, and the measured union is 9020 lines and 1376
+branch outcomes. A pin is only ever the measured union, never a derivation.
 toolchain: rustc 1.96.0 (ac68faa20 2026-05-25), LLVM 22.1.2-rust-1.96.0-stable,
 wasm-bindgen 0.2.130, Node 22, clang 18.1.3, wasm32-unknown-unknown; installed
 reference Beaver 2.5.0 in an isolated venv.
-result: PASS (full union, no misses; the gate and its negative controls are green
-in the Core coverage workflow)
+result: PASS (full union, no misses; the gate and its negative controls run in
+the Core coverage workflow)

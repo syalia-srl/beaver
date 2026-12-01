@@ -302,14 +302,17 @@ then `insert`, `list.insert(past_end, x)` emits `push` then `insert`,
 One rule from this slice does bind it: the manager bus stays untyped, because
 mutation payloads are metadata and not the manager's value model. See §5.
 
-## 9. Verification handoff
+## 9. Verification on the integrated branch
 
-The events coverage measured for #85 (`86/86` lines, `2/2` branches on
-`b3a2c27`) does not include this slice. `src/events.rs` grew by the callback
-lifecycle, `lib.rs` gained the bus cache and `Error::BusClosed`, and the wheel
-gained the closed policy and the untyped manager bus. The combined gate must
-re-run the instrumented native and WASM lane (`coverage/log_core.sh`) on the
-integrated branch and re-roll the shared-core pin; this branch does not claim a
-combined coverage number. The lifecycle tests in `tests/events_lifecycle.rs`
-run without instrumented builds, and the contract surface counts were re-rolled
-(`EXPECTED_RUST`: 173 manager / 31 factory / 44 helper / 1 free, 249 total).
+The first instrumented run on the merged sources left ten `events.rs` lines and
+six branch outcomes uncovered; each now has a named test in
+`src/events_coverage_tests.rs` or `tests/events_lifecycle.rs`, and the channel's
+unreachable `BusClosed`/`SessionClosed` arm in `next()` is removed rather than
+left unmetered. The gate then measured **9,020/9,020 lines and 1,376/1,376
+branches over 32 modules** at `ab645ec`; `events.rs` is **369/369 lines and
+44/44 branches** on the native lane. The native lane misses four lines and two
+branch outcomes in other modules, all hit by the WASM lane, so the union is
+100%. The pin, `evidence/channel_coverage.txt` and the contract page were
+re-rolled from that run, not derived. The contract surface counts were re-rolled
+too (`EXPECTED_RUST`: 174 manager / 31 factory / 44 helper / 1 free, 250 total,
+after `attach_async`).
