@@ -68,7 +68,7 @@ table omitted:
 | graph | `unlink` present or missing | `unlink` | `{source, target, label}` |
 | channel | `publish` | `publish` | `{"payload": payload}` |
 | channel | `clear` | `clear` | `{}` |
-| all five batch scopes | `batched()` flush | none | — |
+| the five data batch scopes | `batched()` flush | none | — |
 
 Three facts the old table did not state:
 
@@ -81,8 +81,9 @@ Three facts the old table did not state:
   publishes nothing. `docs.drop(Document)` carries `str(document)`, not its id.
 
 Failed calls publish nothing because the decorator emits after the method
-returns. Batch scopes bypass the decorated methods and publish nothing even
-though the same `set`/`push`/`put`/`log`/`index` would. A mutation with no bus
+returns. The five data batch scopes (dict, list, blob, log, docs) bypass the decorated
+methods and publish nothing even though the same `set`/`push`/`put`/`log`/
+`index` would; sketch has no mutation event in 2.5. A mutation with no bus
 writes no row; a bus opened without any callback does write rows.
 
 ## 3. What ships
