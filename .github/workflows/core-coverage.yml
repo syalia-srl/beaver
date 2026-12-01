@@ -165,22 +165,30 @@ jobs:
             "$RUNNER_TEMP/events-native.db" | tee "$RUNNER_TEMP/events.jsonl"
       - name: Install the 2.5 and 3.0 wheels for the wheel comparison
         run: |
-          uv venv "$RUNNER_TEMP/beaver25" --python "${{ env.REFERENCE_PYTHON_VERSION }}"
-          VIRTUAL_ENV="$RUNNER_TEMP/beaver25" uv pip install --no-cache \
-            "${{ env.REFERENCE_BEAVER }}"
+          ls -lR "$RUNNER_TEMP/dist"
+          wheel=$(find "$RUNNER_TEMP/dist" -name '*.whl' -print -quit)
+          test -n "$wheel"
+          echo "WHEEL=$wheel" >> "$GITHUB_ENV"
+          uv venv --seed "$RUNNER_TEMP/beaver25" \
+            --python "${{ env.REFERENCE_PYTHON_VERSION }}"
+          "$RUNNER_TEMP/beaver25/bin/python" -m pip download --no-deps \
+            --only-binary=:all: --dest "$RUNNER_TEMP/dist25" "beaver-db==2.5.0"
+          wheel25=$(find "$RUNNER_TEMP/dist25" -name '*.whl' -print -quit)
+          test -n "$wheel25"
+          echo "WHEEL25=$wheel25" >> "$GITHUB_ENV"
+          VIRTUAL_ENV="$RUNNER_TEMP/beaver25" uv pip install --no-cache "$wheel25"
           uv venv "$RUNNER_TEMP/beaver30" --python "${{ env.REFERENCE_PYTHON_VERSION }}"
-          VIRTUAL_ENV="$RUNNER_TEMP/beaver30" uv pip install --no-cache \
-            "$RUNNER_TEMP"/dist/*.whl
+          VIRTUAL_ENV="$RUNNER_TEMP/beaver30" uv pip install --no-cache "$wheel"
       - name: 3.0 wheel benchmark
         run: |
           "$RUNNER_TEMP/beaver30/bin/python" benchmarks/events_python.py \
             beaver_spike 0.1.0 "$RUNNER_TEMP/events-30.db" 2000 \
-            "$RUNNER_TEMP"/dist/*.whl | tee -a "$RUNNER_TEMP/events.jsonl"
+            "$WHEEL" | tee -a "$RUNNER_TEMP/events.jsonl"
       - name: 2.5 wheel benchmark
         run: |
           "$RUNNER_TEMP/beaver25/bin/python" benchmarks/events_python.py \
             beaver 2.5.0 "$RUNNER_TEMP/events-25.db" 2000 \
-            "$RUNNER_TEMP"/dist/*.whl | tee -a "$RUNNER_TEMP/events.jsonl"
+            "$WHEEL25" | tee -a "$RUNNER_TEMP/events.jsonl"
       - name: Upload the benchmark
         if: always()
         uses: actions/upload-artifact@v4

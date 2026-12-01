@@ -359,8 +359,8 @@ impl Events {
 
     /// The driver that delivers rows to the registered callbacks. It is a
     /// plain future: spawn it once on the caller's runtime and keep an
-    /// [`Events`] handle alive; it returns `Ok(())` after `close`, after the
-    /// last handle drops, or when the channel ends. Dropping the future
+    /// [`Events`] handle alive; it returns `Ok(())` after `close` or after the
+    /// last handle drops, and a read failure is reported and returned. Dropping the future
     /// before it returns (a cancelled task) closes the bus instead of leaving
     /// its subscription registered. A second driver on one bus is refused.
     pub fn dispatch(&self) -> impl Future<Output = Result<()>> + Send + 'static {
@@ -557,7 +557,6 @@ async fn run(bus: Weak<Bus>) -> Result<()> {
         };
         let record = match stream.next().await {
             Ok(record) => record,
-            Err(Error::BusClosed) | Err(Error::SessionClosed) => return Ok(()),
             Err(Error::Invalid(message)) => {
                 // A closed subscription and a malformed row share `Invalid`.
                 // The bus's own flag tells them apart; a malformed row is

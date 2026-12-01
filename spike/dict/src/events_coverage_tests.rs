@@ -455,6 +455,143 @@ async fn a_second_driver_is_refused_and_cancelling_one_closes_the_bus() {
 }
 
 #[tokio::test]
+async fn removing_an_unknown_registration_is_a_no_op() {
+    let db = open("remove-absent").await;
+    let events = db.events("remove-absent").unwrap();
+    events.bus.remove("never-registered", 7);
+    assert_eq!(events.failures(), 0);
+    events.close();
+}
+
+#[tokio::test]
+async fn dropping_a_driver_after_its_bus_is_gone_is_safe() {
+    let db = open("driver-gone").await;
+    let events = db.events("driver-gone").unwrap();
+    let weak = Arc::downgrade(&events.bus);
+    drop(events);
+    drop(Driver { bus: weak });
+}
+
+#[tokio::test]
+async fn a_callback_that_closes_the_bus_stops_the_loop_at_its_next_turn() {
+    let db = open("top-close").await;
+    let events = db.events("top-close").unwrap();
+    let weak = Arc::downgrade(&events.bus);
+    events
+        .attach("go", move |_| {
+            if let Some(bus) = weak.upgrade() {
+                bus.closed.store(true, Ordering::Release);
+                if let Some(stream) = bus.stream.get() {
+                    stream.close();
+                }
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let running = tokio::spawn(events.dispatch());
+    events.emit("go", &1).await.unwrap();
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), running)
+        .await
+        .expect("the driver did not notice the closed bus")
+        .unwrap();
+    assert!(outcome.is_ok());
+    assert!(events.is_closed());
+}
+
+#[tokio::test]
+async fn closing_the_bus_while_the_driver_waits_to_subscribe_returns_ok() {
+    let db = open("start-close").await;
+    let events = db.events("start-close").unwrap();
+    // Hold the subscription latch so the driver passes the loop's open check
+    // and then blocks before its own open check can see the close.
+    let latch = events.bus.starting.lock().await;
+    let running = tokio::spawn(events.dispatch());
+    while !events.bus.dispatching.load(Ordering::Acquire) {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    events.close();
+    drop(latch);
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), running)
+        .await
+        .expect("the driver hung while waiting to subscribe")
+        .unwrap();
+    assert!(outcome.is_ok());
+}
+
+#[tokio::test]
+async fn a_panicking_callback_with_a_string_payload_is_reported() {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    let db = open("string-panic").await;
+    let events = db.events("string-panic").unwrap();
+    let messages: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = messages.clone();
+    events.set_failure_handler(move |failure| sink.lock().unwrap().push(failure.to_string()));
+    events
+        .attach("go", |_| {
+            std::panic::panic_any(String::from("owned boom"));
+        })
+        .await
+        .unwrap();
+
+    let running = tokio::spawn(events.dispatch());
+    events.emit("go", &1).await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while messages.lock().unwrap().is_empty() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(
+        messages
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|m| m.contains("owned boom")),
+        "{:?}",
+        messages.lock().unwrap()
+    );
+    events.close();
+    running.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_damaged_pubsub_table_is_reported_and_stops_the_driver() {
+    use std::time::Duration;
+
+    let directory =
+        std::env::temp_dir().join(format!("beaver-events-damaged-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&directory);
+    let path = directory.to_string_lossy().into_owned();
+    let db = Database::open(path.clone()).await.unwrap();
+    let events = db.events("damaged").unwrap();
+    events.attach("go", |_| Ok(())).await.unwrap();
+    let running = tokio::spawn(events.dispatch());
+    while events.bus.stream.get().is_none() {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    // A damaged side table must stop the bus loudly instead of spinning.
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection
+        .busy_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    connection
+        .execute_batch("DROP TABLE __beaver_pubsub_log__")
+        .unwrap();
+
+    let outcome = tokio::time::timeout(Duration::from_secs(5), running)
+        .await
+        .expect("the driver kept polling a damaged table")
+        .unwrap();
+    assert!(outcome.is_err());
+    assert!(events.failures() >= 1);
+}
+
+#[tokio::test]
 async fn payload_as_decodes_and_reports_a_mismatch() {
     #[derive(serde::Deserialize, Debug, PartialEq)]
     struct User {

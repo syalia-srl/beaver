@@ -773,6 +773,60 @@ async fn a_second_driver_is_refused_and_cancelling_one_closes_the_bus() {
 }
 
 #[tokio::test]
+async fn off_after_the_last_handle_dropped_is_a_no_op() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("off-gone.db")).await;
+    let events = db.events("off-gone").unwrap();
+    let handler = events.attach("go", |_| Ok(())).await.unwrap();
+
+    // The handler holds only a weak reference, so it cannot resurrect a bus
+    // whose last handle is gone; `off` still reports the handler closed.
+    drop(events);
+    handler.off();
+    handler.off();
+    assert!(handler.is_closed());
+}
+
+#[tokio::test]
+async fn dropping_the_last_handle_while_a_callback_runs_stops_the_driver() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("drop-mid.db")).await;
+    let events = db.events("drop-mid").unwrap();
+    let entered = Arc::new(tokio::sync::Semaphore::new(0));
+    let release = Arc::new(tokio::sync::Semaphore::new(0));
+
+    let inside = entered.clone();
+    let resume = release.clone();
+    events
+        .attach_async("go", move |_| {
+            let inside = inside.clone();
+            let resume = resume.clone();
+            async move {
+                inside.add_permits(1);
+                let _permit = resume.acquire().await.unwrap();
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+
+    let running = driver(&events);
+    events.emit("go", &1).await.unwrap();
+    let permit = entered.acquire().await.unwrap();
+    permit.forget();
+
+    // The driver still holds the bus for this dispatch; dropping the last
+    // handle must stop it on the next turn instead of waiting for a row.
+    drop(events);
+    release.add_permits(1);
+    tokio::time::timeout(Duration::from_secs(5), running)
+        .await
+        .expect("the driver outlived its last handle")
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
 async fn dropping_the_last_handle_stops_the_driver_and_releases_the_subscription() {
     let directory = tempdir().unwrap();
     let db = open(&directory.path().join("drop.db")).await;
