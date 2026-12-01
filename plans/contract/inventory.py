@@ -73,8 +73,8 @@ EXPECTED_CLI = 35
 EXPECTED_ROWS = 452
 # The 3.0 wheel is counted from the executed probe, not from prose. The wheel
 # total must reconcile with the 2.5 manifest: total = 103 - absent + new.
-EXPECTED_PY30_TOTAL = 105
-EXPECTED_PY30_ABSENT = 13
+EXPECTED_PY30_TOTAL = 109
+EXPECTED_PY30_ABSENT = 9
 EXPECTED_PY30_NEW = 15
 EXPECTED_PY30_PER_MANAGER = {
     "dict": 14,
@@ -87,7 +87,7 @@ EXPECTED_PY30_PER_MANAGER = {
     "sketch": 12,
     "graph": 9,
     "channel": 0,
-    "lock": 0,
+    "lock": 4,
     "events": 0,
 }
 # The status split is asserted, so a status change cannot silently pass.
@@ -113,12 +113,12 @@ EXPECTED_JS_SYMBOL_ITERATORS = 3
 # Rust: public (bare ``pub``) functions only. Scope is the nearest top-level
 # impl block; cfg-gated functions are counted in their own column.
 EXPECTED_RUST = {
-    "manager": 146,
-    "factory": 23,
+    "manager": 152,
+    "factory": 27,
     "helper": 33,
     "free": 0,
     "nested": 0,
-    "total": 202,
+    "total": 212,
     "cfg": 2,
 }
 
@@ -351,6 +351,7 @@ RUST_FILES = {
     "vectors": "src/vectors.rs",
     "sketch": "src/sketch.rs",
     "graph": "src/graph.rs",
+    "lock": "src/lock.rs",
 }
 RUST_MANAGERS = {
     "Dictionary",
@@ -362,6 +363,7 @@ RUST_MANAGERS = {
     "Vectors",
     "Sketch",
     "Graph",
+    "Lock",
 }
 RUST_IMPL_RE = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?impl(?:\s*<[^>]*>)?\s+"
@@ -1341,6 +1343,20 @@ def _page_rows(page: str) -> list[dict]:
     return rows
 
 
+def _published_mismatches(published: dict, want: dict) -> list[str]:
+    """Name the keys that differ without hashing nested dictionaries.
+
+    The surface and wheel blocks carry ``rust`` and ``per_manager`` mappings,
+    so ``set(items())`` would raise ``TypeError`` on a real drift instead of
+    printing the diagnostic.
+    """
+    return [
+        f"{key}: page={published.get(key)!r} manifest={want.get(key)!r}"
+        for key in sorted(set(published) | set(want))
+        if published.get(key) != want.get(key)
+    ][:10]
+
+
 def check_html(data: dict, page: str) -> list[str]:
     found = _page_rows(page)
     expected = {row["id"]: row for row in data["rows"]}
@@ -1395,7 +1411,7 @@ def check_html(data: dict, page: str) -> list[str]:
             if published != data["counts"]:
                 problems.append(
                     "surface-counts differ from the manifest: "
-                    f"{sorted(set(published.items()) ^ set(data['counts'].items()))[:10]}"
+                    f"{_published_mismatches(published, data['counts'])}"
                 )
     wheel_match = re.search(
         r'<div[^>]*id="wheel-counts"[^>]*data-counts="([^"]*)"', page
@@ -1420,7 +1436,7 @@ def check_html(data: dict, page: str) -> list[str]:
             if published != want:
                 problems.append(
                     "wheel-counts differ from the manifest and probe: "
-                    f"{sorted(set(published.items()) ^ set(want.items()))[:10]}"
+                    f"{_published_mismatches(published, want)}"
                 )
     return problems
 

@@ -13,6 +13,8 @@ mod graph_schema;
 mod json;
 mod list;
 mod list_schema;
+mod lock;
+mod lock_schema;
 mod log;
 mod log_schema;
 mod operation;
@@ -34,6 +36,7 @@ pub use format::{Format, LoadStrategy, StagedOutput};
 pub use graph::{Edge, Graph};
 pub use json::{deserialize_json_value, parse_json, parse_json_slice, parse_list_json};
 pub use list::{List, ListBatch, ListSlice};
+pub use lock::{Lock, LockOptions};
 pub use log::{
     CancelToken, FieldIndex, Filter, Log, LogCursor, LogItem, LogRange, Operator, Order, QueryPlan,
 };
@@ -634,6 +637,7 @@ fn initialize(connection: &Connection, write: bool) -> Result<bool> {
         || !log_schema::initialize(&transaction, write)?
         || !blob_schema::initialize(&transaction, write)?
         || !graph_schema::initialize(&transaction, write)?
+        || !lock_schema::initialize(&transaction, write)?
         || !docs_schema::initialize(&transaction, write)?
         || !vectors_schema::initialize(&transaction, write)?
         || !sketch_schema::initialize(&transaction, write)?
@@ -706,6 +710,12 @@ impl Session {
             db,
             journal: Arc::new(sketch_db::SketchJournal::new()),
         }
+    }
+
+    /// Whether this scope currently holds an open SQLite transaction.
+    pub async fn in_transaction(&self) -> Result<bool> {
+        self.run(|connection, _| Ok(!connection.is_autocommit()))
+            .await
     }
 
     /// A 2.5-style reentrant scope. Only the root can commit or roll back.

@@ -1,0 +1,4 @@
+{"cargo": "cargo 1.96.0 (30a34c682 2026-05-25)", "cpu": "Intel Xeon Processor (Skylake, IBRS, no TSX)", "date": "2026-12-01", "engine": "native", "host": "vps", "kind": "environment", "nproc": 4, "operations": 2000, "profile": "release", "rounds": 1, "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)", "source_sha": "229b268a41ad814edafb00e3ad498d9a18b16c00", "sqlite": "3.45.1", "waits": 200}
+{"engine":"native","profile":"release","case":"acquire-release","operations":2000,"ops_s":1724.0,"p50_us":478.025,"p95_us":971.8040000000001}
+{"engine":"native","profile":"release","case":"acquire-release-tx","operations":2000,"ops_s":3564.0,"p50_us":240.68599999999998,"p95_us":583.306}
+{"engine":"native","profile":"release","case":"wait-for-holder","operations":200,"ops_s":265.0,"p50_us":2762.605,"p95_us":3883.205}

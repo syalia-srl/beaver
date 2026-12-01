@@ -1,0 +1,22 @@
+# lock.rs and lock_schema.rs, native lane (2026-12-01)
+lines	native	combined
+lock.rs	209/209	209/209
+lock_schema.rs	54/54	54/54
+Total	263/263	263/263
+
+branches	native	combined
+lock.rs	28/28	28/28
+lock_schema.rs	12/12	12/12
+Total	40/40	40/40
+
+# All shared sources, native lane
+lines	8179/8183
+branches	1277/1280
+# The four missed lines and three branch outcomes are WASM-only paths:
+# dictionary.rs:149, lib.rs:498, operation.rs:16, operation.rs:66;
+# dictionary.rs:224, lib.rs:497, lib.rs:640.
+# WASM lane: blocked on this host. llvm-cov 22.1.2 reports
+# "malformed instrumentation profile data: function name is empty" while
+# loading coverage.wasm; the same command fails on the unmodified 229b268
+# graph worktree. The union pin keeps the last green lane's 24 WASM-only rows:
+# 8,207/8,207 lines and 1,280/1,280 branches.

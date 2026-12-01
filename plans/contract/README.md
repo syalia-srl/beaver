@@ -24,9 +24,13 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 | `run_evidence.sh` | Re-runs every lane and writes sanitized files to `evidence/`. `set -euo pipefail`; measures the loaded FastAPI/Starlette pair against `uv.lock`, validates the export JSON and its exit code, and pins the cargo suite summaries. |
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
-`coverage/log_core.sh` now includes the graph modules, and
-`evidence/graph_coverage.txt` records the 7,934/7,934 line and 1,238/1,238
-branch union.
+`coverage/log_core.sh` now includes the graph and lock modules, and
+`evidence/lock_coverage.txt` records the lock slice's 263/263 native lines and
+40/40 branches. The union pin is 8,207/8,207 lines and 1,280/1,280 branches.
+On 2026-12-01 the WASM lane could not be exported on the evidence host:
+`llvm-cov` 22.1.2 reports `malformed instrumentation profile data: function
+name is empty`, and the same command fails on the unmodified 229b268 graph
+worktree. The pin keeps the 24 WASM-only rows of the last green lane.
 
 ## Reproduce
 

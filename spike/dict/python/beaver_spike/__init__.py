@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from ._streams import _ImportReader
 from .graphs import AsyncBeaverGraph, Edge
+from .locks import AsyncBeaverLock
 from .blobs import AsyncBeaverBlob, AsyncBlobBatch, BlobItem
 from .sketches import AsyncBeaverSketch
 from .vectors import AsyncBeaverVectors, VectorHit
@@ -47,6 +48,7 @@ __all__ = [
     "AsyncBeaverQueue",
     "AsyncBeaverBlob",
     "AsyncBeaverGraph",
+    "AsyncBeaverLock",
     "AsyncBeaverSketch",
     "Edge",
     "AsyncBlobBatch",
@@ -153,6 +155,15 @@ class AsyncBeaverDB:
         self, name: str, model: type[T] | None = None
     ) -> AsyncBeaverGraph[T]:
         return AsyncBeaverGraph(name, self, model)
+
+    def lock(
+        self,
+        name: str,
+        timeout: float | None = None,
+        lock_ttl: float = 60.0,
+        poll_interval: float = 0.1,
+    ) -> AsyncBeaverLock:
+        return AsyncBeaverLock(name, self, timeout, lock_ttl, poll_interval)
 
     def docs[T: BaseModel](
         self, name: str, model: type[T] | None = None

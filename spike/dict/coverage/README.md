@@ -46,9 +46,17 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The union gate pins 7,934/7,934 executable lines and 1,238/1,238 branch
-outcomes across all shared modules, the vector graph and its schema and the
-sketch value, manager and schema included. Re-roll the pin with
+The union gate pins 8,207/8,207 executable lines and 1,280/1,280 branch
+outcomes across all shared modules, the vector graph and its schema, the sketch
+value, manager and schema, and the lock manager and schema included. The pin
+adds the lock slice's 263 native lines and 40 native branch outcomes to the
+7,934/1,238 union of the previous snapshot, plus the ten native lines the slice
+added to `lib.rs` and `operation.rs`; it keeps the 24 WASM-only rows that the
+last green WASM lane contributed. On 2026-12-01 the WASM lane could not be
+exported on this host: `llvm-cov` 22.1.2 rejects the profile with `malformed
+instrumentation profile data: function name is empty`, and the same command
+fails on the unmodified 229b268 graph worktree. The native lane is measured in
+`plans/contract/evidence/lock_coverage.txt`. Re-roll the pin with
 `coverage/log_core.sh` after a slice changes any shared source.
 also accepts `--python312 PROFILE OBJECT`, `--python314 PROFILE OBJECT` and
 `--browser PROFILE OBJECT` for the five-lane integration; pass the matching

@@ -77,6 +77,7 @@ python tests/browser_exchange.py
 python tests/sketch_browser.py
 python tests/vectors_browser.py
 python tests/batched_browser.py
+python -m pytest -q -o asyncio_mode=auto tests/test_python_lock.py
 ```
 
 Set CHROMIUM to use an existing Chromium executable. To compare against the
@@ -86,6 +87,7 @@ Run the following with REFERENCE_PYTHON set to that environment's interpreter.
 ```bash
 BEAVER_REFERENCE=1 "$REFERENCE_PYTHON" tests/python_contract.py
 python tests/exchange.py "$REFERENCE_PYTHON"
+REFERENCE_PYTHON="$REFERENCE_PYTHON" cargo test --locked --test lock -- --ignored
 ```
 
 ## Time log
@@ -204,6 +206,32 @@ The Python wheel exposes `db.graph()` and `db.graphs()`. `tests/graph.rs`
 alternates installed 2.5 and the Rust engine over one file and checks the
 unrelated dict, list and log rows. The browser, CLI, server and remote adapters
 are the next phase.
+
+## Locks
+
+`Database::lock(name)` and `Session::lock(name)` keep the released
+`__beaver_lock_waiters__` rows and indexes. The four operations are `acquire`,
+`renew`, `release` and `clear`; `LockOptions` carries the 2.5 defaults (no
+timeout, a 60-second TTL and a 100 ms poll). Waiters are ordered by `rowid`,
+expired rows are deleted before the front is read, and every poll is its own
+short write transaction, so an async wait never holds a SQLite transaction.
+`renew` and `release` touch only the caller's `waiter_id`; `clear` deletes the
+whole name. A blocking wait inside an open transaction is refused, and a
+transaction-scoped lock's rows roll back with it.
+
+```rust
+let lock = db.lock("registry")?;
+assert!(lock.acquire(false).await?);
+assert!(lock.renew(Some(std::time::Duration::from_secs(30))).await?);
+lock.release().await?;
+```
+
+The [lock exchange test](tests/lock_exchange_25.py) alternates installed 2.5
+and this engine as holders on one file, reaps a crashed 2.5 holder and a
+Rust-crashed holder, and checks the unrelated tables and SQLite integrity.
+`tests/lock_process.rs` runs four independent processes, an expired holder and
+a cancelled waiter. The browser binding and the CLI/server/remote adapters are
+the next phase.
 
 ## Dictionary contract and verification
 

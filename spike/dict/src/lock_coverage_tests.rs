@@ -1,0 +1,622 @@
+//! Coverage suite for the lock manager and its released schema.
+//!
+//! Separate from `lock.rs` because the shared-core gate refuses inline
+//! `#[cfg(test)]` blocks in instrumented sources.
+
+use super::{Probe, Registration, insert, jitter, probe};
+use crate::{Database, Error, LockOptions, lock_schema};
+use rusqlite::Connection;
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, atomic::Ordering},
+    time::{Duration, Instant},
+};
+use tempfile::tempdir;
+
+fn options(poll: u64, timeout: Option<u64>, ttl: u64) -> LockOptions {
+    LockOptions {
+        timeout: timeout.map(Duration::from_millis),
+        lock_ttl: Duration::from_millis(ttl),
+        poll_interval: Duration::from_millis(poll),
+    }
+}
+
+fn rows(path: &Path) -> i64 {
+    let connection = Connection::open(path).unwrap();
+    connection.busy_timeout(Duration::from_secs(10)).unwrap();
+    connection
+        .query_row("SELECT count(*) FROM __beaver_lock_waiters__", [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+}
+
+async fn wait_rows(path: &Path, expected: i64) {
+    let start = Instant::now();
+    while rows(path) != expected {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "expected {expected} rows, saw {}",
+            rows(path)
+        );
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+#[tokio::test]
+async fn acquire_is_reentrant_and_release_is_a_noop_when_idle() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let lock = db.lock("mutex").unwrap();
+    assert!(!lock.acquired());
+    assert!(lock.acquire(true).await.unwrap());
+    assert!(lock.acquired());
+    // A second acquire on the same handle is the 2.5 fast path.
+    assert!(lock.acquire(true).await.unwrap());
+    lock.release().await.unwrap();
+    assert!(!lock.acquired());
+    lock.release().await.unwrap();
+    assert!(!lock.renew(None).await.unwrap());
+}
+
+#[tokio::test]
+async fn two_handles_exclude_and_nonblocking_leaves_the_first_in_place() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("locks.db");
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let first = db.lock("exclusive").unwrap();
+    let second = db.lock("exclusive").unwrap();
+    assert!(first.acquire(false).await.unwrap());
+    assert!(!second.acquire(false).await.unwrap());
+    assert!(!second.acquired());
+    assert_eq!(rows(&path), 1);
+    first.release().await.unwrap();
+    assert!(second.acquire(false).await.unwrap());
+    assert_eq!(rows(&path), 1);
+    assert!(second.clear().await.unwrap());
+    assert!(!second.acquired());
+    assert_eq!(rows(&path), 0);
+    assert!(!second.clear().await.unwrap());
+}
+
+#[tokio::test]
+async fn waiters_acquire_in_insertion_order() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("order.db");
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let holder = db.lock("fair").unwrap();
+    assert!(holder.acquire(false).await.unwrap());
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut tasks = Vec::new();
+    for n in 0..3 {
+        let lock = db
+            .lock_with("fair", options(5, Some(5_000), 5_000))
+            .unwrap();
+        let seen = seen.clone();
+        tasks.push(tokio::spawn(async move {
+            assert!(lock.acquire(true).await.unwrap());
+            seen.lock().unwrap().push(n);
+            lock.release().await.unwrap();
+        }));
+        wait_rows(&path, 2 + n as i64).await;
+    }
+    holder.release().await.unwrap();
+    for task in tasks {
+        task.await.unwrap();
+    }
+    assert_eq!(*seen.lock().unwrap(), [0, 1, 2]);
+    assert_eq!(rows(&path), 0);
+}
+
+#[tokio::test]
+async fn a_timeout_returns_false_and_removes_the_waiter() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("timeout.db");
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let holder = db.lock("timeout").unwrap();
+    assert!(holder.acquire(false).await.unwrap());
+
+    let waiter = db
+        .lock_with("timeout", options(5, Some(60), 5_000))
+        .unwrap();
+    let start = Instant::now();
+    assert!(!waiter.acquire(true).await.unwrap());
+    assert!(start.elapsed() >= Duration::from_millis(60));
+    assert_eq!(rows(&path), 1);
+
+    // `timeout=0` still probes once, as 2.5 does after the poll.
+    let zero = db
+        .lock_with(
+            "timeout",
+            LockOptions {
+                timeout: Some(Duration::ZERO),
+                ..LockOptions::default()
+            },
+        )
+        .unwrap();
+    assert!(!zero.acquire(true).await.unwrap());
+    assert_eq!(rows(&path), 1);
+
+    // A free lock with a zero timeout acquires.
+    holder.release().await.unwrap();
+    assert!(zero.acquire(true).await.unwrap());
+    assert_eq!(rows(&path), 1);
+}
+
+#[tokio::test]
+async fn expiry_steals_a_crashed_holder_and_release_stays_owner_scoped() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("expiry.db");
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let crashed = db.lock_with("lease", options(5, None, 60)).unwrap();
+    assert!(crashed.acquire(false).await.unwrap());
+    tokio::time::sleep(Duration::from_millis(120)).await;
+
+    let next = db.lock("lease").unwrap();
+    assert!(next.acquire(false).await.unwrap());
+    assert_eq!(rows(&path), 1);
+
+    // The crashed handle still believes it holds the lock, but releasing it
+    // cannot delete the new owner's row.
+    assert!(crashed.acquired());
+    crashed.release().await.unwrap();
+    assert!(!crashed.acquired());
+    assert_eq!(rows(&path), 1);
+    assert!(next.acquired());
+}
+
+#[tokio::test]
+async fn renew_extends_only_the_owner_row() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("renew.db");
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let owner = db.lock_with("heartbeat", options(5, None, 80)).unwrap();
+    assert!(owner.acquire(false).await.unwrap());
+    let other = db.lock("heartbeat").unwrap();
+    assert!(!other.renew(Some(Duration::from_secs(4))).await.unwrap());
+    assert!(owner.renew(Some(Duration::from_secs(4))).await.unwrap());
+
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(!other.acquire(false).await.unwrap());
+    assert_eq!(rows(&path), 1);
+    other.release().await.unwrap();
+    assert_eq!(rows(&path), 1);
+    assert!(owner.acquired());
+}
+
+#[tokio::test]
+async fn clear_deletes_every_row_and_flips_only_the_caller() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("clear.db");
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let owner = db.lock("stuck").unwrap();
+    assert!(owner.acquire(false).await.unwrap());
+    let admin = db.lock("stuck").unwrap();
+    assert!(admin.clear().await.unwrap());
+    // 2.5 leaves the old handle's flag alone; it no longer has a row.
+    assert!(owner.acquired());
+    assert!(!admin.acquired());
+    assert!(admin.acquire(false).await.unwrap());
+    owner.release().await.unwrap();
+    assert_eq!(rows(&path), 1);
+    assert!(admin.acquired());
+}
+
+#[tokio::test]
+async fn a_clear_while_waiting_reports_false() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("cleared.db");
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let holder = db.lock("cleared").unwrap();
+    assert!(holder.acquire(false).await.unwrap());
+    let waiter = db.lock_with("cleared", options(5, None, 5_000)).unwrap();
+    let task = tokio::spawn(async move { waiter.acquire(true).await });
+    wait_rows(&path, 2).await;
+    assert!(db.lock("cleared").unwrap().clear().await.unwrap());
+    assert!(!task.await.unwrap().unwrap());
+    holder.release().await.unwrap();
+}
+
+#[tokio::test]
+async fn manager_names_and_internal_settings_are_ordinary_locks() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let public = db.lock("__lock__dict__prefs").unwrap();
+    let internal = db
+        .lock_with("__internal_lock__dict__prefs", options(5, Some(50), 5))
+        .unwrap();
+    assert!(public.acquire(false).await.unwrap());
+    assert!(internal.acquire(false).await.unwrap());
+    let second_public = db.lock("__lock__dict__prefs").unwrap();
+    assert!(!second_public.acquire(false).await.unwrap());
+    assert!(public.renew(Some(Duration::from_secs(2))).await.unwrap());
+    public.release().await.unwrap();
+    assert!(second_public.acquire(false).await.unwrap());
+    second_public.release().await.unwrap();
+    internal.release().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_empty_name_is_refused_before_any_row() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    assert!(matches!(db.lock(""), Err(Error::Invalid(_))));
+}
+
+#[tokio::test]
+async fn a_transaction_scopes_its_lock_rows_and_refuses_a_blocking_wait() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("transaction.db");
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+
+    let transaction = db.transaction().await.unwrap();
+    assert!(transaction.in_transaction().await.unwrap());
+    let scoped = transaction.lock("scoped").unwrap();
+    assert!(scoped.acquire(false).await.unwrap());
+    assert!(scoped.acquired());
+    assert!(scoped.renew(None).await.unwrap());
+    scoped.release().await.unwrap();
+    assert!(!scoped.acquired());
+    transaction.finish(false).await.unwrap();
+
+    // A rolled-back acquire leaves no row behind for the next transaction.
+    let transaction = db.transaction().await.unwrap();
+    let scoped = transaction.lock("rolled").unwrap();
+    assert!(scoped.acquire(false).await.unwrap());
+    transaction.finish(false).await.unwrap();
+    assert_eq!(rows(&path), 0);
+
+    // A blocking wait inside an open transaction would hold the writer; it is
+    // refused after the first poll instead of deadlocking.
+    let holder = db.lock("blocked").unwrap();
+    assert!(holder.acquire(false).await.unwrap());
+    let transaction = db.transaction().await.unwrap();
+    let scoped = transaction
+        .lock_with("blocked", options(5, None, 5_000))
+        .unwrap();
+    assert!(matches!(
+        scoped.acquire(true).await,
+        Err(Error::Invalid(message)) if message.contains("open transaction")
+    ));
+    transaction.finish(false).await.unwrap();
+    assert_eq!(rows(&path), 1);
+    holder.release().await.unwrap();
+    assert_eq!(rows(&path), 0);
+}
+
+#[tokio::test]
+async fn a_committed_transaction_can_leave_a_held_lock() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("commit.db");
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let transaction = db.transaction().await.unwrap();
+    let scoped = transaction.lock("committed").unwrap();
+    assert!(scoped.acquire(false).await.unwrap());
+    transaction.finish(true).await.unwrap();
+    assert_eq!(rows(&path), 1);
+    let other = db.lock("committed").unwrap();
+    assert!(!other.acquire(false).await.unwrap());
+    other.clear().await.unwrap();
+    assert_eq!(rows(&path), 0);
+}
+
+#[tokio::test]
+async fn a_dropped_acquire_removes_its_waiter() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("cancel.db");
+    let db = Database::open(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let holder = db.lock("cancel").unwrap();
+    assert!(holder.acquire(false).await.unwrap());
+
+    let waiter = db.lock_with("cancel", options(5, None, 5_000)).unwrap();
+    let mut pending = Box::pin(waiter.acquire(true));
+    tokio::select! {
+        result = &mut pending => panic!("acquire completed while held: {result:?}"),
+        _ = tokio::time::sleep(Duration::from_millis(80)) => {}
+    }
+    drop(pending);
+    wait_rows(&path, 1).await;
+    assert_eq!(rows(&path), 1);
+    holder.release().await.unwrap();
+    assert!(waiter.acquire(false).await.unwrap());
+}
+
+#[test]
+fn jitter_stays_within_ten_percent_of_the_interval() {
+    for _ in 0..41 {
+        let slept = jitter(Duration::from_millis(100));
+        assert!(slept >= Duration::from_millis(90));
+        assert!(slept <= Duration::from_millis(110));
+    }
+    assert_eq!(jitter(Duration::ZERO), Duration::ZERO);
+}
+
+#[test]
+fn probe_reports_front_missing_and_waiting_with_expiry() {
+    let connection = Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE __beaver_lock_waiters__(
+               lock_name TEXT NOT NULL, waiter_id TEXT NOT NULL,
+               requested_at REAL NOT NULL, expires_at REAL NOT NULL,
+               PRIMARY KEY (lock_name, requested_at));",
+        )
+        .unwrap();
+    assert!(matches!(probe(&connection, "x", "a").unwrap(), Probe::Gone));
+
+    insert(&connection, "x", "a", 10.0, f64::MAX).unwrap();
+    insert(&connection, "x", "b", 11.0, f64::MAX).unwrap();
+    assert!(matches!(
+        probe(&connection, "x", "a").unwrap(),
+        Probe::Front
+    ));
+    assert!(matches!(
+        probe(&connection, "x", "b").unwrap(),
+        Probe::Waiting
+    ));
+
+    // An expired front row is deleted before the front is selected.
+    connection
+        .execute(
+            "UPDATE __beaver_lock_waiters__ SET expires_at=0 WHERE waiter_id='a'",
+            [],
+        )
+        .unwrap();
+    assert!(matches!(
+        probe(&connection, "x", "b").unwrap(),
+        Probe::Front
+    ));
+    assert!(matches!(probe(&connection, "x", "a").unwrap(), Probe::Gone));
+}
+
+#[test]
+fn a_primary_key_collision_is_nudged_and_a_trigger_is_loud() {
+    let connection = Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE __beaver_lock_waiters__(
+               lock_name TEXT NOT NULL, waiter_id TEXT NOT NULL,
+               requested_at REAL NOT NULL, expires_at REAL NOT NULL,
+               PRIMARY KEY (lock_name, requested_at));",
+        )
+        .unwrap();
+    insert(&connection, "x", "a", 1.0, 2.0).unwrap();
+    // Same stamp, different handle: the released primary key would refuse it.
+    insert(&connection, "x", "b", 1.0, 2.0).unwrap();
+    let count: i64 = connection
+        .query_row("SELECT count(*) FROM __beaver_lock_waiters__", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(count, 2);
+
+    connection
+        .execute_batch(
+            "CREATE TRIGGER drop_lock BEFORE INSERT ON __beaver_lock_waiters__
+             BEGIN SELECT RAISE(IGNORE); END;",
+        )
+        .unwrap();
+    let error = insert(&connection, "x", "c", 3.0, 4.0).unwrap_err();
+    assert!(matches!(
+        &error,
+        Error::Invalid(message) if message == "lock waiter was not inserted"
+    ));
+
+    let error = insert(&Connection::open_in_memory().unwrap(), "x", "d", 1.0, 2.0).unwrap_err();
+    assert!(matches!(error, Error::Sql(_)));
+
+    // A non-constraint failure reaches the guard's false side directly.
+    let operational = Connection::open_in_memory().unwrap();
+    operational
+        .execute_batch(
+            "CREATE TABLE __beaver_lock_waiters__(
+               lock_name TEXT NOT NULL, waiter_id TEXT NOT NULL,
+               requested_at REAL NOT NULL, expires_at REAL NOT NULL,
+               PRIMARY KEY (lock_name, requested_at));
+             CREATE TRIGGER boom BEFORE INSERT ON __beaver_lock_waiters__
+               BEGIN SELECT abs(-9223372036854775808); END;",
+        )
+        .unwrap();
+    let error = insert(&operational, "x", "e", 1.0, 2.0).unwrap_err();
+    assert!(matches!(error, Error::Sql(_)));
+}
+
+#[test]
+fn a_fourth_collision_is_returned_instead_of_looping_forever() {
+    let connection = Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE __beaver_lock_waiters__(
+               lock_name TEXT NOT NULL, waiter_id TEXT NOT NULL,
+               requested_at REAL NOT NULL, expires_at REAL NOT NULL,
+               PRIMARY KEY (lock_name, requested_at));",
+        )
+        .unwrap();
+    // Fill the three stamps the nudge would try, so all four attempts collide.
+    for (index, handle) in ["a", "b", "c", "d"].iter().enumerate() {
+        let stamp = f64::from_bits(1.0f64.to_bits().wrapping_add(index as u64));
+        connection
+            .execute(
+                "INSERT INTO __beaver_lock_waiters__ VALUES ('x', ?, ?, 2.0)",
+                rusqlite::params![handle, stamp],
+            )
+            .unwrap();
+    }
+    let error = insert(&connection, "x", "e", 1.0, 2.0).unwrap_err();
+    assert!(matches!(error, Error::Sql(_)));
+}
+
+#[test]
+fn dropping_an_armed_registration_outside_a_runtime_is_silent() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let db = runtime.block_on(Database::open(":memory:".into())).unwrap();
+    let lock = db.lock("drop").unwrap();
+    drop(runtime);
+    let mut registration = Registration::new(lock.clone());
+    registration.disarm();
+    drop(registration);
+    drop(Registration::new(lock.clone()));
+    assert!(!lock.acquired.load(Ordering::Acquire));
+}
+
+#[test]
+fn the_schema_is_created_and_foreign_shapes_are_refused() {
+    let connection = Connection::open_in_memory().unwrap();
+    assert!(lock_schema::initialize(&connection, true).unwrap());
+    assert!(lock_schema::initialize(&connection, true).unwrap());
+
+    // A second connection without the table is a read-only miss.
+    let missing = Connection::open_in_memory().unwrap();
+    assert!(!lock_schema::initialize(&missing, false).unwrap());
+
+    // A view is not the released table.
+    let view = Connection::open_in_memory().unwrap();
+    view.execute_batch("CREATE VIEW __beaver_lock_waiters__ AS SELECT 1 AS x;")
+        .unwrap();
+    assert!(matches!(
+        lock_schema::initialize(&view, true),
+        Err(Error::UnsupportedSchema(message)) if message.contains("expected a table")
+    ));
+
+    for sql in [
+        "CREATE TABLE __beaver_lock_waiters__(lock_name TEXT NOT NULL);",
+        "CREATE TABLE __beaver_lock_waiters__(
+           lock_name TEXT NOT NULL, waiter_id TEXT NOT NULL,
+           requested_at REAL NOT NULL, expires_at REAL NOT NULL,
+           PRIMARY KEY (lock_name, waiter_id));",
+        "CREATE TABLE __beaver_lock_waiters__(
+           lock_name TEXT NOT NULL, waiter_id TEXT NOT NULL,
+           requested_at REAL NOT NULL, expires_at REAL NOT NULL,
+           PRIMARY KEY (lock_name, requested_at));
+         CREATE TRIGGER t AFTER INSERT ON __beaver_lock_waiters__
+           BEGIN SELECT 1; END;",
+        "CREATE TABLE __beaver_lock_waiters__(
+           lock_name TEXT NOT NULL, waiter_id TEXT NOT NULL,
+           requested_at REAL NOT NULL, expires_at REAL NOT NULL,
+           PRIMARY KEY (lock_name, requested_at));
+         CREATE INDEX idx_lock_expires ON __beaver_lock_waiters__(lock_name, waiter_id);",
+        "CREATE TABLE __beaver_lock_waiters__(
+           lock_name TEXT NOT NULL, waiter_id TEXT NOT NULL,
+           requested_at REAL NOT NULL, expires_at REAL NOT NULL,
+           PRIMARY KEY (lock_name, requested_at));
+         CREATE INDEX idx_lock_expires ON __beaver_lock_waiters__(lock_name, expires_at);
+         CREATE INDEX idx_lock_waiter_id
+           ON __beaver_lock_waiters__(lock_name, waiter_id) WHERE waiter_id IS NOT NULL;",
+        "CREATE TABLE __beaver_lock_waiters__(
+           lock_name TEXT NOT NULL, waiter_id TEXT NOT NULL,
+           requested_at REAL NOT NULL, expires_at REAL NOT NULL, extra TEXT,
+           PRIMARY KEY (lock_name, requested_at));",
+    ] {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(sql).unwrap();
+        assert!(
+            lock_schema::initialize(&connection, true).is_err(),
+            "accepted: {sql}"
+        );
+    }
+
+    // A table with the right columns but the wrong key reaches the key check.
+    let wrong_key = Connection::open_in_memory().unwrap();
+    wrong_key
+        .execute_batch(
+            "CREATE TABLE __beaver_lock_waiters__(
+               lock_name TEXT NOT NULL, waiter_id TEXT NOT NULL,
+               requested_at REAL NOT NULL, expires_at REAL NOT NULL,
+               PRIMARY KEY (lock_name, waiter_id));",
+        )
+        .unwrap();
+    assert!(matches!(
+        lock_schema::initialize(&wrong_key, true),
+        Err(Error::UnsupportedSchema(message)) if message.contains("primary key")
+    ));
+
+    // An index row that is not an index is refused too.
+    let named_table = Connection::open_in_memory().unwrap();
+    named_table
+        .execute_batch(
+            "CREATE TABLE __beaver_lock_waiters__(
+               lock_name TEXT NOT NULL, waiter_id TEXT NOT NULL,
+               requested_at REAL NOT NULL, expires_at REAL NOT NULL,
+               PRIMARY KEY (lock_name, requested_at));
+             CREATE TABLE idx_lock_expires(x);",
+        )
+        .unwrap();
+    assert!(matches!(
+        lock_schema::initialize(&named_table, true),
+        Err(Error::UnsupportedSchema(message)) if message.contains("expected an index")
+    ));
+}
+
+#[test]
+fn a_missing_index_is_repaired_only_when_writing() {
+    let connection = Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE __beaver_lock_waiters__(
+               lock_name TEXT NOT NULL, waiter_id TEXT NOT NULL,
+               requested_at REAL NOT NULL, expires_at REAL NOT NULL,
+               PRIMARY KEY (lock_name, requested_at));",
+        )
+        .unwrap();
+    assert!(!lock_schema::initialize(&connection, false).unwrap());
+    assert!(lock_schema::initialize(&connection, true).unwrap());
+    let indexes: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema
+             WHERE type='index' AND name IN ('idx_lock_expires','idx_lock_waiter_id')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(indexes, 2);
+}
+
+#[tokio::test]
+async fn a_busy_writer_turns_into_a_lock_timeout_without_a_row() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("busy.db");
+    let db = Database::open_with_timeout(
+        path.to_string_lossy().into_owned(),
+        Duration::from_millis(50),
+    )
+    .await
+    .unwrap();
+    // Open the file once through the engine so both sides know the schema.
+    let holder = db.lock("busy").unwrap();
+    assert!(holder.acquire(false).await.unwrap());
+    holder.release().await.unwrap();
+
+    let raw = Connection::open(&path).unwrap();
+    raw.busy_timeout(Duration::from_secs(10)).unwrap();
+    raw.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let lock = db
+        .lock_with(
+            "busy",
+            LockOptions {
+                timeout: Some(Duration::from_millis(20)),
+                ..LockOptions::default()
+            },
+        )
+        .unwrap();
+    assert!(matches!(lock.acquire(false).await, Err(Error::LockTimeout)));
+    raw.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(rows(&path), 0);
+}

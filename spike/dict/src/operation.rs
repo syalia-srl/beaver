@@ -18,6 +18,15 @@ impl Owner {
         }
     }
 
+    /// Whether the owner is a transaction-scoped session with an open
+    /// transaction. A database handle is never in one between operations.
+    pub(crate) async fn in_transaction(&self) -> Result<bool> {
+        match self {
+            Owner::Database(_) => Ok(false),
+            Owner::Session(session) => session.in_transaction().await,
+        }
+    }
+
     pub(crate) async fn operate<T: Send + 'static>(
         &self,
         write: bool,

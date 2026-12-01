@@ -21,7 +21,7 @@ sys.path.insert(0, str(HERE))
 import inventory  # noqa: E402
 
 SPIKE = ROOT / "spike/dict"
-PORTED = ("dict", "list", "queue", "log", "blob", "docs", "vectors", "sketch", "graph")
+PORTED = ("dict", "list", "queue", "log", "blob", "docs", "vectors", "sketch", "graph", "lock")
 
 TX_READ = {
     "get",
@@ -186,7 +186,12 @@ RUST = {
         clear="clear",
     ),
     "channel": {},
-    "lock": {},
+    "lock": dict(
+        acquire="acquire",
+        release="release",
+        renew="renew",
+        clear="clear",
+    ),
     "events": {},
 }
 
@@ -707,7 +712,7 @@ def additions() -> str:
     baseline = sum(DATA["per_manager"][manager] for manager in PORTED)
     out.append(
         f"<tr><td><strong>total</strong></td><td><strong>{total}</strong></td>"
-        f"<td>{total} manager additions over the {baseline}-operation nine-modality "
+        f"<td>{total} manager additions over the {baseline}-operation ten-modality "
         "baseline; subtracting the one absent 2.5 operation "
         "(<code>is_system</code>) gives "
         f"{baseline - 1 + total} wheel operations</td></tr>"
