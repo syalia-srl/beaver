@@ -20,8 +20,6 @@ async def wait_until(predicate, timeout=5.0, interval=0.005):
         await asyncio.sleep(interval)
     return predicate()
 
-    name: str
-
 
 @pytest.mark.asyncio
 async def test_typed_manager_receives_untyped_mutation_metadata(tmp_path):
