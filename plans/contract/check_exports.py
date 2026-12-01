@@ -62,7 +62,9 @@ def validate(path: Path, rc: int, since: float | None = None) -> list[str]:
         missing = sorted(CHECKS - set(checks))
         extra = sorted(set(checks) - CHECKS)
         problems.append(f"check set differs: missing {missing}, unexpected {extra}")
-    bad_types = sorted(key for key, value in checks.items() if not isinstance(value, bool))
+    bad_types = sorted(
+        key for key, value in checks.items() if not isinstance(value, bool)
+    )
     if bad_types:
         problems.append(f"non-boolean checks: {bad_types}")
     if not isinstance(data["ok"], bool):
@@ -145,12 +147,18 @@ def self_test() -> int:
             problems = validate(path, rc, since) if path is not None else []
             passed = not problems
             ok = passed == should_pass
-            print(f"{'ok  ' if ok else 'FAIL'} {label}: {'pass' if passed else 'rejected'}")
+            print(
+                f"{'ok  ' if ok else 'FAIL'} {label}: {'pass' if passed else 'rejected'}"
+            )
             if ok:
                 rejected += 1
             else:
-                print(f"     expected {'pass' if should_pass else 'reject'}; {problems}")
-        print(f"export gate self-test: {rejected}/{len(cases)} cases behave as expected")
+                print(
+                    f"     expected {'pass' if should_pass else 'reject'}; {problems}"
+                )
+        print(
+            f"export gate self-test: {rejected}/{len(cases)} cases behave as expected"
+        )
         return 0 if rejected == len(cases) else 1
 
 

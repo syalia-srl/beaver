@@ -257,7 +257,9 @@ def verify(payload: dict) -> tuple[dict[str, bool], list[str]]:
         if entry is None:
             problems.append(f"{group}: missing observation {name!r}")
         elif not ok:
-            problems.append(f"{group}: {name}: {field}={observed!r}, expected {value!r}")
+            problems.append(
+                f"{group}: {name}: {field}={observed!r}, expected {value!r}"
+            )
         return entry
 
     for name, (field, value) in HOT_EXPECTED.items():
@@ -312,7 +314,13 @@ NEGATIVE_CASES = [
     ("post normal rows", "controls", "post-checkpoint normal (default)", "rows", 1),
     ("post ro rows", "controls", "post-checkpoint normal (mode=ro)", "rows", 1),
     ("post immutable rows", "controls", "post-checkpoint immutable", "rows", 1),
-    ("post 2.5 read-only count", "controls", "post-checkpoint 2.5 read_only", "count", 1),
+    (
+        "post 2.5 read-only count",
+        "controls",
+        "post-checkpoint 2.5 read_only",
+        "count",
+        1,
+    ),
     ("post 2.5 writable count", "controls", "post-checkpoint 2.5 writable", "count", 1),
     ("fresh user_version", "fresh_schema_in_wal", FRESH_READONLY, "user_version", 1),
     ("fresh tables", "fresh_schema_in_wal", FRESH_READONLY, "tables", 23),
@@ -413,7 +421,9 @@ async def main(json_path: Path | None) -> int:
         controls,
         mode="default",
     )
-    observe_sql(path, "post-checkpoint normal (mode=ro)", f"file:{path}?mode=ro", controls)
+    observe_sql(
+        path, "post-checkpoint normal (mode=ro)", f"file:{path}?mode=ro", controls
+    )
     observe_sql(path, "post-checkpoint immutable", f"file:{path}?immutable=1", controls)
     await observe_25(path, "post-checkpoint 2.5 read_only", True, controls)
     await observe_25(path, "post-checkpoint 2.5 writable", False, controls)

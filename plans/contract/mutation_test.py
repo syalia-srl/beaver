@@ -113,7 +113,9 @@ def change_signature(target: Path) -> None:
 def shift_lines(target: Path) -> None:
     """Move every AST line in dicts.py without changing any name or signature."""
     path = target / "beaver/dicts.py"
-    path.write_text("# a comment shifts every AST line in this module\n" + path.read_text())
+    path.write_text(
+        "# a comment shifts every AST line in this module\n" + path.read_text()
+    )
 
 
 def main() -> int:

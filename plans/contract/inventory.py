@@ -850,7 +850,11 @@ def wire_prefixes() -> dict[str, str]:
         )
         first = node.args[0] if node.args else None
         cls_name = None
-        if isinstance(first, ast.Call) and first.args and isinstance(first.args[0], ast.Name):
+        if (
+            isinstance(first, ast.Call)
+            and first.args
+            and isinstance(first.args[0], ast.Name)
+        ):
             cls_name = first.args[0].id
         if prefix and cls_name:
             prefixes[cls_name] = prefix
@@ -876,7 +880,8 @@ def server_operations() -> list[dict]:
                     "method": meta.get("method"),
                     "path": path,
                     "line": member["line"],
-                    "route": f"{prefixes[cls_name]}/{{name}}" + (meta.get("path") or ""),
+                    "route": f"{prefixes[cls_name]}/{{name}}"
+                    + (meta.get("path") or ""),
                     "cli_name": meta.get("cli_name"),
                     "body_param": meta.get("body_param"),
                 }
@@ -1119,9 +1124,9 @@ def _finalize(rows: list[dict]) -> None:
         row["status"] = status
         row["proof"] = proof
         line = row.get("line")
-        assert isinstance(line, int) and line > 0, (
-            f"{surface} row {row.get('id')} has no source line"
-        )
+        assert (
+            isinstance(line, int) and line > 0
+        ), f"{surface} row {row.get('id')} has no source line"
         row["source_path"] = f"{row['path']}:{line}"
         note = RETURN_NOTES.get((surface, row.get("manager"), row.get("name")))
         if note:
