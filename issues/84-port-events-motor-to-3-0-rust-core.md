@@ -137,13 +137,23 @@ and polled, never a fixed sleep used as evidence.
   (database or transaction) wrapping the existing `Channel`; `EventRecord`;
   `EventStream`; `Database::events(topic)` and `Session::events(topic)`. The
   channel name is `__events_<topic>__`; the envelope is validated on emit and
-  parsed on delivery. No new table and no schema change.
+  parsed on delivery. No new table and no schema change. The public callback
+  lifecycle is the Rust surface:
+  `attach(event, callback) -> EventHandler`, `EventHandler::off` (idempotent),
+  `detach`, `emit(event, &payload) -> EventRecord`, `emit_raw`, `dispatch()`
+  (the driver future), `close`, `set_failure_handler` and `failures`. Two
+  `db.events(topic)` handles share one registry through a weak per-database
+  cache; the low-level `EventStream` stays separate and unchanged for a host
+  with its own dispatcher.
 - `spike/dict/src/python/events.rs`, `Db::events`, `Tx::events` and the
   `beaver_spike` wrapper (`Event`, `EventHandler`, `AsyncBeaverEvents`,
-  `db.events()`).
+  `db.events()`). Closing a bus is enforced: `emit` refuses with
+  `SessionClosedError` before it reaches the connection, so no row is written
+  after `close()`.
 - Manager `events`, `on` and `off` on every ported wrapper class, with the
   released topic names and a per-database bus cache so two handles for one
-  manager share one bus.
+  manager share one bus. The manager bus is untyped: its payloads include the
+  automatic mutation metadata, which is not the manager's value model.
 - Rust unit, integration, multi-process and installed-2.5 exchange tests; a
   wheel suite; a differential test that runs each deterministic scenario
   against `beaver` 2.5.0 and `beaver_spike` and compares the observable result.
@@ -178,17 +188,43 @@ and polled, never a fixed sleep used as evidence.
   differential test, because one consumer's bug must not silence every other
   consumer.
 - **Snapshot the handler list.** Dispatch iterates a copy, so a callback that
-  detaches itself or another handler does not skip the next entry.
-- **Envelope built in Python.** The released `id` is a UUID hex and the
-  envelope `timestamp` is Python's `time.time()`; keeping construction in the
-  wrapper preserves both fields exactly and lets 2.5 and 3.0 exchange rows. Rust
-  validates and transports; it never invents an id.
+  detaches itself or another handler does not skip the next entry. The Rust
+  `EventHandler::off` is synchronous and idempotent, so a sync callback can
+  detach itself directly.
+- **Envelope built by the host or by Rust.** The wheel still builds the
+  released envelope in Python (`uuid.uuid4().hex`, `time.time()`), so its text
+  matches 2.5 byte for byte. The Rust ergonomic `emit` builds the same fields:
+  a version-4 UUID hex and a wall-clock float. The installed-2.5 exchange
+  reads both back and checks the id shape and the float timestamp. `emit_raw`
+  keeps a caller's envelope text unchanged and only validates it. On read, a
+  missing `id`/`timestamp` gets the released pydantic defaults and a present
+  value of the wrong type is an error, as it is for the released reader.
+- **The bus is a handle plus a driver future.** `dispatch()` is not spawned
+  inside the engine: it compiles the same on native and WASM and leaves the
+  runtime choice to the host (the Python wheel keeps its own asyncio
+  dispatcher over `EventStream`). The driver holds a weak reference, refuses a
+  second driver, and a cancelled driver closes the bus so a subscription
+  cannot queue rows nobody reads. A callback never runs under the connection
+  lock or the registry lock.
+- **A closed bus writes nothing.** `close()` is terminal for the bus:
+  `emit`/`emit_raw`/`attach` return `Error::BusClosed` (the wheel raises
+  `SessionClosedError`), and a subsequent `db.events(topic)` starts a fresh
+  bus. This is measured on both boundaries; the first wheel wrote a row after
+  `close()`.
+- **A manager bus is untyped.** It carries both the user's custom events and
+  the automatic mutation metadata (`{"key": key}`, `{"index": index}`). The
+  value model is not the event payload schema: 2.5 passed `_model` into the
+  manager bus and a typed manager's `on("set")` listener died on the first
+  mutation payload (`Event[User]` rejected `{"key": "alice"}`), and the first
+  3.0 wheel skipped those events. Typed payloads stay on an explicit
+  `db.events(name, model=User)` bus.
 - **Unbounded queue, local-only, no replay.** Inherited from the channel slice
   (#81, #83). A slow consumer grows memory; the bus never crosses a wire; an
   event emitted before `attach` is history, not delivery.
 - **The `EventHandler` weak reference is kept.** A handler whose bus was
   dropped cannot resurrect it; `off()` is a no-op, as in 2.5. The bus itself is
-  owned by the database cache, so ordinary handlers stay live.
+  owned by the caller's handle (the cache is weak), so ordinary handlers stay
+  live while the handle does.
 - **No automatic mutation events in this slice.** They are a cross-modality
   integration: each ported manager's mutation must emit after its own commit,
   with the exact names and payloads in the table above, and `blob.set` must
@@ -205,8 +241,17 @@ and polled, never a fixed sleep used as evidence.
   idempotence, multiple handlers and order, attach-then-emit without a sleep,
   self-detach, reentrant write and emit, no replay, two handles, two
   processes, transaction commit and rollback, database close with a blocked
-  listener (no pending tasks, no delivery after close), and a raising callback
-  that leaves the bus alive.
+  listener (no pending tasks, no delivery after close), a raising callback
+  that leaves the bus alive, a typed manager's `on("set")` accepting the
+  metadata payload, and `emit` after `close()` refusing without a row.
+- A Rust consumer imports only `beaver_dict` and implements no registry:
+  `tests/events_lifecycle.rs` covers ready registration before the driver,
+  snapshot dispatch with self-detach and detach-another, callback error and
+  panic isolation with the failure handler, closed-bus refusal with an
+  unchanged row count, typed payload round trip and `payload_as`, raw-envelope
+  defaults, committed-only transactions, two handles sharing one registry,
+  reentrant emit without the connection lock, no replay, driver drop and
+  cancellation, and the single-driver rule.
 - The differential test compares installed 2.5 and 3.0 on the deterministic
   scenarios and finds no difference; the failure-isolation scenario is asserted
   as the recorded deviation (2.5 dies, 3.0 survives).
@@ -222,9 +267,9 @@ and polled, never a fixed sleep used as evidence.
 ## 7. Out of scope and exact limits
 
 - Automatic mutation events: the table in §3 is the complete remaining
-  integration list, one row per manager method. Until that follow-up lands,
-  `manager.on("set", ...)` receives `manager.events.emit("set", ...)` but a
-  `manager.set(...)` does not emit.
+  integration list, one row per manager method. The handoff contract for that
+  slice is §8. Until that follow-up lands, `manager.on("set", ...)` receives
+  `manager.events.emit("set", ...)` but a `manager.set(...)` does not emit.
 - Browser, CLI, REST server, remote client and the sync facade. Issue #48
   (sync `off()` returns an unawaited coroutine) remains open; the 3.0 wheel is
   async-only.
@@ -235,3 +280,60 @@ and polled, never a fixed sleep used as evidence.
   not remove clock skew.
 - Cross-process delivery is bounded by the channel's 100 ms poll; same-process
   publish wakes the waiter immediately.
+
+## 8. Handoff contract for the automatic-mutations slice
+
+This is the contract the follow-up worker implements `@emits` against. It must
+not change the motor, the wheel's manager portal or the payload rules.
+
+1. **The manager bus stays untyped.** `_EventsMixin.events` returns
+   `self._db.events(f"{kind}:{name}")` with no `model`. Do not pass `_model`
+   again. Mutation payloads are metadata (`{"key": key}`, `{"index": index}`,
+   `{"data": data}`, `{"source": s, "target": t, "label": l}`, ...), not the
+   manager's value model; a typed validation of those payloads is the defect
+   this slice fixes. A caller who wants typed payloads uses
+   `db.events(name, model=User)` explicitly.
+2. **Trigger only after the portal is requested.** 2.5 emits only when
+   `self._event_manager is not None`, i.e. after `manager.events`/`on` was
+   accessed at least once. A standalone `db.events("<kind>:<name>")` does not
+   arm a manager in 2.5. The manager should set a per-manager flag in the
+   `events` property (for example `self._events_requested = True`) and emit
+   only when it is set. Do not emit for every mutation just because the bus
+   cache exists; that starts a bus and writes rows for managers nobody
+   listens to.
+3. **Emit after the mutation commits.** No event emission inside the
+   mutation's own transaction: the bus is committed-only, and a row emitted
+   inside a rolled-back transaction would be lost while a same-handle listener
+   could not see it. A second step after commit is 2.5's shape.
+4. **Use the released names and payloads.** The §3 matrix is complete: one
+   row per manager method, including `blob.set`'s `set` then `put` double
+   emission. A mutation that is not in the matrix emits nothing.
+5. **Swallow emission failures.** 2.5 wraps the emit in `try/except`. A bus
+   that is closed, a database that is closing or a failed write must not make
+   the mutation fail. The bus's closed policy (below) raises before writing,
+   so the wrapper must catch it.
+6. **Do not emit on a closed bus.** `AsyncBeaverEvents.emit` raises
+   `SessionClosedError` after `close()` and writes no row; the manager wrapper
+   catches and ignores that, exactly as it ignores any other emission failure.
+7. **Leave the motor alone.** Do not edit `_EventsMixin.events`,
+   `AsyncBeaverEvents`/`EventHandler`, `src/events.rs`, `src/python/events.rs`
+   or the bus cache. Changes to those files belong to this slice or to an
+   explicit follow-up.
+
+Automatic-mutation tests should assert: a manager with no listener writes no
+`__beaver_pubsub_log__` row; a listener registered with `manager.on("set", ...)`
+receives `{"key": ...}` (a raw dict, not the value model); `blob.set` produces
+the two released events; a rolled-back mutation emits nothing; and a closed
+bus raises and leaves the row count unchanged.
+
+## 9. Verification handoff
+
+The events coverage measured for #85 (`86/86` lines, `2/2` branches on
+`b3a2c27`) does not include this slice. `src/events.rs` grew by the callback
+lifecycle, `lib.rs` gained the bus cache and `Error::BusClosed`, and the wheel
+gained the closed policy and the untyped manager bus. The combined gate must
+re-run the instrumented native and WASM lane (`coverage/log_core.sh`) on the
+integrated branch and re-roll the shared-core pin; this branch does not claim a
+combined coverage number. The lifecycle tests in `tests/events_lifecycle.rs`
+run without instrumented builds, and the contract surface counts were re-rolled
+(`EXPECTED_RUST`: 173 manager / 31 factory / 44 helper / 1 free, 249 total).

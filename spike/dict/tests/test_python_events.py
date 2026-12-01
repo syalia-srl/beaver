@@ -16,7 +16,6 @@ from beaver_spike import (
     SessionClosedError,
 )
 
-
 PEER = Path(__file__).with_name("events_peer.py")
 
 
@@ -89,6 +88,63 @@ async def test_manager_topics_and_on_off(tmp_path):
             await manager.events.emit("custom", {"kind": "again"})
             await asyncio.sleep(0.05)
             assert seen == [{"kind": topic}]
+
+
+@pytest.mark.asyncio
+async def test_typed_manager_on_accepts_mutation_metadata(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "mutation.db") as db:
+        notes = db.dict("notes", model=User)
+        seen = []
+        handler = await notes.on("set", lambda event: seen.append(event.payload))
+        # An automatic mutation event carries metadata, not the dict's model.
+        await notes.events.emit("set", {"key": "alice"})
+        assert await wait_until(lambda: seen == [{"key": "alice"}])
+
+        # The manager bus is the untyped bus for its topic; a typed bus on the
+        # same name is a different object and keeps its validation.
+        assert notes.events is db.events("dict:notes")
+        assert notes.events is not db.events("dict:notes", model=User)
+
+        audit = db.events("audit", model=User)
+        typed = []
+        reported = []
+        loop = asyncio.get_running_loop()
+        previous = loop.get_exception_handler()
+        loop.set_exception_handler(lambda l, context: reported.append(context))
+        try:
+            await audit.attach("signup", lambda event: typed.append(event.payload.name))
+            await audit.emit("signup", {"name": "Ana"})
+            assert await wait_until(lambda: typed == ["Ana"])
+            await audit.emit("signup", {"key": "alice"})
+            assert await wait_until(lambda: reported)
+            assert typed == ["Ana"]
+        finally:
+            loop.set_exception_handler(previous)
+        await handler.off()
+
+
+@pytest.mark.asyncio
+async def test_emit_after_bus_close_raises_and_writes_no_rows(tmp_path):
+    path = tmp_path / "closed-bus.db"
+    db = AsyncBeaverDB(path)
+    await db.connect()
+    try:
+        bus = db.events("closed")
+        await bus.attach("go", lambda event: None)
+        await bus.emit("go", 1)
+        before = rows(path)
+        assert len(before) == 1
+
+        await bus.close()
+        assert bus._listener_count == 0
+        with pytest.raises(SessionClosedError, match="closed"):
+            await bus.emit("go", 2)
+        with pytest.raises(SessionClosedError, match="closed"):
+            await bus.attach("go", lambda event: None)
+        assert rows(path) == before
+        await bus.close()  # idempotent
+    finally:
+        await db.close()
 
 
 @pytest.mark.asyncio

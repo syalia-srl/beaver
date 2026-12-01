@@ -24,7 +24,6 @@ from pathlib import Path
 
 from beaver import AsyncBeaverDB
 
-
 CHANNEL = "__events_shared__"
 
 
@@ -50,6 +49,25 @@ async def verify(db):
         isinstance(payload, dict) and payload.get("from") == "rust"
         for payload in payloads
     ), payloads
+    # The ergonomic Rust emitter writes the released `id` and `timestamp`.
+    # The untyped channel hands them back as the raw dict fields.
+    rust = {
+        message.payload["payload"]["index"]: message.payload
+        for message in history
+        if message.payload["payload"].get("from") == "rust"
+    }
+    assert sorted(rust) == [10, 11], rust
+    # Only the ergonomic emitter (index 10) builds the released id shape; the
+    # raw one carries the test's own `id-shared` text through unchanged.
+    event = rust[10]
+    identifier = event["id"]
+    assert len(identifier) == 32, event
+    assert identifier == identifier.lower(), event
+    assert all(character in "0123456789abcdef" for character in identifier), event
+    assert isinstance(event["timestamp"], float), event
+    assert event["timestamp"] > 0, event
+    assert "event" in event and "payload" in event
+    assert rust[11]["id"] == "id-shared", rust[11]
     indices = [payload["index"] for payload in payloads if "index" in payload]
     assert indices == sorted(indices), indices
     for index in range(2):

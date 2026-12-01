@@ -36,7 +36,7 @@ pub use blob::{Blob, BlobItem};
 pub use channel::{Channel, ChannelMessage, Subscription};
 pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry};
 pub use docs::{Doc, DocQuery, Docs, ScoredDoc};
-pub use events::{EventRecord, EventStream, Events};
+pub use events::{EventFailure, EventHandler, EventRecord, EventStream, Events};
 pub use format::{Format, LoadStrategy, StagedOutput};
 pub use graph::{Edge, Graph};
 pub use json::{deserialize_json_value, parse_json, parse_json_slice, parse_list_json};
@@ -109,6 +109,8 @@ pub enum Error {
     SnapshotConflict,
     #[error("session closed")]
     SessionClosed,
+    #[error("event bus is closed")]
+    BusClosed,
     #[error("operation canceled")]
     Cancelled,
     #[error("SQLite connection could not be returned to autocommit")]
@@ -154,6 +156,7 @@ pub struct Database {
     timeout: Option<Duration>,
     sketches: Arc<sketch_db::ArenaMap>,
     channels: Arc<channel::Hub>,
+    events: Arc<events::BusCache>,
 }
 
 impl Database {
@@ -203,6 +206,7 @@ impl Database {
             timeout,
             sketches: Arc::new(sketch_db::arena_map()),
             channels: Arc::new(channel::Hub::new()),
+            events: Arc::new(Mutex::new(std::collections::HashMap::new())),
         })
     }
 
