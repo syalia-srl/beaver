@@ -15,6 +15,7 @@ if (parentPort === null) {
     await glue.exercise_list();
     await glue.exercise_queue();
     await glue.exercise_log();
+    await glue.exercise_lock();
     const memory = new DataView(exports.memory.buffer);
     const layout = JSON.parse(readFileSync(layoutPath, "utf8"));
     const snapshot = layout.map(([, , address, length]) =>
