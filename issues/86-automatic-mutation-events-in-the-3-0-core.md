@@ -243,8 +243,58 @@ the same-connection poller behavior #84 already recorded for manual `emit`.
 - The installed-wheel workflow runs those suites and records the head-wheel
   provenance; `gh workflow run core-coverage.yml --ref <branch> -f lanes=wheel`
   is the explicit, non-trigger-widening dispatch.
-- A cold writer writes no event row; an opened bus with no callback does.
 - The storm test shows one automatic event per mutation and at most one
   `publish` event for a user emit, with no recursive growth.
 - No schema change; a 2.5 process reads the 3.0 envelope and a 3.0 process
   reads the 2.5 envelope in the mixed-client tests.
+
+## 8. Review follow-up (F1-F5)
+
+- **F2, best-effort notifications.** `events::write` wraps each automatic row
+  in its own SQL savepoint. An event-only statement failure
+  (`ConstraintViolation`, `TooBig`, `TypeMismatch`) rolls back that savepoint
+  and the mutation commits; a successful event still shares the mutation's
+  transaction, so a rollback suppresses both. A database-wide fault propagates
+  through the savepoint rollback or the commit. Explicit `emit` keeps its
+  error. The timestamp retry now matches only
+  `SQLITE_CONSTRAINT_PRIMARYKEY`/`UNIQUE`, so a trigger fault is not retried as
+  a collision. `tests/events.rs` and `tests/test_auto_events.py` inject the
+  failure through a post-connect trigger at the public SQLite boundary and
+  cover `dict.set`, a partial `blob.set`, explicit `emit`, `RAISE(ROLLBACK)`,
+  and an explicit transaction commit/rollback.
+- **F3, lazy cold path.** `Topic::event` takes a closure and builds the payload
+  only after the activation lookup. `log.append_raw` and `channel.publish_raw`
+  parse their raw value inside that closure, so the cold path does not parse a
+  large payload twice or build a discarded envelope. The alternating
+  256 KiB parent/head benchmark is
+  `spike/dict/benchmarks/auto_events_cold_compare.py`; it hashes both wheels,
+  the fixed payload and every run.
+- **F5, typed metadata.** The manager bus is untyped, per the #85 handoff;
+  `tests/test_auto_events_typed.py` proves a typed manager receives raw
+  mutation metadata while an explicit `db.events(name, model=User)` bus keeps
+  validation.
+- **F1/F4, wheel evidence.** The installed-wheel job runs
+  `test_auto_events.py`, `test_auto_events_typed.py` and
+  `test_auto_events_differential.py`, records `wheel_provenance.txt` (head
+  commit, wheel name, SHA-256) and uploads it. `run_evidence.sh` writes the
+  same suites and `evidence/head_wheel_provenance.txt`. A manual dispatch can
+  select `lanes=wheel` without widening the pull-request trigger.
+
+### Integration overlap
+
+The concurrent #87 loads/vector work touches the same manager files
+(`blob.rs`, `dictionary.rs`, `docs.rs`, `list.rs`, `log.rs`, `queue.rs`,
+`vectors.rs`) and the same wheel/Rust event test files. Resolve those conflicts
+by keeping both sets of hunks: the load/vector logic is independent, while
+every automatic-event call site must use the new
+`topic.event(name, || Some(json!(...)))` signature. `src/events.rs`,
+`src/channel.rs`, `src/operation.rs`, `python/beaver_spike/events.py`, the
+workflow and the evidence runner are otherwise untouched by that work.
+
+The lifecycle branch (`feat/3.0-events-lifecycle`, `e3bae42`) is not on this
+base. It already makes `_EventsMixin.events` untyped, so at integration keep
+its wheel override and this slice's `tests/test_auto_events_typed.py`. It also
+restructures `src/events.rs` and removes `src/operation.rs`; reapply the F2
+savepoint in its new event writer and the lazy `Topic::event` signature at its
+call sites rather than restoring the old files. The final integrated wheel
+must re-run this workflow and the 256 KiB comparison.
