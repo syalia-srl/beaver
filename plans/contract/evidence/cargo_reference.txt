@@ -35,60 +35,57 @@ warning: method `values_of` is never used
     |                   ^^^^^^^^^
 
 warning: `beaver-dict-spike` (lib) generated 3 warnings
-warning: variable does not need to be mutable
-   --> tests/channel.rs:487:9
-    |
-487 |     let mut child = reference_background(&python, &path, "live", &ready, &go);
-    |         ----^^^^^
-    |         |
-    |         help: remove this `mut`
-    |
-    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
-
-warning: `beaver-dict-spike` (test "channel") generated 1 warning (run `cargo fix --test "channel" -p beaver-dict-spike` to apply 1 suggestion)
-    Finished `release` profile [optimized] target(s) in 0.16s
-     Running tests/channel.rs (<target>/release/deps/channel-d826f6222336877e)
-
-running 2 tests
-test installed_25_live_delivery_both_directions ... ok
-test installed_25_channel_files_both_directions ... ok
-
-
-     Running tests/engine.rs (<target>/release/deps/engine-3f4cb485b48ac1d0)
+    Finished `release` profile [optimized] target(s) in 0.11s
+     Running tests/engine.rs (/mnt/data/beaver-channels-fix-target/release/deps/engine-3f4cb485b48ac1d0)
 
 running 1 test
 test released_25_encryption_and_dump_exchange ... ok
 
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 1.86s
 
-     Running tests/graph.rs (<target>/release/deps/graph-75b6fe896d73909b)
+     Running tests/events.rs (/mnt/data/beaver-channels-fix-target/release/deps/events-fa495dcf3a13263d)
+
+running 2 tests
+test installed_25_live_delivery_both_directions ... ok
+test installed_25_exchange_both_directions ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.99s
+
+     Running tests/graph.rs (/mnt/data/beaver-channels-fix-target/release/deps/graph-75b6fe896d73909b)
 
 running 1 test
 test installed_25_graph_exchange_both_directions ... ok
 
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 1.29s
 
-     Running tests/list.rs (<target>/release/deps/list-8ce3b4ba7ef3459d)
+     Running tests/list.rs (/mnt/data/beaver-channels-fix-target/release/deps/list-8ce3b4ba7ef3459d)
 
 running 1 test
 test installed_beaver_25_lists_exchange_both_directions ... ok
 
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 1.49s
 
-     Running tests/lock.rs (<target>/release/deps/lock-b6eadf2810a1d461)
+     Running tests/lock.rs (/mnt/data/beaver-channels-fix-target/release/deps/lock-b6eadf2810a1d461)
 
 running 1 test
 test installed_25_lock_exchange_both_directions ... ok
 
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.80s
 
-     Running tests/log.rs (<target>/release/deps/log-b8b858debf387bfe)
+     Running tests/log.rs (/mnt/data/beaver-channels-fix-target/release/deps/log-b8b858debf387bfe)
 
 running 2 tests
 test installed_25_writer_cannot_hide_rows_from_a_rust_index ... ok
 test installed_25_log_files_and_dumps_both_directions ... ok
 
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 1.43s
 
-     Running tests/queue.rs (<target>/release/deps/queue-fac8917d2b15b1ba)
+     Running tests/queue.rs (/mnt/data/beaver-channels-fix-target/release/deps/queue-fac8917d2b15b1ba)
 
 running 1 test
 test installed_25_queue_files_both_directions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1.84s
 
 
 7 suites, 9 passed, 0 failed, 0 ignored

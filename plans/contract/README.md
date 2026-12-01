@@ -25,8 +25,8 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` includes the graph, lock and channel modules. The
-current native plus Node WASM union pin is **8,650/8,650 lines and
-1,332/1,332 branches over 31 modules**, measured on the channel-ordering
+current native plus Node WASM union pin is **8,736/8,736 lines and
+1,334/1,334 branches over 32 modules**, measured on the channel-ordering
 sources at `5145a77` and recorded in `evidence/channel_coverage.txt`. The
 earlier owner-policy measurement at `6a17a4a` recorded 8,312/1,292 in
 `evidence/lock_coverage.txt`; that file is historical and must not be quoted

@@ -33,6 +33,7 @@ PORTED = (
     "graph",
     "channel",
     "lock",
+    "events",
 )
 
 TX_READ = {
@@ -210,7 +211,11 @@ RUST = {
         renew="renew",
         clear="clear",
     ),
-    "events": {},
+    "events": dict(
+        attach="subscribe",
+        detach="close",
+        emit="emit",
+    ),
 }
 
 # Contracts that changed. The first token is the status shown in the page.
@@ -791,10 +796,8 @@ def reach_rows() -> str:
 def group_rows() -> str:
     """Render C14's 31 and C2's 21 from the actual client mappings.
 
-    The old Events row said "Python and Rust local only" although events has no
-    3.0 Python, browser or Rust counterpart. Deriving the clients cell from the
-    same mappings the matrix uses makes that class of prose drift fail while the
-    page is built, not after a reviewer reads it.
+    Deriving the clients cell from the same mappings the matrix uses makes
+    prose drift fail while the page is built, not after a reviewer reads it.
     """
     py30 = DATA["python30"]["per_manager"]
     browser = DATA["counts"]["js_per_manager"]
@@ -810,7 +813,7 @@ def group_rows() -> str:
     )
     assert c14 == 31, c14
     assert c2 == 21, c2
-    assert rust["events"] == 0 and py30["events"] == 0 and browser.get("events", 0) == 0
+    assert rust["events"] == 3 and py30["events"] == 3 and browser.get("events", 0) == 0
     assert wire["events"] == 0
     for manager in ("graph", "channel", "lock"):
         assert py30[manager] > 0 and rust[manager] > 0, manager
@@ -861,7 +864,7 @@ def group_rows() -> str:
         (
             "Events",
             per_manager["events"],
-            "2.5 Python only; no 3.0 Python, browser, Rust, server or CLI",
+            "Python and Rust local only; no browser, server or CLI",
             "process-local (C2)",
         ),
     ]

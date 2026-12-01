@@ -42,6 +42,7 @@ RUST_FILES = [
     "spike/dict/src/graph.rs",
     "spike/dict/src/channel.rs",
     "spike/dict/src/lock.rs",
+    "spike/dict/src/events.rs",
 ]
 JS_FILES = ["spike/dict/web/beaver.js"]
 
@@ -277,8 +278,8 @@ def main() -> int:
         # intact; the check reads the numbers from the committed evidence.
         replace_once(
             page,
-            "403 passed, 1 ignored",
-            "379 passed, 1 ignored",
+            "413 passed, 1 ignored",
+            "389 passed, 1 ignored",
             "Rust library summary",
         )
         stale = run_check(work, page)
@@ -302,7 +303,7 @@ def main() -> int:
             print("expected a rebuild failure after a C14 drift", file=sys.stderr)
             return 1
 
-        page.write_text(original_page.replace("8,650/8,650", "8,269/8,269"))
+        page.write_text(original_page.replace("8,736/8,736", "8,355/8,355"))
         stale_pin = run_check(work, page)
         print(f"stale shared-core line pin: exit {stale_pin.returncode}")
         print((stale_pin.stdout or stale_pin.stderr).strip().splitlines()[-3:])

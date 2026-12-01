@@ -151,18 +151,18 @@ echo "== 3.0 Python adapter suite and coverage"
 echo "== Rust library, integration and reference suites"
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" cargo test --release --locked --lib ) \
   2>&1 | sanitize > "$EVID/cargo_lib.txt"
-summarize "$EVID/cargo_lib.txt" "1 suites, 403 passed, 0 failed, 1 ignored"
+summarize "$EVID/cargo_lib.txt" "1 suites, 413 passed, 0 failed, 1 ignored"
 # One test thread keeps child worker summaries from interleaving with the
 # parent suite's summary line.
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" \
     cargo test --release --locked --tests -- --test-threads=1 ) \
   2>&1 | sanitize > "$EVID/cargo_tests.txt"
-summarize "$EVID/cargo_tests.txt" "72 suites, 585 passed, 0 failed, 16 ignored"
+summarize "$EVID/cargo_tests.txt" "74 suites, 600 passed, 0 failed, 19 ignored"
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" \
     BEAVER_REFERENCE_PYTHON="$PY25" REFERENCE_PYTHON="$PY25" \
-    cargo test --locked --test engine --test list --test queue --test log --test graph --test lock -- --ignored ) \
+    cargo test --release --locked --test engine --test list --test queue --test log --test graph --test lock --test events -- --ignored ) \
   2>&1 | sanitize > "$EVID/cargo_reference.txt"
-summarize "$EVID/cargo_reference.txt" "6 suites, 7 passed, 0 failed, 0 ignored"
+summarize "$EVID/cargo_reference.txt" "7 suites, 9 passed, 0 failed, 0 ignored"
 
 echo "== browser probes"
 ( cd "$ROOT/spike/dict" && for probe in browser list_browser queue_client_browser \

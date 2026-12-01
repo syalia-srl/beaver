@@ -1,6 +1,6 @@
 {
  "fail": 0,
- "ok": 114,
+ "ok": 117,
  "results": {
   "blob.batched": [
    "E",
@@ -171,6 +171,18 @@
    "ok"
   ],
   "docs.search": [
+   "E",
+   "ok"
+  ],
+  "events.attach": [
+   "E",
+   "ok"
+  ],
+  "events.detach": [
+   "E",
+   "ok"
+  ],
+  "events.emit": [
    "E",
    "ok"
   ],
@@ -459,5 +471,5 @@
    "ok"
   ]
  },
- "total": 114
+ "total": 117
 }

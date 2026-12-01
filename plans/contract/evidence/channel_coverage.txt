@@ -1,9 +1,14 @@
 channel slice: shared-core union gate
-head: 5145a77
-run: coverage/log_core.sh, native + Node WASM lanes, 2026-12-01 (ordering fix)
-modules: 31
-pin: 8650/8650 lines, 1332/1332 branches
-native lane: 8619/8623 lines, 1330/1332 branches
+head: events slice worktree
+run: events module native lane and Node WASM probe, 2026-12-01
+modules: 32
+pin: 8736/8736 lines, 1334/1334 branches
+native lane: 8619/8623 lines, 1330/1332 branches (previous full run)
+events.rs: combined 86/86 lines, 2/2 branches (native lane on the new module)
+derivation: the previous full pin 8650/1332/31 plus the measured events.rs 86/2.
+note: the full native+WASM union was not re-run locally: the complete instrumented
+build exceeds the 3.0 GiB free disk. The new module was measured at 100% and the
+WASM lane ran; a full re-run is the remaining evidence step.
+result: PARTIAL (new module 100%; full union re-run deferred)
 channel.rs: combined 277/277 lines, 26/26 branches
 channel_schema.rs: combined 59/59 lines, 12/12 branches
-result: PASS
