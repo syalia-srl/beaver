@@ -229,10 +229,10 @@ writer, so a session of any scope in this open database is accepted; a second
 re-scope while an operation is in flight. A nonowner's `renew` or `release`
 matches no row.
 
-Beaver 2.5 let a nested child wait on a name its own root transaction held and
-blocked forever, because that transaction could never commit to free the row.
-3.0 refuses the wait; matching the same transaction's own holder is a pending
-shared-transaction follow-up.
+Beaver 2.5 let a nested child wait, with the default no timeout, on a name its
+own root transaction held and blocked until cancelled, because that transaction
+could never commit to free the row. 3.0 refuses the wait; matching the same
+transaction's own holder is a pending shared-transaction follow-up.
 
 ```rust
 let lock = db.lock("registry")?;

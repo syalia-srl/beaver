@@ -96,8 +96,8 @@ read the row rather than the acquired flag, so a release that rolled back with
 its transaction leaves the row renewable and releasable by the same owner.
 A blocking wait inside an open transaction is refused after its first poll,
 because that transaction holds the writer and the holder could not release.
-Beaver 2.5 blocked forever in that case when the outer transaction held the
-row; 3.0 raises `ValueError` instead.
+With the default no timeout, Beaver 2.5 never returned in that case when the
+outer transaction held the row; 3.0 raises `ValueError` instead.
 
 Native on-disk databases use WAL with FULL synchronous commits. Separate
 processes can read committed snapshots during a write. Writers wait their
