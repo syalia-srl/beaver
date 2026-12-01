@@ -1,4 +1,7 @@
 channel slice: shared-core union gate
 run: coverage/log_core.sh, native + Node WASM lanes, 2026-12-01
-expected: 8618/8618 lines, 1328/1328 branches
+pin: 8618/8618 lines, 1328/1328 branches
+native lane: 8587/8591 lines, 1326/1328 branches
+channel.rs: combined 245/245 lines, 22/22 branches
+channel_schema.rs: combined 59/59 lines, 12/12 branches
 result: PASS

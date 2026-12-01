@@ -50,7 +50,7 @@ The union gate pins 8,618/8,618 executable lines and 1,328/1,328 branch
 outcomes across all shared modules, the vector graph and its schema, the sketch
 value, manager and schema, the lock manager and schema and the channel manager
 and schema included. The pin is the measured union of the native and Node WASM
-lanes on the channel-slice sources on 2026-12-01: native 8,589/8,593 lines and
+lanes on the channel-slice sources on 2026-12-01: native 8,587/8,591 lines and
 1,326/1,328 branches, the WASM lane's additional executable rows, and its
 coverage of the four native line misses and two branch misses. The WASM probe
 creates, excludes and releases a lock and publishes, reads, clears and waits on
