@@ -1,0 +1,119 @@
+{
+  "bytes": 262144,
+  "iterations": 100,
+  "rounds": 3,
+  "head": {
+    "commit": "a94ef021282fc2d586fae82ffc6c54cb3fffe597",
+    "artifact_sha256": "1035c2eda32f517bc8fb0d082d4e7093a0105e42d471c89f6721cc3fd85a9697",
+    "artifact": "beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl"
+  },
+  "parent": {
+    "commit": "a2ecd141087451bf16b76a5bde30d971efde3b13",
+    "artifact_sha256": "113c77b6805617b9aca10bfb6fb468bdf32fb01dc437e1492fdd0c3931a4a27d",
+    "artifact": "beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl"
+  },
+  "payload_sha256": "d509bff642a353f88582e8a846ecae041c333b79c57a7a24ff310fbdb7e914e9",
+  "runs": [
+    {
+      "side": "head",
+      "round": 1,
+      "file": "head-1.jsonl",
+      "file_sha256": "ea1a631195110cd89c6a68acbb0f5142c44c7b67f2be58e57e8a62d1a0c38608"
+    },
+    {
+      "side": "parent",
+      "round": 1,
+      "file": "parent-1.jsonl",
+      "file_sha256": "fe0919be2c060894ed57999dac17327d8bb73aec9d97497d269daaa78b47da86"
+    },
+    {
+      "side": "parent",
+      "round": 2,
+      "file": "parent-2.jsonl",
+      "file_sha256": "e90d8c801a832e922569fc15b9e40eab5db831f45fd78dc4fa4f2c4dc080cf5b"
+    },
+    {
+      "side": "head",
+      "round": 2,
+      "file": "head-2.jsonl",
+      "file_sha256": "01b13b560af4a64819d181b7116811132a60f8178429f80afd38c7bb9c923a86"
+    },
+    {
+      "side": "head",
+      "round": 3,
+      "file": "head-3.jsonl",
+      "file_sha256": "279199b920b14655c26d91b5c9cda3ec2875764d30016d5e59a31dfd6ef4a69d"
+    },
+    {
+      "side": "parent",
+      "round": 3,
+      "file": "parent-3.jsonl",
+      "file_sha256": "cc17a069a4e5cc95dd2602dbe5bbf851e75f65c3951e166549cb31d023b5dc33"
+    }
+  ],
+  "cases": {
+    "dict_set_cold": {
+      "parent": {
+        "median_per_second": 327.3603973631308,
+        "runs": 3,
+        "file_sha256": [
+          "fe0919be2c060894ed57999dac17327d8bb73aec9d97497d269daaa78b47da86",
+          "e90d8c801a832e922569fc15b9e40eab5db831f45fd78dc4fa4f2c4dc080cf5b",
+          "cc17a069a4e5cc95dd2602dbe5bbf851e75f65c3951e166549cb31d023b5dc33"
+        ]
+      },
+      "head": {
+        "median_per_second": 309.77971493238573,
+        "runs": 3,
+        "file_sha256": [
+          "ea1a631195110cd89c6a68acbb0f5142c44c7b67f2be58e57e8a62d1a0c38608",
+          "01b13b560af4a64819d181b7116811132a60f8178429f80afd38c7bb9c923a86",
+          "279199b920b14655c26d91b5c9cda3ec2875764d30016d5e59a31dfd6ef4a69d"
+        ]
+      },
+      "head_over_parent": 0.9462956344983802
+    },
+    "log_log_cold": {
+      "parent": {
+        "median_per_second": 320.31389634353906,
+        "runs": 3,
+        "file_sha256": [
+          "fe0919be2c060894ed57999dac17327d8bb73aec9d97497d269daaa78b47da86",
+          "e90d8c801a832e922569fc15b9e40eab5db831f45fd78dc4fa4f2c4dc080cf5b",
+          "cc17a069a4e5cc95dd2602dbe5bbf851e75f65c3951e166549cb31d023b5dc33"
+        ]
+      },
+      "head": {
+        "median_per_second": 353.62227210352745,
+        "runs": 3,
+        "file_sha256": [
+          "ea1a631195110cd89c6a68acbb0f5142c44c7b67f2be58e57e8a62d1a0c38608",
+          "01b13b560af4a64819d181b7116811132a60f8178429f80afd38c7bb9c923a86",
+          "279199b920b14655c26d91b5c9cda3ec2875764d30016d5e59a31dfd6ef4a69d"
+        ]
+      },
+      "head_over_parent": 1.1039866710130644
+    },
+    "channel_publish_cold": {
+      "parent": {
+        "median_per_second": 308.6669401760356,
+        "runs": 3,
+        "file_sha256": [
+          "fe0919be2c060894ed57999dac17327d8bb73aec9d97497d269daaa78b47da86",
+          "e90d8c801a832e922569fc15b9e40eab5db831f45fd78dc4fa4f2c4dc080cf5b",
+          "cc17a069a4e5cc95dd2602dbe5bbf851e75f65c3951e166549cb31d023b5dc33"
+        ]
+      },
+      "head": {
+        "median_per_second": 365.0609042975063,
+        "runs": 3,
+        "file_sha256": [
+          "ea1a631195110cd89c6a68acbb0f5142c44c7b67f2be58e57e8a62d1a0c38608",
+          "01b13b560af4a64819d181b7116811132a60f8178429f80afd38c7bb9c923a86",
+          "279199b920b14655c26d91b5c9cda3ec2875764d30016d5e59a31dfd6ef4a69d"
+        ]
+      },
+      "head_over_parent": 1.1827016657155076
+    }
+  }
+}

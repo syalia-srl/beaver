@@ -1,0 +1,4 @@
+head=a94ef021282fc2d586fae82ffc6c54cb3fffe597
+wheel=beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
+sha256=7b3256971c29f33ffb85cd90cdab3a05c08eeb1a92eed32a3c3e48842b759b67
+built_at=2026-12-01T19:18:32Z
