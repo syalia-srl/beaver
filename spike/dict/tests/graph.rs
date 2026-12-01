@@ -1,5 +1,5 @@
 use beaver_dict::{Database, Error};
-use rusqlite::{Connection, types::ValueRef};
+use rusqlite::{types::ValueRef, Connection};
 use serde_json::json;
 use std::{
     path::{Path, PathBuf},
@@ -167,12 +167,28 @@ async fn installed_25_graph_exchange_both_directions() {
     {
         let db = open(&path).await;
         let graph = db.graph("shared").unwrap();
-        assert_eq!(graph.count().await.unwrap(), 5);
+        assert_eq!(graph.count().await.unwrap(), 8);
         assert_eq!(
             graph.children("alice", None).await.unwrap(),
             ["bob", "bob", "carol", "carol"]
         );
         assert_eq!(graph.parents("alice", None).await.unwrap(), ["dave"]);
+        assert_eq!(graph.parents("order", None).await.unwrap(), ["a", "m", "z"]);
+        assert_eq!(
+            graph
+                .edges("alice", None)
+                .await
+                .unwrap()
+                .iter()
+                .map(|edge| (edge.target.as_str(), edge.label.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("bob", "blocks"),
+                ("bob", "follows"),
+                ("carol", "follows"),
+                ("carol", "works_with"),
+            ]
+        );
         let follows = graph.get("alice", "bob", "follows").await.unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(follows.metadata.as_deref().unwrap())
@@ -207,7 +223,7 @@ async fn installed_25_graph_exchange_both_directions() {
             .await
             .unwrap();
         graph.unlink("alice", "carol", "works_with").await.unwrap();
-        assert_eq!(graph.count().await.unwrap(), 5);
+        assert_eq!(graph.count().await.unwrap(), 8);
     }
     assert_eq!(unrelated(&path), before, "Rust changed an unrelated table");
 
@@ -218,7 +234,7 @@ async fn installed_25_graph_exchange_both_directions() {
     {
         let db = open(&path).await;
         let graph = db.graph("shared").unwrap();
-        assert_eq!(graph.count().await.unwrap(), 6);
+        assert_eq!(graph.count().await.unwrap(), 9);
         assert!(graph.linked("final", "alice", "closes").await.unwrap());
         assert_eq!(
             graph.get("alice", "bob", "follows").await.unwrap().metadata,
@@ -227,6 +243,10 @@ async fn installed_25_graph_exchange_both_directions() {
         assert_eq!(
             graph.children("alice", Some("follows")).await.unwrap(),
             ["bob", "carol"]
+        );
+        assert_eq!(
+            graph.parents("alice", None).await.unwrap(),
+            ["dave", "final", "rust"]
         );
     }
 

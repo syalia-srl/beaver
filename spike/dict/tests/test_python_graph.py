@@ -115,3 +115,46 @@ async def test_a_graph_joins_a_transaction(tmp_path):
     async with AsyncBeaverDB(path) as db:
         assert await db.graph("tx").count() == 1
         assert await db.graph("tx").linked("kept", "b", "L")
+
+
+@pytest.mark.asyncio
+async def test_null_metadata_reads_as_none_with_and_without_a_model(tmp_path):
+    """2.5 raised TypeError without a model and ValidationError with one.
+
+    3.0 parses a NULL row as ``None`` in both cases: a missing value is not an
+    invalid value, and a model validates a value only when one exists.
+    """
+    async with AsyncBeaverDB(tmp_path / "null-model.db") as db:
+        plain = db.graph("plain")
+        modelled = db.graph("modelled", Meta)
+        for graph in (plain, modelled):
+            await graph.link("a", "b", "none", None)
+            await graph.link("a", "c", "empty", {})
+
+        assert (await plain.get("a", "b", "none")).metadata is None
+        assert (await plain.get("a", "c", "empty")).metadata is None
+        assert (await modelled.get("a", "b", "none")).metadata is None
+        assert (await modelled.get("a", "c", "empty")).metadata is None
+        assert [e.metadata async for e in modelled.edges("a")] == [None, None]
+
+        # A present value still validates under the model.
+        await modelled.link("a", "d", "known", Meta(since=2024))
+        assert (await modelled.get("a", "d", "known")).metadata == Meta(since=2024)
+
+
+@pytest.mark.asyncio
+async def test_traversal_order_is_the_primary_key_not_insertion_order(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "order.db") as db:
+        graph = db.graph("order")
+        for source in ("z", "a", "m"):
+            await graph.link(source, "order", "L")
+        for target in ("z", "a", "m"):
+            await graph.link("source", target, "L")
+
+        assert [x async for x in graph.parents("order")] == ["a", "m", "z"]
+        assert [x async for x in graph.children("source")] == ["a", "m", "z"]
+        assert [(edge.target, edge.label) async for edge in graph.edges("source")] == [
+            ("a", "L"),
+            ("m", "L"),
+            ("z", "L"),
+        ]
