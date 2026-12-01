@@ -5,7 +5,7 @@ The event loop scope for asynchronous fixtures will default to the fixture scope
 ........................................................................ [ 73%]
 ..........................                                               [100%]
 =============================== warnings summary ===============================
-../../../<PY30>/lib/python3.12/site-packages/_pytest/config/__init__.py:1636
+<PY30>/lib/python3.12/site-packages/_pytest/config/__init__.py:1636
   <PY30>/lib/python3.12/site-packages/_pytest/config/__init__.py:1636: PytestConfigWarning: Unknown config option: timeout
   
     self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
@@ -28,5 +28,4 @@ Name                                                                            
 <PY30>/lib/python3.12/site-packages/beaver_spike/vectors.py       71      3    96%
 ---------------------------------------------------------------------------------------------------------------
 TOTAL                                                                                        1270     48    96%
-98 passed, 1 warning in 25.01s
-exit=0
+98 passed, 1 warning in 25.71s

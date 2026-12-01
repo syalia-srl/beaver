@@ -60,10 +60,21 @@ def main() -> int:
         "installed_exports_13": len(installed["all"]) == 13,
         "main_exports_13": len(main25["all"]) == 13,
         "star_matches_all": sorted(installed["star"]) == sorted(installed["all"]),
-        "wheel_omits_three": sorted(
-            set(wheel["missing_from_all"]) | set(wheel["not_imported"])
-        )
-        == ["AsyncBeaverVectors", "AsyncSketchBatch", "VectorHit"],
+        # This is the red check C12 must fix: all three names must be both
+        # importable and listed in __all__. Today two are missing from __all__
+        # and AsyncSketchBatch is not importable at the top level at all.
+        "wheel_exports_three": {
+            "AsyncBeaverVectors",
+            "AsyncSketchBatch",
+            "VectorHit",
+        }
+        <= set(wheel["all"])
+        and {
+            "AsyncBeaverVectors",
+            "AsyncSketchBatch",
+            "VectorHit",
+        }
+        <= set(wheel["public_classes"]),
     }
     data = {
         "installed": {

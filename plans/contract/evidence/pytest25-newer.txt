@@ -1,0 +1,143 @@
+<PY25>/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+........................................................................ [ 19%]
+........................................................................ [ 38%]
+........................................................................ [ 57%]
+........................................................................ [ 76%]
+..............................................................FFFFF..... [ 95%]
+................                                                         [100%]
+=================================== FAILURES ===================================
+____________________ test_router_has_all_eight_dict_routes _____________________
+
+db = <beaver.core.AsyncBeaverDB object at 0x7a0f2e37a300>
+
+    @pytest.mark.asyncio
+    async def test_router_has_all_eight_dict_routes(db):
+        app = create_app(db)
+        paths = {
+            (r.path, tuple(sorted(r.methods))) for r in app.routes if hasattr(r, "methods")
+        }
+>       assert ("/dicts/{name}/{key}", ("GET",)) in paths
+E       AssertionError: assert ('/dicts/{name}/{key}', ('GET',)) in {('/docs', ('GET', 'HEAD')), ('/docs/oauth2-redirect', ('GET', 'HEAD')), ('/openapi.json', ('GET', 'HEAD')), ('/redoc', ('GET', 'HEAD'))}
+
+tests/unit/test_server_routes.py:20: AssertionError
+_______________________ test_router_has_all_list_routes ________________________
+
+db = <beaver.core.AsyncBeaverDB object at 0x7a0f2e37b2f0>
+
+    @pytest.mark.asyncio
+    async def test_router_has_all_list_routes(db):
+        app = create_app(db)
+        paths = {
+            (r.path, tuple(sorted(r.methods))) for r in app.routes if hasattr(r, "methods")
+        }
+>       assert ("/lists/{name}/count", ("GET",)) in paths
+E       AssertionError: assert ('/lists/{name}/count', ('GET',)) in {('/docs', ('GET', 'HEAD')), ('/docs/oauth2-redirect', ('GET', 'HEAD')), ('/openapi.json', ('GET', 'HEAD')), ('/redoc', ('GET', 'HEAD'))}
+
+tests/unit/test_server_routes.py:36: AssertionError
+_______________________ test_router_has_all_queue_routes _______________________
+
+db = <beaver.core.AsyncBeaverDB object at 0x7a0f0f5348c0>
+
+    @pytest.mark.asyncio
+    async def test_router_has_all_queue_routes(db):
+        app = create_app(db)
+        paths = {
+            (r.path, tuple(sorted(r.methods))) for r in app.routes if hasattr(r, "methods")
+        }
+>       assert ("/queues/{name}/put", ("POST",)) in paths
+E       AssertionError: assert ('/queues/{name}/put', ('POST',)) in {('/docs', ('GET', 'HEAD')), ('/docs/oauth2-redirect', ('GET', 'HEAD')), ('/openapi.json', ('GET', 'HEAD')), ('/redoc', ('GET', 'HEAD'))}
+
+tests/unit/test_server_routes.py:55: AssertionError
+________________________ test_router_has_all_log_routes ________________________
+
+db = <beaver.core.AsyncBeaverDB object at 0x7a0f0f5352b0>
+
+    @pytest.mark.asyncio
+    async def test_router_has_all_log_routes(db):
+        app = create_app(db)
+        paths = {
+            (r.path, tuple(sorted(r.methods))) for r in app.routes if hasattr(r, "methods")
+        }
+>       assert ("/logs/{name}/log", ("POST",)) in paths
+E       AssertionError: assert ('/logs/{name}/log', ('POST',)) in {('/docs', ('GET', 'HEAD')), ('/docs/oauth2-redirect', ('GET', 'HEAD')), ('/openapi.json', ('GET', 'HEAD')), ('/redoc', ('GET', 'HEAD'))}
+
+tests/unit/test_server_routes.py:68: AssertionError
+______________________ test_router_has_all_sketch_routes _______________________
+
+db = <beaver.core.AsyncBeaverDB object at 0x7a0f2e4d2d50>
+
+    @pytest.mark.asyncio
+    async def test_router_has_all_sketch_routes(db):
+        app = create_app(db)
+        paths = {
+            (r.path, tuple(sorted(r.methods))) for r in app.routes if hasattr(r, "methods")
+        }
+>       assert ("/sketches/{name}/item/add", ("POST",)) in paths
+E       AssertionError: assert ('/sketches/{name}/item/add', ('POST',)) in {('/docs', ('GET', 'HEAD')), ('/docs/oauth2-redirect', ('GET', 'HEAD')), ('/openapi.json', ('GET', 'HEAD')), ('/redoc', ('GET', 'HEAD'))}
+
+tests/unit/test_server_routes.py:80: AssertionError
+=============================== warnings summary ===============================
+<PY25>/lib/python3.12/site-packages/_pytest/config/__init__.py:1636
+  <PY25>/lib/python3.12/site-packages/_pytest/config/__init__.py:1636: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+tests/unit/test_field_indexing.py::test_extract_path_flat
+  tests/unit/test_field_indexing.py:45: PytestWarning: The test <Function test_extract_path_flat> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_extract_path_flat():
+
+tests/unit/test_field_indexing.py::test_extract_path_nested
+  tests/unit/test_field_indexing.py:50: PytestWarning: The test <Function test_extract_path_nested> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_extract_path_nested():
+
+tests/unit/test_field_indexing.py::test_extract_path_absent_field_is_not_found
+  tests/unit/test_field_indexing.py:55: PytestWarning: The test <Function test_extract_path_absent_field_is_not_found> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_extract_path_absent_field_is_not_found():
+
+tests/unit/test_field_indexing.py::test_extract_path_through_none_is_not_found
+  tests/unit/test_field_indexing.py:60: PytestWarning: The test <Function test_extract_path_through_none_is_not_found> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_extract_path_through_none_is_not_found():
+
+tests/unit/test_field_indexing.py::test_extract_path_on_plain_dict
+  tests/unit/test_field_indexing.py:65: PytestWarning: The test <Function test_extract_path_on_plain_dict> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_extract_path_on_plain_dict():
+
+tests/unit/test_field_indexing.py::test_normalize_str_has_no_numeric_form
+  tests/unit/test_field_indexing.py:69: PytestWarning: The test <Function test_normalize_str_has_no_numeric_form> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_normalize_str_has_no_numeric_form():
+
+tests/unit/test_field_indexing.py::test_normalize_int_fills_both
+  tests/unit/test_field_indexing.py:73: PytestWarning: The test <Function test_normalize_int_fills_both> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_normalize_int_fills_both():
+
+tests/unit/test_field_indexing.py::test_normalize_bool_fills_both
+  tests/unit/test_field_indexing.py:77: PytestWarning: The test <Function test_normalize_bool_fills_both> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_normalize_bool_fills_both():
+
+tests/unit/test_field_indexing.py::test_normalize_none_is_a_real_indexable_null
+  tests/unit/test_field_indexing.py:81: PytestWarning: The test <Function test_normalize_none_is_a_real_indexable_null> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_normalize_none_is_a_real_indexable_null():
+
+tests/unit/test_field_indexing.py::test_normalize_rejects_non_scalar
+  tests/unit/test_field_indexing.py:85: PytestWarning: The test <Function test_normalize_rejects_non_scalar> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_normalize_rejects_non_scalar():
+
+tests/unit/test_field_indexing.py::test_compile_scan_filters_emits_json_extract_clauses
+  tests/unit/test_field_indexing.py:258: PytestWarning: The test <Function test_compile_scan_filters_emits_json_extract_clauses> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_compile_scan_filters_emits_json_extract_clauses():
+
+tests/unit/test_field_indexing.py::test_compile_scan_filters_supports_nested_paths
+  tests/unit/test_field_indexing.py:269: PytestWarning: The test <Function test_compile_scan_filters_supports_nested_paths> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
+    def test_compile_scan_filters_supports_nested_paths():
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/unit/test_server_routes.py::test_router_has_all_eight_dict_routes
+FAILED tests/unit/test_server_routes.py::test_router_has_all_list_routes - As...
+FAILED tests/unit/test_server_routes.py::test_router_has_all_queue_routes - A...
+FAILED tests/unit/test_server_routes.py::test_router_has_all_log_routes - Ass...
+FAILED tests/unit/test_server_routes.py::test_router_has_all_sketch_routes - ...
+5 failed, 371 passed, 13 warnings in 40.74s

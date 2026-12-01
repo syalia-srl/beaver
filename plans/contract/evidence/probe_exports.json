@@ -5,7 +5,7 @@
   "main_client_has_secret": true,
   "main_exports_13": true,
   "star_matches_all": true,
-  "wheel_omits_three": true
+  "wheel_exports_three": false
  },
  "installed": {
   "all": [
@@ -45,7 +45,7 @@
   "client_dict_has_secret": true,
   "version": "2.5.0"
  },
- "ok": true,
+ "ok": false,
  "wheel": {
   "all": [
    "AsyncBeaverDB",

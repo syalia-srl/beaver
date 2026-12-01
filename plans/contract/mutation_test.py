@@ -1,0 +1,173 @@
+"""Prove the contract check sees source drift, in an isolated copy.
+
+The check compares the page against a manifest derived from the live source.
+That only guards the inherited surface if a deleted or added base method changes
+the manifest. This test copies the tree to a temporary directory, confirms the
+clean copy passes, then:
+
+1. deletes ``AsyncBeaverBase.on`` and expects the check to fail;
+2. restores the file, confirms the check passes again;
+3. adds ``AsyncBeaverBase.brand_new_public_op`` and expects the check to fail.
+
+The working tree is never edited. Exit 0 only when every expectation holds.
+"""
+
+from __future__ import annotations
+
+import ast
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+PAGE = ROOT / "plans/2026-11-30-beaver-3.0-contract-inventory.html"
+INVENTORY = HERE / "inventory.py"
+RUST_FILES = [
+    "spike/dict/src/dictionary.rs",
+    "spike/dict/src/list.rs",
+    "spike/dict/src/queue.rs",
+    "spike/dict/src/log.rs",
+    "spike/dict/src/blob.rs",
+    "spike/dict/src/docs.rs",
+    "spike/dict/src/vectors.rs",
+    "spike/dict/src/sketch.rs",
+]
+JS_FILES = ["spike/dict/web/beaver.js"]
+
+
+def run_check(root: Path, page: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [
+            sys.executable,
+            str(INVENTORY),
+            "--root",
+            str(root),
+            "--check-html",
+            str(page),
+        ],
+        capture_output=True,
+        text=True,
+    )
+
+
+def copy_tree(target: Path) -> None:
+    shutil.copytree(
+        ROOT / "beaver",
+        target / "beaver",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+    for rel in RUST_FILES + JS_FILES:
+        destination = target / rel
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, destination)
+    shutil.copy2(PAGE, target / "page.html")
+
+
+def delete_base_method(target: Path, name: str) -> None:
+    path = target / "beaver/manager.py"
+    lines = path.read_text().splitlines(keepends=True)
+    tree = ast.parse("".join(lines))
+    node = None
+    for item in tree.body:
+        if isinstance(item, ast.ClassDef) and item.name == "AsyncBeaverBase":
+            for member in item.body:
+                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if member.name == name:
+                        node = member
+    if node is None:
+        raise SystemExit(f"cannot find AsyncBeaverBase.{name}")
+    del lines[node.lineno - 1 : node.end_lineno]
+    path.write_text("".join(lines))
+
+
+def add_base_method(target: Path, name: str) -> None:
+    path = target / "beaver/manager.py"
+    text = path.read_text()
+    marker = "\n\ndef atomic"
+    if marker not in text:
+        raise SystemExit("cannot find the end of AsyncBeaverBase")
+    method = (
+        f"\n\n    async def {name}(self):\n"
+        '        """A new public base operation."""\n'
+        "        return None\n"
+    )
+    path.write_text(text.replace(marker, method + marker, 1))
+
+
+def change_signature(target: Path) -> None:
+    path = target / "beaver/dicts.py"
+    text = path.read_text()
+    old = "    async def clear(self):"
+    new = "    async def clear(self, force: bool = False):"
+    if text.count(old) != 1:
+        raise SystemExit("cannot find the unique AsyncBeaverDict.clear signature")
+    path.write_text(text.replace(old, new, 1))
+
+
+def main() -> int:
+    work = Path(tempfile.mkdtemp(prefix="beaver-mutation-"))
+    try:
+        copy_tree(work)
+        page = work / "page.html"
+        manager = work / "beaver/manager.py"
+        dicts = work / "beaver/dicts.py"
+        original = manager.read_text()
+        original_dicts = dicts.read_text()
+
+        clean = run_check(work, page)
+        print(f"clean copy: exit {clean.returncode}")
+        if clean.returncode != 0:
+            print(clean.stdout[-2000:])
+            print(clean.stderr[-2000:])
+            return 1
+
+        delete_base_method(work, "on")
+        deleted = run_check(work, page)
+        print(f"deleted AsyncBeaverBase.on: exit {deleted.returncode}")
+        print((deleted.stdout or deleted.stderr).strip().splitlines()[-3:])
+        if deleted.returncode == 0:
+            print("expected a failure after deleting on", file=sys.stderr)
+            return 1
+
+        manager.write_text(original)
+        restored = run_check(work, page)
+        print(f"restored: exit {restored.returncode}")
+        if restored.returncode != 0:
+            return 1
+
+        add_base_method(work, "brand_new_public_op")
+        added = run_check(work, page)
+        print(f"added AsyncBeaverBase.brand_new_public_op: exit {added.returncode}")
+        print((added.stdout or added.stderr).strip().splitlines()[-3:])
+        if added.returncode == 0:
+            print("expected a failure after adding a base method", file=sys.stderr)
+            return 1
+
+        manager.write_text(original)
+        change_signature(work)
+        signature = run_check(work, page)
+        print(f"changed dict.clear signature, same ID: exit {signature.returncode}")
+        print((signature.stdout or signature.stderr).strip().splitlines()[-3:])
+        if signature.returncode == 0:
+            print("expected a failure after a signature-only change", file=sys.stderr)
+            return 1
+
+        dicts.write_text(original_dicts)
+        final = run_check(work, page)
+        print(f"restored signature: exit {final.returncode}")
+        if final.returncode != 0:
+            return 1
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    print(
+        "mutation self-test passed: clean=0, delete!=0, restore=0, "
+        "add!=0, signature!=0, final=0"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

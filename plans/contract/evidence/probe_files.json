@@ -53,8 +53,8 @@
    },
    "orders": 1,
    "secret": {
-    "hash": "hZSwviw4TQ7MDcCvBwIJIAS/tB+rafVA9cZvJJqYDn8=",
-    "salt": "jo6zqaiyM8WRhzQjE55xZQ=="
+    "hash": "+gHVDZky6rg6ryVqiM7XAZ5heOaKXHmzNCIdrVLRTDk=",
+    "salt": "v4/xJSJa90d5psMcTpLwqA=="
    },
    "shim_rows": 1
   },
@@ -88,8 +88,8 @@
    },
    "orders": 1,
    "secret": {
-    "hash": "hZSwviw4TQ7MDcCvBwIJIAS/tB+rafVA9cZvJJqYDn8=",
-    "salt": "jo6zqaiyM8WRhzQjE55xZQ=="
+    "hash": "+gHVDZky6rg6ryVqiM7XAZ5heOaKXHmzNCIdrVLRTDk=",
+    "salt": "v4/xJSJa90d5psMcTpLwqA=="
    },
    "shim_rows": 1
   },
@@ -115,8 +115,8 @@
    "log": 1,
    "queue": 1,
    "secret": {
-    "hash": "nvPgfZRY+SXawH1kjKvs9WBJcLCgkMbJTPM2S2PcRFM=",
-    "salt": "BiIstIhP+M4FIiKRuTZQIA=="
+    "hash": "5hD7Bx2VdDpNrlItUPowQKHh3G5pnU5zyGLvSkXEPjc=",
+    "salt": "CcnmlwEPqOO8YRhR73UtcA=="
    },
    "sketch": 0,
    "vector_get": [

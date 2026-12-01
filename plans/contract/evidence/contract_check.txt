@@ -1,1 +1,1 @@
-contract rows verified: 383 stable IDs across 12 surfaces
+contract rows verified: 452 stable IDs, 195 executed / 257 planned, source paths, test IDs, statuses and surface counts match

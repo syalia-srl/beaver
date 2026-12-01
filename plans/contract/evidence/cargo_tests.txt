@@ -140,88 +140,88 @@ warning: `beaver-dict-spike` (test "docs") generated 5 warnings
 running 340 tests
 test blob::coverage_tests::a_cancelled_reader_checks_the_flag_on_every_record ... ok
 test blob::coverage_tests::entries_are_validated_before_decoding ... ok
-test blob::coverage_tests::a_failing_reader_stops_the_load ... ok
-test blob::coverage_tests::delete_and_dump_report_denied_statements ... ok
-test blob::coverage_tests::schema_column_check_propagates_function_error ... ok
 test blob::coverage_tests::read_errors_surface_from_every_query ... ok
-test blob::coverage_tests::schema_index_lookup_propagates_authorization_error ... ok
-test blob::coverage_tests::schema_index_check_propagates_authorizer_error ... ok
-test blob::coverage_tests::schema_rejects_a_primary_key_out_of_order ... ok
+test blob::coverage_tests::delete_and_dump_report_denied_statements ... ok
 test blob::coverage_tests::dumps_report_sink_and_metadata_failures ... ok
+test blob::coverage_tests::schema_column_check_propagates_function_error ... ok
+test blob::coverage_tests::schema_index_check_propagates_authorizer_error ... ok
+test blob::coverage_tests::a_failing_reader_stops_the_load ... ok
+test blob::coverage_tests::schema_index_lookup_propagates_authorization_error ... ok
+test blob::coverage_tests::schema_rejects_a_primary_key_out_of_order ... ok
+test blob::coverage_tests::rejected_inserts_and_deletes_are_reported ... ok
 test blob::coverage_tests::schema_read_only_missing_table_and_creation_failure ... ok
 test docs::coverage_tests::a_plain_table_is_not_an_fts_index ... ok
-test docs::coverage_tests::a_dump_without_items_imports_nothing ... ok
-test blob::coverage_tests::rejected_inserts_and_deletes_are_reported ... ok
-test docs::coverage_tests::compile_covers_every_builder_branch ... ok
 test docs::coverage_tests::a_limit_without_an_offset_is_a_valid_page ... ok
+test docs::coverage_tests::compile_covers_every_builder_branch ... ok
+test docs::coverage_tests::a_dump_without_items_imports_nothing ... ok
 test docs::coverage_tests::batched_writes_can_be_cancelled_and_skip_bad_arguments ... ok
 test docs::coverage_tests::delete_uses_the_match_index_only_for_tokenized_ids ... ok
-test docs::coverage_tests::denied_index_writes_surface_as_sql_errors ... ok
 test docs::coverage_tests::double_quoted_porter_is_accepted ... ok
+test docs::coverage_tests::denied_index_writes_surface_as_sql_errors ... ok
 test docs::coverage_tests::entry_requires_id_and_body ... ok
 test docs::coverage_tests::filter_values_map_to_sql_scalars ... ok
 test docs::coverage_tests::flatten_walks_models_like_the_released_client ... ok
 test docs::coverage_tests::fts_id_filters_escape_quotes_and_skip_tokenless_ids ... ok
-test docs::coverage_tests::denied_statements_surface_as_sql_errors ... ok
+test docs::coverage_tests::dump_propagates_a_failing_sink ... ok
 test docs::coverage_tests::invalid_json_bodies_are_reported ... ok
 test docs::coverage_tests::numbers_outside_the_f64_range_are_refused ... ok
 test docs::coverage_tests::read_items_skips_blank_lines_and_stops_on_cancel ... ok
+test docs::coverage_tests::denied_statements_surface_as_sql_errors ... ok
 test docs::coverage_tests::indexes_can_be_skipped_per_document ... ok
-test docs::coverage_tests::dump_propagates_a_failing_sink ... ok
-test docs::coverage_tests::rejected_rows_and_clears_are_reported ... ok
 test docs::coverage_tests::schema_refuses_views_and_bad_indexes ... ok
-test docs::coverage_tests::trigrams_cover_short_and_unicode_text ... ok
 test docs::coverage_tests::schema_refuses_a_wide_or_untokenized_index ... ok
-test durability_tests::a_rollback_journal_keeps_the_default_synchronous_level ... ok
-test docs::coverage_tests::an_older_database_gains_the_document_tables ... ok
+test docs::coverage_tests::trigrams_cover_short_and_unicode_text ... ok
 test docs::coverage_tests::wrong_trigram_columns_are_refused ... ok
 test docs::coverage_tests::schema_reports_missing_tables_without_writing ... ok
-test durability_tests::in_memory_database_sets_no_synchronous_pragma ... ok
+test durability_tests::a_rollback_journal_keeps_the_default_synchronous_level ... ok
+test docs::coverage_tests::rejected_rows_and_clears_are_reported ... ok
+test docs::coverage_tests::an_older_database_gains_the_document_tables ... ok
+test durability_tests::explicit_normal_matches_the_default ... ok
 test field_index::coverage_tests::a_table_where_an_index_belongs_is_rejected ... ok
 test durability_tests::default_connection_commits_at_normal_durability ... ok
 test field_index::coverage_tests::column_probe_propagates_pragma_authorization_error ... ok
 test field_index::coverage_tests::downgrade_fields_clears_only_the_named_fields ... ok
 test field_index::coverage_tests::extract_walks_objects_and_stops_at_non_objects ... ok
-test durability_tests::explicit_normal_matches_the_default ... ok
 test field_index::coverage_tests::build_rows_skips_absent_fields_and_index_item_replaces ... ok
 test field_index::coverage_tests::filter_numbers_outside_the_f64_range_are_rejected ... ok
 test field_index::coverage_tests::indexed_items_propagates_authorization_error ... ok
 test field_index::coverage_tests::field_indexes_report_counts_and_completeness ... ok
 test field_index::coverage_tests::initialize_is_idempotent_and_handles_read_mode ... ok
-test durability_tests::opt_in_connection_commits_at_full_durability ... ok
 test field_index::coverage_tests::manifest_column_probe_propagates_pragma_authorization_error ... ok
-test field_index::coverage_tests::manifest_declare_complete_and_downgrade ... ok
 test field_index::coverage_tests::initialize_rejects_incompatible_objects ... ok
+test durability_tests::in_memory_database_sets_no_synchronous_pragma ... ok
+test field_index::coverage_tests::manifest_declare_complete_and_downgrade ... ok
 test field_index::coverage_tests::normalize_covers_every_scalar_and_rejects_composites ... ok
 test field_index::coverage_tests::normalize_keeps_unsigned_integers_beyond_i64 ... ok
 test field_index::coverage_tests::numbers_beyond_the_finite_f64_range_are_rejected ... ok
 test field_index::coverage_tests::numeric_bool_false_and_float_text ... ok
-test field_index::coverage_tests::operators_parse_and_render ... ok
-test field_index::coverage_tests::plan_filters_covers_every_operator_and_value_kind ... ok
-test field_index::coverage_tests::sql_values_cover_scalars_and_reject_composites ... ok
 test field_index::coverage_tests::missing_indexes_are_reported_in_read_mode ... ok
+test field_index::coverage_tests::operators_parse_and_render ... ok
+test field_index::coverage_tests::numeric_lookup_with_wrong_columns_is_rejected ... ok
+test field_index::coverage_tests::sql_values_cover_scalars_and_reject_composites ... ok
+test field_index::coverage_tests::plan_filters_covers_every_operator_and_value_kind ... ok
 test fracdex::tests::rejects_reversed_and_equal_bounds ... ok
-test field_index::coverage_tests::manifest_layout_failures_are_rejected ... ok
+test durability_tests::opt_in_connection_commits_at_full_durability ... ok
 test field_index::coverage_tests::wrong_primary_key_and_no_primary_key_are_rejected ... ok
 test list_coverage_tests::dictionary_json_parser_keeps_last_duplicate_property ... ok
-test field_index::coverage_tests::numeric_lookup_with_wrong_columns_is_rejected ... ok
+test field_index::coverage_tests::manifest_layout_failures_are_rejected ... ok
 test list_coverage_tests::credential_creation_propagates_namespace_lookup_denial ... ok
 test list_coverage_tests::dictionary_scan_propagates_output_failure_without_consuming_rows ... ok
-test list_coverage_tests::dictionary_keyset_pages_and_cursor_exhaustion ... ok
 test list_coverage_tests::dictionary_schema_rejects_mismatched_column_attributes ... ok
+test list_coverage_tests::dictionary_keyset_pages_and_cursor_exhaustion ... ok
 test list_coverage_tests::dictionary_index_and_trigger_introspection_propagates_denials ... ok
 test list_coverage_tests::dictionary_schema_rejects_trigger_with_valid_primary_key ... ok
-test list_coverage_tests::dictionary_sqlite_denials_propagate_and_release_the_lease ... ok
-test list_coverage_tests::exhausted_sqlite_retry_budget_stops_immediately ... ok
 test list_coverage_tests::dictionary_schema_checks_incomplete_and_extra_columns_and_version ... ok
-test list_coverage_tests::fractional_key_rejects_non_base62_bounds ... ok
+test list_coverage_tests::exhausted_sqlite_retry_budget_stops_immediately ... ok
 test list_coverage_tests::dropping_transaction_outside_tokio_rolls_back ... ok
+test list_coverage_tests::fractional_key_rejects_non_base62_bounds ... ok
+test list_coverage_tests::dictionary_sqlite_denials_propagate_and_release_the_lease ... ok
 test list_coverage_tests::json_deserializer_accepts_serde_numeric_visitors_without_losing_precision ... ok
-test list_coverage_tests::expired_dictionary_cleanup_propagates_write_denial ... ok
 test list_coverage_tests::json_deserializer_reports_unsupported_serde_input ... ok
+test list_coverage_tests::expired_dictionary_cleanup_propagates_write_denial ... ok
 test list_coverage_tests::lease_rejects_connection_already_in_transaction ... ok
-test list_coverage_tests::list_json_dump_propagates_sqlite_clock_error ... ok
 test list_coverage_tests::invalidated_sqlite_transaction_cannot_run_or_finish_as_autocommit ... ok
+test list_coverage_tests::list_json_dump_propagates_sqlite_clock_error ... ok
 test list_coverage_tests::list_schema_propagates_authorizer_errors ... ok
 test list_coverage_tests::list_schema_propagates_introspection_errors ... ok
 test list_coverage_tests::native_busy_callback_sees_cancellation_on_first_attempt ... ok
@@ -230,8 +230,8 @@ test list_coverage_tests::native_open_rejects_non_database_bytes ... ok
 test list_coverage_tests::native_acquire_surfaces_sqlite_transaction_authorization_error ... ok
 test list_coverage_tests::native_open_rejects_immutable_rollback_journal_database ... ok
 test list_coverage_tests::native_open_retries_wal_upgrade_with_a_reserved_writer ... ok
-test list_coverage_tests::native_open_retries_while_a_rollback_journal_reader_is_active ... ok
 test list_coverage_tests::rejected_transactions_leave_connection_usable ... ok
+test list_coverage_tests::native_open_retries_while_a_rollback_journal_reader_is_active ... ok
 test list_coverage_tests::rollback_journal_reader_cannot_promote_past_reserved_writer ... ok
 test log::coverage_tests::append_batch_typed_and_append_typed_paths ... ok
 test log::coverage_tests::append_propagates_free_slot_probe_authorization_error ... ok
@@ -247,15 +247,15 @@ test log::coverage_tests::duplicate_detection_accepts_primary_and_unique_constra
 test log::coverage_tests::duplicate_helper_rejects_non_sqlite_errors ... ok
 test log::coverage_tests::cursor_typed_some_value_and_negative_large_collision ... ok
 test log::coverage_tests::duplicate_rejects_sqlite_failures_that_are_not_constraints ... ok
-test log::coverage_tests::duplicate_retry_steps_over_our_row_and_keeps_foreign_errors ... ok
 test log::coverage_tests::explain_and_range_reject_composite_filter_values ... ok
-test log::coverage_tests::first_append_does_not_trust_a_stray_projection ... ok
+test log::coverage_tests::duplicate_retry_steps_over_our_row_and_keeps_foreign_errors ... ok
 test log::coverage_tests::first_append_does_not_trust_a_residual_payload_row ... ok
-test log::coverage_tests::json_dump_propagates_metadata_serialization_error ... ok
+test log::coverage_tests::first_append_does_not_trust_a_stray_projection ... ok
 test log::coverage_tests::json_lines_dump_propagates_read_authorization_error ... ok
+test log::coverage_tests::json_dump_propagates_metadata_serialization_error ... ok
 test log::coverage_tests::live_since_propagates_read_authorization_error ... ok
-test log::coverage_tests::live_none_boundary_and_zero_interval_make_progress ... ok
 test log::coverage_tests::load_raw_overwrite_with_no_entries_clears ... ok
+test log::coverage_tests::live_none_boundary_and_zero_interval_make_progress ... ok
 test log::coverage_tests::nonportable_export_and_names ... ok
 test log::coverage_tests::order_and_range_builder_cover_both_directions ... ok
 test log::coverage_tests::occupied_propagates_a_denied_prepare ... ok
@@ -269,32 +269,32 @@ test log::coverage_tests::trigger_written_row_rolls_back_with_the_failing_statem
 test log::coverage_tests::stored_nonfinite_timestamp_blocks_batches_and_dumps ... ok
 test log_schema::coverage_tests::accepts_the_released_index_layout ... ok
 test log_schema::coverage_tests::column_probe_propagates_pragma_authorization_error ... ok
+test log_schema::coverage_tests::coverage_column_probe_propagates_pragma_authorization_error ... ok
 test log::coverage_tests::unrelated_unique_violation_is_returned_without_a_bump ... ok
 test log_schema::coverage_tests::coverage_stamp_that_is_not_a_table_is_rejected ... ok
-test log_schema::coverage_tests::coverage_column_probe_propagates_pragma_authorization_error ... ok
 test log_schema::coverage_tests::coverage_stamp_with_unexpected_columns_is_rejected ... ok
 test log_schema::coverage_tests::create_read_and_idempotent_paths ... ok
-test log_schema::coverage_tests::create_order_index_propagates_a_read_only_error ... ok
 test log_schema::coverage_tests::create_table_propagates_a_read_only_error ... ok
 test log_schema::coverage_tests::missing_coverage_stamp_is_reported_only_in_read_mode ... ok
-test log_schema::coverage_tests::missing_field_tables_are_reported_and_created ... ok
+test log_schema::coverage_tests::create_order_index_propagates_a_read_only_error ... ok
 test log_schema::coverage_tests::missing_order_index_is_repaired_only_in_write_mode ... ok
+test log_schema::coverage_tests::missing_field_tables_are_reported_and_created ... ok
 test log_schema::coverage_tests::missing_trigger_is_reported_only_in_read_mode ... ok
-test log_schema::coverage_tests::object_that_is_not_a_trigger_is_rejected ... ok
 test log_schema::coverage_tests::order_index_existence_probe_propagates_authorization_error ... ok
+test log_schema::coverage_tests::object_that_is_not_a_trigger_is_rejected ... ok
 test log_schema::coverage_tests::order_index_lookup_propagates_pragma_authorization_error ... ok
 test log_schema::coverage_tests::partial_order_index_is_rejected ... ok
 test log_schema::coverage_tests::rejects_views_and_wrong_columns ... ok
 test log_schema::coverage_tests::rejects_wrong_primary_key_and_order_index ... ok
-test log_schema::coverage_tests::trigger_with_a_different_body_is_rejected ... ok
 test log_schema::coverage_tests::trigger_probe_propagates_authorization_error ... ok
+test log_schema::coverage_tests::trigger_with_a_different_body_is_rejected ... ok
 test queue::coverage_tests::blocked_get_propagates_has_item_authorization_error ... ok
 test queue::coverage_tests::count_propagates_read_authorization_error ... ok
 test queue::coverage_tests::expired_deadline_after_decoding_preserves_the_item ... ok
-test queue::coverage_tests::json_dump_propagates_clock_query_error ... ok
-test queue::coverage_tests::schema_column_check_propagates_function_error ... ok
-test queue::coverage_tests::schema_index_check_propagates_authorizer_error ... ok
 test queue::coverage_tests::json_dump_propagates_metadata_write_error ... ok
+test queue::coverage_tests::schema_column_check_propagates_function_error ... ok
+test queue::coverage_tests::json_dump_propagates_clock_query_error ... ok
+test queue::coverage_tests::schema_index_check_propagates_authorizer_error ... ok
 test queue::coverage_tests::schema_index_lookup_propagates_authorization_error ... ok
 test queue::coverage_tests::schema_read_only_missing_table_and_creation_failure ... ok
 test queue::coverage_tests::schema_index_creation_propagates_read_only_error ... ok
@@ -369,16 +369,16 @@ test sketch_coverage_tests::the_sizing_refuses_impossible_budgets ... ok
 test sketch_coverage_tests::the_small_register_counts_use_their_own_alpha ... ok
 test sketch_coverage_tests::transactions::a_commit_keeps_pending_addends_for_the_next_flush ... ok
 test sketch_coverage_tests::transactions::a_flush_inside_a_committed_transaction_is_visible ... ok
+test sketch_coverage_tests::store::add_many_handles_an_empty_list_and_closes_the_window ... ok
 test sketch_coverage_tests::transactions::a_rolled_back_add_never_appears ... ok
 test sketch_coverage_tests::transactions::a_rolled_back_clear_restores_the_sketch ... ok
+test list_coverage_tests::rejected_security_metadata_insert_is_atomic ... ok
 test sketch_coverage_tests::transactions::a_rolled_back_flush_restores_the_arena ... ok
-test sketch_coverage_tests::transactions::a_rolled_back_merge_leaves_both_sides ... ok
 test sketch_coverage_tests::transactions::a_session_with_a_timeout_opens_and_closes ... ok
-test sketch_coverage_tests::transactions::a_transaction_cannot_merge_a_sketch_from_outside ... ok
-test sketch_coverage_tests::transactions::flushing_every_sketch_writes_the_pending_addends ... ok
+test sketch_coverage_tests::transactions::a_rolled_back_merge_leaves_both_sides ... ok
 test vector_graph_tests::a_deleted_node_is_skipped_but_keeps_its_edges ... ok
+test sketch_coverage_tests::transactions::a_transaction_cannot_merge_a_sketch_from_outside ... ok
 test vector_graph_tests::a_link_above_a_nodes_level_is_ignored ... ok
-test vector_graph_tests::a_node_inserted_after_a_build_is_findable ... ok
 test vector_graph_tests::a_prepared_query_measures_against_the_store ... ok
 test vector_graph_tests::a_search_from_a_deleted_entry_falls_back_to_a_live_node ... ok
 test vector_graph_tests::a_search_layer_skips_a_repeated_entry_and_trims_the_beam ... ok
@@ -398,12 +398,12 @@ test vector_graph_tests::the_dimension_cap_is_checked ... ok
 test vector_graph_tests::the_first_insert_becomes_the_entry_point ... ok
 test vector_graph_tests::the_ladder_reaches_high_recall_on_clustered_data ... ignored, release-only measurement
 test vector_graph_tests::the_walk_stops_at_its_visit_budget ... ok
-test list_coverage_tests::rejected_security_metadata_insert_is_atomic ... ok
-test sketch_coverage_tests::store::add_many_handles_an_empty_list_and_closes_the_window ... ok
-test vectors::coverage_tests::a_build_above_the_arena_budget_codes_the_values_and_refuses_a_short_row ... ok
+test sketch_coverage_tests::transactions::flushing_every_sketch_writes_the_pending_addends ... ok
+test vector_graph_tests::a_node_inserted_after_a_build_is_findable ... ok
 test vectors::coverage_tests::a_calibration_primary_key_with_the_wrong_collation_is_refused ... ok
 test vectors::coverage_tests::a_calibration_table_with_the_wrong_columns_is_refused ... ok
 test vectors::coverage_tests::a_configuration_primary_key_with_the_wrong_collation_is_refused ... ok
+test vectors::coverage_tests::a_build_above_the_arena_budget_codes_the_values_and_refuses_a_short_row ... ok
 test vectors::coverage_tests::a_configuration_table_with_the_wrong_columns_is_refused ... ok
 test vectors::coverage_tests::a_deleted_vector_leaves_the_graph_results ... ok
 test vectors::coverage_tests::a_file_backed_collection_reuses_its_arena_and_drops_it_on_write ... ok
@@ -415,14 +415,14 @@ test vectors::coverage_tests::a_foreign_commit_invalidates_the_cached_arena ... 
 test vectors::coverage_tests::a_foreign_commit_invalidates_the_cached_graph ... ok
 test vectors::coverage_tests::a_foreign_table_shape_is_refused ... ok
 test vectors::coverage_tests::a_graph_row_that_does_not_match_the_configuration_is_refused ... ok
-test sketch_coverage_tests::the_count_lands_within_its_dial ... ok
 test vectors::coverage_tests::a_legacy_2_5_file_opens_and_reports_its_lsh_tables ... ok
-test vectors::coverage_tests::a_node_item_index_of_the_wrong_shape_is_refused ... ok
 test vectors::coverage_tests::a_legacy_row_that_is_not_whole_floats_names_the_problem ... ok
+test vectors::coverage_tests::a_node_item_index_of_the_wrong_shape_is_refused ... ok
 test vectors::coverage_tests::a_node_item_index_that_is_not_partial_is_refused ... ok
 test vectors::coverage_tests::a_node_primary_key_with_the_wrong_collation_is_refused ... ok
 test vectors::coverage_tests::a_node_table_with_the_wrong_columns_is_refused ... ok
 test vectors::coverage_tests::a_read_only_open_reports_a_missing_node_index ... ok
+test sketch_coverage_tests::the_count_lands_within_its_dial ... ok
 test vectors::coverage_tests::a_read_only_open_reports_the_missing_vector_tables ... ok
 test vectors::coverage_tests::a_second_connection_sees_writes_through_the_data_version ... ok
 test vectors::coverage_tests::a_second_index_build_replaces_the_first ... ok
@@ -476,10 +476,10 @@ test vectors::coverage_tests::the_helpers_survive_a_connection_without_the_vecto
 test vectors::coverage_tests::the_index_survives_a_reopen_without_rebuilding ... ok
 test vectors::coverage_tests::ties_in_the_top_k_are_broken_by_id ... ok
 test vectors::coverage_tests::recall_meets_the_default_width ... ok
-test vectors::coverage_tests::a_walk_outside_the_filter_falls_back_to_the_scan_above_the_byte_rule ... ok
 test vectors::coverage_tests::a_broad_filter_walks_and_a_selective_one_scans ... ok
+test vectors::coverage_tests::a_walk_outside_the_filter_falls_back_to_the_scan_above_the_byte_rule ... ok
 
-test result: ok. 339 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 27.98s
+test result: ok. 339 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 26.23s
 
      Running tests/blob.rs (<target>/debug/deps/blob-2802495debc27350)
 
@@ -488,12 +488,12 @@ test dumps_carry_metadata_and_payload_only_on_request ... ok
 test a_missing_blob_table_is_created_on_the_next_open ... ok
 test loads_apply_atomically_in_both_formats ... ok
 test a_foreign_schema_is_reported_not_used ... ok
-test store_round_trip_and_identity ... ok
 test arbitrary_bytes_survive_the_file ... ok
+test store_round_trip_and_identity ... ok
 test writes_join_the_caller_transaction ... ok
 test the_released_file_is_read_and_written_faithfully ... ok
 
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
 
      Running tests/blob_process.rs (<target>/debug/deps/blob_process-ac9bca1f4fc7410f)
 
@@ -524,7 +524,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; fini
 
 test blob_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.06s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.07s
 
 test blob_process_worker ... ok
 
@@ -541,27 +541,27 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; fini
 
 test a_waiting_writer_times_out_and_then_succeeds ... ok
 
-test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.05s
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.07s
 
      Running tests/docs.rs (<target>/debug/deps/docs-f7db0f163148f2bf)
 
 running 14 tests
 test batches_and_transaction_scopes ... ok
-test a_broken_row_fails_the_dump_instead_of_vanishing ... ok
-test a_writable_open_adds_the_document_tables ... ok
 test bodies_must_be_json_and_are_stored_verbatim ... ok
+test a_writable_open_adds_the_document_tables ... ok
+test a_broken_row_fails_the_dump_instead_of_vanishing ... ok
 test factory_and_document_round_trip ... ok
-test filter_values_must_be_scalars ... ok
 test dump_and_load_both_formats ... ok
+test filter_values_must_be_scalars ... ok
 test filters_sort_and_pages_match_the_released_sql ... ok
-test a_foreign_fts_or_trigram_shape_is_refused ... ok
 test full_text_search_stems_and_restricts_fields ... ok
+test a_foreign_fts_or_trigram_shape_is_refused ... ok
 test fuzzy_search_counts_prefix_trigrams ... ok
-test load_rejects_bad_documents_without_touching_the_store ... ok
 test foreign_document_schema_is_refused ... ok
+test load_rejects_bad_documents_without_touching_the_store ... ok
 test schema_is_created_additively_and_checked ... ok
 
-test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
 
      Running tests/docs_process.rs (<target>/debug/deps/docs_process-a2f681833d189296)
 
@@ -579,16 +579,16 @@ running 1 test
 running 1 test
 
 running 1 test
-test a_killed_writer_leaves_no_torn_document ... ok
 
 running 1 test
+test a_killed_writer_leaves_no_torn_document ... ok
 test docs_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.08s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.05s
 
 test docs_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.09s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.07s
 
 test docs_process_worker ... ok
 
@@ -596,20 +596,20 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; fini
 
 test docs_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.17s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.23s
 
 test docs_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.20s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.26s
 
 test concurrent_writers_keep_every_document_and_index_row ... ok
 test docs_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.06s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.04s
 
 test a_waiting_writer_times_out_and_then_succeeds ... ok
 
-test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.09s
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.07s
 
      Running tests/engine.rs (<target>/debug/deps/engine-3dd969fdad8afcab)
 
@@ -619,13 +619,13 @@ test import_strategies_and_snapshot_exports ... ok
 test expiration_matches_25_and_is_transactional ... ok
 test malformed_import_preserves_rows_after_reopen ... ok
 test released_25_encryption_and_dump_exchange ... ignored, requires REFERENCE_PYTHON with beaver-db[security]==2.5.0
-test schema_refusals_and_namespace_protection ... ok
-test typed_roundtrip_and_keyset_pages ... ok
 test nesting_timeout_abort_and_rollback_across_connections ... ok
+test typed_roundtrip_and_keyset_pages ... ok
+test schema_refusals_and_namespace_protection ... ok
 test json_properties_and_numbers_survive_storage_and_interchange ... ok
 test encrypted_dictionary_fails_closed ... ok
 
-test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.08s
+test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.19s
 
      Running tests/list.rs (<target>/debug/deps/list-d387c3c91be72387)
 
@@ -635,17 +635,17 @@ test accepted_nesting_round_trips_through_both_formats ... ok
 test installed_beaver_25_lists_exchange_both_directions ... ignored, requires installed beaver-db==2.5.0; set BEAVER_REFERENCE_PYTHON
 test dump_load_and_malformed_inputs_are_atomic ... ok
 test dump_errors_at_every_partial_write_boundary ... ok
+test live_sql_errors_propagate_without_losing_items ... ok
 test ordering_indexing_membership_and_batches ... ok
 test list_and_dictionary_share_nested_transactions_and_savepoints ... ok
-test live_sql_errors_propagate_without_losing_items ... ok
 test sql_constraint_after_first_import_row_preserves_outer_transaction ... ok
 test staged_publication_and_corrupt_rows ... ok
-test stale_read_transaction_times_out_while_writer_still_holds_the_lock ... ok
 test fractional_key_regressions_and_contention ... ok
+test stale_read_transaction_times_out_while_writer_still_holds_the_lock ... ok
 test partial_mixed_schema_and_legacy_detection ... ok
 test random_operations_match_a_vector ... ok
 
-test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.84s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.78s
 
      Running tests/log.rs (<target>/debug/deps/log-5e37e31185518ac0)
 
@@ -654,32 +654,32 @@ test append_range_order_collisions_and_raw_payloads ... ok
 test a_colliding_backdated_append_stays_before_later_entries ... ok
 test an_already_stale_released_index_is_not_trusted ... ok
 test batches_are_atomic_monotonic_and_indexed ... ok
-test default_reindex_on_a_narrow_handle_preserves_other_declared_fields ... ok
 test collision_seek_returns_the_first_free_step_in_a_dense_log ... ok
+test default_reindex_on_a_narrow_handle_preserves_other_declared_fields ... ok
 test dump_load_json_jsonl_and_atomic_failures ... ok
 test concurrent_in_process_writers_share_one_file ... ok
+test filters_agree_between_scan_index_and_mixed_types ... ok
 test installed_25_log_files_and_dumps_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
 test installed_25_writer_cannot_hide_rows_from_a_rust_index ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
-test filters_agree_between_scan_index_and_mixed_types ... ok
-test live_cursor_starts_when_first_polled_and_cancels ... ok
 test external_replacement_invalidates_only_the_committed_log ... ok
+test live_cursor_starts_when_first_polled_and_cancels ... ok
 test raw_sql_update_preserves_filtered_visibility_for_open_and_reopened_readers ... ok
 test missing_log_tables_are_repaired_on_open ... ok
-test failed_batch_rolls_back_rows_and_index ... ok
 test reindex_failure_and_clear_keep_flags_honest ... ok
 test reindexing_one_field_preserves_queries_on_the_other_field ... ok
-test live_boundary_cancellation_and_lock_release ... ok
+test failed_batch_rolls_back_rows_and_index ... ok
 test scoped_transactions_cover_all_modalities_and_rollback ... ok
+test live_boundary_cancellation_and_lock_release ... ok
 test repairing_a_python_keyed_row_drops_the_conflicting_float_alias ... ok
 test schema_preserves_released_rows_and_shared_side_tables ... ok
 test selective_reindex_completes_a_new_field_on_a_covered_index ... ok
 test selective_reindex_failure_keeps_the_other_projection_and_flags ... ok
-test writes_by_another_handle_keep_a_complete_index_fresh ... ok
 test unrelated_sql_failure_does_not_spin ... ok
+test writes_by_another_handle_keep_a_complete_index_fresh ... ok
 test stale_index_from_a_foreign_writer_never_hides_rows ... ok
 test selective_reindex_of_a_stale_released_file_keeps_scanning_until_a_full_rebuild ... ok
 
-test result: ok. 26 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.49s
+test result: ok. 26 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.47s
 
      Running tests/log_process.rs (<target>/debug/deps/log_process-275db87b68be7cda)
 
@@ -707,22 +707,26 @@ running 1 test
 running 1 test
 
 running 1 test
-test killed_writer_rolls_back_rows_and_index_and_reopens ... ok
 test process_worker ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.04s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.06s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.05s
 
+test killed_writer_rolls_back_rows_and_index_and_reopens ... ok
 test process_worker ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.16s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.22s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.23s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.24s
 
 test transaction_timeout_and_dropped_append_recover ... ok
 test process_worker ... ok
@@ -731,23 +735,19 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; fini
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.32s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.28s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.34s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.30s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.34s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.36s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.33s
 
 test equal_timestamps_across_rust_batch_and_raw_producers ... ok
 
-test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.42s
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
 
      Running tests/multiprocess.rs (<target>/debug/deps/multiprocess-88b02cec3ee92265)
 
@@ -777,7 +777,7 @@ running 1 test
 running 1 test
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.05s
 
 
 running 1 test
@@ -808,15 +808,11 @@ running 1 test
 running 1 test
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.17s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.18s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.06s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.06s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.09s
 
 test process_worker ... ok
 
@@ -840,16 +836,12 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; fini
 
 test process_worker ... ok
 
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.11s
+
+test process_worker ... ok
+
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
 
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.26s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.26s
-
 
 running 1 test
 
@@ -868,40 +860,7 @@ running 1 test
 running 1 test
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.07s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.37s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.39s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.40s
-
-
-running 1 test
-
-running 1 test
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.26s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.09s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.27s
-
-test queue_process_race_and_crash_recovery ... ok
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.29s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.31s
 
 test process_worker ... ok
 
@@ -909,57 +868,98 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; fini
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.37s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.32s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.37s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.33s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.65s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.42s
+
+
+running 1 test
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.14s
+
+
+running 1 test
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.21s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.38s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.22s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.22s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.23s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.23s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.09s
+
+test queue_process_race_and_crash_recovery ... ok
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.26s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.69s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.41s
 
 test simultaneous_open_and_mixed_hot_key_increments ... ok
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.73s
+
 test standalone_deadline_and_expiry_cleanup_under_contention ... ok
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.77s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.75s
 
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.79s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.87s
-
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
 test process_worker ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.77s
 
+
+running 1 test
+
+running 1 test
+
+running 1 test
+
+running 1 test
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.84s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.72s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.88s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.75s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.88s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.77s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.81s
 
 test simultaneous_mixed_bootstrap_append_and_removal_account_for_each_item ... ok
 test process_worker ... ok
@@ -968,14 +968,14 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; fini
 
 test reader_overlaps_writer_and_waiting_write_survives_crash ... ok
 
-test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.43s
+test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.46s
 
      Running tests/native.rs (<target>/debug/deps/native-2bb49f2d2ad9d845)
 
 running 1 test
 test public_dictionary_contract ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
 
      Running tests/queue.rs (<target>/debug/deps/queue-e5dad0a3098f46df)
 
@@ -984,10 +984,8 @@ test installed_25_queue_files_both_directions ... ignored, requires the independ
 test a_failed_write_releases_the_connection_before_the_next_call ... ok
 test nonfinite_sqlite_fields_stay_on_the_native_raw_path ... ok
 test atomic_scopes_and_sql_errors ... ok
-test existing_database_repairs_missing_index_and_rejects_wrong_schema ... ok
 test snapshots_order_codec_and_exchange ... ok
+test existing_database_repairs_missing_index_and_rejects_wrong_schema ... ok
 test waiting_and_deadline_under_writer_contention ... ok
 
 test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.32s
-
-67 suites, 486 passed, 0 failed, 10 ignored

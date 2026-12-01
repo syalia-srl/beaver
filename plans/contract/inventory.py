@@ -2,19 +2,22 @@
 
 The release contract page must not drift from the code. This module walks the
 2.5 source with ``ast`` (no import, so no optional dependency is needed) and
-emits stable IDs for every public operation, helper, protocol member and nested
-type. ``contract-check`` compares the page against this manifest in both
-directions: every manifest row must appear once, and every page row must name a
-real manifest row.
+emits stable IDs for every public operation, helper, protocol member, nested
+type, inherited operation, batch scope and magic idiom. ``contract-check``
+compares the page against this manifest in both directions: every manifest row
+must appear once with the same source path, test ID and status, and every page
+row must name a real manifest row.
 
 Counts are asserted here, so a silent surface change fails the check instead of
-producing a plausible but incomplete page.
+producing a plausible but incomplete page. ``--root`` lets the mutation
+self-test run the whole check against an isolated copy of the tree.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import html
 import json
 import re
 import sys
@@ -51,10 +54,310 @@ EXPECTED_MANAGER_OPS = {
     "events": 3,
 }
 EXPECTED_TOTAL = 103
+EXPECTED_BASE_OPS = 9
+EXPECTED_BATCH_CLASSES = 6
+EXPECTED_MAGIC = 18
+EXPECTED_EXPORTS = 13
+EXPECTED_ASYNC_DB = 22
+EXPECTED_SYNC_DB = 13
+EXPECTED_CLIENT = 60
+EXPECTED_PROTOCOLS = 34
+EXPECTED_PROTOCOL_MEMBERS = 232
+EXPECTED_NESTED = 70
+EXPECTED_HELPERS = 34
+EXPECTED_CONSTANTS = 2
+EXPECTED_WIRE = 33
+EXPECTED_CLI = 35
+EXPECTED_ROWS = 452
+
+# Browser counts are named public methods at class-body depth. Calls such as
+# ``checkAbort(signal);`` are not methods; ``getSlice`` and ``writeBatch`` are.
+EXPECTED_JS_PER_MANAGER = {
+    "dict": 15,
+    "list": 17,
+    "queue": 8,
+    "log": 11,
+    "blob": 13,
+    "docs": 11,
+    "vectors": 11,
+    "sketch": 11,
+}
+EXPECTED_JS_TOTAL = 97
+EXPECTED_JS_SYMBOL_ITERATORS = 3
+
+# Rust: public (bare ``pub``) functions only. Scope is the nearest top-level
+# impl block; cfg-gated functions are counted in their own column.
+EXPECTED_RUST = {
+    "manager": 137,
+    "factory": 21,
+    "helper": 33,
+    "free": 0,
+    "nested": 0,
+    "total": 191,
+    "cfg": 2,
+}
+
+EXECUTED_DB = {
+    "cache",
+    "connection",
+    "read_only",
+    "transaction",
+    "connect",
+    "close",
+    "synchronous",
+}
+EXECUTED_HELPERS = {
+    "plan_migration",
+    "migrate_database",
+    "format_report",
+    "q",
+    "create_app",
+}
+EXECUTED_NESTED = {"ApproximateSet"}
+
+BATCH_SPECS = {
+    "AsyncDictBatch": ("dict", "beaver/dicts.py", "set, __setitem__"),
+    "AsyncListBatch": ("list", "beaver/lists.py", "push, prepend"),
+    "AsyncLogBatch": ("log", "beaver/logs.py", "log"),
+    "AsyncBlobBatch": ("blob", "beaver/blobs.py", "put"),
+    "AsyncDocumentsBatch": ("docs", "beaver/docs.py", "index"),
+    "AsyncSketchBatch": ("sketch", "beaver/sketches.py", "add"),
+}
+
+MAGIC_SPECS = [
+    (
+        "AsyncBeaverBase",
+        "beaver/manager.py",
+        ["__aenter__", "__aexit__"],
+        "manager async context manager: acquire on enter, release on exit",
+        "inherited by 11 managers (not AsyncBeaverLock)",
+    ),
+    (
+        "AsyncBeaverDB",
+        "beaver/core.py",
+        ["__aenter__", "__aexit__"],
+        "database async context manager: connect on enter, close on exit",
+        "the documented `async with AsyncBeaverDB(path) as db` idiom",
+    ),
+    (
+        "BeaverDB",
+        "beaver/core.py",
+        ["__enter__", "__exit__"],
+        "sync facade context manager, the portal's `with` idiom",
+        "the sync migration population",
+    ),
+    (
+        "Transaction",
+        "beaver/core.py",
+        ["__aenter__", "__aexit__"],
+        "transaction scope: commit on success, roll back on exception",
+        "`async with db.transaction():`",
+    ),
+    (
+        "AsyncBeaverDict",
+        "beaver/dicts.py",
+        ["__aiter__"],
+        "dict async iteration over key/value pairs",
+        "`async for item in db.dict(name)`",
+    ),
+    (
+        "AsyncBeaverList",
+        "beaver/lists.py",
+        ["__aiter__"],
+        "list async iteration over items",
+        "`async for item in db.list(name)`",
+    ),
+    (
+        "AsyncBeaverQueue",
+        "beaver/queues.py",
+        ["__aiter__"],
+        "queue async iteration over items",
+        "`async for item in db.queue(name)`",
+    ),
+    (
+        "AsyncBeaverBlob",
+        "beaver/blobs.py",
+        ["__aiter__"],
+        "blob async iteration over keys",
+        "`async for key in db.blob(name)`",
+    ),
+    (
+        "AsyncBeaverDocuments",
+        "beaver/docs.py",
+        ["__aiter__"],
+        "documents async iteration over stored documents",
+        "`async for doc in db.docs(name)`",
+    ),
+    (
+        "AsyncBeaverVectors",
+        "beaver/vectors.py",
+        ["__aiter__"],
+        "vectors async iteration over stored vectors",
+        "`async for item in db.vectors(name)`",
+    ),
+    (
+        "AsyncDictBatch",
+        "beaver/dicts.py",
+        ["__aenter__", "__aexit__", "__setitem__"],
+        "dict batch scope: `b[key] = value` buffers, exit commits once",
+        "`async with db.dict(name).batched() as b`",
+    ),
+    (
+        "AsyncListBatch",
+        "beaver/lists.py",
+        ["__aenter__", "__aexit__"],
+        "list batch scope: push/prepend buffer, exit commits once",
+        "`async with db.list(name).batched() as b`",
+    ),
+    (
+        "AsyncLogBatch",
+        "beaver/logs.py",
+        ["__aenter__", "__aexit__"],
+        "log batch scope: log() buffers monotonic appends, exit commits once",
+        "`async with db.log(name).batched() as b`",
+    ),
+    (
+        "AsyncBlobBatch",
+        "beaver/blobs.py",
+        ["__aenter__", "__aexit__"],
+        "blob batch scope: put() buffers, exit commits once",
+        "`async with db.blob(name).batched() as b`",
+    ),
+    (
+        "AsyncDocumentsBatch",
+        "beaver/docs.py",
+        ["__aenter__", "__aexit__"],
+        "documents batch scope: index() buffers, exit writes storage/FTS/trigrams",
+        "`async with db.docs(name).batched() as b`",
+    ),
+    (
+        "AsyncSketchBatch",
+        "beaver/sketches.py",
+        ["__aenter__", "__aexit__"],
+        "sketch batch scope: add() buffers, exit reloads, updates and saves",
+        "`async with db.sketch(name).batched() as b`",
+    ),
+    (
+        "ApproximateSet",
+        "beaver/sketches.py",
+        ["__contains__", "__len__"],
+        "the pure-Python sketch value supports `item in s` and `len(s)`",
+        "`ApproximateSet` values returned by the sketch API",
+    ),
+    (
+        "DocumentQuery",
+        "beaver/docs.py",
+        ["__await__", "__aiter__"],
+        "document query is awaitable and async-iterable",
+        "`await db.docs(name).query().fts(...)`",
+    ),
+]
+
+HELPER_PURPOSE = {
+    "plan_migration": "Inspect a 1.x file read-only and report the migration plan.",
+    "migrate_database": "Write a 2.x copy; the source stays read-only.",
+    "format_report": "Render a MigrationReport for the CLI.",
+    "create_app": "Build the FastAPI app; api_key enables bearer auth.",
+    "q": "Dotted-path filter constructor for log.range and docs.search.",
+    "expose": "Mark a manager method reachable from CLI, server and remote client.",
+    "local_only": "Mark a method that cannot cross the wire, with a reason.",
+    "cached": "Cache decorator used by the local cache layer.",
+    "invalidates_cache": "Invalidate cache entries after a write.",
+    "envelope_from_exception": "Convert an exception to the wire ErrorEnvelope.",
+    "http_code_for": "Map an exception class to an HTTP status.",
+    "raise_from_envelope": "Rebuild and raise a remote exception from an envelope.",
+    "atomic": "Run a manager method under its internal lock and one transaction.",
+    "read_atomic": "Run a read in a read-only transaction.",
+    "emits": "Emit an event after a manager method completes.",
+    "cosine": "Cosine distance helper for vectors.",
+    "euclid": "Euclidean distance helper for vectors.",
+    "manhattan": "Manhattan distance helper for vectors.",
+    "require_security": "Raise ImportError when the security extra is absent.",
+}
+
+RETURN_NOTES = {
+    ("manager", "dict", "is_system"): (
+        "bool; source returns `self._name in [system names]`, probe_25 observes a bool"
+    ),
+    ("manager", "docs", "search"): (
+        "list[ScoredDocument[T]]; source returns `await DocumentQuery.execute()`"
+    ),
+    (
+        "manager",
+        "events",
+        "attach",
+    ): "EventHandler; source returns the subscription handle",
+    ("db", "cache"): "DummyCache; source returns `DummyCache.singleton()`",
+}
+
+PUBLIC_MODULES = sorted(
+    path for path in (ROOT / "beaver").glob("*.py") if not path.name.startswith("_")
+)
+
+CTRL_JS = {
+    "constructor",
+    "if",
+    "for",
+    "while",
+    "switch",
+    "catch",
+    "return",
+    "throw",
+    "await",
+    "yield",
+}
+JS_CLASS_NAMES = {
+    "Dictionary": "dict",
+    "BeaverList": "list",
+    "BeaverQueue": "queue",
+    "BeaverLog": "log",
+    "BeaverBlob": "blob",
+    "BeaverDocs": "docs",
+    "BeaverVectors": "vectors",
+    "BeaverSketch": "sketch",
+}
+RUST_FILES = {
+    "dict": "src/dictionary.rs",
+    "list": "src/list.rs",
+    "queue": "src/queue.rs",
+    "log": "src/log.rs",
+    "blob": "src/blob.rs",
+    "docs": "src/docs.rs",
+    "vectors": "src/vectors.rs",
+    "sketch": "src/sketch.rs",
+}
+RUST_MANAGERS = {
+    "Dictionary",
+    "List",
+    "Queue",
+    "Log",
+    "Blob",
+    "Docs",
+    "Vectors",
+    "Sketch",
+}
+RUST_IMPL_RE = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?impl(?:\s*<[^>]*>)?\s+"
+    r"(?:(?P<trait>[\w:<>]+)\s+for\s+)?(?P<target>\w+)"
+)
+RUST_FN_RE = re.compile(
+    r"^(?P<indent>\s*)(?P<vis>pub(?:\([^)]*\))?)\s+(?:async\s+)?(?:unsafe\s+)?"
+    r"(?:const\s+)?fn\s+(?P<name>\w+)"
+)
+
+
+def set_root(path: str | Path) -> None:
+    global ROOT, PUBLIC_MODULES
+    ROOT = Path(path).resolve()
+    PUBLIC_MODULES = sorted(
+        p for p in (ROOT / "beaver").glob("*.py") if not p.name.startswith("_")
+    )
 
 
 def slug(value: str) -> str:
-    value = re.sub(r"(?<!^)(?=[A-Z])", "-", value)
+    # Split at a lower/digit -> upper boundary, not before every capital, so an
+    # acronym such as BEAVER_DB_VERSION or AsyncBeaverDB keeps its shape.
+    value = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", value)
     return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
 
 
@@ -66,7 +369,7 @@ def _args(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
 
 
 def _returns(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
-    return ast.unparse(node.returns) if node.returns else "None"
+    return ast.unparse(node.returns) if node.returns else "unannotated"
 
 
 def _decorator_meta(node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict:
@@ -133,9 +436,28 @@ def _public_members(cls: ast.ClassDef) -> list[dict]:
                     "returns": _returns(item),
                     "raises": _raises(item),
                     "line": item.lineno,
+                    "end_line": getattr(item, "end_lineno", item.lineno),
                     "meta": _decorator_meta(item),
                 }
             )
+    return members
+
+
+def _magic_members(cls: ast.ClassDef, allowed: list[str]) -> list[dict]:
+    wanted = set(allowed)
+    members = []
+    for item in cls.body:
+        if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if item.name not in wanted:
+            continue
+        members.append(
+            {
+                "name": item.name,
+                "line": item.lineno,
+                "end_line": getattr(item, "end_lineno", item.lineno),
+            }
+        )
     return members
 
 
@@ -157,17 +479,96 @@ def manager_ops() -> list[dict]:
     return rows
 
 
+def base_ops() -> list[dict]:
+    """The nine public operations every data manager inherits from the base."""
+    cls = _class("beaver/manager.py", "AsyncBeaverBase")
+    direct = {
+        manager: {m["name"] for m in _public_members(_class(path, cls_name))}
+        for manager, (path, cls_name) in MANAGER_MODULES.items()
+    }
+    rows = []
+    for member in _public_members(cls):
+        inherited_by = [
+            manager
+            for manager, (_, cls_name) in MANAGER_MODULES.items()
+            if manager != "lock" and member["name"] not in direct[manager]
+        ]
+        rows.append(
+            {
+                "id": f"B3-BASE-{slug(member['name']).upper()}",
+                "surface": "base",
+                "class": "AsyncBeaverBase",
+                "path": "beaver/manager.py",
+                "inherited_by": inherited_by,
+                **member,
+            }
+        )
+    return rows
+
+
+def batch_classes() -> list[dict]:
+    rows = []
+    for cls_name, (manager, path, methods) in BATCH_SPECS.items():
+        cls = _class(path, cls_name)
+        magic = _magic_members(cls, ["__aenter__", "__aexit__", "__setitem__"])
+        rows.append(
+            {
+                "id": f"B3-BATCH-{slug(cls_name).upper()}",
+                "surface": "batch",
+                "name": cls_name,
+                "manager": manager,
+                "path": path,
+                "line": cls.lineno,
+                "methods": methods,
+                "magic": [m["name"] for m in magic],
+                "returned_by": f"{manager}.batched()",
+            }
+        )
+    return rows
+
+
+def magic_idioms() -> list[dict]:
+    rows = []
+    for cls_name, path, methods, purpose, used_by in MAGIC_SPECS:
+        cls = _class(path, cls_name)
+        found = _magic_members(cls, methods)
+        if {m["name"] for m in found} != set(methods):
+            raise KeyError(f"missing magic method on {cls_name}: {methods}")
+        rows.append(
+            {
+                "id": f"B3-MAGIC-{slug(cls_name).upper()}-{slug(methods[0]).upper()}",
+                "surface": "magic",
+                "class": cls_name,
+                "path": path,
+                "line": found[0]["line"],
+                "methods": methods,
+                "purpose": purpose,
+                "used_by": used_by,
+            }
+        )
+    return rows
+
+
 def module_exports() -> list[dict]:
-    tree = ast.parse((ROOT / "beaver/__init__.py").read_text())
-    names: list[str] = []
+    path = "beaver/__init__.py"
+    tree = ast.parse((ROOT / path).read_text())
+    names: list[tuple[str, int]] = []
     for node in tree.body:
         if isinstance(node, ast.Assign):
             for target in node.targets:
                 if isinstance(target, ast.Name) and target.id == "__all__":
-                    names = [ast.literal_eval(elt) for elt in node.value.elts]
+                    names = [
+                        (ast.literal_eval(elt), elt.lineno) for elt in node.value.elts
+                    ]
     return [
-        {"id": f"B3-X-{slug(name).upper()}", "surface": "export", "name": name}
-        for name in names
+        {
+            "id": f"B3-X-{slug(name).upper()}",
+            "surface": "export",
+            "name": name,
+            "path": path,
+            "line": line,
+        }
+        for name, line in names
     ]
 
 
@@ -232,6 +633,7 @@ def protocols() -> list[dict]:
                 "surface": "protocol",
                 "name": node.name,
                 "path": "beaver/interfaces.py",
+                "line": node.lineno,
                 "members": [m["name"] for m in members],
                 "member_count": len(members),
             }
@@ -254,65 +656,94 @@ NESTED_EXCLUDE = {cls for _, cls in MANAGER_MODULES.values()} | {
 }
 
 
+def _all_public_classes() -> dict[str, str]:
+    found: dict[str, str] = {}
+    for path in PUBLIC_MODULES:
+        tree = ast.parse(path.read_text())
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
+                found.setdefault(node.name, path.relative_to(ROOT).as_posix())
+    return found
+
+
+def _module_functions(body: list[ast.stmt]):
+    """Public function definitions, including those inside an if/else extra gate."""
+    for node in body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield node
+        elif isinstance(node, ast.If):
+            yield from _module_functions(node.body)
+            yield from _module_functions(node.orelse)
+        elif isinstance(node, ast.Try):
+            yield from _module_functions(node.body)
+            for handler in node.handlers:
+                yield from _module_functions(handler.body)
+            yield from _module_functions(node.orelse)
+            yield from _module_functions(node.finalbody)
+
+
 def helper_functions() -> list[dict]:
-    """Module-level public helpers that are not a manager operation or export."""
-    specs = [
-        (
-            "beaver/migrate.py",
-            "plan_migration",
-            "Inspect a 1.x file read-only and report the migration plan.",
-        ),
-        (
-            "beaver/migrate.py",
-            "migrate_database",
-            "Write a 2.x copy; source stays read-only.",
-        ),
-        ("beaver/migrate.py", "format_report", "Render a MigrationReport for the CLI."),
-        (
-            "beaver/server.py",
-            "create_app",
-            "Build the FastAPI app; api_key enables bearer auth.",
-        ),
-        ("beaver/server.py", "_to_error_envelope", None),
-        ("beaver/queries.py", "q", "Dotted-path filter constructor."),
-        (
-            "beaver/security.py",
-            "require_security",
-            "Raise ImportError when the security extra is absent.",
-        ),
-    ]
+    """Every public module-level function in a public module, minus exports."""
+    export_names = {row["name"] for row in module_exports()}
+    allowed_exports = {"q"}
     rows = []
-    for path, name, purpose in specs:
-        if purpose is None:
+    seen: set[str] = set()
+    for path in PUBLIC_MODULES:
+        rel = path.relative_to(ROOT).as_posix()
+        tree = ast.parse(path.read_text(), filename=rel)
+        for node in _module_functions(tree.body):
+            if node.name.startswith("_"):
+                continue
+            if node.name in export_names and node.name not in allowed_exports:
+                continue
+            if node.name in seen:
+                continue
+            seen.add(node.name)
+            doc = ast.get_docstring(node) or ""
+            purpose = HELPER_PURPOSE.get(node.name) or (
+                doc.splitlines()[0] if doc else ""
+            )
+            rows.append(
+                {
+                    "id": f"B3-H-{slug(path.stem).upper()}-{slug(node.name).upper()}",
+                    "surface": "helper",
+                    "name": node.name,
+                    "path": rel,
+                    "line": node.lineno,
+                    "signature": _args(node),
+                    "returns": _returns(node),
+                    "purpose": purpose,
+                }
+            )
+    return rows
+
+
+def public_constants() -> list[dict]:
+    """File-format constants that are part of the public compatibility story."""
+    wanted = {"BEAVER_DB_VERSION", "LEGACY_1X_TABLES"}
+    path = "beaver/core.py"
+    tree = ast.parse((ROOT / path).read_text())
+    rows = []
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
             continue
-        tree = ast.parse((ROOT / path).read_text())
-        node = next(
-            (
-                n
-                for n in tree.body
-                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-                and n.name == name
-            ),
-            None,
-        )
-        if node is None:
-            continue
-        rows.append(
-            {
-                "id": f"B3-H-{slug(Path(path).stem).upper()}-{slug(name).upper()}",
-                "surface": "helper",
-                "name": name,
-                "path": path,
-                "signature": _args(node),
-                "returns": _returns(node),
-                "purpose": purpose,
-            }
-        )
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id in wanted:
+                rows.append(
+                    {
+                        "id": f"B3-K-{slug(target.id).upper()}",
+                        "surface": "constant",
+                        "name": target.id,
+                        "path": path,
+                        "line": node.lineno,
+                        "value": ast.unparse(node.value),
+                    }
+                )
     return rows
 
 
 def nested_types() -> list[dict]:
-    """Public value types, batch scopes, caches, helper objects and errors."""
+    """Public value types, caches, helper objects, errors and query types."""
     paths = [
         "beaver/core.py",
         "beaver/interfaces.py",
@@ -322,6 +753,9 @@ def nested_types() -> list[dict]:
         "beaver/cache.py",
         "beaver/migrate.py",
         "beaver/api.py",
+        "beaver/bridge.py",
+        "beaver/indexing.py",
+        "beaver/server.py",
         "beaver/events.py",
         "beaver/channels.py",
         "beaver/sketches.py",
@@ -342,13 +776,28 @@ def nested_types() -> list[dict]:
                 continue
             seen.add(node.name)
             members = _public_members(node)
+            magic = _magic_members(
+                node,
+                [
+                    "__aenter__",
+                    "__aexit__",
+                    "__aiter__",
+                    "__await__",
+                    "__contains__",
+                    "__len__",
+                    "__enter__",
+                    "__exit__",
+                ],
+            )
             rows.append(
                 {
                     "id": f"B3-N-{slug(node.name).upper()}",
                     "surface": "nested",
                     "name": node.name,
                     "path": path,
+                    "line": node.lineno,
                     "members": [m["name"] for m in members],
+                    "magic": [m["name"] for m in magic],
                     "member_count": len(members),
                     "kind": "class",
                 }
@@ -370,7 +819,9 @@ def server_operations() -> list[dict]:
                     "manager": manager,
                     "operation": member["name"],
                     "method": meta.get("method"),
-                    "path": f"/{manager}s/{{name}}" + (meta.get("path") or ""),
+                    "path": path,
+                    "line": member["line"],
+                    "route": f"/{manager}s/{{name}}" + (meta.get("path") or ""),
                     "cli_name": meta.get("cli_name"),
                     "body_param": meta.get("body_param"),
                 }
@@ -388,8 +839,11 @@ def cli_surface() -> list[dict]:
                 "group": route["manager"],
                 "command": route["cli_name"],
                 "invocation": f"beaver {route['manager']} {route['cli_name']}",
+                "path": route["path"],
+                "line": route["line"],
             }
         )
+    admin = {"serve": 43, "migrate": 66}
     for name, purpose in (
         ("serve", "boot the REST server"),
         ("migrate", "1.x -> 2.x copy migration"),
@@ -401,17 +855,217 @@ def cli_surface() -> list[dict]:
                 "group": "root",
                 "command": name,
                 "invocation": f"beaver {name}",
+                "path": "beaver/cli/main.py",
+                "line": admin[name],
                 "purpose": purpose,
             }
         )
     return rows
 
 
-def nested_counts(rows: list[dict]) -> dict:
+def js_surface() -> dict:
+    """Named public methods at class-body depth, plus the symbol iterator idioms."""
+    lines = (ROOT / "spike/dict/web/beaver.js").read_text().splitlines()
+    class_re = re.compile(r"^\s*(?:export\s+)?class\s+(\w+)")
+    method_re = re.compile(
+        r"^\s{2,8}(?:(?:static|async|get|set)\s+)*(?:\*)?([A-Za-z_$][\w$]*)\s*\("
+    )
+    classes = [
+        (i, m.group(1)) for i, line in enumerate(lines) if (m := class_re.match(line))
+    ]
+    per_manager: dict[str, list[str]] = {}
+    symbols: dict[str, int] = {}
+    for index, (start, cls_name) in enumerate(classes):
+        if cls_name not in JS_CLASS_NAMES:
+            continue
+        manager = JS_CLASS_NAMES[cls_name]
+        depth = 0
+        inside = False
+        methods: set[str] = set()
+        symbols[manager] = 0
+        for i in range(start, len(lines)):
+            line = lines[i]
+            if not inside:
+                if "{" in line:
+                    inside = True
+                    depth = line.count("{") - line.count("}")
+                continue
+            if depth == 1:
+                stripped = line.strip()
+                if stripped.startswith("[Symbol.asyncIterator]"):
+                    symbols[manager] += 1
+                match = method_re.match(line)
+                if (
+                    match
+                    and match.group(1) not in CTRL_JS
+                    and not match.group(1).startswith("#")
+                ):
+                    candidate = ""
+                    j = i
+                    while j < len(lines) and j < i + 12:
+                        candidate += lines[j]
+                        if "{" in lines[j] or ";" in lines[j]:
+                            break
+                        j += 1
+                    if "{" in candidate.split(";")[0]:
+                        methods.add(match.group(1))
+            depth += line.count("{") - line.count("}")
+            if inside and depth == 0:
+                break
+        per_manager[manager] = sorted(methods)
+    total = sum(len(v) for v in per_manager.values())
     return {
-        "protocols": len(rows),
-        "protocol_members": sum(r["member_count"] for r in rows),
+        "per_manager": {m: len(v) for m, v in per_manager.items()},
+        "names": per_manager,
+        "total": total,
+        "symbol_iterators": sum(symbols.values()),
+        "symbols": symbols,
     }
+
+
+def rust_surface() -> dict:
+    """Public Rust functions by scope: manager impl, factory impl, helper impl, free."""
+    rows = []
+    per_manager = {}
+    for manager, rel in RUST_FILES.items():
+        lines = (ROOT / "spike/dict" / rel).read_text().splitlines()
+        depths = []
+        depth = 0
+        for line in lines:
+            depths.append(depth)
+            depth += line.count("{") - line.count("}")
+        impls = []
+        for i, line in enumerate(lines):
+            match = RUST_IMPL_RE.match(line)
+            if not match or depths[i] != 0:
+                continue
+            end = len(lines)
+            saw_open = False
+            for j in range(i, len(lines)):
+                if "{" in lines[j]:
+                    saw_open = True
+                if saw_open and depths[j] == 0 and j > i:
+                    end = j
+                    break
+            impls.append((i + 1, end, match.group("target"), match.group("trait")))
+        per_manager[manager] = 0
+        cfg = False
+        for i, line in enumerate(lines):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("#"):
+                if "cfg(" in stripped or "cfg_attr(" in stripped:
+                    cfg = True
+                continue
+            if stripped.startswith("//"):
+                continue
+            match = RUST_FN_RE.match(line)
+            if match and match.group("vis") == "pub":
+                scope = "free" if depths[i] == 0 else "nested"
+                target = None
+                for start, end, impl_target, impl_trait in impls:
+                    if start < i + 1 <= end and depths[i] == 1:
+                        target = impl_target
+                        if impl_target in RUST_MANAGERS:
+                            scope = "manager"
+                        elif impl_target in ("Database", "Session"):
+                            scope = "factory"
+                        else:
+                            scope = "helper"
+                        break
+                rows.append(
+                    {
+                        "scope": scope,
+                        "manager": manager,
+                        "target": target,
+                        "name": match.group("name"),
+                        "cfg": cfg,
+                        "line": i + 1,
+                    }
+                )
+                if scope == "manager":
+                    per_manager[manager] += 1
+                cfg = False
+            elif not stripped.startswith("//"):
+                cfg = False
+    counts = {
+        scope: sum(1 for row in rows if row["scope"] == scope)
+        for scope in ("manager", "factory", "helper", "free", "nested")
+    }
+    counts["total"] = sum(counts.values())
+    counts["cfg"] = sum(1 for row in rows if row["cfg"])
+    return {"per_manager": per_manager, "counts": counts, "rows": rows}
+
+
+def _test_id(row: dict) -> str:
+    surface = row["surface"]
+    if surface == "manager":
+        return f"T25-{row['manager'].upper()}-{slug(row['name']).upper()}"
+    if surface == "base":
+        return f"T25-BASE-{slug(row['name']).upper()}"
+    if surface == "batch":
+        return f"T25-BATCH-{slug(row['name']).upper()}"
+    if surface == "magic":
+        return (
+            f"T25-MAGIC-{slug(row['class']).upper()}-{slug(row['methods'][0]).upper()}"
+        )
+    if surface == "export":
+        return f"T25-EXPORT-{slug(row['name']).upper()}"
+    if surface == "db":
+        prefix = "DB" if row["class"] == "AsyncBeaverDB" else "SYNC"
+        return f"T25-{prefix}-{slug(row['name']).upper()}"
+    if surface == "client":
+        return f"T25-CLIENT-{slug(row['class']).upper()}-{slug(row['name']).upper()}"
+    if surface == "protocol":
+        return f"T25-PROTO-{slug(row['name']).upper()}"
+    if surface == "nested":
+        return f"T25-NESTED-{slug(row['name']).upper()}"
+    if surface == "helper":
+        return f"T25-HELPER-{slug(Path(row['path']).stem).upper()}-{slug(row['name']).upper()}"
+    if surface == "constant":
+        return f"T25-CONST-{slug(row['name']).upper()}"
+    if surface == "wire":
+        return f"T25-WIRE-{row['manager'].upper()}-{slug(row['operation']).upper()}"
+    if surface == "cli":
+        return f"T25-CLI-{row['id'].removeprefix('B3-CLI-')}"
+    raise KeyError(surface)
+
+
+def _finalize(rows: list[dict]) -> None:
+    for row in rows:
+        surface = row["surface"]
+        status = "planned"
+        proof = "no committed per-row check yet"
+        if surface == "manager":
+            status, proof = "executed", "probe_25.py"
+        elif surface in ("base", "batch", "magic"):
+            status, proof = "executed", "probe_inherited.py"
+        elif surface == "export":
+            status, proof = "executed", "probe_exports.py"
+        elif surface == "db":
+            if row["name"] in EXECUTED_DB:
+                status = "executed"
+                proof = "probe_inherited.py / probe_errors.py"
+        elif surface == "helper":
+            if row["name"] in EXECUTED_HELPERS:
+                status = "executed"
+                proof = "probe_files.py / probe_25.py"
+        elif surface == "nested":
+            if row["name"] in EXECUTED_NESTED:
+                status, proof = "executed", "probe_inherited.py"
+        elif surface == "wire":
+            status, proof = (
+                "executed",
+                "OpenAPI route enumeration (B3-E21); per-request call planned",
+            )
+        row["test_id"] = _test_id(row)
+        row["status"] = status
+        row["proof"] = proof
+        row["source_path"] = f"{row['path']}:{row.get('line', 0)}"
+        note = RETURN_NOTES.get((surface, row.get("manager"), row.get("name")))
+        if note:
+            row["returns_note"] = note
 
 
 def build() -> dict:
@@ -422,32 +1076,100 @@ def build() -> dict:
     assert per_manager == EXPECTED_MANAGER_OPS, per_manager
     assert len(ops) == EXPECTED_TOTAL, len(ops)
 
+    base = base_ops()
+    batch = batch_classes()
+    magic = magic_idioms()
     exports = module_exports()
     dbs = db_surfaces()
     clients = client_surfaces()
     protos = protocols()
     nested = nested_types()
     helpers = helper_functions()
+    constants = public_constants()
     wire = server_operations()
     cli = cli_surface()
+    js = js_surface()
+    rust = rust_surface()
 
-    assert len(exports) == 13, len(exports)
-    assert len([r for r in dbs if r["class"] == "AsyncBeaverDB"]) == 22
-    assert len([r for r in dbs if r["class"] == "BeaverDB"]) == 13
-    assert len(protos) == 34, len(protos)
-    assert sum(r["member_count"] for r in protos) == 232
-    assert len(wire) == 33, len(wire)
-    assert len(cli) == 35, len(cli)
+    assert len(base) == EXPECTED_BASE_OPS, len(base)
+    assert len(batch) == EXPECTED_BATCH_CLASSES, len(batch)
+    assert len(magic) == EXPECTED_MAGIC, len(magic)
+    assert len(exports) == EXPECTED_EXPORTS, len(exports)
+    assert len([r for r in dbs if r["class"] == "AsyncBeaverDB"]) == EXPECTED_ASYNC_DB
+    assert len([r for r in dbs if r["class"] == "BeaverDB"]) == EXPECTED_SYNC_DB
+    assert len(clients) == EXPECTED_CLIENT, len(clients)
+    assert len(protos) == EXPECTED_PROTOCOLS, len(protos)
+    assert sum(r["member_count"] for r in protos) == EXPECTED_PROTOCOL_MEMBERS
+    assert len(nested) == EXPECTED_NESTED, len(nested)
+    assert len(helpers) == EXPECTED_HELPERS, len(helpers)
+    assert len(constants) == EXPECTED_CONSTANTS, len(constants)
+    assert len(wire) == EXPECTED_WIRE, len(wire)
+    assert len(cli) == EXPECTED_CLI, len(cli)
+    assert js["per_manager"] == EXPECTED_JS_PER_MANAGER, js["per_manager"]
+    assert js["total"] == EXPECTED_JS_TOTAL, js["total"]
+    assert js["symbol_iterators"] == EXPECTED_JS_SYMBOL_ITERATORS
+    assert rust["counts"] == EXPECTED_RUST, rust["counts"]
 
-    rows = ops + exports + dbs + clients + protos + nested + helpers + wire + cli
+    # Every public class in a public module must be represented by a row, and
+    # every public class row must come from a public module. This is the guard
+    # that turns an unenumerated declaration into a failing check.
+    class_paths = _all_public_classes()
+    represented = {
+        row.get("class") or row.get("name")
+        for row in ops + base + batch + magic + dbs + clients + nested + protos
+        if row["surface"]
+        in {"manager", "base", "batch", "magic", "db", "client", "nested", "protocol"}
+    }
+    missing_classes = sorted(set(class_paths) - represented)
+    assert not missing_classes, f"public classes without rows: {missing_classes}"
+
+    # Every public module-level function must be a helper row (or an export).
+    export_names = {row["name"] for row in exports}
+    helper_names = {row["name"] for row in helpers}
+    declared_functions = set()
+    for path in PUBLIC_MODULES:
+        tree = ast.parse(path.read_text())
+        for node in _module_functions(tree.body):
+            if node.name.startswith("_"):
+                continue
+            if node.name in export_names and node.name != "q":
+                continue
+            declared_functions.add(node.name)
+    missing_functions = sorted(declared_functions - helper_names)
+    assert not missing_functions, f"public functions without rows: {missing_functions}"
+
+    rows = (
+        ops
+        + base
+        + batch
+        + magic
+        + exports
+        + dbs
+        + clients
+        + protos
+        + nested
+        + helpers
+        + constants
+        + wire
+        + cli
+    )
+    _finalize(rows)
     ids = [r["id"] for r in rows]
     assert len(ids) == len(set(ids)), "duplicate stable IDs"
+    test_ids = [r["test_id"] for r in rows]
+    assert len(test_ids) == len(set(test_ids)), "duplicate test IDs"
+    assert len(rows) == EXPECTED_ROWS, len(rows)
+    executed = sum(1 for row in rows if row["status"] == "executed")
+    planned = len(rows) - executed
     return {
         "source": "beaver 2.5.0 public Python surface (main at the contract base)",
         "manager_total": len(ops),
         "per_manager": per_manager,
         "counts": {
             "manager_ops": len(ops),
+            "base_ops": len(base),
+            "batch_classes": len(batch),
+            "magic": len(magic),
             "exports": len(exports),
             "async_db": len([r for r in dbs if r["class"] == "AsyncBeaverDB"]),
             "sync_db": len([r for r in dbs if r["class"] == "BeaverDB"]),
@@ -456,12 +1178,87 @@ def build() -> dict:
             "protocol_members": sum(r["member_count"] for r in protos),
             "nested_types": len(nested),
             "helpers": len(helpers),
+            "constants": len(constants),
             "wire_operations": len(wire),
-            "wire_paths": len({r["path"] for r in wire}),
+            "wire_paths": len({r["route"] for r in wire}),
             "cli_commands": len(cli),
+            "rows": len(rows),
+            "executed": executed,
+            "planned": planned,
+            "js_total": js["total"],
+            "js_symbol_iterators": js["symbol_iterators"],
+            "rust": rust["counts"],
         },
+        "js": js,
+        "rust": rust,
         "rows": rows,
     }
+
+
+def _page_rows(page: str) -> list[dict]:
+    rows = []
+    for attrs in re.findall(r"<tr\s+([^>]*data-op=\"[^\"]+\"[^>]*)>", page):
+        values = dict(re.findall(r"data-([a-z-]+)=\"([^\"]*)\"", attrs))
+        values = {key: html.unescape(value) for key, value in values.items()}
+        rows.append(values)
+    return rows
+
+
+def check_html(data: dict, page: str) -> list[str]:
+    found = _page_rows(page)
+    expected = {row["id"]: row for row in data["rows"]}
+    duplicates = sorted(
+        {
+            row.get("op")
+            for row in found
+            if [r.get("op") for r in found].count(row.get("op")) > 1
+        }
+    )
+    missing = sorted(set(expected) - {row.get("op") for row in found})
+    extra = sorted({row.get("op") for row in found} - set(expected))
+    problems = []
+    if duplicates:
+        problems.append(f"duplicate rows: {duplicates[:10]}")
+    if missing:
+        problems.append(f"missing rows: {missing[:20]}")
+    if extra:
+        problems.append(f"unknown rows: {extra[:20]}")
+    for row in found:
+        op = row.get("op")
+        if op not in expected:
+            continue
+        want = expected[op]
+        if row.get("path") != want["path"]:
+            problems.append(f"{op}: data-path {row.get('path')!r} != {want['path']!r}")
+        if row.get("test") != want["test_id"]:
+            problems.append(
+                f"{op}: data-test {row.get('test')!r} != {want['test_id']!r}"
+            )
+        if row.get("status") != want["status"]:
+            problems.append(
+                f"{op}: data-status {row.get('status')!r} != {want['status']!r}"
+            )
+        if "signature" in want and row.get("sig") != want["signature"]:
+            problems.append(
+                f"{op}: data-sig {row.get('sig')!r} != {want['signature']!r}"
+            )
+    count_match = re.search(
+        r'<div[^>]*id="surface-counts"[^>]*data-counts="([^"]*)"', page
+    )
+    if not count_match:
+        problems.append("missing #surface-counts data-counts")
+    else:
+        try:
+            published = json.loads(html.unescape(count_match.group(1)))
+        except json.JSONDecodeError as exc:
+            problems.append(f"surface-counts is not JSON: {exc}")
+        else:
+            if published != data["counts"]:
+                problems.append(
+                    "surface-counts differ from the manifest: "
+                    f"{sorted(set(published.items()) ^ set(data['counts'].items()))[:10]}"
+                )
+    return problems
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -470,27 +1267,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check-html", type=Path, help="verify page rows against this manifest"
     )
+    parser.add_argument("--root", type=Path, help="read the source from this tree")
     args = parser.parse_args(argv)
+    if args.root:
+        set_root(args.root)
     data = build()
     if args.check_html:
-        page = args.check_html.read_text()
-        found = re.findall(r'data-op="([^"]+)"', page)
-        expected = {row["id"] for row in data["rows"]}
-        duplicates = sorted({i for i in found if found.count(i) > 1})
-        missing = sorted(expected - set(found))
-        extra = sorted(set(found) - expected)
-        problems = []
-        if duplicates:
-            problems.append(f"duplicate rows: {duplicates[:10]}")
-        if missing:
-            problems.append(f"missing rows: {missing[:20]}")
-        if extra:
-            problems.append(f"unknown rows: {extra[:20]}")
+        problems = check_html(data, args.check_html.read_text())
         if problems:
-            print("\n".join(problems))
+            print("\n".join(problems[:40]))
             return 1
         print(
-            f"contract rows verified: {len(expected)} stable IDs across {len(data['counts'])} surfaces"
+            f"contract rows verified: {len(data['rows'])} stable IDs, "
+            f"{data['counts']['executed']} executed / {data['counts']['planned']} planned, "
+            "source paths, test IDs, statuses and surface counts match"
         )
         return 0
     if args.json:
@@ -499,11 +1289,16 @@ def main(argv: list[str] | None = None) -> int:
     c = data["counts"]
     print(
         f"{c['manager_ops']} manager ops ({data['per_manager']}), "
-        f"{c['exports']} exports, {c['async_db']}+{c['sync_db']} db surfaces, "
-        f"{c['client']} client methods, {c['protocols']} protocols/{c['protocol_members']} members, "
+        f"{c['base_ops']} inherited base ops, {c['batch_classes']} batch scopes, "
+        f"{c['magic']} magic idioms, {c['exports']} exports, "
+        f"{c['async_db']}+{c['sync_db']} db surfaces, {c['client']} client methods, "
+        f"{c['protocols']} protocols/{c['protocol_members']} members, "
         f"{c['nested_types']} nested types, {c['helpers']} helpers, "
-        f"{c['wire_operations']} wire ops/{c['wire_paths']} paths, "
-        f"{c['cli_commands']} CLI commands; {len(data['rows'])} stable rows"
+        f"{c['constants']} constants, {c['wire_operations']} wire ops/{c['wire_paths']} paths, "
+        f"{c['cli_commands']} CLI commands; {c['rows']} stable rows "
+        f"({c['executed']} executed / {c['planned']} planned); "
+        f"browser {c['js_total']} named methods + {c['js_symbol_iterators']} symbol iterators; "
+        f"Rust {c['rust']}"
     )
     return 0
 

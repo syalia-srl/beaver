@@ -1,0 +1,628 @@
+{
+  "baseline": {
+    "hot.db": {
+      "sha": "d7c4956756328e34",
+      "size": 212992
+    },
+    "hot.db-shm": {
+      "sha": null,
+      "size": null
+    },
+    "hot.db-wal": {
+      "sha": null,
+      "size": null
+    }
+  },
+  "checkpointed_after": {
+    "hot.db": {
+      "sha": "8cb4be301537a93b",
+      "size": 212992
+    },
+    "hot.db-shm": {
+      "sha": null,
+      "size": null
+    },
+    "hot.db-wal": {
+      "sha": null,
+      "size": null
+    }
+  },
+  "controls": [
+    {
+      "mode": "mode=ro",
+      "name": "post-checkpoint normal",
+      "result": {
+        "keys": [
+          "after",
+          "before"
+        ],
+        "rows": 2,
+        "tables": 23,
+        "user_version": 1
+      },
+      "source_after": {
+        "hot.db": {
+          "sha": "8cb4be301537a93b",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "fd4c9fda9cd3f9ae",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e3b0c44298fc1c14",
+          "size": 0
+        }
+      },
+      "source_before": {
+        "hot.db": {
+          "sha": "8cb4be301537a93b",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": null,
+          "size": null
+        },
+        "hot.db-wal": {
+          "sha": null,
+          "size": null
+        }
+      },
+      "source_unchanged": false
+    },
+    {
+      "mode": "immutable=1",
+      "name": "post-checkpoint immutable",
+      "result": {
+        "keys": [
+          "after",
+          "before"
+        ],
+        "rows": 2,
+        "tables": 23,
+        "user_version": 1
+      },
+      "source_after": {
+        "hot.db": {
+          "sha": "8cb4be301537a93b",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "fd4c9fda9cd3f9ae",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e3b0c44298fc1c14",
+          "size": 0
+        }
+      },
+      "source_before": {
+        "hot.db": {
+          "sha": "8cb4be301537a93b",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "fd4c9fda9cd3f9ae",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e3b0c44298fc1c14",
+          "size": 0
+        }
+      },
+      "source_unchanged": true
+    },
+    {
+      "mode": "AsyncBeaverDB(read_only=True)",
+      "name": "post-checkpoint 2.5 read_only",
+      "result": {
+        "after": "committed-in-wal",
+        "before": "checkpointed",
+        "count": 2,
+        "ok": true
+      },
+      "source_after": {
+        "hot.db": {
+          "sha": "8cb4be301537a93b",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "fd4c9fda9cd3f9ae",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e3b0c44298fc1c14",
+          "size": 0
+        }
+      },
+      "source_before": {
+        "hot.db": {
+          "sha": "8cb4be301537a93b",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "fd4c9fda9cd3f9ae",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e3b0c44298fc1c14",
+          "size": 0
+        }
+      },
+      "source_unchanged": true
+    },
+    {
+      "mode": "AsyncBeaverDB()",
+      "name": "post-checkpoint 2.5 writable",
+      "result": {
+        "after": "committed-in-wal",
+        "before": "checkpointed",
+        "count": 2,
+        "ok": true
+      },
+      "source_after": {
+        "hot.db": {
+          "sha": "8cb4be301537a93b",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": null,
+          "size": null
+        },
+        "hot.db-wal": {
+          "sha": null,
+          "size": null
+        }
+      },
+      "source_before": {
+        "hot.db": {
+          "sha": "8cb4be301537a93b",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "fd4c9fda9cd3f9ae",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e3b0c44298fc1c14",
+          "size": 0
+        }
+      },
+      "source_unchanged": false
+    }
+  ],
+  "fresh_schema_in_wal": [
+    {
+      "mode": "mode=ro",
+      "name": "fresh normal",
+      "result": {
+        "keys": [
+          "after",
+          "before"
+        ],
+        "rows": 2,
+        "tables": 23,
+        "user_version": 1
+      },
+      "source_after": {
+        "fresh.db": {
+          "sha": "e3ba06536f7dbba3",
+          "size": 4096
+        },
+        "fresh.db-shm": {
+          "sha": "9a9d862c43e3411d",
+          "size": 32768
+        },
+        "fresh.db-wal": {
+          "sha": "6ed2d058ab158174",
+          "size": 482072
+        }
+      },
+      "source_before": {
+        "fresh.db": {
+          "sha": "e3ba06536f7dbba3",
+          "size": 4096
+        },
+        "fresh.db-shm": {
+          "sha": "0f6ec13646405827",
+          "size": 32768
+        },
+        "fresh.db-wal": {
+          "sha": "6ed2d058ab158174",
+          "size": 482072
+        }
+      },
+      "source_unchanged": false
+    },
+    {
+      "mode": "immutable=1",
+      "name": "fresh immutable=1",
+      "result": {
+        "keys": null,
+        "rows": null,
+        "tables": 0,
+        "user_version": 0
+      },
+      "source_after": {
+        "fresh.db": {
+          "sha": "e3ba06536f7dbba3",
+          "size": 4096
+        },
+        "fresh.db-shm": {
+          "sha": "9a9d862c43e3411d",
+          "size": 32768
+        },
+        "fresh.db-wal": {
+          "sha": "6ed2d058ab158174",
+          "size": 482072
+        }
+      },
+      "source_before": {
+        "fresh.db": {
+          "sha": "e3ba06536f7dbba3",
+          "size": 4096
+        },
+        "fresh.db-shm": {
+          "sha": "9a9d862c43e3411d",
+          "size": 32768
+        },
+        "fresh.db-wal": {
+          "sha": "6ed2d058ab158174",
+          "size": 482072
+        }
+      },
+      "source_unchanged": true
+    },
+    {
+      "mode": "AsyncBeaverDB(read_only=True)",
+      "name": "fresh 2.5 read_only=True",
+      "result": {
+        "error": "BeaverIncompatibleSchemaError: Database '<temp>/fresh.db' has user_version 0, not 1: read_only=True cannot create beaver's tables or stamp a version. Open it once without read_only.",
+        "ok": false
+      },
+      "source_after": {
+        "fresh.db": {
+          "sha": "e3ba06536f7dbba3",
+          "size": 4096
+        },
+        "fresh.db-shm": {
+          "sha": "9a9d862c43e3411d",
+          "size": 32768
+        },
+        "fresh.db-wal": {
+          "sha": "6ed2d058ab158174",
+          "size": 482072
+        }
+      },
+      "source_before": {
+        "fresh.db": {
+          "sha": "e3ba06536f7dbba3",
+          "size": 4096
+        },
+        "fresh.db-shm": {
+          "sha": "9a9d862c43e3411d",
+          "size": 32768
+        },
+        "fresh.db-wal": {
+          "sha": "6ed2d058ab158174",
+          "size": 482072
+        }
+      },
+      "source_unchanged": true
+    },
+    {
+      "mode": "AsyncBeaverDB()",
+      "name": "fresh 2.5 writable",
+      "result": {
+        "after": "committed-in-wal",
+        "before": "schema-only-in-wal",
+        "count": 2,
+        "ok": true
+      },
+      "source_after": {
+        "fresh.db": {
+          "sha": "e3ba06536f7dbba3",
+          "size": 4096
+        },
+        "fresh.db-shm": {
+          "sha": "9a9d862c43e3411d",
+          "size": 32768
+        },
+        "fresh.db-wal": {
+          "sha": "6ed2d058ab158174",
+          "size": 482072
+        }
+      },
+      "source_before": {
+        "fresh.db": {
+          "sha": "e3ba06536f7dbba3",
+          "size": 4096
+        },
+        "fresh.db-shm": {
+          "sha": "9a9d862c43e3411d",
+          "size": 32768
+        },
+        "fresh.db-wal": {
+          "sha": "6ed2d058ab158174",
+          "size": 482072
+        }
+      },
+      "source_unchanged": true
+    }
+  ],
+  "observations": [
+    {
+      "mode": "mode=ro",
+      "name": "normal (mode=ro)",
+      "result": {
+        "keys": [
+          "after",
+          "before"
+        ],
+        "rows": 2,
+        "tables": 23,
+        "user_version": 1
+      },
+      "source_after": {
+        "hot.db": {
+          "sha": "d7c4956756328e34",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "9a2810bb18d5a379",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e36c18c7cdd63677",
+          "size": 41232
+        }
+      },
+      "source_before": {
+        "hot.db": {
+          "sha": "d7c4956756328e34",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "ba23b86cad44fe8e",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e36c18c7cdd63677",
+          "size": 41232
+        }
+      },
+      "source_unchanged": false
+    },
+    {
+      "mode": "immutable=1",
+      "name": "immutable=1",
+      "result": {
+        "keys": [
+          "before"
+        ],
+        "rows": 1,
+        "tables": 23,
+        "user_version": 1
+      },
+      "source_after": {
+        "hot.db": {
+          "sha": "d7c4956756328e34",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "9a2810bb18d5a379",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e36c18c7cdd63677",
+          "size": 41232
+        }
+      },
+      "source_before": {
+        "hot.db": {
+          "sha": "d7c4956756328e34",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "9a2810bb18d5a379",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e36c18c7cdd63677",
+          "size": 41232
+        }
+      },
+      "source_unchanged": true
+    },
+    {
+      "mode": "AsyncBeaverDB(read_only=True)",
+      "name": "2.5 read_only=True",
+      "result": {
+        "after": null,
+        "before": "checkpointed",
+        "count": 1,
+        "ok": true
+      },
+      "source_after": {
+        "hot.db": {
+          "sha": "d7c4956756328e34",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "9a2810bb18d5a379",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e36c18c7cdd63677",
+          "size": 41232
+        }
+      },
+      "source_before": {
+        "hot.db": {
+          "sha": "d7c4956756328e34",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "9a2810bb18d5a379",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e36c18c7cdd63677",
+          "size": 41232
+        }
+      },
+      "source_unchanged": true
+    },
+    {
+      "mode": "AsyncBeaverDB()",
+      "name": "2.5 writable",
+      "result": {
+        "after": "committed-in-wal",
+        "before": "checkpointed",
+        "count": 2,
+        "ok": true
+      },
+      "source_after": {
+        "hot.db": {
+          "sha": "d7c4956756328e34",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "9a2810bb18d5a379",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e36c18c7cdd63677",
+          "size": 41232
+        }
+      },
+      "source_before": {
+        "hot.db": {
+          "sha": "d7c4956756328e34",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "9a2810bb18d5a379",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e36c18c7cdd63677",
+          "size": 41232
+        }
+      },
+      "source_unchanged": true
+    }
+  ],
+  "ok": true,
+  "snapshots": [
+    {
+      "name": "snapshot db+wal",
+      "result": {
+        "immutable=1": {
+          "keys": [
+            "before"
+          ],
+          "rows": 1,
+          "tables": 23,
+          "user_version": 1
+        },
+        "mode=ro": {
+          "keys": [
+            "after",
+            "before"
+          ],
+          "rows": 2,
+          "tables": 23,
+          "user_version": 1
+        }
+      },
+      "source_after": {
+        "hot.db": {
+          "sha": "d7c4956756328e34",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "494533b3464ecfca",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e36c18c7cdd63677",
+          "size": 41232
+        }
+      },
+      "source_before": {
+        "hot.db": {
+          "sha": "d7c4956756328e34",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": null,
+          "size": null
+        },
+        "hot.db-wal": {
+          "sha": "e36c18c7cdd63677",
+          "size": 41232
+        }
+      },
+      "source_unchanged": false
+    },
+    {
+      "name": "snapshot db+wal+shm",
+      "result": {
+        "immutable=1": {
+          "keys": [
+            "before"
+          ],
+          "rows": 1,
+          "tables": 23,
+          "user_version": 1
+        },
+        "mode=ro": {
+          "keys": [
+            "after",
+            "before"
+          ],
+          "rows": 2,
+          "tables": 23,
+          "user_version": 1
+        }
+      },
+      "source_after": {
+        "hot.db": {
+          "sha": "d7c4956756328e34",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "494533b3464ecfca",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e36c18c7cdd63677",
+          "size": 41232
+        }
+      },
+      "source_before": {
+        "hot.db": {
+          "sha": "d7c4956756328e34",
+          "size": 212992
+        },
+        "hot.db-shm": {
+          "sha": "9a2810bb18d5a379",
+          "size": 32768
+        },
+        "hot.db-wal": {
+          "sha": "e36c18c7cdd63677",
+          "size": 41232
+        }
+      },
+      "source_unchanged": false
+    }
+  ],
+  "versions": {
+    "aiosqlite": "0.22.1",
+    "beaver": "2.5.0",
+    "python": "3.12.3",
+    "sqlite": "3.45.1"
+  },
+  "wal_bytes_before_observations": 41232
+}

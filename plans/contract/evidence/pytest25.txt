@@ -6,81 +6,10 @@ The event loop scope for asynchronous fixtures will default to the fixture scope
 ........................................................................ [ 38%]
 ........................................................................ [ 57%]
 ........................................................................ [ 76%]
-..............................................................FFFFF..... [ 95%]
+........................................................................ [ 95%]
 ................                                                         [100%]
-=================================== FAILURES ===================================
-____________________ test_router_has_all_eight_dict_routes _____________________
-
-db = <beaver.core.AsyncBeaverDB object at 0x7184a8377680>
-
-    @pytest.mark.asyncio
-    async def test_router_has_all_eight_dict_routes(db):
-        app = create_app(db)
-        paths = {
-            (r.path, tuple(sorted(r.methods))) for r in app.routes if hasattr(r, "methods")
-        }
->       assert ("/dicts/{name}/{key}", ("GET",)) in paths
-E       AssertionError: assert ('/dicts/{name}/{key}', ('GET',)) in {('/docs', ('GET', 'HEAD')), ('/docs/oauth2-redirect', ('GET', 'HEAD')), ('/openapi.json', ('GET', 'HEAD')), ('/redoc', ('GET', 'HEAD'))}
-
-tests/unit/test_server_routes.py:20: AssertionError
-_______________________ test_router_has_all_list_routes ________________________
-
-db = <beaver.core.AsyncBeaverDB object at 0x7184cbd10a10>
-
-    @pytest.mark.asyncio
-    async def test_router_has_all_list_routes(db):
-        app = create_app(db)
-        paths = {
-            (r.path, tuple(sorted(r.methods))) for r in app.routes if hasattr(r, "methods")
-        }
->       assert ("/lists/{name}/count", ("GET",)) in paths
-E       AssertionError: assert ('/lists/{name}/count', ('GET',)) in {('/docs', ('GET', 'HEAD')), ('/docs/oauth2-redirect', ('GET', 'HEAD')), ('/openapi.json', ('GET', 'HEAD')), ('/redoc', ('GET', 'HEAD'))}
-
-tests/unit/test_server_routes.py:36: AssertionError
-_______________________ test_router_has_all_queue_routes _______________________
-
-db = <beaver.core.AsyncBeaverDB object at 0x7184c8100ec0>
-
-    @pytest.mark.asyncio
-    async def test_router_has_all_queue_routes(db):
-        app = create_app(db)
-        paths = {
-            (r.path, tuple(sorted(r.methods))) for r in app.routes if hasattr(r, "methods")
-        }
->       assert ("/queues/{name}/put", ("POST",)) in paths
-E       AssertionError: assert ('/queues/{name}/put', ('POST',)) in {('/docs', ('GET', 'HEAD')), ('/docs/oauth2-redirect', ('GET', 'HEAD')), ('/openapi.json', ('GET', 'HEAD')), ('/redoc', ('GET', 'HEAD'))}
-
-tests/unit/test_server_routes.py:55: AssertionError
-________________________ test_router_has_all_log_routes ________________________
-
-db = <beaver.core.AsyncBeaverDB object at 0x7184c92b1700>
-
-    @pytest.mark.asyncio
-    async def test_router_has_all_log_routes(db):
-        app = create_app(db)
-        paths = {
-            (r.path, tuple(sorted(r.methods))) for r in app.routes if hasattr(r, "methods")
-        }
->       assert ("/logs/{name}/log", ("POST",)) in paths
-E       AssertionError: assert ('/logs/{name}/log', ('POST',)) in {('/docs', ('GET', 'HEAD')), ('/docs/oauth2-redirect', ('GET', 'HEAD')), ('/openapi.json', ('GET', 'HEAD')), ('/redoc', ('GET', 'HEAD'))}
-
-tests/unit/test_server_routes.py:68: AssertionError
-______________________ test_router_has_all_sketch_routes _______________________
-
-db = <beaver.core.AsyncBeaverDB object at 0x7184c92b3680>
-
-    @pytest.mark.asyncio
-    async def test_router_has_all_sketch_routes(db):
-        app = create_app(db)
-        paths = {
-            (r.path, tuple(sorted(r.methods))) for r in app.routes if hasattr(r, "methods")
-        }
->       assert ("/sketches/{name}/item/add", ("POST",)) in paths
-E       AssertionError: assert ('/sketches/{name}/item/add', ('POST',)) in {('/docs', ('GET', 'HEAD')), ('/docs/oauth2-redirect', ('GET', 'HEAD')), ('/openapi.json', ('GET', 'HEAD')), ('/redoc', ('GET', 'HEAD'))}
-
-tests/unit/test_server_routes.py:80: AssertionError
 =============================== warnings summary ===============================
-../<PY25>/lib/python3.12/site-packages/_pytest/config/__init__.py:1636
+<PY25>/lib/python3.12/site-packages/_pytest/config/__init__.py:1636
   <PY25>/lib/python3.12/site-packages/_pytest/config/__init__.py:1636: PytestConfigWarning: Unknown config option: timeout
   
     self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
@@ -168,14 +97,7 @@ beaver/queues.py            103      7    93%
 beaver/security.py           67      9    87%
 beaver/server.py            103      3    97%
 beaver/sketches.py          172      8    95%
-beaver/vectors.py           183     25    86%
+beaver/vectors.py           183     26    86%
 ---------------------------------------------
-TOTAL                      3761    432    89%
-=========================== short test summary info ============================
-FAILED tests/unit/test_server_routes.py::test_router_has_all_eight_dict_routes
-FAILED tests/unit/test_server_routes.py::test_router_has_all_list_routes - As...
-FAILED tests/unit/test_server_routes.py::test_router_has_all_queue_routes - A...
-FAILED tests/unit/test_server_routes.py::test_router_has_all_log_routes - Ass...
-FAILED tests/unit/test_server_routes.py::test_router_has_all_sketch_routes - ...
-5 failed, 371 passed, 13 warnings in 78.60s (0:01:18)
-exit=1
+TOTAL                      3761    433    88%
+376 passed, 13 warnings in 70.86s (0:01:10)

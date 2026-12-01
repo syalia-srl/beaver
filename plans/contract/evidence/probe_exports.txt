@@ -204,10 +204,10 @@
  "star_missing_from_all": [],
  "version": null
 }
-6 / 6 export checks passed
+5 / 6 export checks passed
 ok   installed_client_has_no_secret
 ok   main_client_has_secret
 ok   installed_exports_13
 ok   main_exports_13
 ok   star_matches_all
-ok   wheel_omits_three
+FAIL wheel_exports_three
