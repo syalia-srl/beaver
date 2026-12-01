@@ -29,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PAGE = ROOT / "plans/2026-11-30-beaver-3.0-contract-inventory.html"
 INVENTORY = HERE / "inventory.py"
+BUILD_PAGE = HERE / "build_page.py"
 RUST_FILES = [
     "spike/dict/src/dictionary.rs",
     "spike/dict/src/list.rs",
@@ -55,6 +56,14 @@ def run_check(root: Path, page: Path) -> subprocess.CompletedProcess:
             "--check-html",
             str(page),
         ],
+        capture_output=True,
+        text=True,
+    )
+
+
+def run_rebuild(page: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(BUILD_PAGE), "--check", str(page)],
         capture_output=True,
         text=True,
     )
@@ -159,6 +168,13 @@ def drift_visible_total(target: Path) -> None:
     page.write_text(text.replace(row, drifted, 1))
 
 
+def replace_once(page: Path, old: str, new: str, label: str) -> None:
+    text = page.read_text()
+    if text.count(old) != 1:
+        raise SystemExit(f"cannot find one {label}: found {text.count(old)}")
+    page.write_text(text.replace(old, new, 1))
+
+
 def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="beaver-mutation-"))
     try:
@@ -174,6 +190,12 @@ def main() -> int:
         if clean.returncode != 0:
             print(clean.stdout[-2000:])
             print(clean.stderr[-2000:])
+            return 1
+        clean_rebuild = run_rebuild(page)
+        print(f"clean rebuild: exit {clean_rebuild.returncode}")
+        if clean_rebuild.returncode != 0:
+            print(clean_rebuild.stdout[-2000:])
+            print(clean_rebuild.stderr[-2000:])
             return 1
 
         delete_base_method(work, "on")
@@ -250,11 +272,58 @@ def main() -> int:
         print(f"restored visible table: exit {final.returncode}")
         if final.returncode != 0:
             return 1
+
+        # A stale suite summary must fail even though every structural row is
+        # intact; the check reads the numbers from the committed evidence.
+        replace_once(
+            page,
+            "403 passed, 1 ignored",
+            "379 passed, 1 ignored",
+            "Rust library summary",
+        )
+        stale = run_check(work, page)
+        print(f"stale Rust library summary: exit {stale.returncode}")
+        print((stale.stdout or stale.stderr).strip().splitlines()[-3:])
+        if stale.returncode == 0:
+            print("expected a failure after a stale suite summary", file=sys.stderr)
+            return 1
+
+        page.write_text(original_page)
+        replace_once(
+            page,
+            "C14 is exactly the 31 operations",
+            "C14 is exactly the 30 operations",
+            "C14 total",
+        )
+        stale_c14 = run_rebuild(page)
+        print(f"drifted C14 count: rebuild exit {stale_c14.returncode}")
+        print((stale_c14.stdout or stale_c14.stderr).strip().splitlines()[-3:])
+        if stale_c14.returncode == 0:
+            print("expected a rebuild failure after a C14 drift", file=sys.stderr)
+            return 1
+
+        page.write_text(original_page.replace("8,650/8,650", "8,269/8,269"))
+        stale_pin = run_check(work, page)
+        print(f"stale shared-core line pin: exit {stale_pin.returncode}")
+        print((stale_pin.stdout or stale_pin.stderr).strip().splitlines()[-3:])
+        if stale_pin.returncode == 0:
+            print("expected a failure after a stale coverage pin", file=sys.stderr)
+            return 1
+
+        page.write_text(original_page)
+        final = run_check(work, page)
+        rebuilt = run_rebuild(page)
+        print(
+            f"restored evidence and page: exit {final.returncode}/{rebuilt.returncode}"
+        )
+        if final.returncode != 0 or rebuilt.returncode != 0:
+            return 1
     finally:
         shutil.rmtree(work, ignore_errors=True)
     print(
         "mutation self-test passed: clean=0, delete!=0, restore=0, "
-        "add!=0, signature!=0, shift!=0, visible!=0, total!=0, final=0"
+        "add!=0, signature!=0, shift!=0, visible!=0, total!=0, "
+        "stale-summary!=0, c14-rebuild!=0, stale-pin!=0, final=0"
     )
     return 0
 

@@ -883,7 +883,7 @@ def group_rows() -> str:
     return "\n".join(out)
 
 
-def render() -> str:
+def page_text() -> str:
     template = (HERE / "page_body.html").read_text()
     css = (HERE / "page.css").read_text()
     counts = DATA["counts"]
@@ -902,6 +902,11 @@ def render() -> str:
     assert py30["total"] == counts["manager_ops"] - py30["absent"] + py30["new"]
     assert py30["absent_ops"].count("dict.is_system") == 1
     lock = inventory.locked_pair()
+    evidence = inventory.measured_evidence()
+    decisions = inventory.decision_counts()
+    lib = evidence["cargo_lib"]
+    tests_run = evidence["cargo_tests"]
+    shared = evidence["shared"]
     values = {
         "MANAGER_ROWS": manager_rows(),
         "BASE_ROWS": base_rows(),
@@ -958,6 +963,17 @@ def render() -> str:
         "PY30_MISSED": str(tests["missed"]),
         "PY30_PERCENT": tests["percent"],
         "WHEEL_COUNTS": html.escape(json.dumps(wheel, sort_keys=True), quote=True),
+        "CARGO_LIB_RESULT": f"{lib['passed']} passed, {lib['ignored']} ignored",
+        "CARGO_TESTS_RESULT": (
+            f"{tests_run['suites']} suites, {tests_run['passed']} passed, "
+            f"{tests_run['ignored']} ignored"
+        ),
+        "SHARED_LINES": f"{shared['lines']:,}/{shared['lines']:,}",
+        "SHARED_BRANCHES": f"{shared['branches']:,}/{shared['branches']:,}",
+        "SHARED_MODULES": str(shared["modules"]),
+        "C14_COUNT": str(decisions["c14"]),
+        "C2_COUNT": str(decisions["c2"]),
+        "UNDECORATED_COUNT": str(decisions["total"]),
         "LOCK_FASTAPI": lock["fastapi"],
         "LOCK_STARLETTE": lock["starlette"],
     }
@@ -977,7 +993,16 @@ def render() -> str:
         + body
         + "</html>"
     )
-    target = ROOT / "plans/2026-11-30-beaver-3.0-contract-inventory.html"
+    return page
+
+
+def target_path() -> Path:
+    return ROOT / "plans/2026-11-30-beaver-3.0-contract-inventory.html"
+
+
+def render() -> str:
+    target = target_path()
+    page = page_text()
     target.write_text(page)
     print(
         f"rendered {target.relative_to(ROOT)} ({len(page)} bytes, "
@@ -986,5 +1011,38 @@ def render() -> str:
     return str(target)
 
 
+def check(path: Path) -> int:
+    """Refuse a page that is not an exact rebuild from the template."""
+    actual = path.read_text()
+    expected = page_text()
+    if actual == expected:
+        print(f"page rebuild matches: {path.name} ({len(actual)} bytes)")
+        return 0
+    actual_lines = actual.splitlines()
+    expected_lines = expected.splitlines()
+    for index, (seen, want) in enumerate(zip(actual_lines, expected_lines), 1):
+        if seen != want:
+            print(
+                f"page rebuild mismatch at line {index}: "
+                f"page={seen[:160]!r} rebuilt={want[:160]!r}"
+            )
+            break
+    else:
+        print(
+            "page rebuild mismatch: "
+            f"page has {len(actual_lines)} lines, rebuilt has {len(expected_lines)}"
+        )
+    return 1
+
+
 if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--check", type=Path, metavar="PAGE", help="verify PAGE is an exact rebuild"
+    )
+    args = parser.parse_args()
+    if args.check:
+        sys.exit(check(args.check))
     render()

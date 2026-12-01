@@ -149,12 +149,15 @@ echo "== 3.0 Python adapter suite and coverage"
     --cov=beaver_spike --cov-report=term ) 2>&1 | sanitize | tee "$EVID/pytest30.txt"
 
 echo "== Rust library, integration and reference suites"
-( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" cargo test --locked --lib ) \
+( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" cargo test --release --locked --lib ) \
   2>&1 | sanitize > "$EVID/cargo_lib.txt"
-summarize "$EVID/cargo_lib.txt" "1 suites, 385 passed, 0 failed, 1 ignored"
-( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" cargo test --locked --tests ) \
+summarize "$EVID/cargo_lib.txt" "1 suites, 403 passed, 0 failed, 1 ignored"
+# One test thread keeps child worker summaries from interleaving with the
+# parent suite's summary line.
+( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" \
+    cargo test --release --locked --tests -- --test-threads=1 ) \
   2>&1 | sanitize > "$EVID/cargo_tests.txt"
-summarize "$EVID/cargo_tests.txt" "70 suites, 543 passed, 0 failed, 13 ignored"
+summarize "$EVID/cargo_tests.txt" "72 suites, 585 passed, 0 failed, 16 ignored"
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" \
     BEAVER_REFERENCE_PYTHON="$PY25" REFERENCE_PYTHON="$PY25" \
     cargo test --locked --test engine --test list --test queue --test log --test graph --test lock -- --ignored ) \
