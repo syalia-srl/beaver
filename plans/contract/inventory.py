@@ -131,12 +131,12 @@ EXPECTED_RUST_MAPPING = {
 # Rust: public (bare ``pub``) functions only. Scope is the nearest top-level
 # impl block; cfg-gated functions are counted in their own column.
 EXPECTED_RUST = {
-    "manager": 152,
+    "manager": 154,
     "factory": 27,
     "helper": 33,
     "free": 0,
     "nested": 0,
-    "total": 212,
+    "total": 214,
     "cfg": 2,
 }
 

@@ -151,10 +151,10 @@ echo "== 3.0 Python adapter suite and coverage"
 echo "== Rust library, integration and reference suites"
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" cargo test --locked --lib ) \
   2>&1 | sanitize > "$EVID/cargo_lib.txt"
-summarize "$EVID/cargo_lib.txt" "1 suites, 379 passed, 0 failed, 1 ignored"
+summarize "$EVID/cargo_lib.txt" "1 suites, 385 passed, 0 failed, 1 ignored"
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" cargo test --locked --tests ) \
   2>&1 | sanitize > "$EVID/cargo_tests.txt"
-summarize "$EVID/cargo_tests.txt" "70 suites, 536 passed, 0 failed, 13 ignored"
+summarize "$EVID/cargo_tests.txt" "70 suites, 543 passed, 0 failed, 13 ignored"
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" \
     BEAVER_REFERENCE_PYTHON="$PY25" REFERENCE_PYTHON="$PY25" \
     cargo test --locked --test engine --test list --test queue --test log --test graph --test lock -- --ignored ) \

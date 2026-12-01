@@ -46,11 +46,11 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The union gate pins 8,315/8,315 executable lines and 1,292/1,292 branch
+The union gate pins 8,312/8,312 executable lines and 1,292/1,292 branch
 outcomes across all shared modules, the vector graph and its schema, the sketch
 value, manager and schema, and the lock manager and schema included. The pin is
 the measured union of the native and Node WASM lanes on the owner-policy
-sources on 2026-12-01: native 8,286/8,290 lines and 1,290/1,292 branches, the
+sources on 2026-12-01: native 8,283/8,287 lines and 1,290/1,292 branches, the
 WASM lane's 25 additional executable rows, and its coverage of the four native
 line misses and two branch misses. The WASM probe creates, excludes and releases
 a lock, so the lock module is measured on both lanes rather than only natively.

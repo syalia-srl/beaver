@@ -1,36 +1,33 @@
-# lock.rs and lock_schema.rs, native + Node WASM union (2026-12-01, head 8aee165)
+# lock.rs and lock_schema.rs, native + Node WASM union (2026-12-01, head 6a17a4a)
 lines	native	wasm-probe	combined
-lock.rs	262/262	133/241	263/263
+lock.rs	302/302	146/274	303/303
 lock_schema.rs	54/54	40/54	54/54
-Total	316/316	173/295	317/317
+Total	356/356	186/328	357/357
 
 branches	native	wasm-probe	combined
-lock.rs	34/34	6/30	34/34
+lock.rs	40/40	6/36	40/40
 lock_schema.rs	12/12	6/12	12/12
-Total	46/46	12/42	46/46
+Total	52/52	12/48	52/52
 
 # All shared sources, native + Node WASM union (fresh lanes, 2026-12-01)
 lines	native	wasm-probe	combined
-Total	8240/8244	4169/8029	8269/8269
+Total	8283/8287	4182/8065	8312/8312
 branches	native	wasm-probe	combined
-Total	1284/1286	467/1236	1286/1286
+Total	1290/1292	467/1242	1292/1292
 
 # The native lane misses four lines and two branch outcomes; the WASM lane
-# covers them, so the union is 8,269/8,269 lines and 1,286/1,286 branches.
-# Missed natively: dictionary.rs:149, lib.rs:498, operation.rs:16,66;
-# dictionary.rs:224 false, lib.rs:497 true. The WASM lane contributes 29 rows
-# absent from the native lane, all hit, including lock.rs:435 (waiter_id's
-# zero origin) because wasm_probe.rs now creates, excludes and releases a lock.
+# covers them, so the union is 8,312/8,312 lines and 1,292/1,292 branches.
+# Missed natively: dictionary.rs:149, lib.rs:505, operation.rs:16,66;
+# dictionary.rs:224 false, lib.rs:504 true. The WASM lane contributes 25
+# executable rows absent from the native lane, all hit, including lock.rs's
+# zero origin line because wasm_probe.rs creates, excludes and releases a lock.
 #
-# The earlier lock slice pinned 263/263 and 40/40 for a lock.rs whose SHA-256
-# was 2cc4a76e8f7d7f54217a5473f01d240c8c2109e8bdac653b2dd2d51ce893ee49; the
-# committed file at 5ec946f is 6ea6b58404799d82735ab4b4574e38270a9f0ee4a67bfb04c01813a1e95c562d,
-# so that figure belonged to an uncommitted intermediate. Measured on the
-# integrated source it was 8,269/8,281 with twelve misses: the Python-only
-# in_database helper, a Probe::Gone arm claim cannot return, the wait error arm
-# that only the duplicated pre-wait guard could strand, and the WASM-only
-# origin line. dabc8b3 removes the dead paths and 8aee165 gives the WASM lane
-# a lock cycle, so every row is hit by at least one lane.
+# lock.rs is 303/303 lines and 40/40 branches on the union. The owner-policy
+# change adds the per-operation scope capture and in-flight guard, the two
+# public re-scope methods with their wrong-database refusals, and the captured
+# owner in the cancellation registration. SHA-256 of the measured files:
+#   lock.rs        89236d0b92633a68c0be12c2d8741a782dee7f5e342f3f6600c47961d4ded26e
+#   lock_schema.rs 5ce0c5318648ab08ee0363481173dc8dfde9c41f198c12671e3d4f9f59e558b2
 #
 # Toolchain: rustc 1.96.0 (ac68faa20 2026-05-25), LLVM
 # 22.1.2-rust-1.96.0-stable, wasm-bindgen 0.2.130, Node v22.22.2,
@@ -43,8 +40,8 @@ Total	1284/1286	467/1236	1286/1286
 #   BEAVER_REFERENCE_PYTHON=<beaver-2.5.0 venv>/bin/python \
 #   bash coverage/log_core.sh
 #
-# The lanes run cargo without the python feature, as the gate always has; the
-# Python binding module stays outside the shared-core scope. This was the gate
-# itself (coverage/log_core.sh, exit 0) with the pin below, not a hand-run
-# whole_core.py: 3,240 LLVM counter arrays with 9,324 counters, 3,383 coverage
-# records, none to drop, 77 cargo test suites green and no failure.
+# This was the gate itself (coverage/log_core.sh, exit 0) with the pin below,
+# not a hand-run whole_core.py: 3,249 LLVM counter arrays with 9,338 counters,
+# 3,390 coverage records, none to drop, and every selected suite green. The
+# lanes run cargo without the python feature; the Python binding module stays
+# outside the shared-core scope.

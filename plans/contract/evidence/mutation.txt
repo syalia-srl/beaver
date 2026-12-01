@@ -10,4 +10,9 @@ restored signature: exit 0
 shifted dicts.py line numbers, same names: exit 1
 ["B3-CLI-DICT-COUNT: data-path 'beaver/dicts.py:305' != 'beaver/dicts.py:306'", "B3-CLI-DICT-CONTAINS: data-path 'beaver/dicts.py:318' != 'beaver/dicts.py:319'", "B3-CLI-DICT-CLEAR: data-path 'beaver/dicts.py:328' != 'beaver/dicts.py:329'"]
 restored line numbers: exit 0
-mutation self-test passed: clean=0, delete!=0, restore=0, add!=0, signature!=0, shift!=0, final=0
+drifted visible lock Python total: exit 1
+["visible lock 3.0 Python is '0', expected 4"]
+drifted visible Rust total: exit 1
+["visible total Rust is '0', expected 92"]
+restored visible table: exit 0
+mutation self-test passed: clean=0, delete!=0, restore=0, add!=0, signature!=0, shift!=0, visible!=0, total!=0, final=0

@@ -76,9 +76,9 @@ installed 2.5 reference suites **6 suites, 7 passed**. The shared-core coverage
 gate includes the four sketch modules, the two graph modules and the two lock
 modules. Native covers `graph.rs` **175/175 lines and 20/20 branches**
 and `graph_schema.rs` **53/53 lines and 12/12 branches**. The lock slice adds
-`lock.rs` **306/306 lines and 40/40 branches** and `lock_schema.rs` **54/54
+`lock.rs` **303/303 lines and 40/40 branches** and `lock_schema.rs` **54/54
 lines and 12/12 branches**, on both lanes: the WASM probe creates, excludes and
-releases a lock. The native plus Node WASM union pin is **8,315/8,315 lines and
+releases a lock. The native plus Node WASM union pin is **8,312/8,312 lines and
 1,292/1,292 branches** in `coverage/log_core.sh` and `coverage/README.md`,
 measured on the owner-policy sources on 2026-12-01. A WASM build can keep a
 non-dummy coverage record for
