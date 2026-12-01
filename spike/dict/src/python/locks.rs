@@ -1,4 +1,4 @@
-use super::{duration, error, future_into_py};
+use super::{Db, Tx, duration, error, future_into_py};
 use crate::{Lock, LockOptions};
 use pyo3::prelude::*;
 use std::time::Duration;
@@ -64,5 +64,15 @@ impl PyLock {
 
     fn acquired(&self) -> bool {
         self.0.acquired()
+    }
+
+    /// Re-scope this handle to a database without changing its waiter id.
+    fn bind_db(&self, db: &Db) {
+        self.0.in_database(&db.0);
+    }
+
+    /// Re-scope this handle to a transaction without changing its waiter id.
+    fn bind_tx(&self, tx: &Tx) {
+        self.0.in_session(&tx.0);
     }
 }

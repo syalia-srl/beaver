@@ -43,13 +43,22 @@ class AsyncBeaverLock:
         native = db._connected()
         scope = db._scopes.get(asyncio.current_task())
         target = native if scope is None else scope.tx
-        if self._native is None or self._scope is not target:
+        if self._native is None:
             self._native = target.lock(
                 self._lock_name,
                 self._timeout,
                 self._lock_ttl,
                 self._poll_interval,
             )
+            self._scope = target
+        elif self._scope is not target:
+            # Keep the one native handle, its waiter id and its acquired state;
+            # only the scope changes. This is what lets the same owner release
+            # inside a transaction and renew or release after it commits.
+            if scope is None:
+                self._native.bind_db(native)
+            else:
+                self._native.bind_tx(scope.tx)
             self._scope = target
         return self._native
 
@@ -61,8 +70,6 @@ class AsyncBeaverLock:
         block: bool = True,
     ) -> bool:
         """Try to take the lock. ``block=False`` probes once."""
-        if self._acquired:
-            return True
         current_timeout = timeout if timeout is not None else self._timeout
         current_lock_ttl = lock_ttl if lock_ttl is not None else self._lock_ttl
         current_poll_interval = (
@@ -83,19 +90,25 @@ class AsyncBeaverLock:
 
     async def release(self) -> None:
         """Release this handle's row. Not holding the lock is a no-op."""
-        if not self._acquired:
-            return
+        # Do not trust ``_acquired``: a release that rolled back with its
+        # transaction leaves the row behind, and the same handle must be able
+        # to release it afterwards.
         try:
             await self._handle().release()
-        finally:
-            self._acquired = False
+        except BaseException:
+            # The delete did not succeed, so the row may still be ours. Keep
+            # the claim instead of reporting a release that did not happen.
+            raise
+        self._acquired = False
 
     async def renew(self, lock_ttl: float | None = None) -> bool:
         """Extend this handle's lease; ``False`` unless it holds the lock."""
         if not self._acquired:
             return False
         ttl = lock_ttl or self._lock_ttl
-        return await self._handle().renew(ttl)
+        renewed = await self._handle().renew(ttl)
+        self._acquired = renewed
+        return renewed
 
     async def clear(self) -> bool:
         """Delete every waiter for this name and this handle's claim."""

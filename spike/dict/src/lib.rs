@@ -754,6 +754,20 @@ impl Session {
         &self.journal
     }
 
+    /// The database that owns this session. A lock uses it after the session
+    /// commits or rolls back, so the row keeps its logical owner.
+    pub(crate) fn database(&self) -> Database {
+        self.db.clone()
+    }
+
+    /// Whether this scope still owns a lease. A finished or dropped session
+    /// answers false without dispatching a blocking operation.
+    pub(crate) fn is_open(&self) -> bool {
+        self.shared()
+            .map(|lease| lease.lock().map(|guard| guard.is_some()).unwrap_or(false))
+            .unwrap_or(false)
+    }
+
     /// One sketch whose writes join this transaction. A rollback restores the
     /// in-memory arena as it was, so a later add cannot resurrect the writes.
     pub fn sketch(&self, name: &str, options: SketchOptions) -> Result<SketchStore> {

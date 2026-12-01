@@ -110,6 +110,24 @@ EXPECTED_JS_PER_MANAGER = {
 EXPECTED_JS_TOTAL = 97
 EXPECTED_JS_SYMBOL_ITERATORS = 3
 
+# The visible reachability table is a census of the same inventory. Rust values
+# are the count of 2.5 operation names that have a named Rust implementation,
+# not the number of public Rust methods (that is EXPECTED_RUST above).
+EXPECTED_RUST_MAPPING = {
+    "dict": 12,
+    "list": 14,
+    "queue": 7,
+    "log": 11,
+    "blob": 13,
+    "docs": 11,
+    "vectors": 6,
+    "sketch": 5,
+    "graph": 9,
+    "channel": 0,
+    "lock": 4,
+    "events": 0,
+}
+
 # Rust: public (bare ``pub``) functions only. Scope is the nearest top-level
 # impl block; cfg-gated functions are counted in their own column.
 EXPECTED_RUST = {
@@ -1325,6 +1343,12 @@ def build() -> dict:
             "planned": planned,
             "js_total": js["total"],
             "js_symbol_iterators": js["symbol_iterators"],
+            "js_per_manager": js["per_manager"],
+            "wire_per_manager": {
+                manager: sum(1 for row in wire if row["manager"] == manager)
+                for manager in EXPECTED_MANAGER_OPS
+            },
+            "rust_mapping": EXPECTED_RUST_MAPPING,
             "rust": rust["counts"],
         },
         "js": js,
@@ -1340,6 +1364,25 @@ def _page_rows(page: str) -> list[dict]:
         values = dict(re.findall(r"data-([a-z-]+)=\"([^\"]*)\"", attrs))
         values = {key: html.unescape(value) for key, value in values.items()}
         rows.append(values)
+    return rows
+
+
+def _reach_rows(page: str) -> dict[str, dict]:
+    """The visible reachability table, keyed by its ``data-manager`` row."""
+    rows = {}
+    for attrs, body in re.findall(
+        r'<tr\s+([^>]*data-manager="[^"]+"[^>]*)>(.*?)</tr>', page, re.S
+    ):
+        values = dict(re.findall(r'data-([a-z-]+)="([^"]*)"', attrs))
+        cells = {}
+        for label, cell in re.findall(
+            r'<td[^>]*data-label="([^"]+)"[^>]*>(.*?)</td>', body, re.S
+        ):
+            text = re.sub(r"<[^>]+>", "", cell)
+            cells[html.unescape(label)] = html.unescape(text).strip()
+        values = {key: html.unescape(value) for key, value in values.items()}
+        values["cells"] = cells
+        rows[values.get("manager", "")] = values
     return rows
 
 
@@ -1438,6 +1481,53 @@ def check_html(data: dict, page: str) -> list[str]:
                     "wheel-counts differ from the manifest and probe: "
                     f"{_published_mismatches(published, want)}"
                 )
+
+    reach = _reach_rows(page)
+    if not reach:
+        problems.append("missing the visible reachability table rows")
+    else:
+        counts = data["counts"]
+        py30 = data["python30"]["per_manager"]
+        browser = counts["js_per_manager"]
+        rust = counts["rust_mapping"]
+        wire = counts["wire_per_manager"]
+        for manager, async_count in data["per_manager"].items():
+            row = reach.get(manager)
+            if row is None:
+                problems.append(f"visible reachability table is missing {manager}")
+                continue
+            expected = {
+                "2.5 async": async_count,
+                "2.5 remote": wire.get(manager, 0),
+                "2.5 CLI": wire.get(manager, 0),
+                "3.0 Python": py30[manager],
+                "3.0 browser": browser.get(manager, 0),
+                "Rust": rust[manager],
+            }
+            for label, count in expected.items():
+                actual = row["cells"].get(label)
+                if actual != str(count):
+                    problems.append(
+                        f"visible {manager} {label} is {actual!r}, expected {count}"
+                    )
+        total = reach.get("total")
+        if total is None:
+            problems.append("visible reachability table is missing its total row")
+        else:
+            expected = {
+                "2.5 async": counts["manager_ops"],
+                "2.5 remote": counts["wire_operations"],
+                "2.5 CLI": counts["wire_operations"],
+                "3.0 Python": data["python30"]["total"],
+                "3.0 browser": counts["js_total"],
+                "Rust": sum(rust.values()),
+            }
+            for label, count in expected.items():
+                actual = total["cells"].get(label)
+                if actual != str(count):
+                    problems.append(
+                        f"visible total {label} is {actual!r}, expected {count}"
+                    )
     return problems
 
 

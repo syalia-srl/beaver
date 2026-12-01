@@ -340,6 +340,50 @@ async fn installed_25_lock_exchange_both_directions() {
 }
 
 #[tokio::test]
+async fn a_main_file_missing_lock_storage_is_upgraded_on_native_open() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("upgrade.db");
+    {
+        let db = open(&path).await;
+        let lock = db.lock("upgrade").unwrap();
+        assert!(lock.acquire(false).await.unwrap());
+        lock.release().await.unwrap();
+    }
+
+    // A file written by 3.0 main before locks landed: every other table is
+    // present and only the lock storage is missing. The read-only initialize
+    // pass must return false at the lock module (the lib.rs short-circuit) and
+    // the writable pass must recreate the table and both indexes.
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch(
+            "DROP INDEX idx_lock_expires;
+             DROP INDEX idx_lock_waiter_id;
+             DROP TABLE __beaver_lock_waiters__;",
+        )
+        .unwrap();
+    drop(connection);
+
+    let db = open(&path).await;
+    let lock = db.lock("upgrade").unwrap();
+    assert!(lock.acquire(false).await.unwrap());
+    assert_eq!(named_rows(&path, "upgrade"), 1);
+    lock.release().await.unwrap();
+    assert_eq!(named_rows(&path, "upgrade"), 0);
+
+    let connection = Connection::open(&path).unwrap();
+    let indexes: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema
+             WHERE type='index' AND name IN ('idx_lock_expires','idx_lock_waiter_id')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(indexes, 2);
+}
+
+#[tokio::test]
 async fn a_cleared_lock_does_not_leave_a_waiter_behind() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("clear.db");
