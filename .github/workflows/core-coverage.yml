@@ -85,7 +85,8 @@ jobs:
         run: |
           uv venv "$RUNNER_TEMP/wheel" --python "${{ env.REFERENCE_PYTHON_VERSION }}"
           VIRTUAL_ENV="$RUNNER_TEMP/wheel" uv pip install --no-cache \
-            pytest pydantic "${{ env.REFERENCE_BEAVER }}"
+            "pytest>=8.4.2" "pytest-asyncio>=1.2.0" "pytest-timeout>=2.4.0" \
+            pydantic "${{ env.REFERENCE_BEAVER }}"
       - name: Build the wheel
         run: uv build --wheel --out-dir "$RUNNER_TEMP/dist" .
       - name: Record the wheel provenance
