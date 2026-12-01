@@ -104,7 +104,15 @@ outer transaction held the row; 3.0 raises `ValueError` instead.
 returns the newest N oldest-first (`0` is empty, a negative limit is all),
 `count` and `clear` act on one channel, and `listen()` is an async iterator.
 A subscription receives messages published after it starts, in timestamp
-order, once per subscriber; older history is not replayed. Breaking the loop,
+order, once per subscriber; older history is not replayed while the wall clock
+is well behaved. The boundary is a wall-clock timestamp, so a clock step can
+break that sentence in either direction. A row committed after registration
+but stamped behind the subscription's registration instant is filtered out and
+missed. A row committed before registration but stamped ahead of that instant
+is replayed. External writers on the same file are judged by their timestamps
+too. Within one clock domain the post-registration boundary is deterministic;
+the writer lock removes the concurrent-commit race, not clock skew. History,
+count and clear always see the committed rows. Breaking the loop,
 closing the generator or cancelling the task unregisters it. The queue is
 unbounded, so a slow consumer grows memory and never blocks a publisher.
 Delivery is local: another handle or process on the same file must read the

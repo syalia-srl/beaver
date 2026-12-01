@@ -143,6 +143,34 @@ async def test_empty_and_late_subscriptions_do_not_replay(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_idle_backlog_between_two_registrations_is_not_replayed(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "between.db") as db:
+        channel = db.channel("c")
+        first = channel.listen()
+        first_task = asyncio.create_task(anext(first))
+        await wait_registered(channel, 1)
+        await channel.publish("between-1")
+        await channel.publish("between-2")
+
+        # Let the registration clock move past both rows. There is no duration
+        # assertion; the point is only that the second mark is later.
+        await asyncio.sleep(0.01)
+        second = channel.listen()
+        second_task = asyncio.create_task(anext(second))
+        await wait_registered(channel, 2)
+        await channel.publish("after")
+
+        # The first subscriber drains the backlog it registered before; the
+        # second sees only the row published after its own registration.
+        assert (await asyncio.wait_for(first_task, 5)).payload == "between-1"
+        assert (await asyncio.wait_for(second_task, 5)).payload == "after"
+        assert (await asyncio.wait_for(anext(first), 5)).payload == "between-2"
+        assert (await asyncio.wait_for(anext(first), 5)).payload == "after"
+        await first.aclose()
+        await second.aclose()
+
+
+@pytest.mark.asyncio
 async def test_cancelling_a_consumer_unregisters_it(tmp_path):
     async with AsyncBeaverDB(tmp_path / "cancel.db") as db:
         channel = db.channel("c")

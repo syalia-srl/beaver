@@ -19,7 +19,16 @@
 //! was created at or before that row, and then pops its own copy. A message
 //! published while nobody is waiting is therefore never lost for a subscriber
 //! that registered first: the next poll of any subscriber fans it out to all of
-//! them. A message published before registration is never replayed.
+//! them.
+//!
+//! The registration boundary is a wall-clock timestamp, so it is deterministic
+//! only within one clock domain. Two observed backward-step outcomes are part
+//! of the contract as it stands: a row committed after registration but
+//! stamped behind the subscription's `since` is filtered and missed; a row
+//! committed before registration but stamped ahead of `since` is replayed.
+//! External writers are judged by their row timestamps in the same way, so
+//! their clocks count too. The writer lock fixes the concurrent-commit race,
+//! not clock skew. History, count and clear always see the committed rows.
 //!
 //! The queue is unbounded, as the 2.5 `asyncio.Queue` was: a slow consumer
 //! accumulates memory and never blocks a publisher. There is no backpressure
@@ -127,7 +136,8 @@ impl Channel {
     /// commit a later row first: a listener advanced its cursor past that row,
     /// then the first publisher committed an earlier timestamp and the cursor
     /// skipped it. The write lock also turns a timestamp collision into a
-    /// single-writer retry; the released key stays a wall-clock float.
+    /// single-writer retry; the released key stays a wall-clock float, so the
+    /// lock does not order rows across a backward clock step.
     pub async fn publish_raw(&self, raw: &str) -> Result<f64> {
         let raw = raw.to_owned();
         let name = self.name.clone();
@@ -174,7 +184,12 @@ impl Channel {
     }
 
     /// Register a live subscription. Messages published after this call are
-    /// delivered; older history is not replayed.
+    /// delivered while the wall clock behaves; older history is not replayed.
+    /// The boundary is a wall-clock timestamp, so a backward step can miss a
+    /// row committed after registration but stamped behind this instant, and
+    /// can replay a row committed before registration but stamped ahead of it.
+    /// External writers are judged by their timestamps too; within one clock
+    /// domain the post-registration boundary is deterministic.
     ///
     /// A channel handle created from a transaction refuses to listen while
     /// that transaction is open: the pump needs the connection, and a wait

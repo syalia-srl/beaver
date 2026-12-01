@@ -65,8 +65,9 @@ build has 30 such records (all in `coverage/wasm_probe.rs`); the unmodified
 graph tree at `229b268` has 13 (all in `log.rs`). `wasm_profile.py prune` drops
 only records that name neither a counter array nor a profile name before
 export, leaves every counted record in place, and the exact union total fails
-if a row disappears. The measurement is recorded in
-`plans/contract/evidence/lock_coverage.txt`. Re-roll the pin with
+if a row disappears. The current channel-ordering measurement is recorded in
+`plans/contract/evidence/channel_coverage.txt`; the older owner-policy run is
+kept in `plans/contract/evidence/lock_coverage.txt`. Re-roll the pin with
 `coverage/log_core.sh` after a slice changes any shared source.
 also accepts `--python312 PROFILE OBJECT`, `--python314 PROFILE OBJECT` and
 `--browser PROFILE OBJECT` for the five-lane integration; pass the matching
@@ -84,7 +85,7 @@ unmodified linked WASM object alongside the profile for `llvm-cov`.
 `list_rows.py` unions executable LCOV rows for the list changes since
 `45062e4`. `whole_core.py` reads a lane manifest, re-exports the measured
 objects, verifies every source digest and byte against the audited snapshot,
-and unions all executable rows for the eleven shared modules. A row counts when
+and unions all executable rows for the thirty-one shared modules. A row counts when
 any requested lane records a positive hit. Branch reporting uses the same
 source ranges and directions across LLVM instantiations and lanes. Every measured
 production row and outcome in scope enters the count. The TSV records a hit as
