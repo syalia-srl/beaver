@@ -1,12 +1,12 @@
 beaver shared core: native + Node WASM union gate
-head: f300ee5 (read-only clients, sidecar guards, legacy sketch reads, coverage tests)
-run: coverage/log_core.sh on fresh lanes, Core coverage workflow run 46835581332, 2026-12-02
-modules: 32
-pin: 9934/9934 lines, 1500/1500 branches
-native lane: 9898/9901 lines, 1496/1498 branches
-wasm-probe lane: 4707/9502 lines, 513/1422 branches
-combined: 9934/9934 lines, 1500/1500 branches
-lib.rs: combined 794/794 lines, 164/164 branches
+head: 4db8c73 (read-only clients, extended-code journal mapping, legacy sketch reads)
+run: coverage/log_core.sh on fresh lanes, Core coverage workflow run 46844504081, 2026-12-02
+modules: 33
+pin: 9923/9923 lines, 1496/1496 branches
+native lane: 9887/9890 lines, 1492/1494 branches
+wasm-probe lane: 4716/9502 lines, 516/1422 branches
+combined: 9923/9923 lines, 1496/1496 branches
+lib.rs: combined 783/783 lines, 160/160 branches
 dictionary.rs: combined 428/428 lines, 44/44 branches
 operation.rs: combined 102/102 lines, 24/24 branches
 sketch.rs: combined 256/256 lines, 42/42 branches
@@ -20,13 +20,15 @@ channel_schema.rs: combined 59/59 lines, 12/12 branches
 native misses: three lines and two branches that only the WASM lane instantiates;
 the WASM lane adds the lock, channel and browser read-only probes plus the rows
 the native lane does not instantiate, so the union is 100%. The read-only open,
-its WAL and journal sidecar guards, the encrypted-dictionary gate, the sketch
+its extended-code journal mapping, the encrypted-dictionary gate, the sketch
 add, add_many, merge and clear refusals, a shaped 2.5 archive, and an archive
 built by the released 2.5 wheel run on the native lane. The 2.5 sketch payload
 is read through its archived shape with SHA-1 registers and MD5 probes; a name
 absent from a normal 3.0 file answers `None` instead of querying a missing
 side table. Both read-only constructors are refused in the browser lane. The
 automatic-event, load and lifecycle tests run on the native lane.
+module count: taken from the lane manifest source digests (33 files), not from
+prose; the earlier count of 32 omitted legacy_hash.rs.
 audit: the gate TSVs are recomputed from the two lane LCOV files and from
 check/native.json plus check/wasm-probe.json; both unions match, and the
 negative controls (pin, lane set, source digest) fail as expected.

@@ -1241,4 +1241,4 @@ test a_partial_foreign_or_historical_schema_is_refused_without_a_write ... ok
 test a_sealed_file_reads_every_modality_and_refuses_every_write ... ok
 
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
-76 suites, 669 passed, 0 failed, 24 ignored
+76 suites, 690 passed, 0 failed, 26 ignored

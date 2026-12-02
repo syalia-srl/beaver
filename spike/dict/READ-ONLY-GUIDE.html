@@ -38,7 +38,7 @@ body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,
 <tr><td>A hot <code>-journal</code> needs recovery</td><td><code>Error::HotJournal</code> / <code>BeaverReadOnlyError</code>; recover with a writable open or copy a snapshot</td></tr>
 <tr><td>A writer holds the lock past the timeout</td><td><code>Error::LockTimeout</code> / <code>TransactionTimeoutError</code></td></tr>
 </table>
-<p>None of these retries with <code>immutable=1</code>. A busy, recovering or permission-denied source is reported, not read stale.</p>
+<p>None of these retries with <code>immutable=1</code>. A busy, recovering or permission-denied source is reported, not read stale. The journal case is SQLite's own verdict: only <code>SQLITE_READONLY_ROLLBACK</code> is a hot journal. An empty <code>-journal</code>, or a stale one SQLite ignores, fails for the shared snapshot instead and is <code>ReadOnlyUnavailable</code>, so it is never given recovery advice it does not need.</p>
 
 <h2>Schema compatibility</h2>
 <table>

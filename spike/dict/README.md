@@ -67,7 +67,9 @@ and imports.
 with no writer now or ever; only that mode opens `immutable=1`. The default
 never infers it from permissions, sidecar size, or a failed lock, and a busy,
 recovering or permission-denied source fails with `ReadOnlyUnavailable` or
-`HotJournal`.
+`HotJournal`. SQLite's extended code decides which: only
+`SQLITE_READONLY_ROLLBACK` is a hot journal, so an empty or stale journal stays
+`ReadOnlyUnavailable`.
 
 A partial, historical, foreign or 1.x schema raises the incompatible-schema
 error and is left byte-identical. A complete 2.5 archive is copied with

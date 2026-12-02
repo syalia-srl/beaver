@@ -70,9 +70,9 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 | blob at 1M/1% | 1,214,581 B | 1,214,581 B |
 | a million addends end to end | 2.2 s, 100 commits | ≤ 5 s |
 
-Tests: `cargo test --lib` **437 pass, 1 ignored**; the release wheel suite **196
+Tests: `cargo test --lib` **449 pass, 1 ignored**; the release wheel suite **207
 pass**, twelve of them sketch tests, seven graph tests, twenty-two lock tests
-and fifteen channel tests. `cargo test --tests` reports **669 passed, 0 failed, 24 ignored**
+and fifteen channel tests. `cargo test --tests` reports **690 passed, 0 failed, 26 ignored**
 (76 suites, child workers included), and the installed 2.5 reference lane
 **7 suites, 14 passed**, including the seven event exchanges. The shared-core coverage
 gate includes the four sketch modules, the two graph modules, the two lock
@@ -81,10 +81,10 @@ modules, the two channel modules and `events.rs`. Native covers `graph.rs`
 and `graph_schema.rs` **53/53 lines and 12/12 branches**. The lock slice adds
 `lock.rs` **303/303 lines and 40/40 branches** and `lock_schema.rs` **54/54
 lines and 12/12 branches**, on both lanes: the WASM probe creates, excludes and
-releases a lock. The native plus Node WASM union pin is **9,934/9,934 lines and
-1,500/1,500 branches** in `coverage/log_core.sh` and `coverage/README.md`,
-measured on the read-only clients, sidecar guards, legacy sketch reads and
-automatic-event, load, vector and lifecycle sources at `f300ee5` on 2026-12-02.
+releases a lock. The native plus Node WASM union pin is **9,923/9,923 lines and
+1,496/1,496 branches** in `coverage/log_core.sh` and `coverage/README.md`,
+measured on the read-only clients, their extended-code journal mapping, legacy sketch
+reads and automatic-event, load, vector and lifecycle sources at `4db8c73` on 2026-12-02.
 The channel slice adds
 `channel.rs` **304/304 lines and 30/30 branches** and `channel_schema.rs`
 **59/59 lines and 12/12 branches**, on both lanes: the WASM probe publishes,

@@ -61,7 +61,11 @@ A failed read snapshot is typed, not retried with immutable: a hot `-journal`
 is `Error::HotJournal`, a permission or wrong-type sidecar is
 `Error::ReadOnlyUnavailable`, and a lock that outlives the timeout is
 `Error::LockTimeout`. In Python they are `BeaverReadOnlyError` or
-`TransactionTimeoutError`.
+`TransactionTimeoutError`. SQLite's own extended code decides the journal
+case: only `SQLITE_READONLY_ROLLBACK` means a rollback is needed. A zero-byte
+journal, and a stale one SQLite ignores, fail for the shared snapshot instead
+and stay `ReadOnlyUnavailable`; the retired size check could not tell them
+apart.
 
 Every write returns `BeaverReadOnlyError` / `Error::ReadOnly` before SQLite
 runs it: manager operations, direct mutations, read-write transactions and
@@ -101,3 +105,15 @@ Reads that would otherwise write stay reads:
 The browser read-only open and a direct 1.x → 3.0 read-only path. A 2.5 archive
 is read only through the private snapshot; no writable upgrade of the source is
 implied.
+
+## 6. Known difference: archived sketch counts
+
+`Sketch::count` rounds the shared estimator (`estimate.round()`), while 2.5's
+`__len__` truncates it (`int(E)`). A 2.5-shaped payload whose estimate falls
+between two integers therefore reads one higher under 3.0 than under the
+released 2.5 package; the measured case is 1,000 stored members, 3.0 reading
+1,001 and installed 2.5 reading 1,000. Both are within the estimator's error
+band and the count is documented as approximate, so this read-only slice does
+not change the rounding rule. Exact parity for archived payloads, if wanted,
+belongs to the 2.5 compatibility pass, where the truncation is applied to the
+legacy shape only and the 3.0 shape keeps its current value.

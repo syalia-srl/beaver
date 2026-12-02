@@ -548,4 +548,4 @@ test vectors::coverage_tests::calibration_measures_the_graph_and_near_honours_it
 test vectors::coverage_tests::recall_meets_the_default_width ... ok
 
 test result: ok. 437 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.90s
-1 suites, 437 passed, 0 failed, 1 ignored
+1 suites, 449 passed, 0 failed, 1 ignored

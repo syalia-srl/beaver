@@ -4,14 +4,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Read-only validation</title>
 <style>
-body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}pre{background:#f4f6f7;padding:.75rem 1rem;overflow-x:auto}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.45rem 0}td,th{padding:.25rem .6rem;border-bottom:1px solid #d8dde0;text-align:left}
+body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}pre{background:#f4f6f7;padding:.75rem 1rem;overflow-x:auto}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.45rem 0}td,th{padding:.25rem .6rem;border-bottom:1px solid #d8dde0;text-align:left}caption{caption-side:bottom;text-align:left;font-size:.9rem;padding-top:.5rem}
 </style>
 <h1>Read-only validation</h1>
-<p>Every command runs from <code>spike/dict</code>. The Python suite runs against the built wheel, not the source tree; the Rust suite is an external integration test that links <code>beaver_dict</code>. The cross-process cases re-exec the Rust test binary as a second OS process, so a writer is not a second handle in the reader. Digests are SHA-256 over every file in the fixture directory, taken before and after a read; a case that compares only the database is marked so.</p>
+<p>Every command runs from <code>spike/dict</code>. The Python suite runs against the built wheel, not the source tree; the Rust suite is an external integration test that links <code>beaver_dict</code>. The cross-process cases re-exec the Rust test binary as a second OS process, so a writer is not a second handle in the reader. Digests are SHA-256 over every file in the fixture directory, taken before and after a read; a case that compares only the database is marked so. The CI lanes run as the unprivileged <code>runner</code> user, so a 0444/0555 fixture is a real permission boundary rather than a root bypass.</p>
 
 <h2>Commands</h2>
 <pre><code># Rust: library unit checks and the external fixture
-cargo test --release --locked --lib readonly
+cargo test --release --locked --lib
 cargo test --release --locked --test readonly
 
 # Installed wheel (the core-coverage wheel lane does this too, with 2.5 installed)
@@ -28,6 +28,7 @@ VIRTUAL_ENV=/tmp/ro-wheel uv pip install --no-cache /tmp/dist/*.whl \
 <tr><td>RO-01</td><td>Sealed 0444 file in a 0555 directory, <code>sealed=True</code> / <code>open_sealed_read_only</code></td><td>every modality reads; no <code>-wal</code>, <code>-shm</code> or <code>-journal</code>; digest unchanged</td></tr>
 <tr><td>RO-02</td><td>Same file, default mode</td><td>typed <code>ReadOnlyUnavailable</code> because the directory cannot accept <code>-shm</code>; no fallback to immutable</td></tr>
 <tr><td>RO-02b</td><td>0444 database in a writable directory, default mode</td><td>every modality reads; SQLite may map <code>-shm</code> and a zero-length <code>-wal</code>; database and nonempty WAL unchanged</td></tr>
+<tr><td>RO-02c</td><td>0444/0555 media carrying a zero-byte <code>-journal</code>, then a stale zeroed one SQLite ignores</td><td><code>ReadOnlyUnavailable</code> naming the shared snapshot, never <code>HotJournal</code>; digest unchanged</td></tr>
 <tr><td>RO-03</td><td>Every write on a read-only handle</td><td><code>BeaverReadOnlyError</code> / <code>Error::ReadOnly</code> for set, push, put, log, blob, link, index, vector set, vector calibrate, sketch add, publish, lock acquire, transaction, write session and log reindex</td></tr>
 <tr><td>RO-04</td><td>An expired TTL row through <code>get</code> and <code>fetch</code></td><td><code>Missing</code> / <code>KeyError</code> and the default value; no cleanup delete; digest unchanged</td></tr>
 <tr><td>RO-05</td><td>Missing path</td><td><code>FileNotFoundError</code> / <code>Error::Io(NotFound)</code>; no file created</td></tr>
@@ -37,29 +38,51 @@ VIRTUAL_ENV=/tmp/ro-wheel uv pip install --no-cache /tmp/dist/*.whl \
 <tr><td>RO-09</td><td>Preopened writer with a zero-byte or header-only <code>-wal</code></td><td>the read succeeds; the WAL is at most 32 bytes; no refusal</td></tr>
 <tr><td>RO-10</td><td>Hot WAL from a live writer</td><td>the reader sees the committed rows; no stale view; the database and <code>-wal</code> are not written by the read</td></tr>
 <tr><td>RO-11</td><td><code>wal_checkpoint(FULL)</code> and <code>wal_checkpoint(TRUNCATE)</code> with a live writer</td><td>both committed rows read at each checkpoint</td></tr>
-<tr><td>RO-12</td><td>Hot <code>-journal</code></td><td><code>BeaverReadOnlyError</code> / <code>Error::HotJournal</code>; digest unchanged; no silent fallback</td></tr>
+<tr><td>RO-12</td><td>A <code>-journal</code> SQLite asks to roll back, in a writable directory and on 0444/0555 media</td><td><code>BeaverReadOnlyError</code> / <code>Error::HotJournal</code>; digest unchanged; no silent fallback</td></tr>
 <tr><td>RO-13</td><td>Sidecar of the wrong type (<code>-wal</code> is a directory)</td><td>typed <code>ReadOnlyUnavailable</code> or SQLite error; database unchanged</td></tr>
 <tr><td>RO-14</td><td>Unusual path with space, <code>%</code>, <code>?</code> and <code>#</code></td><td>both modes read; sealed URI escapes only the three structural characters</td></tr>
 <tr><td>RO-15</td><td>Partial 3.0 schema (a table or index missing)</td><td><code>BeaverIncompatibleSchemaError</code>; digest unchanged</td></tr>
 <tr><td>RO-16</td><td>Foreign columns, keys or triggers</td><td><code>BeaverIncompatibleSchemaError</code>; digest unchanged</td></tr>
 <tr><td>RO-17</td><td><code>user_version</code> above 1, nonzero <code>application_id</code></td><td><code>BeaverIncompatibleSchemaError</code>; digest unchanged</td></tr>
 <tr><td>RO-18</td><td>1.x <code>beaver_*</code> table</td><td><code>Error::LegacySchema</code> / <code>BeaverIncompatibleSchemaError</code>; digest unchanged</td></tr>
-<tr><td>RO-19</td><td>Complete 2.5 archive, including an encrypted dict and a sketch</td><td>dict, list and encrypted reads match 2.5; the archived sketch counts and answers membership under its SHA-1/MD5 payload; source digest unchanged; no 3.0 side table in the source</td></tr>
+<tr><td>RO-19</td><td>Complete 2.5 archive, including an encrypted dict and a sketch</td><td>dict, list and encrypted reads match 2.5; the archived sketch answers membership under its SHA-1/MD5 payload and its approximate count is compared with installed 2.5; source digest unchanged; no 3.0 side table in the source</td></tr>
 <tr><td>RO-20</td><td>Complete 2.5 archive on 0444/0555 media, sealed mode</td><td>same reads from the private <code>VACUUM INTO</code> snapshot; source digest unchanged</td></tr>
 <tr><td>RO-21</td><td>Indexed log reads (<code>range</code>, <code>explain</code>, <code>indexes</code>, <code>dump</code>, <code>live</code>)</td><td>existing metadata is consulted; a named but undeclared field scans correctly; no manifest is written</td></tr>
 <tr><td>RO-22</td><td>Encrypted dictionary metadata</td><td>correct secret reads; wrong secret is <code>IncorrectCredentials</code>; missing secret is <code>CredentialsRequired</code>; a plaintext namespace is <code>ReadOnly</code>; no metadata row is written</td></tr>
+</table>
+
+<h2>Typed error mapping</h2>
+<p>The open classifies SQLite's own verdict; it does not infer recovery from a file name or a size. The unit cases <code>read_only_open_failures_keep_their_typed_shape</code> and <code>a_read_only_sql_failure_is_typed_the_same_way</code> pin the mapping, and RO-02c/RO-12 exercise it through the public constructors.</p>
+<table>
+<tr><th>SQLite code (extended)</th><th>Observed layout</th><th>Beaver error</th></tr>
+<tr><td><code>SQLITE_READONLY_ROLLBACK</code> (776)</td><td>a journal the pager must roll back, with or without write permission</td><td><code>HotJournal</code> / <code>BeaverReadOnlyError</code></td></tr>
+<tr><td><code>SQLITE_READONLY_DIRECTORY</code> (1544)</td><td>0444 database in a 0555 directory, with or without an empty or stale journal</td><td><code>ReadOnlyUnavailable</code> / <code>BeaverReadOnlyError</code></td></tr>
+<tr><td><code>SQLITE_CANTOPEN</code> (14)</td><td>a <code>-wal</code> that cannot be opened or mapped in a read-only directory</td><td><code>ReadOnlyUnavailable</code> / <code>BeaverReadOnlyError</code></td></tr>
+<tr><td><code>SQLITE_BUSY</code> / <code>SQLITE_LOCKED</code> (5/6)</td><td>a lock that outlives the timeout</td><td><code>LockTimeout</code> / <code>TransactionTimeoutError</code></td></tr>
+<tr><td><code>SQLITE_NOTADB</code> (26)</td><td>a file that is not a SQLite database</td><td><code>UnsupportedSchema</code> / <code>BeaverIncompatibleSchemaError</code></td></tr>
 </table>
 
 <h2>Digest rule</h2>
 <p>A passing case compares the whole fixture directory, not only the <code>.db</code>. The Python helper hashes every file name and its bytes with SHA-256; the Rust helper stores every file in a <code>BTreeMap&lt;String, Vec&lt;u8&gt;&gt;</code> and compares it. A new sidecar, a changed page count or a changed WAL frame fails the comparison even when the logical rows are unchanged. The live-writer cases compare the database and <code>-wal</code> only: SQLite's shared-memory <code>-shm</code> is coordination, and its bytes change with reader locks by design.</p>
 
 <h2>Recorded runs</h2>
+<p>Every row below was measured at <code>4db8c73</code>. The Rust and wheel lanes run the same commit; the wheel row names the exact artifact it installed.</p>
 <table>
-<tr><th>Lane</th><th>Run</th><th>Head</th><th>Result</th></tr>
-<tr><td>Rust release suites</td><td><code>46825802605</code></td><td><code>52d4acc</code></td><td>library 438 passed, 1 ignored; <code>tests/readonly.rs</code> 12 passed, 1 ignored; all integration suites green</td></tr>
-<tr><td>Installed wheel</td><td><code>46817949307</code></td><td><code>024c854</code></td><td>206 wheel tests and 208 full tests passed; the lane installs <code>beaver-db==2.5.0</code>, so the real 2.5 archive, encrypted dict and sketch cases ran against the released package</td></tr>
+<tr><th>Lane</th><th>Run</th><th>Identity</th><th>Result</th></tr>
+<tr><td>Rust release suites</td><td><code>46844382975</code></td><td><code>4db8c73</code></td><td>library 449 passed, 1 ignored; <code>tests/readonly.rs</code> 13 passed, 2 ignored; integration 76 suites, 690 passed, 0 failed, 26 ignored</td></tr>
+<tr><td>Installed wheel</td><td><code>46843575657</code></td><td><code>beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl</code>, SHA-256 <code>a23a4e0fbb8d2f64b2ea16cb06184f894e7932c5ca04ff62882840e64cd7d2ad</code></td><td>wheel suite 207 passed, full suite 209 passed, as the unprivileged <code>runner</code> user</td></tr>
+<tr><td>Installed 2.5 reference</td><td><code>46843575657</code></td><td><code>beaver-db==2.5.0</code></td><td>7 suites, 14 passed, 0 failed, 0 ignored</td></tr>
+<!--COVERAGE_ROW-->
 </table>
-<p>The code at <code>52d4acc</code> and <code>024c854</code> is the same library and Python code; later commits on this branch are tests and documentation. The contract page rebuild check is run locally; the coverage union is not remeasured by these lanes.</p>
+<p>The red evidence is a tests-only commit on top of the same code: <code>3e918bd</code>. Its Rust lane <code>46842829275</code> fails at <code>an_empty_or_ignored_journal_is_not_a_recovery_request</code> with a <code>HotJournal</code> for an empty journal, and its wheel lane <code>46842841962</code> fails at <code>test_an_empty_or_ignored_journal_is_not_reported_as_recovery</code> with the recovery message. Both tests pass at <code>4db8c73</code>.</p>
+<p>An earlier body cited run <code>46835581332</code> as the measured coverage. That run's coverage job failed: it enforced a stale expected branch count (<code>Expected 1446/1446 branches, got 1500/1500</code>) and exited non-zero, so its negative-control step was skipped. It is a pre-pin measurement, not a green gate, and it is not evidence for this head. The counters above are the final run's, with its controls executed in the same job.</p>
+
+<h2>Archived 2.5 sketch counts</h2>
+<p>2.5 truncates the shared estimator (<code>int(E)</code>); the 3.0 core rounds it (<code>estimate.round()</code>). On an archived payload whose estimate lands between two integers, 3.0 reads one higher. <code>plans/contract/probe_legacy_count.py</code> stores 1,000 members in a 2.5 sketch and reads both packages; the committed output is <code>plans/contract/evidence/legacy_count.txt</code>:</p>
+<pre><code>beaver 2.5 members=1000 len=1000 count=1000
+beaver 3.0 wheel read-only count=1001
+difference=+1 (3.0 rounds the shared estimator, 2.5 truncates it)</code></pre>
+<p>The count is documented as approximate and the delta is one unit, so this slice does not change the rounding rule. Exact parity for the archived shape, if wanted, applies the truncation to the legacy payload only and belongs to the 2.5 compatibility pass; it is recorded in <code>issues/88</code> §6.</p>
 
 <h2>Limitations</h2>
 <ul>
@@ -67,6 +90,6 @@ VIRTUAL_ENV=/tmp/ro-wheel uv pip install --no-cache /tmp/dist/*.whl \
 <li>The default mode can create or map <code>-shm</code> in the source directory. That is SQLite's required coordination sidecar, not a user-data write; a source directory that forbids it fails with <code>ReadOnlyUnavailable</code> unless the caller asserts <code>sealed</code>.</li>
 <li>A 2.5 archive is read from a private snapshot. The snapshot's temporary directory needs free space roughly the size of the archive; no claim is made for a host with no temporary storage.</li>
 <li>The sealed contract is the caller's. Beaver cannot prove no writer exists from file permissions or sidecar sizes, and does not try.</li>
-<li>The shared-core coverage union pin is regenerated by the opt-in coverage lane after integration, not by this fixture.</li>
+<li>The shared-core coverage union is regenerated by the opt-in coverage lane, not by this fixture.</li>
 </ul>
 </html>
