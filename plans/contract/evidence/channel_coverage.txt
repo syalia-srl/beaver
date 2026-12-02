@@ -1,10 +1,10 @@
 beaver shared core: native + Node WASM union gate
-head: e88ffd0 (automatic-event load-parity sources)
+head: 290d33e (automatic-event load-parity sources)
 run: coverage/log_core.sh on fresh lanes, Core coverage workflow, 2026-12-02
 modules: 32
 pin: 9155/9155 lines, 1368/1368 branches
 native lane: 9124/9128 lines, 1366/1368 branches
-wasm-probe lane: 4667/8895 lines, 496/1316 branches
+wasm-probe lane: 4660/8895 lines, 494/1316 branches
 combined: 9155/9155 lines, 1368/1368 branches
 events.rs: combined 128/128 lines, 6/6 branches
 channel.rs: combined 300/300 lines, 28/28 branches
