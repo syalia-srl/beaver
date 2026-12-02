@@ -31,6 +31,7 @@ from . import BeaverIncompatibleSchemaError
 from ._native import (
     MigrationCancel,
     MigrationCancelled,
+    PublishedNotDurable,
     migrate_legacy_database,
     plan_legacy_migration,
 )
@@ -38,6 +39,7 @@ from ._native import (
 __all__ = [
     "BeaverLegacySchemaError",
     "MigrationReport",
+    "PublishedNotDurable",
     "format_report",
     "migrate_database",
     "plan_migration",
@@ -135,19 +137,27 @@ def plan_migration(source: str, *, immutable: bool = False) -> MigrationReport:
         _raise_legacy(error)
 
 
-async def _finish(future: concurrent.futures.Future) -> str:
+async def _finish(
+    future: concurrent.futures.Future[str],
+    wrapped: asyncio.Future[str],
+    token: MigrationCancel,
+) -> str:
     """Wait for an already-started native call despite task cancellation.
 
     A thread cannot be cancelled, so the coroutine must not return a
-    cancellation result until it knows whether the publish boundary was crossed.
+    cancellation result until it knows whether the publish boundary was
+    crossed. Repeated cancellation is absorbed while the worker runs. Once it
+    stops, one outcome is delivered: the completed report when the publish won,
+    the native error when one occurred, or ``CancelledError`` when the copy was
+    stopped before publishing.
     """
     while True:
         try:
-            return await asyncio.shield(asyncio.wrap_future(future))
+            return await asyncio.shield(wrapped)
         except asyncio.CancelledError:
+            token.cancel()
             if future.cancelled():
                 raise
-            continue
 
 
 async def migrate_database(
@@ -170,26 +180,48 @@ async def migrate_database(
     done: concurrent.futures.Future[str] = concurrent.futures.Future()
 
     def run() -> None:
+        # Claim PENDING -> RUNNING atomically. If the future was cancelled
+        # before the worker started, leave it cancelled and do nothing.
+        # Otherwise no thread can turn it into CANCELLED, so set_result and
+        # set_exception cannot raise InvalidStateError.
+        if not done.set_running_or_notify_cancel():
+            return
         try:
             result = migrate_legacy_database(
                 str(source), str(destination), bool(immutable), token
             )
         except BaseException as error:  # noqa: BLE001 - delivered to the caller
-            if not done.cancelled():
-                done.set_exception(error)
+            done.set_exception(error)
         else:
-            if not done.cancelled():
-                done.set_result(result)
+            done.set_result(result)
 
-    loop.run_in_executor(None, run)
+    executor = loop.run_in_executor(None, run)
+
+    def observe_executor(future: concurrent.futures.Future) -> None:
+        # Retrieve the executor result so a worker exception is never
+        # unobserved, and deliver any failure that escaped run() to the
+        # awaiting coroutine instead of leaving it parked forever.
+        if future.cancelled():
+            if not done.done():
+                done.cancel()
+            return
+        error = future.exception()
+        if error is not None and not done.done():
+            try:
+                done.set_exception(error)
+            except concurrent.futures.InvalidStateError:
+                pass
+
+    executor.add_done_callback(observe_executor)
+    wrapped = asyncio.wrap_future(done)
     try:
         # Shield the concurrent future: a task cancellation must not cancel the
         # worker before the publish decision is known.
-        raw = await asyncio.shield(asyncio.wrap_future(done))
+        raw = await asyncio.shield(wrapped)
     except asyncio.CancelledError:
         token.cancel()
         try:
-            raw = await _finish(done)
+            raw = await _finish(done, wrapped, token)
         except MigrationCancelled as error:
             raise asyncio.CancelledError() from error
         except BeaverIncompatibleSchemaError as error:

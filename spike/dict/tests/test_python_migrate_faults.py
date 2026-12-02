@@ -16,6 +16,7 @@ differential lane lives in ``test_python_migrate.py``.
 from __future__ import annotations
 
 import asyncio
+import gc
 import hashlib
 import os
 import sqlite3
@@ -27,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from beaver_spike import BeaverReadOnlyError
+from beaver_spike import BeaverReadOnlyError, PublishedNotDurable
 from beaver_spike.migrate import migrate_database, plan_migration
 
 DDL = """
@@ -120,6 +121,33 @@ def current_umask() -> int:
         if line.startswith("Umask:"):
             return int(line.split()[1], 8)
     return 0o022
+
+
+def run_isolated(coro) -> tuple[BaseException | None, list[dict]]:
+    """Run one coroutine on a fresh loop and collect its exception handling.
+
+    The loop owns the coroutine so the test can force async-generator shutdown,
+    close the loop and run garbage collection before asserting that no Future
+    exception or task was left unobserved.
+    """
+    errors: list[dict] = []
+    loop = asyncio.new_event_loop()
+    loop.set_exception_handler(lambda _loop, context: errors.append(context))
+    raised: BaseException | None = None
+    try:
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(coro)
+        except BaseException as error:  # noqa: BLE001 - inspected by the test
+            raised = error
+        finally:
+            loop.run_until_complete(loop.shutdown_asyncgens())
+    finally:
+        loop.close()
+        asyncio.set_event_loop(None)
+    gc.collect()
+    gc.collect()
+    return raised, errors
 
 
 def leave_hot_journal(path: Path) -> None:
@@ -332,6 +360,113 @@ async def test_cancellation_after_publish_is_a_success(tmp_path, monkeypatch):
         assert report.total_rows > 0
         assert destination.is_file()
     monkeypatch.delenv("BEAVER_MIGRATE_TEST_PACE_MS")
+
+
+def test_repeated_cancellation_before_publish_leaves_no_unobserved_future(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "legacy.db"
+    make_fixture(source, bulk=100_000)
+    destination = tmp_path / "copy.db"
+    monkeypatch.setenv("BEAVER_MIGRATE_TEST_PACE_MS", "3")
+
+    async def scenario():
+        task = asyncio.create_task(migrate_database(str(source), str(destination)))
+        await asyncio.sleep(0.08)
+        assert not task.done(), "migration finished before cancellation"
+        for _ in range(5):
+            task.cancel()
+            await asyncio.sleep(0.002)
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not destination.exists()
+
+    raised, errors = run_isolated(scenario())
+    assert raised is None, raised
+    assert not errors, [context.get("message") for context in errors]
+
+
+def test_cancellation_after_publish_returns_the_report_without_unobserved_future(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "legacy.db"
+    make_fixture(source, bulk=20_000)
+    destination = tmp_path / "copy.db"
+    monkeypatch.setenv("BEAVER_MIGRATE_TEST_PACE_MS", "1")
+
+    async def scenario():
+        task = asyncio.create_task(migrate_database(str(source), str(destination)))
+        for _ in range(100_000):
+            if destination.exists() or task.done():
+                break
+            await asyncio.sleep(0)
+        assert destination.exists(), "migration did not reach the publish boundary"
+        task.cancel()
+        report = await task
+        assert report.total_rows > 0
+        assert destination.is_file()
+
+    raised, errors = run_isolated(scenario())
+    assert raised is None, raised
+    assert not errors, [context.get("message") for context in errors]
+
+
+def test_cancelling_at_every_batch_boundary_has_no_unobserved_future(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "legacy.db"
+    make_fixture(source, bulk=2_500)
+
+    for boundary in range(1, 65):
+        destination = tmp_path / f"copy-{boundary}.db"
+        monkeypatch.setenv("BEAVER_MIGRATE_TEST_CANCEL_AFTER_BATCHES", str(boundary))
+
+        async def scenario(target=destination):
+            await migrate_database(str(source), str(target))
+
+        raised, errors = run_isolated(scenario())
+        assert not errors, (boundary, [context.get("message") for context in errors])
+        if raised is None:
+            assert destination.is_file(), boundary
+            break
+        assert isinstance(raised, asyncio.CancelledError), (boundary, raised)
+        assert not destination.exists(), boundary
+    else:
+        pytest.fail("the migration never reached its final batch")
+    monkeypatch.delenv("BEAVER_MIGRATE_TEST_CANCEL_AFTER_BATCHES")
+
+
+def test_directory_sync_failure_is_a_named_oserror_with_a_complete_destination(
+    tmp_path,
+):
+    if os.geteuid() == 0:
+        pytest.skip("root can open a 0333 directory, so the fault cannot be forced")
+    source = tmp_path / "legacy.db"
+    make_fixture(source, bulk=2_000)
+    output = tmp_path / "output"
+    output.mkdir()
+    destination = output / "copy.db"
+    mode = output.stat().st_mode & 0o777
+    # Write and execute without read: the staging file and its link succeed,
+    # but opening the directory for fsync fails.
+    output.chmod(0o333)
+    try:
+        with pytest.raises(PublishedNotDurable) as caught:
+            asyncio.run(migrate_database(str(source), str(destination)))
+    finally:
+        output.chmod(mode)
+
+    error = caught.value
+    assert isinstance(error, OSError)
+    assert str(destination) in str(error)
+    assert "published and is complete" in str(error)
+    assert "Do not remove or overwrite" in str(error)
+    assert destination.is_file()
+    connection = sqlite3.connect(destination)
+    try:
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    finally:
+        connection.close()
 
 
 def test_sigkill_leaves_no_destination_and_preserves_the_source(tmp_path):
