@@ -1,146 +1,3 @@
-    Updating crates.io index
- Downloading crates ...
-  Downloaded block-buffer v0.10.4
-  Downloaded async-lock v3.5.0
-  Downloaded zeroize v1.9.2
-  Downloaded fernet v0.2.2
-  Downloaded pbkdf2 v0.12.2
-  Downloaded cipher v0.4.4
-  Downloaded find-msvc-tools v0.1.16
-  Downloaded version_check v0.9.5
-  Downloaded errno v0.3.15
-  Downloaded zeroize_derive v1.5.0
-  Downloaded parking v2.2.1
-  Downloaded equivalent v1.0.2
-  Downloaded itoa v1.0.19
-  Downloaded subtle v2.6.1
-  Downloaded zmij v1.0.23
-  Downloaded unicode-ident v1.0.27
-  Downloaded serde_core v1.0.229
-  Downloaded typenum v1.20.1
-  Downloaded memchr v2.8.3
-  Downloaded serde v1.0.229
-  Downloaded indexmap v2.14.0
-  Downloaded serde_json v1.0.154
-  Downloaded rusqlite v0.43.0
-  Downloaded hashbrown v0.17.2
-  Downloaded cc v1.12.0
-  Downloaded vcpkg v0.2.15
-  Downloaded serde_derive v1.0.229
-  Downloaded proc-macro2 v1.0.107
-  Downloaded hashlink v0.12.2
-  Downloaded syn v3.0.10
-  Downloaded syn v2.0.119
-  Downloaded getrandom v0.4.3
-  Downloaded futures-lite v2.6.1
-  Downloaded tokio-macros v2.7.2
-  Downloaded thiserror-impl v2.0.21
-  Downloaded tempfile v3.27.0
-  Downloaded rustix v1.1.6
-  Downloaded pkg-config v0.3.34
-  Downloaded once_cell v1.21.4
-  Downloaded hmac v0.12.1
-  Downloaded getrandom v0.2.17
-  Downloaded foldhash v0.2.0
-  Downloaded fallible-iterator v0.3.0
-  Downloaded event-listener v5.4.2
-  Downloaded digest v0.10.7
-  Downloaded cbc v0.1.2
-  Downloaded byteorder v1.5.0
-  Downloaded web-time v1.1.0
-  Downloaded thiserror v2.0.21
-  Downloaded smallvec v1.16.6
-  Downloaded shlex v2.0.1
-  Downloaded sha2 v0.10.9
-  Downloaded quote v1.0.47
-  Downloaded pin-project-lite v0.2.18
-  Downloaded fastrand v2.5.0
-  Downloaded cfg-if v1.0.5
-  Downloaded futures-io v0.3.34
-  Downloaded futures-core v0.3.34
-  Downloaded cpufeatures v0.2.17
-  Downloaded inout v0.1.4
-  Downloaded libc v0.2.191
-  Downloaded generic-array v0.14.7
-  Downloaded tokio v1.54.1
-  Downloaded event-listener-strategy v0.5.4
-  Downloaded fallible-streaming-iterator v0.1.9
-  Downloaded crypto-common v0.1.7
-  Downloaded aes v0.8.4
-  Downloaded base64 v0.22.1
-  Downloaded block-padding v0.3.3
-  Downloaded bitflags v2.13.2
-  Downloaded libsqlite3-sys v0.40.0
-  Downloaded linux-raw-sys v0.12.1
-   Compiling version_check v0.9.5
-   Compiling proc-macro2 v1.0.107
-   Compiling typenum v1.20.1
-   Compiling quote v1.0.47
-   Compiling unicode-ident v1.0.27
-   Compiling generic-array v0.14.7
-   Compiling cfg-if v1.0.5
-   Compiling libc v0.2.191
-   Compiling pin-project-lite v0.2.18
-   Compiling foldhash v0.2.0
-   Compiling subtle v2.6.1
-   Compiling syn v3.0.10
-   Compiling hashbrown v0.17.2
-   Compiling crypto-common v0.1.7
-   Compiling block-padding v0.3.3
-   Compiling block-buffer v0.10.4
-   Compiling inout v0.1.4
-   Compiling digest v0.10.7
-   Compiling vcpkg v0.2.15
-   Compiling parking v2.2.1
-   Compiling pkg-config v0.3.34
-   Compiling serde_core v1.0.229
-   Compiling cipher v0.4.4
-   Compiling syn v2.0.119
-   Compiling bitflags v2.13.2
-   Compiling libsqlite3-sys v0.40.0
-   Compiling getrandom v0.4.3
-   Compiling rustix v1.1.6
-   Compiling cpufeatures v0.2.17
-   Compiling zmij v1.0.23
-   Compiling hmac v0.12.1
-   Compiling event-listener v5.4.2
-   Compiling thiserror v2.0.21
-   Compiling fastrand v2.5.0
-   Compiling linux-raw-sys v0.12.1
-   Compiling serde v1.0.229
-   Compiling equivalent v1.0.2
-   Compiling serde_json v1.0.154
-   Compiling indexmap v2.14.0
-   Compiling thiserror-impl v2.0.21
-   Compiling tokio-macros v2.7.2
-   Compiling serde_derive v1.0.229
-   Compiling event-listener-strategy v0.5.4
-   Compiling aes v0.8.4
-   Compiling zeroize_derive v1.5.0
-   Compiling zeroize v1.9.2
-   Compiling sha2 v0.10.9
-   Compiling cbc v0.1.2
-   Compiling getrandom v0.2.17
-   Compiling hashlink v0.12.2
-   Compiling memchr v2.8.3
-   Compiling fallible-iterator v0.3.0
-   Compiling fallible-streaming-iterator v0.1.9
-   Compiling futures-core v0.3.34
-   Compiling base64 v0.22.1
-   Compiling byteorder v1.5.0
-   Compiling smallvec v1.16.6
-   Compiling itoa v1.0.19
-   Compiling once_cell v1.21.4
-   Compiling futures-io v0.3.34
-   Compiling futures-lite v2.6.1
-   Compiling tempfile v3.27.0
-   Compiling rusqlite v0.43.0
-   Compiling fernet v0.2.2
-   Compiling async-lock v3.5.0
-   Compiling tokio v1.54.1
-   Compiling pbkdf2 v0.12.2
-   Compiling web-time v1.1.0
-   Compiling beaver-dict-spike v0.1.0 (<worktree>/spike/dict)
 warning: type `Precision` is more private than the item `vectors::Config::precision`
    --> src/vectors.rs:84:5
     |
@@ -178,13 +35,13 @@ warning: method `values_of` is never used
     |                   ^^^^^^^^^
 
 warning: `beaver-dict-spike` (lib) generated 3 warnings
-    Finished `release` profile [optimized] target(s) in 1m 18s
+    Finished `release` profile [optimized] target(s) in 0.04s
      Running tests/engine.rs (<target>/release/deps/engine-3f4cb485b48ac1d0)
 
 running 1 test
 test released_25_encryption_and_dump_exchange ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 1.31s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.55s
 
      Running tests/events.rs (<target>/release/deps/events-fa495dcf3a13263d)
 
@@ -197,28 +54,28 @@ test installed_25_exchange_both_directions ... ok
 test rust_receives_an_installed_25_automatic_event ... ok
 test rust_receives_installed_25_load_events ... ok
 
-test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 1.76s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 1.26s
 
      Running tests/graph.rs (<target>/release/deps/graph-75b6fe896d73909b)
 
 running 1 test
 test installed_25_graph_exchange_both_directions ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.67s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.47s
 
      Running tests/list.rs (<target>/release/deps/list-8ce3b4ba7ef3459d)
 
 running 1 test
 test installed_beaver_25_lists_exchange_both_directions ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.72s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.50s
 
      Running tests/lock.rs (<target>/release/deps/lock-b6eadf2810a1d461)
 
 running 1 test
 test installed_25_lock_exchange_both_directions ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1.72s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1.42s
 
      Running tests/log.rs (<target>/release/deps/log-b8b858debf387bfe)
 
@@ -226,13 +83,13 @@ running 2 tests
 test installed_25_writer_cannot_hide_rows_from_a_rust_index ... ok
 test installed_25_log_files_and_dumps_both_directions ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 0.74s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 0.52s
 
      Running tests/queue.rs (<target>/release/deps/queue-fac8917d2b15b1ba)
 
 running 1 test
 test installed_25_queue_files_both_directions ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.98s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.70s
 
 7 suites, 14 passed, 0 failed, 0 ignored

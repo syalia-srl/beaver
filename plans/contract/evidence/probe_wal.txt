@@ -1,7 +1,7 @@
 {
   "baseline": {
     "hot.db": {
-      "sha": "d7c4956756328e34",
+      "sha": "79f794748c34ed3b",
       "size": 212992
     },
     "hot.db-shm": {
@@ -15,7 +15,7 @@
   },
   "checkpointed_after": {
     "hot.db": {
-      "sha": "8cb4be301537a93b",
+      "sha": "ae3742696a943552",
       "size": 212992
     },
     "hot.db-shm": {
@@ -60,7 +60,7 @@
       },
       "source_after": {
         "hot.db": {
-          "sha": "8cb4be301537a93b",
+          "sha": "ae3742696a943552",
           "size": 212992
         },
         "hot.db-shm": {
@@ -74,7 +74,7 @@
       },
       "source_before": {
         "hot.db": {
-          "sha": "8cb4be301537a93b",
+          "sha": "ae3742696a943552",
           "size": 212992
         },
         "hot.db-shm": {
@@ -102,7 +102,7 @@
       },
       "source_after": {
         "hot.db": {
-          "sha": "8cb4be301537a93b",
+          "sha": "ae3742696a943552",
           "size": 212992
         },
         "hot.db-shm": {
@@ -116,7 +116,7 @@
       },
       "source_before": {
         "hot.db": {
-          "sha": "8cb4be301537a93b",
+          "sha": "ae3742696a943552",
           "size": 212992
         },
         "hot.db-shm": {
@@ -144,7 +144,7 @@
       },
       "source_after": {
         "hot.db": {
-          "sha": "8cb4be301537a93b",
+          "sha": "ae3742696a943552",
           "size": 212992
         },
         "hot.db-shm": {
@@ -158,7 +158,7 @@
       },
       "source_before": {
         "hot.db": {
-          "sha": "8cb4be301537a93b",
+          "sha": "ae3742696a943552",
           "size": 212992
         },
         "hot.db-shm": {
@@ -183,7 +183,7 @@
       },
       "source_after": {
         "hot.db": {
-          "sha": "8cb4be301537a93b",
+          "sha": "ae3742696a943552",
           "size": 212992
         },
         "hot.db-shm": {
@@ -197,7 +197,7 @@
       },
       "source_before": {
         "hot.db": {
-          "sha": "8cb4be301537a93b",
+          "sha": "ae3742696a943552",
           "size": 212992
         },
         "hot.db-shm": {
@@ -222,7 +222,7 @@
       },
       "source_after": {
         "hot.db": {
-          "sha": "8cb4be301537a93b",
+          "sha": "ae3742696a943552",
           "size": 212992
         },
         "hot.db-shm": {
@@ -236,7 +236,7 @@
       },
       "source_before": {
         "hot.db": {
-          "sha": "8cb4be301537a93b",
+          "sha": "ae3742696a943552",
           "size": 212992
         },
         "hot.db-shm": {
@@ -266,29 +266,29 @@
       },
       "source_after": {
         "fresh.db": {
-          "sha": "e3ba06536f7dbba3",
+          "sha": "352a9bb23c329c5a",
           "size": 4096
         },
         "fresh.db-shm": {
-          "sha": "4eedeaffd7df3ce0",
+          "sha": "84c65afe82dc3352",
           "size": 32768
         },
         "fresh.db-wal": {
-          "sha": "07de984faeb0484c",
+          "sha": "3b6dc3790d7161c9",
           "size": 482072
         }
       },
       "source_before": {
         "fresh.db": {
-          "sha": "e3ba06536f7dbba3",
+          "sha": "352a9bb23c329c5a",
           "size": 4096
         },
         "fresh.db-shm": {
-          "sha": "bc6639e372976464",
+          "sha": "bf7d9809f60a9742",
           "size": 32768
         },
         "fresh.db-wal": {
-          "sha": "07de984faeb0484c",
+          "sha": "3b6dc3790d7161c9",
           "size": 482072
         }
       },
@@ -305,29 +305,29 @@
       },
       "source_after": {
         "fresh.db": {
-          "sha": "e3ba06536f7dbba3",
+          "sha": "352a9bb23c329c5a",
           "size": 4096
         },
         "fresh.db-shm": {
-          "sha": "4eedeaffd7df3ce0",
+          "sha": "84c65afe82dc3352",
           "size": 32768
         },
         "fresh.db-wal": {
-          "sha": "07de984faeb0484c",
+          "sha": "3b6dc3790d7161c9",
           "size": 482072
         }
       },
       "source_before": {
         "fresh.db": {
-          "sha": "e3ba06536f7dbba3",
+          "sha": "352a9bb23c329c5a",
           "size": 4096
         },
         "fresh.db-shm": {
-          "sha": "4eedeaffd7df3ce0",
+          "sha": "84c65afe82dc3352",
           "size": 32768
         },
         "fresh.db-wal": {
-          "sha": "07de984faeb0484c",
+          "sha": "3b6dc3790d7161c9",
           "size": 482072
         }
       },
@@ -342,29 +342,29 @@
       },
       "source_after": {
         "fresh.db": {
-          "sha": "e3ba06536f7dbba3",
+          "sha": "352a9bb23c329c5a",
           "size": 4096
         },
         "fresh.db-shm": {
-          "sha": "4eedeaffd7df3ce0",
+          "sha": "84c65afe82dc3352",
           "size": 32768
         },
         "fresh.db-wal": {
-          "sha": "07de984faeb0484c",
+          "sha": "3b6dc3790d7161c9",
           "size": 482072
         }
       },
       "source_before": {
         "fresh.db": {
-          "sha": "e3ba06536f7dbba3",
+          "sha": "352a9bb23c329c5a",
           "size": 4096
         },
         "fresh.db-shm": {
-          "sha": "4eedeaffd7df3ce0",
+          "sha": "84c65afe82dc3352",
           "size": 32768
         },
         "fresh.db-wal": {
-          "sha": "07de984faeb0484c",
+          "sha": "3b6dc3790d7161c9",
           "size": 482072
         }
       },
@@ -381,29 +381,29 @@
       },
       "source_after": {
         "fresh.db": {
-          "sha": "e3ba06536f7dbba3",
+          "sha": "352a9bb23c329c5a",
           "size": 4096
         },
         "fresh.db-shm": {
-          "sha": "4eedeaffd7df3ce0",
+          "sha": "84c65afe82dc3352",
           "size": 32768
         },
         "fresh.db-wal": {
-          "sha": "07de984faeb0484c",
+          "sha": "3b6dc3790d7161c9",
           "size": 482072
         }
       },
       "source_before": {
         "fresh.db": {
-          "sha": "e3ba06536f7dbba3",
+          "sha": "352a9bb23c329c5a",
           "size": 4096
         },
         "fresh.db-shm": {
-          "sha": "4eedeaffd7df3ce0",
+          "sha": "84c65afe82dc3352",
           "size": 32768
         },
         "fresh.db-wal": {
-          "sha": "07de984faeb0484c",
+          "sha": "3b6dc3790d7161c9",
           "size": 482072
         }
       },
@@ -429,29 +429,29 @@
       },
       "source_after": {
         "hot.db": {
-          "sha": "d7c4956756328e34",
+          "sha": "79f794748c34ed3b",
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "e31405799c1cc485",
+          "sha": "22f479b2221bb682",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "9aa49d6365f8c541",
+          "sha": "9cf483a34d4a9e5d",
           "size": 41232
         }
       },
       "source_before": {
         "hot.db": {
-          "sha": "d7c4956756328e34",
+          "sha": "79f794748c34ed3b",
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "4b6b4edff5aaedca",
+          "sha": "889c262274f7cf64",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "9aa49d6365f8c541",
+          "sha": "9cf483a34d4a9e5d",
           "size": 41232
         }
       },
@@ -471,29 +471,29 @@
       },
       "source_after": {
         "hot.db": {
-          "sha": "d7c4956756328e34",
+          "sha": "79f794748c34ed3b",
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "e31405799c1cc485",
+          "sha": "22f479b2221bb682",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "9aa49d6365f8c541",
+          "sha": "9cf483a34d4a9e5d",
           "size": 41232
         }
       },
       "source_before": {
         "hot.db": {
-          "sha": "d7c4956756328e34",
+          "sha": "79f794748c34ed3b",
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "e31405799c1cc485",
+          "sha": "22f479b2221bb682",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "9aa49d6365f8c541",
+          "sha": "9cf483a34d4a9e5d",
           "size": 41232
         }
       },
@@ -512,29 +512,29 @@
       },
       "source_after": {
         "hot.db": {
-          "sha": "d7c4956756328e34",
+          "sha": "79f794748c34ed3b",
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "e31405799c1cc485",
+          "sha": "22f479b2221bb682",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "9aa49d6365f8c541",
+          "sha": "9cf483a34d4a9e5d",
           "size": 41232
         }
       },
       "source_before": {
         "hot.db": {
-          "sha": "d7c4956756328e34",
+          "sha": "79f794748c34ed3b",
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "e31405799c1cc485",
+          "sha": "22f479b2221bb682",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "9aa49d6365f8c541",
+          "sha": "9cf483a34d4a9e5d",
           "size": 41232
         }
       },
@@ -551,29 +551,29 @@
       },
       "source_after": {
         "hot.db": {
-          "sha": "d7c4956756328e34",
+          "sha": "79f794748c34ed3b",
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "e31405799c1cc485",
+          "sha": "22f479b2221bb682",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "9aa49d6365f8c541",
+          "sha": "9cf483a34d4a9e5d",
           "size": 41232
         }
       },
       "source_before": {
         "hot.db": {
-          "sha": "d7c4956756328e34",
+          "sha": "79f794748c34ed3b",
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "e31405799c1cc485",
+          "sha": "22f479b2221bb682",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "9aa49d6365f8c541",
+          "sha": "9cf483a34d4a9e5d",
           "size": 41232
         }
       },
@@ -590,29 +590,29 @@
       },
       "source_after": {
         "hot.db": {
-          "sha": "d7c4956756328e34",
+          "sha": "79f794748c34ed3b",
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "e31405799c1cc485",
+          "sha": "22f479b2221bb682",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "9aa49d6365f8c541",
+          "sha": "9cf483a34d4a9e5d",
           "size": 41232
         }
       },
       "source_before": {
         "hot.db": {
-          "sha": "d7c4956756328e34",
+          "sha": "79f794748c34ed3b",
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "e31405799c1cc485",
+          "sha": "22f479b2221bb682",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "9aa49d6365f8c541",
+          "sha": "9cf483a34d4a9e5d",
           "size": 41232
         }
       },
@@ -623,8 +623,8 @@
   "scope": {
     "aiosqlite": "0.22.1",
     "beaver": "2.5.0",
-    "python": "3.12.3",
-    "sqlite": "3.45.1",
+    "python": "3.12.16",
+    "sqlite": "3.46.1",
     "statement": "The observations below are scoped to the tested Python, SQLite, aiosqlite and beaver-db producer versions above. A different SQLite build or writer may checkpoint or publish the WAL differently, so the page may not generalise these values."
   },
   "snapshots": [
@@ -651,21 +651,21 @@
       },
       "source_after": {
         "hot.db": {
-          "sha": "d7c4956756328e34",
+          "sha": "79f794748c34ed3b",
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "53613f6d0f2b889d",
+          "sha": "737279a73cc6cba1",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "9aa49d6365f8c541",
+          "sha": "9cf483a34d4a9e5d",
           "size": 41232
         }
       },
       "source_before": {
         "hot.db": {
-          "sha": "d7c4956756328e34",
+          "sha": "79f794748c34ed3b",
           "size": 212992
         },
         "hot.db-shm": {
@@ -673,7 +673,7 @@
           "size": null
         },
         "hot.db-wal": {
-          "sha": "9aa49d6365f8c541",
+          "sha": "9cf483a34d4a9e5d",
           "size": 41232
         }
       },
@@ -702,29 +702,29 @@
       },
       "source_after": {
         "hot.db": {
-          "sha": "d7c4956756328e34",
+          "sha": "79f794748c34ed3b",
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "53613f6d0f2b889d",
+          "sha": "737279a73cc6cba1",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "9aa49d6365f8c541",
+          "sha": "9cf483a34d4a9e5d",
           "size": 41232
         }
       },
       "source_before": {
         "hot.db": {
-          "sha": "d7c4956756328e34",
+          "sha": "79f794748c34ed3b",
           "size": 212992
         },
         "hot.db-shm": {
-          "sha": "e31405799c1cc485",
+          "sha": "22f479b2221bb682",
           "size": 32768
         },
         "hot.db-wal": {
-          "sha": "9aa49d6365f8c541",
+          "sha": "9cf483a34d4a9e5d",
           "size": 41232
         }
       },
@@ -734,9 +734,9 @@
   "versions": {
     "aiosqlite": "0.22.1",
     "beaver": "2.5.0",
-    "python": "3.12.3",
-    "sqlite": "3.45.1"
+    "python": "3.12.16",
+    "sqlite": "3.46.1"
   },
   "wal_bytes_before_observations": 41232
 }
-wal assertions: 16/16 checks; negative controls: 12/12 wrong observations rejected; scope: python 3.12.3, sqlite 3.45.1, beaver 2.5.0
+wal assertions: 16/16 checks; negative controls: 12/12 wrong observations rejected; scope: python 3.12.16, sqlite 3.46.1, beaver 2.5.0

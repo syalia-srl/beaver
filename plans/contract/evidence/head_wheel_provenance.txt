@@ -1,4 +1,5 @@
-head=438db96674b1101d6f44112e133860fd54a92beb
+head=7d90e86b21072ded14777aa061dfbfc8f1f43b60
+package=beaver-dict-spike
+version=0.1.0
 wheel=beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
-sha256=37362fa7c11b0485ec8b196176d7697f5a6a3777123f6a0aba59faf6ba4eaf21
-built_at=2026-12-02T02:09:52Z
+sha256=dea5922397e219d0287f50177dd651913cfc1b15125815ae145fe30df996bfe8

@@ -3,7 +3,7 @@
   "beaver": "2.5.0",
   "beaver_source": "site-packages",
   "fastapi": "0.165.0",
-  "python": "3.12.3",
+  "python": "3.12.16",
   "starlette": "1.10.0"
  },
  "checks": {

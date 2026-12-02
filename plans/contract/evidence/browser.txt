@@ -1,11 +1,11 @@
 --- browser
-Chromium 153.0.8010.12: 143 assertions across 3 worker phases {'write': 135, 'interrupt': 2, 'reopen': 6}
+Chromium 159.0.8154.6: 143 assertions across 3 worker phases {'write': 135, 'interrupt': 2, 'reopen': 6}
 --- list_browser
-Chromium 153.0.8010.12, installed beaver-db 2.5.0: 2501 assertions {'contract': 2464, 'pool_blocked': 1, 'interrupt': 0, 'reopen': 5, 'json': 2, 'jsonl': 2, 'sqlite': 27}
+Chromium 159.0.8154.6, installed beaver-db 2.5.0: 2501 assertions {'contract': 2464, 'pool_blocked': 1, 'interrupt': 0, 'reopen': 5, 'json': 2, 'jsonl': 2, 'sqlite': 27}
 Dictionary regression: 143 assertions {'write': 135, 'interrupt': 2, 'reopen': 6}
 Focused browser errors: 63 assertions (worker 60, OPFS schema 1, window 2)
 --- queue_client_browser
-Chromium 153.0.8010.12, installed beaver-db 2.5.0: 275 assertions {'contract': 176, 'pool_blocked': 1, 'interrupt': 0, 'reopen': 3, 'json': 2, 'jsonl': 2, 'sqlite': 90, 'window': 1}
+Chromium 159.0.8154.6, installed beaver-db 2.5.0: 275 assertions {'contract': 176, 'pool_blocked': 1, 'interrupt': 0, 'reopen': 3, 'json': 2, 'jsonl': 2, 'sqlite': 90, 'window': 1}
 --- sketch_browser
 browser sketch client: 29 assertions over items, merge, clear and reopen
 --- vectors_browser

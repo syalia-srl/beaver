@@ -92,7 +92,7 @@ five failures because the tests assert on the private `app.routes` shape; it
 collects the same 376 tests (371 pass + 5 fail). `app.openapi()` still reports
 the same routes, now recorded by `probe_routes.py`. The dependency ceiling and
 the route assertions are implementation backlog, not contract evidence. The
-two Python coverage lanes are below 100%: 2.5 covers 3,329 of 3,761 statements
-(88.51%; coverage prints 89%), 3.0 covers 1,450 of 1,499 (96.73%; coverage
-prints 97%). Browser and whole-port coverage were not run. See sections 12 and
+two Python coverage lanes are below 100%: 2.5 covers 3,328 of 3,761 statements
+(88.49%; coverage prints 88%), 3.0 covers 1,620 of 1,686 (96.09%; coverage
+prints 96%). Browser and whole-port coverage were not run. See sections 12 and
 15 of the page.

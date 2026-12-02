@@ -1,0 +1,1 @@
+72 cases -> <worktree>/plans/contract/evidence/probe_auto_events_30.json
