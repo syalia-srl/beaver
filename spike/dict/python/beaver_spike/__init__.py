@@ -45,7 +45,7 @@ from ._native import (
     is_system_name,
     open_db,
 )
-from .cache import CacheStats, DummyCache
+from .cache import DummyCache as _DummyCache
 
 __all__ = [
     "AsyncBeaverDB",
@@ -205,7 +205,7 @@ class AsyncBeaverDB:
 
     def cache(self, key: str = "global"):
         """The 2.5 no-op cache. It performs no I/O and stores nothing."""
-        return DummyCache()
+        return _DummyCache()
 
     def dict[T: BaseModel](
         self, name: str, model: type[T] | None = None, secret: str | None = None

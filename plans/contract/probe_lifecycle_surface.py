@@ -13,6 +13,7 @@ import argparse
 import inspect
 import json
 import tempfile
+from pathlib import Path
 
 import beaver_spike
 
@@ -77,7 +78,7 @@ def inspect_surface():
     return {
         "implementation": "beaver_spike",
         "version": getattr(beaver_spike, "__version__", None),
-        "file": getattr(beaver_spike, "__file__", None),
+        "file": "/".join(Path(beaver_spike.__file__).resolve().parts[-3:]),
         "singleton_signature": str(signature) if signature is not None else None,
         "rows": rows,
         "missing": sorted(name for name, present in rows.items() if not present),
