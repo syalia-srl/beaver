@@ -37,7 +37,7 @@ The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` includes the graph, lock, channel and events modules.
 The current native plus Node WASM union pin is **9,925/9,925 lines and
 1,498/1,498 branches over 33 modules**, measured on the read-only clients,
-their extended-code journal mapping, legacy sketch reads and automatic-event sources at `e4e1cf7e4458c378c8feb82c2dba99e313e3ab6c`
+their extended-code journal mapping, legacy sketch reads and automatic-event sources at `ee094b27d37a4e6b23b3186c0fde522d94506709`
 and recorded in `evidence/channel_coverage.txt`. The
 earlier owner-policy measurement at `6a17a4a` recorded 8,312/1,292 in
 `evidence/lock_coverage.txt`; that file is historical and must not be quoted

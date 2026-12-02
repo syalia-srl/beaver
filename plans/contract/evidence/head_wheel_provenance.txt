@@ -1,19 +1,19 @@
-head=e4e1cf7e4458c378c8feb82c2dba99e313e3ab6c
-run=46947515543
+head=ee094b27d37a4e6b23b3186c0fde522d94506709
+run=46954915289
 job=evidence
 package=beaver-dict-spike
 version=0.1.0
 wheel=beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
-sha256=7f1a2ffbbbe4fbd10d08fb2a8a04623b14a1471b0d65c940ac1d749428b65800
+sha256=cdd03a19de9be6b4249e31ea7125dc9c9b606cdc81c160df7fc09cfb4ce19687
 wheel: beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
-wheel sha256: 7f1a2ffbbbe4fbd10d08fb2a8a04623b14a1471b0d65c940ac1d749428b65800
+wheel sha256: cdd03a19de9be6b4249e31ea7125dc9c9b606cdc81c160df7fc09cfb4ce19687
 payload members compared (all but RECORD and SBOM): 18
-payload tree sha256: 4884b732baa7e20a652301d4f8c11ed9992acfcb5276815d98ab00ce20267433
+payload tree sha256: 44dc17b1ed2a9300ad2205952327e0f4653260637ed19f8ad912ce711d5f68ab
 payload members:
   beaver_dict_spike-0.1.0.dist-info/METADATA 4f42870876890ad857fbd8df0ba8b0558de524d80c3a2fd32a79b1c3bcb5a09b
   beaver_dict_spike-0.1.0.dist-info/WHEEL be58f3b3c64bf0c37bd30519bb3800f0b8f81904b2d3e36bc0de355c3c334569
   beaver_spike/__init__.py 7a9a02151bb8bf32df9ad9a2d8e47e7985c9b925c5e148cc0043184463ae2713
-  beaver_spike/_native.cpython-312-x86_64-linux-gnu.so e7bea7593799ff86b6138bd3ae23ac2fe398dd4e52b4f00b753627d4eb85ae48
+  beaver_spike/_native.cpython-312-x86_64-linux-gnu.so a6475f05acb47aa92553234dd7004d5c6a275cdbc533894b3fdc5956081db2bc
   beaver_spike/_streams.py 6fd0d9bdbaa7b6faf5bd3ce5ac3d2cd258bf7fe6c4f9b91bdc097c51db212f9c
   beaver_spike/blobs.py 89021687f88acefb7a314e5f51f1edcdf9a9e8edb18761a6190e5168772adddf
   beaver_spike/channels.py 67203e7e27c469f458364602285680c364f24f6c9b6166b50a05e070d65f1a7d
@@ -28,7 +28,7 @@ payload members:
   beaver_spike/queues.py 0394d5320b69fa17dc8d986f20500e054c3d9399ca6309c4d3683f9833933ce2
   beaver_spike/sketches.py 305ecaa85659d54b44abaf85029f82f4643337db89ee5b0c9bb85ab7f821359f
   beaver_spike/vectors.py 4b35524c51648aa7937c64c967323755ac3e355bd31c009eaab5a377523c837d
-selected_passed=192
+selected_passed=193
 selected_skipped=0
-full_passed=229
+full_passed=230
 full_skipped=0
