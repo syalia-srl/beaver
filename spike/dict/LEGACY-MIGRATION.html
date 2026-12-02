@@ -55,22 +55,41 @@ await migrate_database("old.db", "old.2.5.db")</code></pre>
 
 <h2>What is guaranteed</h2>
 <ul>
-<li><strong>The source is read-only.</strong> It is opened through the core's
-read-only path and never checkpointed, written or moved. A source whose main
-file and <code>-wal</code> are hash-identical before the run stay that way.</li>
-<li><strong>A live WAL is a coherent snapshot.</strong> The reader materialises
-the source with SQLite's own <code>VACUUM INTO</code>, so committed frames in a
-hot WAL are included and the migration never copies a main file beside a
-sidecar it did not read.</li>
-<li><strong>A sealed source is supported.</strong> When a read-only open cannot
-take a shared snapshot and there is no pending WAL, the sealed
-<code>immutable=1</code> path is used. A non-empty <code>-wal</code> on sealed
-media is refused by name, because reading only the main file would silently
-drop committed data.</li>
-<li><strong>No partial destination.</strong> The 2.5 file is built and committed
-in a private temporary file, then published with a no-clobber operation. A
-failed run leaves no destination; a retry starts from the untouched source. An
-existing destination is refused, never overwritten.</li>
+<li><strong>One canonical source, one read transaction.</strong> The path is
+resolved to one canonical file and every database and sidecar operation uses
+that path. Planning and the copy both read inside one SQLite read-only
+transaction, so the report and the rows describe the same committed snapshot.
+Committed frames in a live WAL are read through SQLite's own locks; no
+<code>VACUUM INTO</code> image is materialized in a system temporary
+directory.</li>
+<li><strong>A sealed source is an explicit contract, never an inference.</strong>
+Permission bits, a symlink's location and sidecar sizes are not immutability.
+The generic call always tries SQLite's normal locked read first; if the media
+cannot take it, the migration refuses with recovery instructions. Pass
+<code>immutable=True</code> only when you can guarantee that no writer exists
+now or ever. Even then a non-empty <code>-wal</code> or any <code>-journal</code>
+is refused, because it contradicts the assertion.</li>
+<li><strong>Durable publication.</strong> The 2.5 file is written to a private
+staging file in the destination directory, committed, fsynced, chmodded to the
+caller's umask, then linked into place with a no-clobber operation; the parent
+directory is fsynced afterwards. The ordering is: commit, set the final mode,
+staging fsync, cancellation check, atomic link, directory fsync. If the
+directory fsync fails
+after the link, the call returns a typed <code>PublishedNotDurable</code> error
+that says the destination is complete and visible and must not be deleted or
+overwritten blindly. Before the link, any failure leaves no destination.</li>
+<li><strong>Cancellation at the publish boundary.</strong> The native copy
+releases the GIL and yields between batches, so an event loop keeps running.
+A cooperative token is checked at each batch and again immediately before the
+link. A cancellation that arrives before that check aborts and no destination
+can appear later; if the link wins, the coroutine returns the completed report,
+never a timeout with an ambiguous late file.</li>
+<li><strong>No partial destination.</strong> A failed run leaves no destination;
+a retry starts from the untouched source. An existing destination is refused,
+never overwritten, including a dangling symlink, a hardlink, a directory or the
+source itself. A SIGKILL can leave a private
+<code>.beaver-migrate-*.db</code> staging file; it is not the destination and
+can be deleted.</li>
 <li><strong>The output is a genuine 2.5 file.</strong> It carries the 2.5 tables,
 indices, <code>user_version = 1</code> and <code>application_id = 0</code>.
 2.5 reads it directly; 3.0 opens it through its ordinary 2.5-archive path.
@@ -79,6 +98,27 @@ This is contract C8: 1.x goes through 2.5.</li>
 buffers and sketch payloads are copied as bytes. Encrypted dicts keep their
 ciphertext and the <code>__security__</code> metadata, so the same secret opens
 them afterwards and a wrong secret still fails.</li>
+</ul>
+
+<h2>What is refused</h2>
+<ul>
+<li>A file with no 1.x tables, and a partial archive missing the
+<code>beaver_dicts</code> or <code>beaver_lists</code> anchor. Both are typed
+<code>BeaverLegacySchemaError</code> in Python.</li>
+<li>A split-brain file: 1.x tables beside <code>__beaver_*__</code> tables. A
+dry run still reports both sides so an operator can decide which dataset
+matters; the real run never merges them.</li>
+<li>A 1.x table with unexpected columns. The shape is checked before any row is
+read.</li>
+<li>A source with a hot <code>-journal</code> that needs recovery, a live WAL on
+media that cannot take the shared lock, or an unreadable WAL. These are typed
+<code>BeaverReadOnlyError</code> in Python; the message names the recovery or
+relocation step.</li>
+<li>A source on sealed media without <code>immutable=True</code>, and any
+<code>immutable=True</code> source that still has a hot journal or a non-empty
+WAL.</li>
+<li>An existing destination, including a symlink (even dangling), a hardlink, a
+directory or the source itself.</li>
 </ul>
 
 <h2>What is copied</h2>
@@ -90,17 +130,6 @@ them afterwards and a wrong secret still fails.</li>
 <tr><td><code>beaver_collections</code></td><td><code>__beaver_documents__</code> + <code>__beaver_vectors__</code></td><td><code>metadata</code> to documents, <code>item_vector</code> to vectors</td></tr>
 <tr><td><code>beaver_fts_index</code>, <code>beaver_trigrams</code></td><td>same names under 2.5</td><td>rebuilt from the migrated documents; the 1.x trigram shape is not carried over</td></tr>
 </table>
-
-<h2>What is refused</h2>
-<ul>
-<li>A file with no 1.x tables.</li>
-<li>A split-brain file: 1.x tables beside <code>__beaver_*__</code> tables. A
-dry run still reports both sides so an operator can decide which dataset
-matters; the real run never merges them.</li>
-<li>A 1.x table with unexpected columns. The shape is checked before any row is
-read.</li>
-<li>An existing destination.</li>
-</ul>
 
 <h2>Not migrated</h2>
 <p><code>beaver_collection_versions</code>, <code>beaver_manager_versions</code>,
@@ -118,16 +147,23 @@ still rounds to <strong>1000</strong>. The contract probe in
 rather than tolerating a one-unit drift.</p>
 
 <h2>Evidence</h2>
-<p>The Rust unit and integration tests cover every supported modality, a live
-WAL, a sealed WAL-mode source, a hot WAL on sealed media, source bytes, retry
-after a failed run and each refusal. A differential lane runs installed
-<code>beaver-db==2.5.0</code> <code>migrate_database</code> and this migrator on
-the same synthetic 1.x fixture, compares the table contents, and reads both
-copies through installed 2.5 and the 3.0 wheel. The native-only module is
-measured separately from the shared-core union: 588/634 executable lines and
-79/110 branches in Core coverage run 46864043041 at d257988. The remaining
-rows are the batch-boundary refill, the publish race and refusal arms that need
-another fixture shape; they are the next bounded coverage pass.</p>
+<p>The Rust unit and integration tests cover every supported modality, a
+multi-chunk archive past every batch boundary, a live WAL, a symlinked source
+whose canonical target has a live WAL, a writer that keeps its descriptor
+across <code>chmod 0555</code>, a hot rollback journal left by a crashed
+writer, a partial archive, unreadable sidecars, destination aliases, the
+umask mode, cancellation before and after the publish boundary, a concurrent
+publish race, source bytes and a constrained <code>TMPDIR</code>. The
+native-only module is measured and pinned separately from the shared-core
+union; the coverage lane fails if the pin, the lane set or the source digest
+changes.</p>
+<p>A differential lane runs installed <code>beaver-db==2.5.0</code>
+<code>migrate_database</code> and this migrator on the same synthetic 1.x
+fixture, compares the table contents and the rendered report byte-for-byte,
+and reads both copies through installed 2.5 and the 3.0 wheel. An opt-in
+fault/provenance lane runs the installed wheel through the hot-journal,
+symlink, writer-descriptor, constrained-<code>TMPDIR</code>, cancellation,
+SIGKILL and digest cases and records the head and wheel SHA-256.</p>
 
 <div class="note"><strong>Boundary.</strong> The migrator creates the 2.5
 intermediate shape. It does not rewrite the source in place, and it does not

@@ -68,11 +68,16 @@ EXCLUDED = {
     "vectors_coverage_tests.rs",
     "vector_graph_tests.rs",
     "sketch_coverage_tests.rs",
-    "migrate.rs",
     "migrate_coverage_tests.rs",
     "durability_tests.rs",
     "readonly_coverage_tests.rs",
 }
+
+# `migrate.rs` is compiled only for non-WASM targets (`#[cfg(not(wasm32))]`).
+# It is not excluded from measurement: `coverage/migrate_core.py` measures it
+# from the native lane with its own pin. The shared native+WASM union cannot
+# require rows the WASM lane cannot compile.
+NATIVE_ONLY_SOURCES = {"migrate.rs"}
 
 
 def production_sources(root, names=None):
@@ -81,6 +86,8 @@ def production_sources(root, names=None):
     for path in sorted((root / "src").rglob("*.rs")):
         name = path.relative_to(root / "src").as_posix()
         if name in EXCLUDED or name.startswith(("python/", "web/")):
+            continue
+        if name in NATIVE_ONLY_SOURCES:
             continue
         if name not in ALL_SOURCES:
             raise ValueError(f"unclassified shared source: {name}")

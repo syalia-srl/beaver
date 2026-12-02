@@ -32,21 +32,31 @@ queue, log and sketch are exposed; blob, docs, vectors and graph are the next fo
 ### 1.x archives — native copy migration
 
 `spike/dict/src/migrate.rs` writes a genuine 2.5 copy of a 1.x archive without
-the 2.5 Python engine. The source is read-only, a live WAL is materialised with
-SQLite's `VACUUM INTO`, and the destination is published with a no-clobber
-operation so a failed run leaves nothing. The report, dry run, refusals and
-table mapping match `beaver.migrate`; `beaver_spike.migrate` exposes the 2.5
-names over the Rust functions. The archived-sketch reader now truncates a
-legacy estimate exactly as 2.5 did (999 for the 1,000-member fixture) while a
-native 3.0 sketch keeps rounding (1,000). The differential lane runs installed
-2.5 and the Rust migrator on one synthetic fixture and reads both copies through
-2.5 and the 3.0 wheel. Guide: [`spike/dict/LEGACY-MIGRATION.html`](spike/dict/LEGACY-MIGRATION.html).
+the 2.5 Python engine. The source is resolved to one canonical path and read
+through one SQLite read-only transaction for both the plan and the copy, so a
+live WAL is a coherent snapshot and no `VACUUM INTO` image is written to a
+system temporary directory. Sealed media is never inferred from permissions,
+symlink location or sidecar sizes: the generic call refuses with recovery
+instructions, and `immutable=True` is an explicit writer-free contract that
+still refuses a hot journal or non-empty WAL. The destination is written to a
+staging file in the destination directory, fsynced, chmodded to the caller's
+umask, linked into place with no-clobber, and the parent directory is fsynced.
+A cooperative cancellation token is checked at each batch and immediately
+before the link; the GIL is released for the whole native call. The report, dry
+run, refusals and table mapping match `beaver.migrate`, including the exact
+`format_report` text; `beaver_spike.migrate` exposes the 2.5 names over the Rust
+functions. The archived-sketch reader truncates a legacy estimate exactly as
+2.5 did (999 for the 1,000-member fixture) while a native 3.0 sketch keeps
+rounding (1,000). Guide:
+[`spike/dict/LEGACY-MIGRATION.html`](spike/dict/LEGACY-MIGRATION.html).
 
-The native-only migrator is measured separately from the shared-core union:
-**588/634 executable lines and 79/110 branches** in the Core coverage run
-`46864043041` at `d257988`. The uncovered rows are the batch-boundary refill,
-the no-clobber publish race, and refusal arms that need a second fixture shape;
-they are the next bounded coverage pass, not part of the shared-core gate.
+The native-only migrator is measured separately from the shared-core union by
+`coverage/migrate_core.py`, with a line and branch pin. It is not in the
+native+WASM union because the module is compiled only for non-WASM targets. The
+opt-in fault/provenance lane runs the installed wheel through a crashed
+writer's hot journal, a symlinked live WAL, a descriptor held across `chmod`,
+a constrained `TMPDIR`, cancellation on both sides of the publish boundary,
+SIGKILL, destination aliases and source digests.
 
 ### Sketches — ✅ six slices, on `main`
 

@@ -20,7 +20,7 @@ on:
       lanes:
         description: Which shared-core lane to run
         type: choice
-        options: [wheel, rust, reference, evidence, coverage, all]
+        options: [wheel, rust, reference, evidence, coverage, faults, all]
         default: wheel
       benchmark:
         description: Run the 256 KiB cold-path parent/head benchmark
@@ -219,6 +219,89 @@ jobs:
           name: wheel-provenance-${{ github.event.pull_request.head.sha || github.sha }}
           if-no-files-found: warn
           path: ${{ runner.temp }}/wheel_provenance.txt
+
+  faults:
+    name: Migration fault and provenance lane
+    if: >-
+      (github.event_name == 'workflow_dispatch' &&
+        (inputs.lanes == 'all' || inputs.lanes == 'faults')) ||
+      (github.event_name != 'workflow_dispatch' &&
+        contains(toJSON(github.event.pull_request.labels), 'shared-core-coverage'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: spike/dict
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - name: Install SQLite headers
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.REFERENCE_PYTHON_VERSION }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: Create the fault-lane environment
+        run: |
+          uv venv "$RUNNER_TEMP/faults" --python "${{ env.REFERENCE_PYTHON_VERSION }}"
+          VIRTUAL_ENV="$RUNNER_TEMP/faults" uv pip install --no-cache \
+            "pytest>=8.4.2" "pytest-asyncio>=1.2.0" "pytest-timeout>=2.4.0"
+      - name: Build the wheel
+        run: uv build --wheel --out-dir "$RUNNER_TEMP/dist" .
+      - name: Record the fault-lane provenance
+        run: |
+          head=$(git rev-parse HEAD)
+          wheel=$(basename "$RUNNER_TEMP"/dist/*.whl)
+          sha=$(sha256sum "$RUNNER_TEMP"/dist/*.whl | cut -d' ' -f1)
+          {
+            echo "head=$head"
+            echo "wheel=$wheel"
+            echo "sha256=$sha"
+            echo "lane=faults"
+            echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } | tee "$RUNNER_TEMP/fault_provenance.txt"
+          sha256sum "$RUNNER_TEMP"/dist/*.whl > "$RUNNER_TEMP/fault.sha256"
+          {
+            echo "### Migration fault-lane provenance"
+            echo '```'
+            cat "$RUNNER_TEMP/fault_provenance.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Install the wheel
+        run: VIRTUAL_ENV="$RUNNER_TEMP/faults" uv pip install --no-cache "$RUNNER_TEMP"/dist/*.whl
+      - name: Prove the tests import the installed wheel
+        run: |
+          "$RUNNER_TEMP/faults/bin/python" - <<'PY'
+          import pathlib
+          import beaver_spike
+          location = pathlib.Path(beaver_spike.__file__).resolve()
+          print("beaver_spike:", location)
+          assert "site-packages" in location.parts, location
+          assert "spike/dict/python" not in str(location), location
+          PY
+      - name: Migration fault and provenance tests
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/faults/bin/python" -m pytest -q \
+            tests/test_python_migrate_faults.py \
+            | tee "$RUNNER_TEMP/faults.txt"
+      - name: Upload the fault-lane evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: migrate-faults-${{ github.event.pull_request.head.sha || github.sha }}
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/faults.txt
+            ${{ runner.temp }}/fault_provenance.txt
+            ${{ runner.temp }}/fault.sha256
+            ${{ runner.temp }}/dist/*.whl
 
   reference:
     name: Installed 2.5 reference lane

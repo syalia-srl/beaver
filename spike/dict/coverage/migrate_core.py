@@ -32,6 +32,7 @@ def main() -> int:
     parser.add_argument("--llvm-cov", required=True)
     parser.add_argument("--expect-lines", type=int, default=None)
     parser.add_argument("--expect-branches", type=int, default=None)
+    parser.add_argument("--json", type=Path, default=None)
     args = parser.parse_args()
 
     profile = args.native / "native.profdata"
@@ -64,6 +65,21 @@ def main() -> int:
         f"Total {SOURCE}: lines {lines['covered']}/{lines['count']}, "
         f"branches {branches['covered']}/{branches['count']}"
     )
+    if args.json is not None:
+        args.json.write_text(
+            json.dumps(
+                {
+                    "lines": {
+                        "covered": lines["covered"],
+                        "count": lines["count"],
+                    },
+                    "branches": {
+                        "covered": branches["covered"],
+                        "count": branches["count"],
+                    },
+                }
+            )
+        )
     if args.expect_lines is not None and lines["covered"] != args.expect_lines:
         print(
             f"expected {args.expect_lines} covered lines, found {lines['covered']}",
