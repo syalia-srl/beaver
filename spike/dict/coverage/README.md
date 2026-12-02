@@ -52,7 +52,7 @@ outcomes across all shared modules, the vector graph and its schema, the sketch
 value, manager and schema, the lock manager and schema, the channel manager and
 schema and the events manager included. The pin is the measured union of the
 native and Node WASM lanes on the automatic-event load-parity sources at
-`b106eb5` on 2026-12-02: native 9,438/9,442 lines and 1,410/1,412 branches,
+`438db96` on 2026-12-02: native 9,438/9,442 lines and 1,410/1,412 branches,
 the WASM lane's additional executable rows, and its coverage of the native
 misses. The WASM probe creates, excludes and releases a lock and publishes,
 reads, clears and waits on a channel, so both modules are measured on both lanes

@@ -1,10 +1,10 @@
 beaver shared core: native + Node WASM union gate
-head: b106eb5 (automatic events, loads, vectors, lifecycle)
+head: 438db96 (automatic events, loads, vectors, lifecycle)
 run: coverage/log_core.sh on fresh lanes, Core coverage workflow, 2026-12-02
 modules: 32
 pin: 9469/9469 lines, 1412/1412 branches
 native lane: 9438/9442 lines, 1410/1412 branches
-wasm-probe lane: 4662/9209 lines, 496/1360 branches
+wasm-probe lane: 4664/9209 lines, 497/1360 branches
 combined: 9469/9469 lines, 1412/1412 branches
 events.rs: combined 437/437 lines, 48/48 branches
 channel.rs: combined 304/304 lines, 30/30 branches

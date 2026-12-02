@@ -84,7 +84,7 @@ lines and 12/12 branches**, on both lanes: the WASM probe creates, excludes and
 releases a lock. The native plus Node WASM union pin is **9,469/9,469 lines and
 1,412/1,412 branches** in `coverage/log_core.sh` and `coverage/README.md`,
 measured on the automatic-event, load, vector and lifecycle sources at
-`b106eb5` on 2026-12-02. The channel slice adds
+`438db96` on 2026-12-02. The channel slice adds
 `channel.rs` **304/304 lines and 30/30 branches** and `channel_schema.rs`
 **59/59 lines and 12/12 branches**, on both lanes: the WASM probe publishes,
 reads, clears and waits on a channel. The events slice adds `events.rs`
