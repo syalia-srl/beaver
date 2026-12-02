@@ -77,7 +77,15 @@ def main() -> int:
         and b["read_migrated"]["list"] == ["first", "second"]
         and b["read_migrated"]["blob"] == "abc",
         "sketch_30_fails_late_in_25": not c["sketch30_read"]["ok"],
-        "writable_25_adds_six_tables": len(c["writable_tables"]["added"]) == 6,
+        # This head's 3.0 file already carries the graph, lock and pubsub
+        # tables, so a writable 2.5 open supplies only the three it omits.
+        # The exact set is the contract, not a historical table count.
+        "writable_25_adds_the_missing_tables": c["writable_tables"]["added"]
+        == [
+            "__beaver_lsh_config__",
+            "__beaver_lsh_index__",
+            "__beaver_manager_versions__",
+        ],
         "sync_facade_idioms": a["sync"]["dict_get"] == "dark"
         and a["sync"]["dict_len"] >= 1
         and a["sync"]["dict_keys"]
