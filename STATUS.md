@@ -51,12 +51,14 @@ rounding (1,000). Guide:
 [`spike/dict/LEGACY-MIGRATION.html`](spike/dict/LEGACY-MIGRATION.html).
 
 The native-only migrator is measured separately from the shared-core union by
-`coverage/migrate_core.py`, with a line and branch pin. It is not in the
-native+WASM union because the module is compiled only for non-WASM targets. The
-opt-in fault/provenance lane runs the installed wheel through a crashed
-writer's hot journal, a symlinked live WAL, a descriptor held across `chmod`,
-a constrained `TMPDIR`, cancellation on both sides of the publish boundary,
-SIGKILL, destination aliases and source digests.
+`coverage/migrate_core.py`, with a line and branch pin: **784/810 executable
+lines and 106/128 branches**. It is not in the native+WASM union because the
+module is compiled only for non-WASM targets. The coverage lane also proves the
+migration pin can fail, alongside the shared pin, lane-set and source-digest
+negative controls. The opt-in fault/provenance lane runs the installed wheel
+through a crashed writer's hot journal, a symlinked live WAL, a descriptor held
+across `chmod`, a constrained `TMPDIR`, cancellation on both sides of the
+publish boundary, SIGKILL, destination aliases and source digests.
 
 ### Sketches — ✅ six slices, on `main`
 

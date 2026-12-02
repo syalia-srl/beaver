@@ -154,9 +154,10 @@ across <code>chmod 0555</code>, a hot rollback journal left by a crashed
 writer, a partial archive, unreadable sidecars, destination aliases, the
 umask mode, cancellation before and after the publish boundary, a concurrent
 publish race, source bytes and a constrained <code>TMPDIR</code>. The
-native-only module is measured and pinned separately from the shared-core
-union; the coverage lane fails if the pin, the lane set or the source digest
-changes.</p>
+native-only module is measured and pinned at <strong>784/810 executable lines
+and 106/128 branches</strong>; the coverage lane fails if the pin, the lane set
+or the source digest changes, and a negative control proves the migration pin
+can fail.</p>
 <p>A differential lane runs installed <code>beaver-db==2.5.0</code>
 <code>migrate_database</code> and this migrator on the same synthetic 1.x
 fixture, compares the table contents and the rendered report byte-for-byte,

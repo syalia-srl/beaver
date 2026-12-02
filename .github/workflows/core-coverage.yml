@@ -701,7 +701,16 @@ jobs:
             echo "negative control 3 failed: a bad source digest passed" >&2
             exit 1
           fi
-          echo "negative controls passed: pin, lane set and source digests can fail"
+          # 4. A migration pin one higher than the measured value must fail.
+          mig_lines=$(jq -r '.lines.covered' "$output/migrate.json")
+          mig_branches=$(jq -r '.branches.covered' "$output/migrate.json")
+          if python3 coverage/migrate_core.py "$output/native-lane" \
+              --llvm-cov "$llvm/llvm-cov" \
+              --expect-lines "$((mig_lines + 1))" --expect-branches "$mig_branches"; then
+            echo "negative control 4 failed: a wrong migration line pin passed" >&2
+            exit 1
+          fi
+          echo "negative controls passed: shared pin, lane set, source digests and migration pin can fail"
       - name: Post measured counters
         if: always()
         run: |
