@@ -29,6 +29,7 @@ fn error(e: Error) -> JsValue {
         Error::Ciphertext => "INVALID_CIPHERTEXT",
         Error::LockTimeout => "LOCK_TIMEOUT",
         Error::SessionClosed => "SESSION_CLOSED",
+        Error::BusClosed => "BUS_CLOSED",
         Error::Cancelled => "CANCELLED",
         _ => "STORAGE_ERROR",
     };

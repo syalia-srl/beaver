@@ -53,7 +53,7 @@ async fn emit_case(db: &Database) -> Value {
     let start = Instant::now();
     for index in 0..EMITS {
         let step = Instant::now();
-        events.emit(&envelope(index)).await.unwrap();
+        events.emit_raw(&envelope(index)).await.unwrap();
         samples.push(step.elapsed().as_secs_f64() * 1_000.0);
     }
     let elapsed = start.elapsed().as_secs_f64();
@@ -75,7 +75,7 @@ async fn live_case(db: &Database) -> Value {
     let start = Instant::now();
     for index in 0..LIVE {
         let step = Instant::now();
-        events.emit(&envelope(index)).await.unwrap();
+        events.emit_raw(&envelope(index)).await.unwrap();
         let record = stream.next().await.unwrap();
         assert_eq!(record.event, "tick");
         samples.push(step.elapsed().as_secs_f64() * 1_000.0);
@@ -102,7 +102,7 @@ async fn fanout_case(db: &Database) -> Value {
     };
     let start = Instant::now();
     for index in 0..LIVE {
-        events.emit(&envelope(index)).await.unwrap();
+        events.emit_raw(&envelope(index)).await.unwrap();
     }
     for stream in &streams {
         for _ in 0..LIVE {

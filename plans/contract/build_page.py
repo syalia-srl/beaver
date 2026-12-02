@@ -950,6 +950,7 @@ def page_text() -> str:
         "RUST_MANAGER": str(counts["rust"]["manager"]),
         "RUST_FACTORY": str(counts["rust"]["factory"]),
         "RUST_HELPER": str(counts["rust"]["helper"]),
+        "RUST_FREE": str(counts["rust"]["free"]),
         "RUST_TOTAL": str(counts["rust"]["total"]),
         "RUST_CFG": str(counts["rust"]["cfg"]),
         "RUST_MAPPING_TOTAL": str(sum(inventory.EXPECTED_RUST_MAPPING.values())),

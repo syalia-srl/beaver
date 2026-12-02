@@ -114,7 +114,7 @@ and polled, never a fixed sleep used as evidence.
   | log | `log` | `log` | `{"data": data}` |
   | log | `clear` | `clear` | `{}` |
   | blob | `put` | `put` | `{"key": key}` |
-  | blob | `set` | `set`, then `put` | `{"key": key}` twice (set composes put) |
+  | blob | `set` | `put`, then `set` | `{"key": key}` twice (set composes put) |
   | blob | `delete` | `del` | `{"key": key}` |
   | blob | `clear` | `clear` | `{}` |
   | docs | `index` | `index` | `{}` |
@@ -137,13 +137,25 @@ and polled, never a fixed sleep used as evidence.
   (database or transaction) wrapping the existing `Channel`; `EventRecord`;
   `EventStream`; `Database::events(topic)` and `Session::events(topic)`. The
   channel name is `__events_<topic>__`; the envelope is validated on emit and
-  parsed on delivery. No new table and no schema change.
+  parsed on delivery. No new table and no schema change. The public callback
+  lifecycle is the Rust surface:
+  `attach(event, callback) -> EventHandler`,
+  `attach_async(event, callback) -> EventHandler` for a future-returning
+  callback, `EventHandler::off` (idempotent), `detach`,
+  `emit(event, &payload) -> EventRecord`, `emit_raw`, `dispatch()`
+  (the driver future), `close`, `set_failure_handler` and `failures`. Two
+  `db.events(topic)` handles share one registry through a weak per-database
+  cache; the low-level `EventStream` stays separate and unchanged for a host
+  with its own dispatcher.
 - `spike/dict/src/python/events.rs`, `Db::events`, `Tx::events` and the
   `beaver_spike` wrapper (`Event`, `EventHandler`, `AsyncBeaverEvents`,
-  `db.events()`).
+  `db.events()`). Closing a bus is enforced: `emit` refuses with
+  `SessionClosedError` before it reaches the connection, so no row is written
+  after `close()`.
 - Manager `events`, `on` and `off` on every ported wrapper class, with the
   released topic names and a per-database bus cache so two handles for one
-  manager share one bus.
+  manager share one bus. The manager bus is untyped: its payloads include the
+  automatic mutation metadata, which is not the manager's value model.
 - Rust unit, integration, multi-process and installed-2.5 exchange tests; a
   wheel suite; a differential test that runs each deterministic scenario
   against `beaver` 2.5.0 and `beaver_spike` and compares the observable result.
@@ -178,23 +190,50 @@ and polled, never a fixed sleep used as evidence.
   differential test, because one consumer's bug must not silence every other
   consumer.
 - **Snapshot the handler list.** Dispatch iterates a copy, so a callback that
-  detaches itself or another handler does not skip the next entry.
-- **Envelope built in Python.** The released `id` is a UUID hex and the
-  envelope `timestamp` is Python's `time.time()`; keeping construction in the
-  wrapper preserves both fields exactly and lets 2.5 and 3.0 exchange rows. Rust
-  validates and transports; it never invents an id.
+  detaches itself or another handler does not skip the next entry. The Rust
+  `EventHandler::off` is synchronous and idempotent, so a sync callback can
+  detach itself directly.
+- **Envelope built by the host or by Rust.** The wheel still builds the
+  released envelope in Python (`uuid.uuid4().hex`, `time.time()`), so its text
+  matches 2.5 byte for byte. The Rust ergonomic `emit` builds the same fields:
+  a version-4 UUID hex and a wall-clock float. The installed-2.5 exchange
+  reads both back and checks the id shape and the float timestamp. `emit_raw`
+  keeps a caller's envelope text unchanged and only validates it. On read, a
+  missing `id`/`timestamp` gets the released pydantic defaults and a present
+  value of the wrong type is an error, as it is for the released reader.
+- **The bus is a handle plus a driver future.** `dispatch()` is not spawned
+  inside the engine: it compiles the same on native and WASM and leaves the
+  runtime choice to the host (the Python wheel keeps its own asyncio
+  dispatcher over `EventStream`). The driver holds a weak reference, refuses a
+  second driver, and a cancelled driver closes the bus so a subscription
+  cannot queue rows nobody reads. A callback never runs under the connection
+  lock or the registry lock.
+- **A closed bus writes nothing.** `close()` is terminal for the bus:
+  `emit`/`emit_raw`/`attach` return `Error::BusClosed` (the wheel raises
+  `SessionClosedError`), and a subsequent `db.events(topic)` starts a fresh
+  bus. This is measured on both boundaries; the first wheel wrote a row after
+  `close()`.
+- **A manager bus is untyped.** It carries both the user's custom events and
+  the automatic mutation metadata (`{"key": key}`, `{"index": index}`). The
+  value model is not the event payload schema: 2.5 passed `_model` into the
+  manager bus and a typed manager's `on("set")` listener died on the first
+  mutation payload (`Event[User]` rejected `{"key": "alice"}`), and the first
+  3.0 wheel skipped those events. Typed payloads stay on an explicit
+  `db.events(name, model=User)` bus.
 - **Unbounded queue, local-only, no replay.** Inherited from the channel slice
   (#81, #83). A slow consumer grows memory; the bus never crosses a wire; an
   event emitted before `attach` is history, not delivery.
 - **The `EventHandler` weak reference is kept.** A handler whose bus was
   dropped cannot resurrect it; `off()` is a no-op, as in 2.5. The bus itself is
-  owned by the database cache, so ordinary handlers stay live.
+  owned by the caller's handle (the cache is weak), so ordinary handlers stay
+  live while the handle does.
 - **No automatic mutation events in this slice.** They are a cross-modality
   integration: each ported manager's mutation must emit after its own commit,
-  with the exact names and payloads in the table above, and `blob.set` must
-  keep the released double emission. Doing them here would double the diff and
-  the test matrix without making the motor itself more correct. The table is
-  the specification for the follow-up; nothing is silently claimed as working.
+  with the names and payloads the installed-2.5 oracle measures. Doing them
+  here would double the diff and the test matrix without making the motor
+  itself more correct. They land separately in #87; nothing is silently
+  claimed as working. The matrix above is a 2.5 measurement record, not an
+  implementation contract.
 
 ## 6. Acceptance
 
@@ -205,8 +244,22 @@ and polled, never a fixed sleep used as evidence.
   idempotence, multiple handlers and order, attach-then-emit without a sleep,
   self-detach, reentrant write and emit, no replay, two handles, two
   processes, transaction commit and rollback, database close with a blocked
-  listener (no pending tasks, no delivery after close), and a raising callback
-  that leaves the bus alive.
+  listener (no pending tasks, no delivery after close), a raising callback
+  that leaves the bus alive, a typed manager's `on("set")` accepting the
+  metadata payload, and `emit` after `close()` refusing without a row.
+- A Rust consumer imports only `beaver_dict` and implements no registry:
+  `tests/events_lifecycle.rs` covers ready registration before the driver,
+  snapshot dispatch with self-detach and detach-another, callback error and
+  panic isolation with the failure handler, closed-bus refusal with an
+  unchanged row count, typed payload round trip and `payload_as`, raw-envelope
+  defaults, committed-only transactions, two handles sharing one registry,
+  reentrant emit without the connection lock, no replay, driver drop and
+  cancellation, the single-driver rule, and async callbacks: registration and
+  ordering with sync callbacks, an awaited body that emits and detaches
+  itself, a returned error, a panicking constructor and a panic raised while
+  polling the returned future all isolated with the next callback still
+  running, and a cancelled driver dropping the awaited future before closing
+  the bus.
 - The differential test compares installed 2.5 and 3.0 on the deterministic
   scenarios and finds no difference; the failure-isolation scenario is asserted
   as the recorded deviation (2.5 dies, 3.0 survives).
@@ -222,9 +275,9 @@ and polled, never a fixed sleep used as evidence.
 ## 7. Out of scope and exact limits
 
 - Automatic mutation events: the table in §3 is the complete remaining
-  integration list, one row per manager method. Until that follow-up lands,
-  `manager.on("set", ...)` receives `manager.events.emit("set", ...)` but a
-  `manager.set(...)` does not emit.
+  integration list, one row per manager method. The handoff contract for that
+  slice is §8. Until that follow-up lands, `manager.on("set", ...)` receives
+  `manager.events.emit("set", ...)` but a `manager.set(...)` does not emit.
 - Browser, CLI, REST server, remote client and the sync facade. Issue #48
   (sync `off()` returns an unawaited coroutine) remains open; the 3.0 wheel is
   async-only.
@@ -235,3 +288,32 @@ and polled, never a fixed sleep used as evidence.
   not remove clock skew.
 - Cross-process delivery is bounded by the channel's 100 ms poll; same-process
   publish wakes the waiter immediately.
+
+## 8. Automatic mutation events are delivered by #87
+
+This slice does not implement `@emits`. The follow-up lives on
+`feat/3.0-auto-events` (#87) and measures 2.5 with the installed oracle in
+`plans/contract/probe_auto_events.py`; that oracle, not the table above, is
+authoritative for names, order and payloads. In particular it corrects these
+rows: `blob.set` emits `put` then `set`, `list.insert(0, x)` emits `prepend`
+then `insert`, `list.insert(past_end, x)` emits `push` then `insert`,
+`dict.pop` of a live key emits `del`, and `docs.drop(Document)` targets
+`str(document)`. Nothing here is an implementation contract for that lane.
+
+One rule from this slice does bind it: the manager bus stays untyped, because
+mutation payloads are metadata and not the manager's value model. See §5.
+
+## 9. Verification on the integrated branch
+
+The first instrumented run on the merged sources left ten `events.rs` lines and
+six branch outcomes uncovered; each now has a named test in
+`src/events_coverage_tests.rs` or `tests/events_lifecycle.rs`, and the channel's
+unreachable `BusClosed`/`SessionClosed` arm in `next()` is removed rather than
+left unmetered. The gate then measured **9,035/9,035 lines and 1,374/1,374
+branches over 32 modules** at `f0f2f9c`; `events.rs` is **384/384 lines and
+42/42 branches** on the native lane. The native lane misses four lines and two
+branch outcomes in other modules, all hit by the WASM lane, so the union is
+100%. The pin, `evidence/channel_coverage.txt` and the contract page were
+re-rolled from that run, not derived. The contract surface counts were re-rolled
+too (`EXPECTED_RUST`: 174 manager / 31 factory / 44 helper / 1 free, 250 total,
+after `attach_async`).

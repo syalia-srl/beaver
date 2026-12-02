@@ -179,7 +179,7 @@ async fn two_handles_on_one_file_deliver_events() {
     writer
         .events("shared")
         .unwrap()
-        .emit(&envelope("go", json!("cross-handle")))
+        .emit_raw(&envelope("go", json!("cross-handle")))
         .await
         .unwrap();
     let record = next(&stream).await;
@@ -197,9 +197,12 @@ async fn topics_do_not_cross_and_events_keep_their_order() {
     let other = second.subscribe().await.unwrap();
 
     for index in 0..5 {
-        first.emit(&envelope("tick", json!(index))).await.unwrap();
+        first
+            .emit_raw(&envelope("tick", json!(index)))
+            .await
+            .unwrap();
         second
-            .emit(&envelope("tick", json!(100 + index)))
+            .emit_raw(&envelope("tick", json!(100 + index)))
             .await
             .unwrap();
     }
@@ -218,10 +221,13 @@ async fn a_closed_stream_unregisters_and_a_new_one_starts_at_its_own_instant() {
     let events = db.events("close").unwrap();
     let first = events.subscribe().await.unwrap();
     first.close();
-    events.emit(&envelope("before", json!(1))).await.unwrap();
+    events
+        .emit_raw(&envelope("before", json!(1)))
+        .await
+        .unwrap();
 
     let second = events.subscribe().await.unwrap();
-    events.emit(&envelope("after", json!(2))).await.unwrap();
+    events.emit_raw(&envelope("after", json!(2))).await.unwrap();
     let record = next(&second).await;
     assert_eq!(record.event, "after");
     // The first subscription was closed, so it did not consume the new row.
@@ -248,13 +254,22 @@ async fn installed_25_exchange_both_directions() {
     assert_eq!(stored[2]["payload"], json!({"from": "2.5", "index": 2}));
     let events = db.events("shared").unwrap();
     for index in 0..2 {
-        events
-            .emit(&envelope(
-                "shared",
-                json!({"from": "rust", "index": 10 + index}),
-            ))
-            .await
-            .unwrap();
+        if index == 0 {
+            // The ergonomic path builds the released id and envelope
+            // timestamp; 2.5 must read them back as its own model does.
+            events
+                .emit("shared", &json!({"from": "rust", "index": 10 + index}))
+                .await
+                .unwrap();
+        } else {
+            events
+                .emit_raw(&envelope(
+                    "shared",
+                    json!({"from": "rust", "index": 10 + index}),
+                ))
+                .await
+                .unwrap();
+        }
     }
     drop(db);
 
@@ -291,7 +306,7 @@ async fn installed_25_live_delivery_both_directions() {
         let db = open(&path).await;
         db.events("shared")
             .unwrap()
-            .emit(&envelope("shared", json!({"from": "rust"})))
+            .emit_raw(&envelope("shared", json!({"from": "rust"})))
             .await
             .unwrap();
     }

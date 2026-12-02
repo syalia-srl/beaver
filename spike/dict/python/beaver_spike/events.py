@@ -225,10 +225,18 @@ class AsyncBeaverEvents[T: BaseModel]:
             handlers.remove(callback)
 
     async def emit(self, event: str, payload: T) -> None:
-        """Publish one envelope. Inside a transaction it joins that transaction."""
-        handle = self._handle()
-        envelope = Event(event=event, payload=payload).model_dump_json()
-        await handle.emit(envelope)
+        """Publish one envelope. Inside a transaction it joins that transaction.
+
+        A closed bus refuses before it touches the connection, so no row is
+        written after :meth:`close` even when the database is still open. The
+        bus lock is held across the write, so ``close`` cannot return while an
+        emit is still landing and an emit cannot start after it.
+        """
+        async with self._lock:
+            if self._closed:
+                raise SessionClosedError("event bus is closed")
+            envelope = Event(event=event, payload=payload).model_dump_json()
+            await self._handle().emit(envelope)
 
     async def close(self) -> None:
         """Stop the dispatch task and close the subscription. Idempotent."""
@@ -238,7 +246,9 @@ class AsyncBeaverEvents[T: BaseModel]:
             self._task = self._stream = None
         if stream is not None:
             stream.close()
-        if task is not None:
+        # A callback that closes its own bus already runs on the dispatch
+        # task; waiting for it there would wait forever.
+        if task is not None and task is not asyncio.current_task():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
@@ -264,10 +274,14 @@ class _EventsMixin:
         name = getattr(self, "_name", None)
         if name is None:
             name = getattr(self, "_lock_name")
-        return self._db.events(
-            f"{self._event_kind}:{name}",
-            model=getattr(self, "_model", None),
-        )
+        # The manager bus is deliberately untyped. It carries the user's
+        # custom events *and* the automatic mutation payloads
+        # (``{"key": key}``, ``{"index": index}``, ...), which are metadata,
+        # not the manager's value model. Validating those against ``_model``
+        # is what killed a typed manager's listener on 2.5 and in the first
+        # 3.0 wheel. A caller who wants a typed payload asks for a typed bus
+        # explicitly: ``db.events(name, model=User)``.
+        return self._db.events(f"{self._event_kind}:{name}")
 
     async def on(
         self, event: str, callback: Callable[[Event[Any]], Any]

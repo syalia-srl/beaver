@@ -62,6 +62,7 @@ fn error(e: Error) -> PyErr {
         Error::LockTimeout => TransactionTimeoutError::new_err(message),
         Error::SnapshotConflict => SnapshotConflictError::new_err(message),
         Error::SessionClosed => SessionClosedError::new_err(message),
+        Error::BusClosed => SessionClosedError::new_err(message),
         Error::Io(e) => {
             if let Some(python) = e.get_ref().and_then(|cause| cause.downcast_ref::<PyErr>()) {
                 return Python::attach(|py| python.clone_ref(py));
