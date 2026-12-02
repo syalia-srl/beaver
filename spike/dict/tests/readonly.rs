@@ -38,7 +38,11 @@ async fn seed(path: &str) {
         .put(json!({"n": 1}), 0.0)
         .await
         .unwrap();
-    db.log("events").append(json!({"n": 1})).await.unwrap();
+    db.log("events")
+        .unwrap()
+        .append(json!({"n": 1}))
+        .await
+        .unwrap();
     db.blob("files")
         .unwrap()
         .put_raw("one".into(), vec![1, 2, 3], None)
@@ -78,7 +82,12 @@ async fn assert_reads(db: &Database) {
     assert_eq!(db.list("letters").count().await.unwrap(), 1);
     let job = db.queue("jobs").unwrap().peek().await.unwrap().unwrap();
     assert_eq!(job.data, json!({"n": 1}));
-    let events = db.log("events").range(LogRange::default()).await.unwrap();
+    let events = db
+        .log("events")
+        .unwrap()
+        .range(LogRange::default())
+        .await
+        .unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].data, json!({"n": 1}));
     assert_eq!(
@@ -140,7 +149,7 @@ async fn a_sealed_file_reads_every_modality_and_refuses_every_write() {
         Err(Error::ReadOnly)
     ));
     assert!(matches!(
-        db.log("events").append(json!(2)).await,
+        db.log("events").unwrap().append(json!(2)).await,
         Err(Error::ReadOnly)
     ));
     assert!(matches!(
