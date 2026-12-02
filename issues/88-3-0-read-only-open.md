@@ -115,7 +115,7 @@ under 3.0 than under the released 2.5 package. Both are within the estimator's
 error band and the count is documented as approximate, so this read-only slice
 does not change the rounding rule. `plans/contract/probe_legacy_count.py` stores
 1,000 members in a 2.5 sketch, reads both packages and fails if the delta is
-more than one unit; `plans/contract/evidence/legacy_count.txt` holds the pair it
-measured. Exact parity for archived payloads, if wanted, belongs to the 2.5
+more than one unit; for 1,000 stored members the committed evidence reads 999
+through installed 2.5 and 1,000 through the 3.0 wheel, a delta of one. Exact parity for archived payloads, if wanted, belongs to the 2.5
 compatibility pass, where the truncation is applied to the legacy shape only and
 the 3.0 shape keeps its current value.

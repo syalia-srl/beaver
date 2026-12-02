@@ -9,6 +9,37 @@ The event loop scope for asynchronous fixtures will default to the fixture scope
 ........................................................................ [ 95%]
 ................                                                         [100%]
 =============================== warnings summary ===============================
+tests/unit/test_client_local_only.py::test_remote_queue_dump_raises_local_only
+  <SITE>/lib/python/site-packages/_pytest/threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-47 (_connection_worker_thread)
+  
+  Traceback (most recent call last):
+    File "<SITE>/lib/python/site-packages/aiosqlite/core.py", line 66, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_result, future, result)
+    File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  During handling of the above exception, another exception occurred:
+  
+  Traceback (most recent call last):
+    File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/threading.py", line 1075, in _bootstrap_inner
+      self.run()
+    File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/threading.py", line 1012, in run
+      self._target(*self._args, **self._kwargs)
+    File "<SITE>/lib/python/site-packages/aiosqlite/core.py", line 75, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_exception, future, e)
+    File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
 tests/unit/test_field_indexing.py::test_extract_path_flat
   tests/unit/test_field_indexing.py:45: PytestWarning: The test <Function test_extract_path_flat> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
     def test_extract_path_flat():
@@ -92,7 +123,7 @@ beaver/queues.py            103      7    93%
 beaver/security.py           67      9    87%
 beaver/server.py            103      3    97%
 beaver/sketches.py          172      8    95%
-beaver/vectors.py           183     25    86%
+beaver/vectors.py           183     26    86%
 ---------------------------------------------
-TOTAL                      3761    432    89%
-376 passed, 12 warnings in 19.48s
+TOTAL                      3761    433    88%
+376 passed, 13 warnings in 16.61s
