@@ -20,4 +20,4 @@ python3 coverage/core_manifest.py "$output" \
     --sources "${sources[@]}" --native "$output/native-lane" --wasm "$output/wasm-lane" > "$output/manifest.json"
 python3 coverage/whole_core.py "$output/manifest.json" "$output/check" \
     --llvm-cov "$llvm/llvm-cov" --lanes native wasm-probe \
-    --sources "${sources[@]}" --expect-lines 2146 --expect-branches 332
+    --sources "${sources[@]}" --expect-lines 2555 --expect-branches 402

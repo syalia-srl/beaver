@@ -47,16 +47,21 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The union gate pins 9,469/9,469 executable lines and 1,412/1,412 branch
+The union gate pins 9,578/9,578 executable lines and 1,446/1,446 branch
 outcomes across all shared modules, the vector graph and its schema, the sketch
 value, manager and schema, the lock manager and schema, the channel manager and
 schema and the events manager included. The pin is the measured union of the
-native and Node WASM lanes on the automatic-event load-parity sources at
-`438db96` on 2026-12-02: native 9,438/9,442 lines and 1,410/1,412 branches,
+native and Node WASM lanes on the read-only clients and coverage sources at
+`095a396` on 2026-12-02: native 9,541/9,545 lines and 1,442/1,444 branches,
 the WASM lane's additional executable rows, and its coverage of the native
-misses. The WASM probe creates, excludes and releases a lock and publishes,
-reads, clears and waits on a channel, so both modules are measured on both lanes
-rather than only natively. `channel.rs` is 304/304 lines and 30/30 branches,
+misses. The native lane exercises the read-only open, its WAL and journal
+sidecar guards, the encrypted-dictionary gate and the sketch add, add_many,
+merge and clear refusals. The WASM probe creates, excludes and releases a lock,
+publishes, reads, clears and waits on a channel, and asserts that both read-only
+constructors refuse in the browser, so those modules are measured on both lanes
+rather than only natively. `lib.rs` is 675/675 lines and 152/152 branches,
+`dictionary.rs` is 437/437 and 44/44, `operation.rs` is 102/102 and 24/24,
+`sketch_db.rs` is 421/421 and 62/62, `channel.rs` is 304/304 and 30/30,
 `channel_schema.rs` is 59/59 and 12/12, and `events.rs` is 437/437 and 48/48,
 combined across the lanes.
 A WASM build can emit a non-dummy coverage record for an
