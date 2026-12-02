@@ -627,7 +627,7 @@ fn readonly_helper_writer() {
         "commit" => insert_row(&connection, &key, &value),
         "hold" => {
             insert_row(&connection, &key, &value);
-            println!("ready");
+            std::io::stdout().write_all(b"ready\n").unwrap();
             std::io::stdout().flush().unwrap();
             let mut line = String::new();
             std::io::stdin().read_line(&mut line).unwrap();
@@ -639,7 +639,7 @@ fn readonly_helper_writer() {
             connection
                 .execute_batch(&format!("PRAGMA wal_checkpoint({mode})"))
                 .unwrap();
-            println!("ready");
+            std::io::stdout().write_all(b"ready\n").unwrap();
             std::io::stdout().flush().unwrap();
             let mut line = String::new();
             std::io::stdin().read_line(&mut line).unwrap();
@@ -650,7 +650,10 @@ fn readonly_helper_writer() {
                 .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
                 .unwrap();
             eprintln!("helper {mode}: wal set, printing ready");
-            println!("ready");
+            // The test harness captures `println!` unless `--nocapture` takes
+            // effect, but a direct write to the OS stdout always reaches the
+            // parent that spawned this helper.
+            std::io::stdout().write_all(b"ready\n").unwrap();
             std::io::stdout().flush().unwrap();
             let mut line = String::new();
             std::io::stdin().read_line(&mut line).unwrap();
