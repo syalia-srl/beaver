@@ -59,7 +59,7 @@ def main() -> int:
     lines = totals["lines"]
     branches = totals["branches"]
     print(
-        f"{SOURCE}: lines {lines['covered']}/{lines['count']}, "
+        f"Total {SOURCE}: lines {lines['covered']}/{lines['count']}, "
         f"branches {branches['covered']}/{branches['count']}"
     )
     if args.expect_lines is not None and lines["covered"] != args.expect_lines:
