@@ -607,6 +607,21 @@ fn insert_row(connection: &Connection, key: &str, value: &str) {
         .unwrap();
 }
 
+/// Files, not a captured stdout pipe, coordinate the helper. The Rust test
+/// harness may capture `println!` even with `--nocapture`, which deadlocks a
+/// parent reading the child's stdout.
+fn signal_ready(ready: &Path, go: &Path) {
+    std::fs::write(ready, b"ready").unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while !go.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "parent never released the helper"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[test]
 #[ignore]
 fn readonly_helper_writer() {
@@ -614,11 +629,11 @@ fn readonly_helper_writer() {
         return;
     };
     let path = std::env::var("BEAVER_READONLY_PATH").unwrap();
+    let ready = PathBuf::from(std::env::var("BEAVER_READONLY_READY").unwrap());
+    let go = PathBuf::from(std::env::var("BEAVER_READONLY_GO").unwrap());
     let key = std::env::var("BEAVER_READONLY_KEY").unwrap_or_else(|_| "second".into());
     let value = std::env::var("BEAVER_READONLY_VALUE").unwrap_or_else(|_| "2".into());
-    eprintln!("helper {mode}: opening {path}");
     let connection = Connection::open(&path).unwrap();
-    eprintln!("helper {mode}: opened");
     connection.busy_timeout(Duration::from_secs(20)).unwrap();
     connection
         .execute_batch("PRAGMA wal_autocheckpoint=0")
@@ -627,10 +642,7 @@ fn readonly_helper_writer() {
         "commit" => insert_row(&connection, &key, &value),
         "hold" => {
             insert_row(&connection, &key, &value);
-            std::io::stdout().write_all(b"ready\n").unwrap();
-            std::io::stdout().flush().unwrap();
-            let mut line = String::new();
-            std::io::stdin().read_line(&mut line).unwrap();
+            signal_ready(&ready, &go);
             insert_row(&connection, &key, "3");
         }
         "checkpoint" => {
@@ -639,74 +651,72 @@ fn readonly_helper_writer() {
             connection
                 .execute_batch(&format!("PRAGMA wal_checkpoint({mode})"))
                 .unwrap();
-            std::io::stdout().write_all(b"ready\n").unwrap();
-            std::io::stdout().flush().unwrap();
-            let mut line = String::new();
-            std::io::stdin().read_line(&mut line).unwrap();
+            signal_ready(&ready, &go);
         }
         "prewarm" => {
-            eprintln!("helper {mode}: setting wal");
             let _: String = connection
                 .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
                 .unwrap();
-            eprintln!("helper {mode}: wal set, printing ready");
-            // The test harness captures `println!` unless `--nocapture` takes
-            // effect, but a direct write to the OS stdout always reaches the
-            // parent that spawned this helper.
-            std::io::stdout().write_all(b"ready\n").unwrap();
-            std::io::stdout().flush().unwrap();
-            let mut line = String::new();
-            std::io::stdin().read_line(&mut line).unwrap();
+            signal_ready(&ready, &go);
         }
         other => panic!("unknown helper mode {other}"),
     }
 }
 
-fn spawn_helper(mode: &str, path: &Path, extra: &[(&str, &str)]) -> Child {
+struct Helper {
+    child: Child,
+    ready: PathBuf,
+    go: PathBuf,
+}
+
+fn spawn_helper(mode: &str, path: &Path, extra: &[(&str, &str)]) -> Helper {
     let exe = std::env::current_exe().unwrap();
+    let ready = path.with_extension("ready");
+    let go = path.with_extension("go");
+    let _ = std::fs::remove_file(&ready);
+    let _ = std::fs::remove_file(&go);
     let mut command = Command::new(exe);
     command
         .args([
             "--exact",
             "readonly_helper_writer",
             "--ignored",
-            "--nocapture",
             "--test-threads=1",
         ])
         .env(HELPER_ENV, mode)
         .env("BEAVER_READONLY_PATH", path)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+        .env("BEAVER_READONLY_READY", &ready)
+        .env("BEAVER_READONLY_GO", &go)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
         .stderr(Stdio::inherit());
     for (key, value) in extra {
         command.env(key, value);
     }
-    command.spawn().unwrap()
+    Helper {
+        child: command.spawn().unwrap(),
+        ready,
+        go,
+    }
 }
 
-fn wait_ready(child: &mut Child) {
-    eprintln!("parent: waiting for helper ready (pid {})", child.id());
-    let stdout = child.stdout.take().expect("helper stdout");
-    let mut lines = BufReader::new(stdout).lines();
-    loop {
-        match lines.next() {
-            Some(Ok(line)) if line.trim() == "ready" => {
-                // Keep draining in the background so the pipe never fills.
-                std::thread::spawn(move || lines.for_each(|_| {}));
-                return;
-            }
-            Some(Ok(_)) => {}
-            Some(Err(error)) => panic!("helper output: {error}"),
-            None => panic!("helper exited before ready"),
+fn wait_ready(helper: &mut Helper) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while !helper.ready.exists() {
+        if let Some(status) = helper.child.try_wait().unwrap() {
+            panic!("helper {status} exited before ready");
         }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "helper never signalled ready"
+        );
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
-fn release(mut child: Child) {
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(b"\n");
-    }
-    let status = child.wait().unwrap();
+fn release(mut helper: Helper) {
+    let _ = std::fs::write(&helper.go, b"go");
+    let status = helper.child.wait().unwrap();
     assert!(status.success(), "helper writer failed: {status}");
 }
 
