@@ -171,17 +171,21 @@ async def migrate_database(
 
     def run() -> None:
         try:
-            done.set_result(
-                migrate_legacy_database(
-                    str(source), str(destination), bool(immutable), token
-                )
+            result = migrate_legacy_database(
+                str(source), str(destination), bool(immutable), token
             )
         except BaseException as error:  # noqa: BLE001 - delivered to the caller
-            done.set_exception(error)
+            if not done.cancelled():
+                done.set_exception(error)
+        else:
+            if not done.cancelled():
+                done.set_result(result)
 
     loop.run_in_executor(None, run)
     try:
-        raw = await asyncio.wrap_future(done)
+        # Shield the concurrent future: a task cancellation must not cancel the
+        # worker before the publish decision is known.
+        raw = await asyncio.shield(asyncio.wrap_future(done))
     except asyncio.CancelledError:
         token.cancel()
         try:

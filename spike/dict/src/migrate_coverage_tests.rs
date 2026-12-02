@@ -682,7 +682,7 @@ fn refuses_a_hot_rollback_journal_from_a_crashed_writer() {
     let status = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "hot_journal_child",
+            "migrate_coverage_tests::hot_journal_child",
             "--nocapture",
             "--test-threads=1",
         ])
@@ -780,6 +780,16 @@ fn a_writer_opened_before_chmod_can_still_commit_visible_rows() {
     writer.pragma_update(None, "journal_mode", "wal").unwrap();
     writer.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
     let shm = sidecar(&source, "-shm");
+    {
+        let reader = Connection::open_with_flags(
+            &source,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let _: i64 = reader
+            .query_row("SELECT COUNT(*) FROM beaver_dicts", [], |row| row.get(0))
+            .unwrap();
+    }
     assert!(shm.is_file());
     let directory_mode = fs::metadata(directory.path()).unwrap().permissions().mode();
     fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o555)).unwrap();
@@ -841,7 +851,7 @@ fn plan_and_migrate_use_no_system_temporary_space() {
     let status = Command::new(&exe)
         .args([
             "--exact",
-            "plan_child_with_constrained_tmpdir",
+            "migrate_coverage_tests::plan_child_with_constrained_tmpdir",
             "--nocapture",
             "--test-threads=1",
         ])
@@ -854,7 +864,7 @@ fn plan_and_migrate_use_no_system_temporary_space() {
     let status = Command::new(&exe)
         .args([
             "--exact",
-            "migrate_child_with_constrained_tmpdir",
+            "migrate_coverage_tests::migrate_child_with_constrained_tmpdir",
             "--nocapture",
             "--test-threads=1",
         ])
@@ -939,7 +949,7 @@ fn copies_multi_chunk_tables_without_loss_or_reordering() {
     assert_eq!(report.vectors.get("bulk"), Some(&701));
     assert_eq!(report.copied.get("beaver_logs"), Some(&702));
     assert_eq!(report.copied.get("beaver_blobs"), Some(&702));
-    assert_eq!(report.copied.get("beaver_priority_queues"), Some(&701));
+    assert_eq!(report.copied.get("beaver_priority_queues"), Some(&702));
 
     let connection = Connection::open(&destination).unwrap();
     let dicts: i64 = connection
@@ -1204,7 +1214,7 @@ fn the_explicit_immutable_contract_refuses_a_hot_journal() {
     let status = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "hot_journal_child",
+            "migrate_coverage_tests::hot_journal_child",
             "--nocapture",
             "--test-threads=1",
         ])

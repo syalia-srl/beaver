@@ -136,8 +136,8 @@ def leave_hot_journal(path: Path) -> None:
         connection.execute("BEGIN IMMEDIATE")
         for index in range(5000):
             connection.execute(
-                "INSERT INTO beaver_dicts VALUES ('crash', ?, '\"uncommitted\"', NULL)",
-                (f"k{index}",),
+                "INSERT INTO beaver_dicts VALUES ('crash', ?, ?, NULL)",
+                (f"k{index}", '"uncommitted"'),
             )
         os.kill(os.getpid(), signal.SIGKILL)
         """
