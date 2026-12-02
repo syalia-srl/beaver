@@ -1,4 +1,4 @@
-   Compiling beaver-dict-spike v0.1.0 (<worktree>/spike/dict)
+   Compiling beaver-dict-spike v0.1.0 (/mnt/data/beaver-raw-sql/spike/dict)
 warning: variable does not need to be mutable
    --> src/vector_graph_tests.rs:166:13
     |
@@ -135,10 +135,10 @@ help: use `let _ = ...` to ignore the resulting value
     |     +++++++
 
 warning: `beaver-dict-spike` (test "docs") generated 5 warnings
-    Finished `release` profile [optimized] target(s) in 1m 28s
-     Running unittests src/lib.rs (<target>/release/deps/beaver_dict-493fa67967c8b5a2)
+    Finished `release` profile [optimized] target(s) in 4m 22s
+     Running unittests src/lib.rs (target/release/deps/beaver_dict-493fa67967c8b5a2)
 
-running 484 tests
+running 495 tests
 test blob::coverage_tests::a_cancelled_reader_checks_the_flag_on_every_record ... ok
 test blob::coverage_tests::a_failing_reader_stops_the_load ... ok
 test blob::coverage_tests::delete_and_dump_report_denied_statements ... ok
@@ -403,14 +403,14 @@ running 1 test
 test migrate_coverage_tests::plan_child_with_constrained_tmpdir ... planned 17 rows
 ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 483 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 494 filtered out; finished in 0.01s
 
 
 running 1 test
 test migrate_coverage_tests::migrate_child_with_constrained_tmpdir ... migrated
 ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 483 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 494 filtered out; finished in 0.05s
 
 ok
 test migrate_coverage_tests::plan_child_with_constrained_tmpdir ... ok
@@ -542,6 +542,17 @@ test sketch_coverage_tests::transactions::a_rolled_back_merge_leaves_both_sides 
 test sketch_coverage_tests::transactions::a_session_with_a_timeout_opens_and_closes ... ok
 test sketch_coverage_tests::transactions::a_transaction_cannot_merge_a_sketch_from_outside ... ok
 test sketch_coverage_tests::transactions::flushing_every_sketch_writes_the_pending_addends ... ok
+test sql::tests::a_wrong_parameter_count_is_a_value_error_not_a_statement_error ... ok
+test sql::tests::manager_tables_and_pragma_writes_are_denied ... ok
+test sql::tests::positions_and_named_values_bind_without_a_connection_owner ... ok
+test sql::tests::transaction_control_and_attaches_are_denied ... ok
+test sql_coverage_tests::a_nested_scope_uses_the_root_and_only_the_root_finishes ... ok
+test sql_coverage_tests::a_script_does_not_commit_a_managed_transaction ... ok
+test sql_coverage_tests::another_task_waits_for_the_transaction_then_reads_its_commit ... ok
+test sql_coverage_tests::raw_and_manager_writes_share_one_transaction_and_one_rollback ... ok
+test sql_coverage_tests::raw_sql_denies_control_attach_and_beaver_tables_on_a_live_database ... ok
+test sql_coverage_tests::raw_sql_round_trips_values_and_is_visible_to_another_reader ... ok
+test sql_coverage_tests::read_only_and_sealed_opens_refuse_raw_writes_without_touching_the_file ... ok
 test vector_graph_tests::a_deleted_node_is_skipped_but_keeps_its_edges ... ok
 test vector_graph_tests::a_link_above_a_nodes_level_is_ignored ... ok
 test vector_graph_tests::a_node_inserted_after_a_build_is_findable ... ok
@@ -642,9 +653,9 @@ test vectors::coverage_tests::the_helpers_survive_a_connection_without_the_vecto
 test vectors::coverage_tests::the_index_survives_a_reopen_without_rebuilding ... ok
 test vectors::coverage_tests::ties_in_the_top_k_are_broken_by_id ... ok
 
-test result: ok. 483 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 8.87s
+test result: ok. 494 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 30.80s
 
-     Running tests/blob.rs (<target>/release/deps/blob-fe2bea9b9fe0519b)
+     Running tests/blob.rs (target/release/deps/blob-fe2bea9b9fe0519b)
 
 running 8 tests
 test a_foreign_schema_is_reported_not_used ... ok
@@ -656,9 +667,9 @@ test store_round_trip_and_identity ... ok
 test the_released_file_is_read_and_written_faithfully ... ok
 test writes_join_the_caller_transaction ... ok
 
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
 
-     Running tests/blob_process.rs (<target>/release/deps/blob_process-dbf639cc879b6f9b)
+     Running tests/blob_process.rs (target/release/deps/blob_process-dbf639cc879b6f9b)
 
 running 4 tests
 test a_killed_writer_leaves_no_torn_row ... 
@@ -670,11 +681,11 @@ running 1 test
 running 1 test
 test blob_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.12s
 
 test blob_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.04s
 
 ok
 test blob_process_worker ... ignored, child entry point; launched by the blob process tests
@@ -688,25 +699,25 @@ running 1 test
 running 1 test
 test blob_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.04s
 
 test blob_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.06s
 
 test blob_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.06s
 
 test blob_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.09s
 
 ok
 
-test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.16s
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.28s
 
-     Running tests/channel.rs (<target>/release/deps/channel-d826f6222336877e)
+     Running tests/channel.rs (target/release/deps/channel-d826f6222336877e)
 
 running 24 tests
 test a_blocked_publish_stamps_after_the_writer_that_blocked_it ... ok
@@ -734,18 +745,18 @@ test subscriptions_are_ordered_by_channel_and_ignore_other_channels ... ok
 test two_database_handles_on_one_file_deliver_to_each_other ... ok
 test two_subscribers_each_get_every_message_in_order ... ok
 
-test result: ok. 22 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.88s
+test result: ok. 22 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 2.85s
 
-     Running tests/channel_process.rs (<target>/release/deps/channel_process-e0e18fe54e6d1ffc)
+     Running tests/channel_process.rs (target/release/deps/channel_process-e0e18fe54e6d1ffc)
 
 running 3 tests
 test a_child_process_delivers_to_the_parent_listener ... ok
 test channel_worker ... ignored, child entry point; launched by the multiprocess tests
 test the_parent_publishes_to_a_child_listener ... ok
 
-test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.23s
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.33s
 
-     Running tests/docs.rs (<target>/release/deps/docs-c6071d245717a469)
+     Running tests/docs.rs (target/release/deps/docs-c6071d245717a469)
 
 running 14 tests
 test a_broken_row_fails_the_dump_instead_of_vanishing ... ok
@@ -763,9 +774,9 @@ test fuzzy_search_counts_prefix_trigrams ... ok
 test load_rejects_bad_documents_without_touching_the_store ... ok
 test schema_is_created_additively_and_checked ... ok
 
-test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
 
-     Running tests/docs_process.rs (<target>/release/deps/docs_process-92dcbea8ec030680)
+     Running tests/docs_process.rs (target/release/deps/docs_process-92dcbea8ec030680)
 
 running 4 tests
 test a_killed_writer_leaves_no_torn_document ... 
@@ -777,11 +788,11 @@ running 1 test
 running 1 test
 test docs_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.11s
 
 test docs_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.03s
 
 ok
 test concurrent_writers_keep_every_document_and_index_row ... 
@@ -794,26 +805,26 @@ running 1 test
 running 1 test
 test docs_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.13s
 
 test docs_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.20s
 
 test docs_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.04s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.20s
 
 test docs_process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.09s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.23s
 
 ok
 test docs_process_worker ... ignored, child entry point; launched by the document process tests
 
-test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.16s
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.40s
 
-     Running tests/engine.rs (<target>/release/deps/engine-3f4cb485b48ac1d0)
+     Running tests/engine.rs (target/release/deps/engine-3f4cb485b48ac1d0)
 
 running 10 tests
 test canceled_import_rolls_back_while_input_is_pending ... ok
@@ -827,9 +838,9 @@ test released_25_encryption_and_dump_exchange ... ignored, requires REFERENCE_PY
 test schema_refusals_and_namespace_protection ... ok
 test typed_roundtrip_and_keyset_pages ... ok
 
-test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.29s
+test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.82s
 
-     Running tests/events.rs (<target>/release/deps/events-fa495dcf3a13263d)
+     Running tests/events.rs (target/release/deps/events-fa495dcf3a13263d)
 
 running 31 tests
 test a_bus_callback_sees_an_automatic_event_after_commit ... ok
@@ -864,9 +875,9 @@ test rust_receives_installed_25_load_events ... ignored, requires REFERENCE_PYTH
 test topics_do_not_cross_and_events_keep_their_order ... ok
 test two_handles_on_one_file_deliver_events ... ok
 
-test result: ok. 24 passed; 0 failed; 7 ignored; 0 measured; 0 filtered out; finished in 0.18s
+test result: ok. 24 passed; 0 failed; 7 ignored; 0 measured; 0 filtered out; finished in 0.60s
 
-     Running tests/events_lifecycle.rs (<target>/release/deps/events_lifecycle-cb28f70ed70f6822)
+     Running tests/events_lifecycle.rs (target/release/deps/events_lifecycle-cb28f70ed70f6822)
 
 running 20 tests
 test a_callback_can_detach_itself_and_detach_another_without_skipping ... ok
@@ -890,27 +901,27 @@ test self_detach_inside_a_callback_is_idempotent_and_safe ... ok
 test two_handles_for_one_topic_share_one_registry ... ok
 test typed_payloads_round_trip_and_the_record_carries_the_envelope_fields ... ok
 
-test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.31s
 
-     Running tests/events_process.rs (<target>/release/deps/events_process-64283c338171d715)
+     Running tests/events_process.rs (target/release/deps/events_process-64283c338171d715)
 
 running 3 tests
 test a_child_process_emits_to_the_parent_listener ... ok
 test events_worker ... ignored, child entry point; launched by the multiprocess tests
 test the_parent_emits_to_a_child_listener ... ok
 
-test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.22s
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.30s
 
-     Running tests/graph.rs (<target>/release/deps/graph-75b6fe896d73909b)
+     Running tests/graph.rs (target/release/deps/graph-75b6fe896d73909b)
 
 running 3 tests
 test a_transaction_commits_and_rolls_back_graph_writes ... ok
 test installed_25_graph_exchange_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
 test link_traverse_and_clear_on_a_file ... ok
 
-test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.07s
 
-     Running tests/list.rs (<target>/release/deps/list-8ce3b4ba7ef3459d)
+     Running tests/list.rs (target/release/deps/list-8ce3b4ba7ef3459d)
 
 running 14 tests
 test accepted_nesting_round_trips_through_both_formats ... ok
@@ -928,9 +939,9 @@ test sql_constraint_after_first_import_row_preserves_outer_transaction ... ok
 test staged_publication_and_corrupt_rows ... ok
 test stale_read_transaction_times_out_while_writer_still_holds_the_lock ... ok
 
-test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.29s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.44s
 
-     Running tests/lock.rs (<target>/release/deps/lock-b6eadf2810a1d461)
+     Running tests/lock.rs (target/release/deps/lock-b6eadf2810a1d461)
 
 running 7 tests
 test a_cleared_lock_does_not_leave_a_waiter_behind ... ok
@@ -941,9 +952,9 @@ test a_transaction_rolls_back_its_lock_row ... ok
 test installed_25_lock_exchange_both_directions ... ignored, requires REFERENCE_PYTHON with beaver-db==2.5.0
 test two_engines_on_one_file_exclude_each_other ... ok
 
-test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.21s
+test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.45s
 
-     Running tests/lock_process.rs (<target>/release/deps/lock_process-500a527fa9c691ac)
+     Running tests/lock_process.rs (target/release/deps/lock_process-500a527fa9c691ac)
 
 running 4 tests
 test a_cancelled_waiter_process_leaves_no_row ... ok
@@ -951,9 +962,9 @@ test an_expired_holder_process_does_not_block_the_next ... ok
 test independent_processes_admit_one_holder_at_a_time ... ok
 test lock_worker ... ignored, child entry point; launched by the multiprocess tests
 
-test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.88s
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.07s
 
-     Running tests/log.rs (<target>/release/deps/log-b8b858debf387bfe)
+     Running tests/log.rs (target/release/deps/log-b8b858debf387bfe)
 
 running 28 tests
 test a_colliding_backdated_append_stays_before_later_entries ... ok
@@ -985,9 +996,9 @@ test stale_index_from_a_foreign_writer_never_hides_rows ... ok
 test unrelated_sql_failure_does_not_spin ... ok
 test writes_by_another_handle_keep_a_complete_index_fresh ... ok
 
-test result: ok. 26 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.38s
+test result: ok. 26 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 1.78s
 
-     Running tests/log_process.rs (<target>/release/deps/log_process-c64850b69fbf91fb)
+     Running tests/log_process.rs (target/release/deps/log_process-c64850b69fbf91fb)
 
 running 4 tests
 test equal_timestamps_across_rust_batch_and_raw_producers ... 
@@ -1008,35 +1019,35 @@ running 1 test
 running 1 test
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.02s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.02s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.02s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.04s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.05s
-
-test process_worker ... ok
-
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.06s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.07s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.10s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.07s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.11s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.12s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.24s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.28s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.29s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.32s
 
 ok
 test killed_writer_rolls_back_rows_and_index_and_reopens ... 
@@ -1049,21 +1060,21 @@ running 1 test
 running 1 test
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.15s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.17s
 
 ok
 
-test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.33s
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.80s
 
-     Running tests/migrate.rs (<target>/release/deps/migrate-95de10c4d303f73e)
+     Running tests/migrate.rs (target/release/deps/migrate-95de10c4d303f73e)
 
 running 2 tests
 test a_large_legacy_list_becomes_a_compact_writable_run ... ok
 test a_rust_consumer_reads_every_supported_modality_from_the_copy ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s
 
-     Running tests/multiprocess.rs (<target>/release/deps/multiprocess-24a3916fada1b322)
+     Running tests/multiprocess.rs (target/release/deps/multiprocess-24a3916fada1b322)
 
 running 7 tests
 test deferred_writer_waits_before_first_read_and_reports_stale_snapshot ... ok
@@ -1082,27 +1093,27 @@ running 1 test
 running 1 test
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.17s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.23s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.24s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.25s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.11s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.27s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.14s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.27s
 
 
 running 1 test
@@ -1110,14 +1121,14 @@ running 1 test
 running 1 test
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.08s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.10s
 
 ok
 test reader_overlaps_writer_and_waiting_write_survives_crash ... 
 running 1 test
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
 
 
 running 1 test
@@ -1125,13 +1136,13 @@ running 1 test
 running 1 test
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.02s
 
 
 running 1 test
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 5.31s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 5.33s
 
 ok
 test simultaneous_mixed_bootstrap_append_and_removal_account_for_each_item ... 
@@ -1144,19 +1155,19 @@ running 1 test
 running 1 test
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.44s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.09s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.48s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.53s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.59s
 
 
 running 1 test
@@ -1168,19 +1179,19 @@ running 1 test
 running 1 test
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.38s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.08s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.55s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.09s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.61s
 
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.63s
 
 ok
 test simultaneous_open_and_mixed_hot_key_increments ... 
@@ -1201,97 +1212,97 @@ running 1 test
 running 1 test
 test process_worker ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.02s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.02s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.02s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
-
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-
-running 1 test
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.02s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
-
-test process_worker ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.05s
-
-test process_worker ... ok
-
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.06s
 
 test process_worker ... ok
 
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.10s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.11s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.11s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.11s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.11s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.15s
+
+
+running 1 test
+
+running 1 test
+
+running 1 test
+
+running 1 test
+
+running 1 test
+
+running 1 test
+
+running 1 test
+
+running 1 test
+test process_worker ... ok
+
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.07s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.11s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.13s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.13s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.19s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.19s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.22s
+
+test process_worker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.23s
 
 ok
 test standalone_deadline_and_expiry_cleanup_under_contention ... ok
 
-test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.21s
+test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 7.95s
 
-     Running tests/native.rs (<target>/release/deps/native-9e40c8152711aac8)
+     Running tests/native.rs (target/release/deps/native-9e40c8152711aac8)
 
 running 1 test
 test public_dictionary_contract ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
 
-     Running tests/queue.rs (<target>/release/deps/queue-fac8917d2b15b1ba)
+     Running tests/queue.rs (target/release/deps/queue-fac8917d2b15b1ba)
 
 running 7 tests
 test a_failed_write_releases_the_connection_before_the_next_call ... ok
@@ -1302,9 +1313,9 @@ test nonfinite_sqlite_fields_stay_on_the_native_raw_path ... ok
 test snapshots_order_codec_and_exchange ... ok
 test waiting_and_deadline_under_writer_contention ... ok
 
-test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.27s
+test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.52s
 
-     Running tests/readonly.rs (<target>/release/deps/readonly-4b15d13056ce4604)
+     Running tests/readonly.rs (target/release/deps/readonly-4b15d13056ce4604)
 
 running 15 tests
 test a_2_5_shaped_archive_is_read_from_a_private_snapshot ... ok
@@ -1323,6 +1334,6 @@ test full_and_truncate_checkpoints_are_read_with_a_live_writer ... ok
 test partial_foreign_historical_and_1x_schemas_are_refused_without_a_write ... ok
 test readonly_helper_writer ... ignored
 
-test result: ok. 13 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.79s
+test result: ok. 13 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 4.87s
 
-22 suites (1 library + 21 integration), 671 passed, 0 failed, 26 ignored
+22 suites (1 library + 21 integration), 682 passed, 0 failed, 26 ignored
