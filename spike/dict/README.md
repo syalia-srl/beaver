@@ -57,8 +57,8 @@ already open, or one that starts after the open, is safe; a hot WAL, a
 `FULL`/`TRUNCATE` checkpoint and a zero/header-only WAL all read normally.
 SQLite may create or map `-shm` (its coordination sidecar); the database and
 `-wal` are never written. No table is created and no `user_version` is stamped,
-so a 0444 file in a 0555 directory opens. The property is
-`Database::read_only()` and `AsyncBeaverDB.read_only`. Every write raises
+so a 0444 file in a 0555 directory opens through the explicit sealed mode. The
+property is `Database::read_only()` and `AsyncBeaverDB.read_only`. Every write raises
 `Error::ReadOnly` in Rust and `BeaverReadOnlyError` in Python before SQLite runs
 it, including transactions, locks, events written by a mutation, sketch buffers
 and imports.

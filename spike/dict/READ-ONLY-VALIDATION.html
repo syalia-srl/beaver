@@ -54,7 +54,12 @@ VIRTUAL_ENV=/tmp/ro-wheel uv pip install --no-cache /tmp/dist/*.whl \
 <p>A passing case compares the whole fixture directory, not only the <code>.db</code>. The Python helper hashes every file name and its bytes with SHA-256; the Rust helper stores every file in a <code>BTreeMap&lt;String, Vec&lt;u8&gt;&gt;</code> and compares it. A new sidecar, a changed page count or a changed WAL frame fails the comparison even when the logical rows are unchanged. The live-writer cases compare the database and <code>-wal</code> only: SQLite's shared-memory <code>-shm</code> is coordination, and its bytes change with reader locks by design.</p>
 
 <h2>Recorded runs</h2>
-<p>Pending the review branch's remote lanes. The table is filled from the GitHub run that produced this page; no run is claimed before it exists.</p>
+<table>
+<tr><th>Lane</th><th>Run</th><th>Head</th><th>Result</th></tr>
+<tr><td>Rust release suites</td><td><code>46825802605</code></td><td><code>52d4acc</code></td><td>library 438 passed, 1 ignored; <code>tests/readonly.rs</code> 12 passed, 1 ignored; all integration suites green</td></tr>
+<tr><td>Installed wheel</td><td><code>46817949307</code></td><td><code>024c854</code></td><td>206 wheel tests and 208 full tests passed; the lane installs <code>beaver-db==2.5.0</code>, so the real 2.5 archive, encrypted dict and sketch cases ran against the released package</td></tr>
+</table>
+<p>The code at <code>52d4acc</code> and <code>024c854</code> is the same library and Python code; later commits on this branch are tests and documentation. The contract page rebuild check is run locally; the coverage union is not remeasured by these lanes.</p>
 
 <h2>Limitations</h2>
 <ul>

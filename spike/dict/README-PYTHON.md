@@ -181,9 +181,9 @@ snapshot inside `transaction(write=False)`. A writer that was already open, or
 one that starts after the open, reads correctly; a hot WAL, a `FULL`/`TRUNCATE`
 checkpoint and a zero/header-only WAL all read. SQLite may create or map `-shm`;
 the database and `-wal` are not written, no table is created and no
-`user_version` is stamped, so a 0444 file in a 0555 directory opens.
-`db.read_only` is `True` and every write raises `BeaverReadOnlyError` before
-SQLite is touched. A missing file raises `FileNotFoundError`, and `:memory:`
+`user_version` is stamped, so a 0444 file in a 0555 directory opens through the explicit
+`sealed=True` mode. `db.read_only` is `True` and every write raises
+`BeaverReadOnlyError` before SQLite is touched. A missing file raises `FileNotFoundError`, and `:memory:`
 raises `ValueError`.
 
 `AsyncBeaverDB(..., read_only=True, sealed=True)` is the explicit immutable
