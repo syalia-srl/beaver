@@ -636,16 +636,14 @@ async fn open_read_only_native(
             ));
         }
         let file = readable_file(&path)?;
-        let hot_journal = sidecar(&file, "-journal")?.is_some();
         let timeout = timeout
             .unwrap_or(Duration::from_secs(5))
             .min(Duration::from_millis(i32::MAX as u64));
         let connection = match mode {
-            ReadOnlyMode::Locked => open_locked(&file, timeout, hot_journal)?,
+            ReadOnlyMode::Locked => open_locked(&file, timeout)?,
             ReadOnlyMode::Sealed => open_sealed(&file, timeout)?,
         };
-        let complete = initialize(&connection, false)
-            .map_err(|error| read_only_failure(error, hot_journal))?;
+        let complete = initialize(&connection, false).map_err(read_only_failure)?;
         if complete {
             return Ok((connection, None));
         }
@@ -685,12 +683,12 @@ fn readable_file(path: &str) -> Result<std::path::PathBuf> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn open_locked(file: &std::path::Path, timeout: Duration, hot_journal: bool) -> Result<Connection> {
+fn open_locked(file: &std::path::Path, timeout: Duration) -> Result<Connection> {
     let connection = Connection::open_with_flags(
         file,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .map_err(|error| open_failure(error, hot_journal))?;
+    .map_err(open_failure)?;
     connection.busy_timeout(timeout)?;
     Ok(connection)
 }
@@ -704,7 +702,7 @@ fn open_sealed(file: &std::path::Path, timeout: Duration) -> Result<Connection> 
             | OpenFlags::SQLITE_OPEN_URI
             | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .map_err(|error| open_failure(error, false))?;
+    .map_err(open_failure)?;
     connection.busy_timeout(timeout)?;
     Ok(connection)
 }
@@ -712,18 +710,19 @@ fn open_sealed(file: &std::path::Path, timeout: Duration) -> Result<Connection> 
 /// Turn SQLite's read-only failures into beaver's typed errors. A read-only
 /// open never retries with `immutable=1`: a busy lock, a journal that needs
 /// recovery, a permission denial or a sidecar with the wrong type is reported.
+///
+/// SQLite names the cause itself: `SQLITE_READONLY_ROLLBACK` is the pager
+/// saying the file needs its journal rolled back. The other `READONLY` siblings
+/// are media failures (`_DIRECTORY`, `_CANTINIT`, `_CANTLOCK`, `_RECOVERY`), so
+/// an empty journal, or a stale one SQLite ignores, is never reported as a
+/// journal that needs recovery.
 #[cfg(not(target_arch = "wasm32"))]
-fn open_failure(error: rusqlite::Error, hot_journal: bool) -> Error {
+fn open_failure(error: rusqlite::Error) -> Error {
     if let rusqlite::Error::SqliteFailure(code, message) = &error {
         let detail = message.clone().unwrap_or_else(|| format!("{code:?}"));
         match code.code {
             ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => return Error::LockTimeout,
-            ErrorCode::ReadOnly => {
-                if hot_journal {
-                    return Error::HotJournal(detail);
-                }
-                return Error::ReadOnlyUnavailable(detail);
-            }
+            ErrorCode::ReadOnly => return read_only_error(code.extended_code, detail),
             ErrorCode::CannotOpen => return Error::ReadOnlyUnavailable(detail),
             ErrorCode::NotADatabase => {
                 return Error::UnsupportedSchema("file is not a SQLite database".into());
@@ -734,8 +733,19 @@ fn open_failure(error: rusqlite::Error, hot_journal: bool) -> Error {
     Error::Sql(error)
 }
 
+/// Only SQLite's own "the journal must be rolled back" verdict is a hot
+/// journal; every other read-only code is a missing shared snapshot.
 #[cfg(not(target_arch = "wasm32"))]
-fn read_only_failure(error: Error, hot_journal: bool) -> Error {
+fn read_only_error(extended_code: i32, detail: String) -> Error {
+    if extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK {
+        Error::HotJournal(detail)
+    } else {
+        Error::ReadOnlyUnavailable(detail)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_only_failure(error: Error) -> Error {
     if let Error::Sql(sql) = &error {
         if let rusqlite::Error::SqliteFailure(code, message) = sql {
             let detail = message.clone().unwrap_or_else(|| format!("{code:?}"));
@@ -743,12 +753,7 @@ fn read_only_failure(error: Error, hot_journal: bool) -> Error {
                 ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => {
                     return Error::LockTimeout;
                 }
-                ErrorCode::ReadOnly => {
-                    if hot_journal {
-                        return Error::HotJournal(detail);
-                    }
-                    return Error::ReadOnlyUnavailable(detail);
-                }
+                ErrorCode::ReadOnly => return read_only_error(code.extended_code, detail),
                 ErrorCode::CannotOpen => return Error::ReadOnlyUnavailable(detail),
                 ErrorCode::NotADatabase => {
                     return Error::UnsupportedSchema("file is not a SQLite database".into());
@@ -825,7 +830,7 @@ fn snapshot_legacy(source: &Connection) -> Result<(Connection, tempfile::TempDir
     let snapshot = directory.path().join("snapshot.db");
     source
         .execute("VACUUM INTO ?1", [snapshot.to_string_lossy().as_ref()])
-        .map_err(|error| open_failure(error, false))?;
+        .map_err(open_failure)?;
     {
         let copy = Connection::open(&snapshot)?;
         copy.busy_timeout(Duration::from_secs(5))?;
@@ -846,20 +851,6 @@ fn open_snapshot(snapshot: &std::path::Path) -> Result<Connection> {
     )?;
     read.busy_timeout(Duration::from_secs(5))?;
     Ok(read)
-}
-
-/// Whether any `-wal` or `-journal` sidecar is present. Used only to name a
-/// failure after SQLite already refused the read; its size or mode never
-/// decides whether an open is allowed.
-#[cfg(not(target_arch = "wasm32"))]
-fn sidecar(file: &std::path::Path, suffix: &str) -> Result<Option<u64>> {
-    let mut path = file.as_os_str().to_owned();
-    path.push(suffix);
-    match std::fs::metadata(&path) {
-        Ok(metadata) => Ok(Some(metadata.len())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
-    }
 }
 
 /// Escape the three characters that SQLite's URI parser treats as structure.

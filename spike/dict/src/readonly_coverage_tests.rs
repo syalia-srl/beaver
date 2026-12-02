@@ -1,6 +1,5 @@
 use super::{
-    Database, Error, LEGACY_25_TABLES, open_failure, open_snapshot, read_only_failure, sidecar,
-    uri_path,
+    Database, Error, LEGACY_25_TABLES, open_failure, open_snapshot, read_only_failure, uri_path,
 };
 use crate::sketch_format::{HEADER_BYTES, Shape};
 use crate::{Sketch, SketchOptions};
@@ -18,16 +17,6 @@ fn the_sealed_uri_escapes_only_uri_structure() {
     assert_eq!(encoded, "/srv/odd%25 %3F%23/desk.db");
     let uri = format!("file:{encoded}?immutable=1");
     assert_eq!(uri, "file:/srv/odd%25 %3F%23/desk.db?immutable=1");
-}
-
-#[test]
-fn sidecars_are_missing_when_the_file_is_plain() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("plain.db");
-    std::fs::write(&file, b"x").unwrap();
-    assert_eq!(sidecar(&file, "-wal").unwrap(), None);
-    std::fs::write(format!("{}-wal", file.display()), b"header").unwrap();
-    assert_eq!(sidecar(&file, "-wal").unwrap(), Some(6));
 }
 
 #[tokio::test]
@@ -203,56 +192,43 @@ fn read_only_open_failures_keep_their_typed_shape() {
     use rusqlite::ErrorCode;
 
     assert!(matches!(
-        open_failure(
-            sqlite_failure(ErrorCode::DatabaseBusy, 5, Some("busy")),
-            false
-        ),
+        open_failure(sqlite_failure(ErrorCode::DatabaseBusy, 5, Some("busy"))),
         Error::LockTimeout
     ));
     assert!(matches!(
-        open_failure(
-            sqlite_failure(ErrorCode::DatabaseLocked, 6, Some("locked")),
-            false
-        ),
+        open_failure(sqlite_failure(ErrorCode::DatabaseLocked, 6, Some("locked"))),
         Error::LockTimeout
     ));
     assert!(matches!(
-        open_failure(
-            sqlite_failure(ErrorCode::ReadOnly, 8, Some("readonly")),
-            false
-        ),
+        open_failure(sqlite_failure(ErrorCode::ReadOnly, 1544, Some("readonly"))),
         Error::ReadOnlyUnavailable(detail) if detail == "readonly"
     ));
     assert!(matches!(
-        open_failure(
-            sqlite_failure(ErrorCode::ReadOnly, 8, Some("journal")),
-            true
-        ),
+        open_failure(sqlite_failure(ErrorCode::ReadOnly, 776, Some("journal"))),
         Error::HotJournal(detail) if detail == "journal"
     ));
     assert!(matches!(
-        open_failure(
-            sqlite_failure(ErrorCode::CannotOpen, 14, Some("cannot open")),
-            false
-        ),
+        open_failure(sqlite_failure(ErrorCode::CannotOpen, 14, Some("cannot open"))),
         Error::ReadOnlyUnavailable(detail) if detail == "cannot open"
     ));
     assert!(matches!(
-        open_failure(
-            sqlite_failure(ErrorCode::NotADatabase, 26, Some("not a database")),
-            false
-        ),
+        open_failure(sqlite_failure(
+            ErrorCode::NotADatabase,
+            26,
+            Some("not a database")
+        )),
         Error::UnsupportedSchema(detail) if detail == "file is not a SQLite database"
     ));
     assert!(matches!(
-        open_failure(
-            sqlite_failure(ErrorCode::InternalMalfunction, 2, Some("internal")),
-            false
-        ),
+        open_failure(sqlite_failure(
+            ErrorCode::InternalMalfunction,
+            2,
+            Some("internal")
+        )),
         Error::Sql(rusqlite::Error::SqliteFailure(_, Some(detail))) if detail == "internal"
     ));
     assert!(matches!(
-        open_failure(rusqlite::Error::InvalidQuery, false),
+        open_failure(rusqlite::Error::InvalidQuery),
         Error::Sql(rusqlite::Error::InvalidQuery)
     ));
 }
@@ -262,40 +238,37 @@ fn a_read_only_sql_failure_is_typed_the_same_way() {
     use rusqlite::ErrorCode;
 
     let busy = Error::Sql(sqlite_failure(ErrorCode::DatabaseBusy, 5, None));
-    assert!(matches!(read_only_failure(busy, false), Error::LockTimeout));
+    assert!(matches!(read_only_failure(busy), Error::LockTimeout));
 
-    let hot = Error::Sql(sqlite_failure(ErrorCode::ReadOnly, 8, Some("hot")));
+    let hot = Error::Sql(sqlite_failure(ErrorCode::ReadOnly, 776, Some("hot")));
     assert!(matches!(
-        read_only_failure(hot, true),
+        read_only_failure(hot),
         Error::HotJournal(detail) if detail == "hot"
     ));
-    let cold = Error::Sql(sqlite_failure(ErrorCode::ReadOnly, 8, Some("cold")));
+    let cold = Error::Sql(sqlite_failure(ErrorCode::ReadOnly, 1544, Some("cold")));
     assert!(matches!(
-        read_only_failure(cold, false),
+        read_only_failure(cold),
         Error::ReadOnlyUnavailable(detail) if detail == "cold"
     ));
 
     let open = Error::Sql(sqlite_failure(ErrorCode::CannotOpen, 14, None));
     assert!(matches!(
-        read_only_failure(open, false),
+        read_only_failure(open),
         Error::ReadOnlyUnavailable(_)
     ));
     let foreign = Error::Sql(sqlite_failure(ErrorCode::NotADatabase, 26, None));
     assert!(matches!(
-        read_only_failure(foreign, false),
+        read_only_failure(foreign),
         Error::UnsupportedSchema(detail) if detail == "file is not a SQLite database"
     ));
     let other = Error::Sql(sqlite_failure(ErrorCode::InternalMalfunction, 2, None));
-    assert!(matches!(read_only_failure(other, false), Error::Sql(_)));
+    assert!(matches!(read_only_failure(other), Error::Sql(_)));
     assert!(matches!(
-        read_only_failure(
-            Error::Sql(rusqlite::Error::InvalidQuery),
-            false
-        ),
+        read_only_failure(Error::Sql(rusqlite::Error::InvalidQuery)),
         Error::Sql(rusqlite::Error::InvalidQuery)
     ));
     assert!(matches!(
-        read_only_failure(Error::Invalid("plain".into()), false),
+        read_only_failure(Error::Invalid("plain".into())),
         Error::Invalid(detail) if detail == "plain"
     ));
 }
