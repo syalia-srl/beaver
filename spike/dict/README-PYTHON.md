@@ -78,7 +78,13 @@ representation. Invalid inputs raise `TypeError`, `ValueError`, or Pydantic's
 `ValidationError`. Credential failures raise `CredentialError`, a
 `ValueError` subclass. Lock and lease timeouts raise `TransactionTimeoutError`,
 a `TimeoutError` subclass. Finished scopes and closed connections report
-`SessionClosedError`.
+`SessionClosedError`. A cancelled migration raises `asyncio.CancelledError`
+after the native copy stops; a directory-sync failure after the destination is
+published raises `PublishedNotDurable`, an `OSError` subclass. Its message names
+the complete destination, the parent directory whose sync failed, and the
+recovery rule: verify it, then fsync that directory with OS tools or migrate
+again to a new destination; it never tells you to delete or overwrite it
+blindly, and no API retries only the directory sync.
 
 `db.lock(name, timeout=None, lock_ttl=60.0, poll_interval=0.1)` takes one of
 the released `__beaver_lock_waiters__` names. Each asyncio task that uses an

@@ -75,15 +75,27 @@ caller's umask, then linked into place with a no-clobber operation; the parent
 directory is fsynced afterwards. The ordering is: commit, set the final mode,
 staging fsync, cancellation check, atomic link, directory fsync. If the
 directory fsync fails
-after the link, the call returns a typed <code>PublishedNotDurable</code> error
-that says the destination is complete and visible and must not be deleted or
-overwritten blindly. Before the link, any failure leaves no destination.</li>
+after the link, the call raises <code>PublishedNotDurable</code>, an
+<code>OSError</code> subclass. Its message names the complete destination and
+the directory whose sync failed, and gives the recovery rule: verify the file
+with a writable open or <code>integrity_check</code>, then fsync that directory
+with OS tools or migrate again to a new destination. No API retries only the
+directory sync; do not delete or overwrite the published file blindly. Catch it by the named type;
+existing <code>except OSError</code> handlers still work. Before the link, any
+failure leaves no destination.</li>
 <li><strong>Cancellation at the publish boundary.</strong> The native copy
 releases the GIL and yields between batches, so an event loop keeps running.
 A cooperative token is checked at each batch and again immediately before the
 link. A cancellation that arrives before that check aborts and no destination
 can appear later; if the link wins, the coroutine returns the completed report,
-never a timeout with an ambiguous late file.</li>
+never a timeout with an ambiguous late file. A cancellation that arrives while the worker is still queued cancels the
+worker Future before the drain, so the coroutine resolves without waiting for a
+free executor thread; once the worker runs, its cooperative token stops the copy.
+Repeated cancellation while the
+worker drains is absorbed. The coroutine delivers exactly one outcome after the
+native call stops: the report, the native error, or one
+<code>CancelledError</code>; the worker Future and its executor Future leave no
+unobserved exception behind.</li>
 <li><strong>No partial destination.</strong> A failed run leaves no destination;
 a retry starts from the untouched source. An existing destination is refused,
 never overwritten, including a dangling symlink, a hardlink, a directory or the
@@ -152,9 +164,10 @@ multi-chunk archive past every batch boundary, a live WAL, a symlinked source
 whose canonical target has a live WAL, a writer that keeps its descriptor
 across <code>chmod 0555</code>, a hot rollback journal left by a crashed
 writer, a partial archive, unreadable sidecars, destination aliases, the
-umask mode, cancellation before and after the publish boundary, a concurrent
-publish race, source bytes and a constrained <code>TMPDIR</code>. The
-native-only module is measured and pinned at <strong>784/810 executable lines
+umask mode, cancellation before and after the publish boundary, cancellation at
+every batch boundary, repeated cancellation, a concurrent publish race, source
+bytes and a constrained <code>TMPDIR</code>. The
+native-only module is measured and pinned at <strong>786/812 executable lines
 and 106/128 branches</strong>; the coverage lane fails if the pin, the lane set
 or the source digest changes, and a negative control proves the migration pin
 can fail.</p>
@@ -163,8 +176,11 @@ can fail.</p>
 fixture, compares the table contents and the rendered report byte-for-byte,
 and reads both copies through installed 2.5 and the 3.0 wheel. An opt-in
 fault/provenance lane runs the installed wheel through the hot-journal,
-symlink, writer-descriptor, constrained-<code>TMPDIR</code>, cancellation,
-SIGKILL and digest cases and records the head and wheel SHA-256.</p>
+symlink, writer-descriptor, constrained-<code>TMPDIR</code>, cancellation at
+every batch boundary, a saturated executor with a queued invocation, repeated
+cancellation, directory-sync-failure,
+SIGKILL and digest cases, captures the event loop's exception handler to prove
+no Future exception is unobserved, and records the head and wheel SHA-256.</p>
 
 <div class="note"><strong>Boundary.</strong> The migrator creates the 2.5
 intermediate shape. It does not rewrite the source in place, and it does not

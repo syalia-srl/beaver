@@ -73,8 +73,28 @@ pub(super) fn migrate_legacy_database(
     let cancellation = cancel
         .map(|token| token.cancellation.clone())
         .unwrap_or_default();
+    // Fault lane only: cancel exactly after the Nth copied batch. This is the
+    // deterministic Python-side equivalent of the Rust `on_batch` test seam.
+    let cancel_after = std::env::var("BEAVER_MIGRATE_TEST_CANCEL_AFTER_BATCHES")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok());
     let result = py.detach(move || {
-        crate::migrate_database_with(source, destination, immutable, &cancellation)
+        let mut batches = 0usize;
+        let mut on_batch = || {
+            if let Some(limit) = cancel_after {
+                batches += 1;
+                if batches >= limit {
+                    cancellation.cancel();
+                }
+            }
+        };
+        crate::migrate::migrate_database_hooked(
+            source,
+            destination,
+            immutable,
+            &cancellation,
+            &mut on_batch,
+        )
     });
     match result {
         Ok(report) => serde_json::to_string(&report)

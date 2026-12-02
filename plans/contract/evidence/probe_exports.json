@@ -80,6 +80,7 @@
    "FieldIndex",
    "Filter",
    "LogEntry",
+   "PublishedNotDurable",
    "Query",
    "QueryPlan",
    "QueueItem",
