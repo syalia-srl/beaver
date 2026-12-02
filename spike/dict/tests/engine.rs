@@ -357,6 +357,10 @@ async fn schema_refusals_and_namespace_protection() {
     }
     assert!(!beaver_dict::is_system_name("plain"));
     assert!(!db.dict("plain").is_system());
+    assert!(matches!(
+        db.dict("").clear().await,
+        Err(Error::Invalid(_))
+    ));
 }
 
 #[tokio::test]
