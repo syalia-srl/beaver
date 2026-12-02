@@ -1,5 +1,6 @@
 use crate::{
     Database, Error, Format, LoadStrategy, Result, Session, StagedOutput, check_cancel,
+    events::{self, AutoEvent},
     format::{publish, read_items},
     fracdex::between,
     json::{ListJsonValue, validate_list_depth},
@@ -97,6 +98,21 @@ impl List {
             .await
     }
 
+    async fn operate_notify<T: Send + 'static>(
+        &self,
+        notices: Vec<AutoEvent>,
+        operation: impl FnOnce(&Connection, &str, &AtomicBool) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let name = self.name.clone();
+        self.owner
+            .operate_notify(notices, move |c, flag| operation(c, &name, flag))
+            .await
+    }
+
+    fn topic(&self) -> events::Topic {
+        events::topic(&self.owner.database(), "list", &self.name)
+    }
+
     pub async fn count(&self) -> Result<u64> {
         self.operate(false, |c, name, _| Ok(count(c, name)? as u64))
             .await
@@ -134,7 +150,12 @@ impl List {
     }
 
     pub async fn set(&self, index: i64, value: Value) -> Result<()> {
-        self.operate(true, move |c, name, _| {
+        let notices = self
+            .topic()
+            .event("set", || Some(json!({"index": index})))
+            .into_iter()
+            .collect();
+        self.operate_notify(notices, move |c, name, _| {
             let (key, _) = indexed(c, name, index)?;
             c.execute(
                 "UPDATE OR ABORT __beaver_lists__ SET item_value=? WHERE list_name COLLATE BINARY=? AND item_order COLLATE BINARY=?",
@@ -146,7 +167,12 @@ impl List {
     }
 
     pub async fn delete(&self, index: i64) -> Result<()> {
-        self.operate(true, move |c, name, _| {
+        let notices = self
+            .topic()
+            .event("del", || Some(json!({"index": index})))
+            .into_iter()
+            .collect();
+        self.operate_notify(notices, move |c, name, _| {
             let (key, _) = indexed(c, name, index)?;
             delete(c, name, &key)
         })
@@ -166,36 +192,61 @@ impl List {
     }
 
     pub async fn push(&self, value: Value) -> Result<()> {
-        self.write_batch(vec![value], vec![]).await
+        let notices = self.topic().event("push", || Some(json!({}))).into_iter().collect();
+        self.write_end(vec![value], vec![], notices).await
     }
 
     pub async fn prepend(&self, value: Value) -> Result<()> {
-        self.write_batch(vec![], vec![value]).await
+        let notices = self
+            .topic()
+            .event("prepend", || Some(json!({})))
+            .into_iter()
+            .collect();
+        self.write_end(vec![], vec![value], notices).await
     }
 
     pub async fn insert(&self, index: i64, value: Value) -> Result<()> {
-        self.operate(true, move |c, name, _| {
-            let len = count(c, name)?;
-            let offset = index.clamp(0, len);
-            let left = row_at(c, name, offset - 1)?.map(|(key, _)| key);
-            let right = row_at(c, name, offset)?.map(|(key, _)| key);
-            let key = between(left.as_deref(), right.as_deref())?;
-            let mut statement = c.prepare_cached(INSERT)?;
-            insert(&mut statement, name, &key, &value)
-        })
-        .await
+        let topic = self.topic();
+        let active = topic.active();
+        // 2.5's insert delegating to prepend()/push() emitted that event too,
+        // and its own insert event afterwards. Both writes share this
+        // transaction, so a rollback removes both.
+        let prepend = topic.event("prepend", || Some(json!({})));
+        let push = topic.event("push", || Some(json!({})));
+        let insert_event = topic.event("insert", || Some(json!({"index": index})));
+        let name = self.name.clone();
+        self.owner
+            .operate_notifying(active, move |c, flag| {
+                let len = count(c, &name)?;
+                let offset = index.clamp(0, len);
+                let left = row_at(c, &name, offset - 1)?.map(|(key, _)| key);
+                let right = row_at(c, &name, offset)?.map(|(key, _)| key);
+                let key = between(left.as_deref(), right.as_deref())?;
+                let mut statement = c.prepare_cached(INSERT)?;
+                insert(&mut statement, &name, &key, &value)?;
+                if index <= 0 {
+                    events::write(c, prepend.as_ref())?;
+                } else if index >= len {
+                    events::write(c, push.as_ref())?;
+                }
+                events::write(c, insert_event.as_ref())?;
+                check_cancel(flag)
+            })
+            .await
     }
 
     pub async fn pop(&self) -> Result<Option<Value>> {
-        self.remove_end(true).await
+        let notices = self.topic().event("pop", || Some(json!({}))).into_iter().collect();
+        self.remove_end(true, notices).await
     }
 
     pub async fn deque(&self) -> Result<Option<Value>> {
-        self.remove_end(false).await
+        let notices = self.topic().event("deque", || Some(json!({}))).into_iter().collect();
+        self.remove_end(false, notices).await
     }
 
-    async fn remove_end(&self, tail: bool) -> Result<Option<Value>> {
-        self.operate(true, move |c, name, _| {
+    async fn remove_end(&self, tail: bool, notices: Vec<AutoEvent>) -> Result<Option<Value>> {
+        self.operate_notify(notices, move |c, name, _| {
             let sql = if tail {
                 "SELECT item_order,item_value FROM __beaver_lists__ WHERE list_name COLLATE BINARY=? ORDER BY item_order COLLATE BINARY DESC LIMIT 1"
             } else {
@@ -211,7 +262,9 @@ impl List {
     }
 
     pub async fn clear(&self) -> Result<()> {
-        self.operate(true, |c, name, _| clear(c, name)).await
+        let notices = self.topic().event("clear", || Some(json!({}))).into_iter().collect();
+        self.operate_notify(notices, |c, name, _| clear(c, name))
+            .await
     }
 
     pub fn batched(&self) -> ListBatch {
@@ -224,10 +277,22 @@ impl List {
 
     /// Apply both groups atomically. The most recent prepend becomes the head.
     pub async fn write_batch(&self, pushes: Vec<Value>, prepends: Vec<Value>) -> Result<()> {
+        self.write_end(pushes, prepends, Vec::new()).await
+    }
+
+    /// The shared body of push, prepend and the batch. 2.5's batch scopes ran
+    /// raw SQL and emitted nothing, so only the single-item entry points pass
+    /// notices here.
+    async fn write_end(
+        &self,
+        pushes: Vec<Value>,
+        prepends: Vec<Value>,
+        notices: Vec<AutoEvent>,
+    ) -> Result<()> {
         if pushes.is_empty() && prepends.is_empty() {
             return Ok(());
         }
-        self.operate(true, move |c, name, flag| {
+        self.operate_notify(notices, move |c, name, flag| {
             let mut append = EndWriter::new(c, name, true)?;
             for value in pushes {
                 append.write(value, flag)?;
@@ -303,22 +368,31 @@ impl List {
     }
 
     /// Stream a dump through one write scope. Invalid input rolls back the entire load.
+    /// 2.5 called the decorated `clear` and `push` per item, so a successful
+    /// overwrite publishes `clear` then one `push` per entry, all in this
+    /// transaction; a rejected load publishes none.
     pub async fn load<R: BufRead + Send + 'static>(
         &self,
         format: Format,
         strategy: LoadStrategy,
         input: R,
     ) -> Result<()> {
-        self.operate(true, move |c, name, flag| {
-            if strategy == LoadStrategy::Overwrite {
-                clear(c, name)?;
-            }
-            let mut append = EndWriter::new(c, name, true)?;
-            read_items(format, input, flag, |ListJsonValue(value)| {
-                append.write(value, flag)
+        let topic = self.topic();
+        let wake = topic.active();
+        let name = self.name.clone();
+        self.owner
+            .operate_notifying(wake, move |c, flag| {
+                if strategy == LoadStrategy::Overwrite {
+                    clear(c, &name)?;
+                    events::write(c, topic.event("clear", || Some(json!({}))).as_ref())?;
+                }
+                let mut append = EndWriter::new(c, &name, true)?;
+                read_items(format, input, flag, |ListJsonValue(value)| {
+                    append.write(value, flag)?;
+                    events::write(c, topic.event("push", || Some(json!({}))).as_ref())
+                })
             })
-        })
-        .await
+            .await
     }
 }
 

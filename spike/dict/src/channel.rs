@@ -42,9 +42,9 @@
 //! listener (measured); 3.0 reads through the normal connection lock, so a
 //! committed-only view is the contract.
 
-use crate::{Database, Error, Result, Session, operation::Owner};
+use crate::{Database, Error, Result, Session, events, operation::Owner};
 use rusqlite::{Connection, params};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     sync::{
@@ -141,11 +141,22 @@ impl Channel {
     pub async fn publish_raw(&self, raw: &str) -> Result<f64> {
         let raw = raw.to_owned();
         let name = self.name.clone();
+        let topic = events::topic(&self.database, "channel", &self.name);
+        // The 2.5 payload was the Python value; raw text that is not JSON has
+        // no faithful event payload and stores the row without one. The parse
+        // only runs when the bus is active, so a cold publish of a large raw
+        // payload is not deserialized for nobody.
+        let notice = topic.event("publish", || {
+            let payload = crate::parse_json(&raw).ok()?;
+            Some(json!({"payload": payload}))
+        });
         let stamp = self
             .owner
             .operate(true, move |c, _| {
                 let timestamp = now()?;
-                insert(c, timestamp, &name, &raw)
+                let stamp = insert(c, timestamp, &name, &raw)?;
+                events::write(c, notice.as_ref())?;
+                Ok(stamp)
             })
             .await?;
         self.database.channels().wake();
@@ -164,12 +175,20 @@ impl Channel {
     /// Delete this channel's rows. Other channels are untouched.
     pub async fn clear(&self) -> Result<()> {
         let name = self.name.clone();
+        let topic = events::topic(&self.database, "channel", &self.name);
+        let notice = topic.event("clear", || Some(json!({})));
+        let active = notice.is_some();
         self.owner
             .operate(true, move |c, _| {
                 c.execute(CLEAR, [name])?;
+                events::write(c, notice.as_ref())?;
                 Ok(())
             })
-            .await
+            .await?;
+        if active {
+            self.database.channels().wake();
+        }
+        Ok(())
     }
 
     /// The number of stored messages for this channel.
@@ -221,8 +240,7 @@ fn insert(c: &Connection, timestamp: f64, name: &str, raw: &str) -> Result<f64> 
         match c.prepare_cached(INSERT)?.execute(params![stamp, name, raw]) {
             Ok(_) => return Ok(stamp),
             Err(rusqlite::Error::SqliteFailure(code, _))
-                if code.code == rusqlite::ErrorCode::ConstraintViolation
-                    && attempt < COLLISION_RETRIES =>
+                if is_timestamp_collision(code.extended_code) && attempt < COLLISION_RETRIES =>
             {
                 attempt += 1;
                 stamp = f64::from_bits(stamp.to_bits().wrapping_add(1));
@@ -230,6 +248,23 @@ fn insert(c: &Connection, timestamp: f64, name: &str, raw: &str) -> Result<f64> 
             Err(error) => return Err(error.into()),
         }
     }
+}
+
+/// Only the timestamp primary key may be nudged. A trigger's `RAISE(ABORT)`,
+/// a `CHECK` failure or a type error is an event-write fault, not a collision;
+/// retrying it would hide the error behind 32 identical failures and, in the
+/// automatic-event path, turn a real notification failure into a slow one.
+fn is_timestamp_collision(extended_code: i32) -> bool {
+    extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY
+        || extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+}
+
+/// Append one row with the current wall clock. Automatic mutation events use
+/// this directly inside their manager's write transaction, so a successful
+/// event and the mutation commit or roll back together. The caller wraps the
+/// write in an event-only savepoint; see [`crate::events::write`].
+pub(crate) fn append_now(c: &Connection, name: &str, raw: &str) -> Result<f64> {
+    insert(c, now()?, name, raw)
 }
 
 fn history(c: &Connection, name: &str, limit: i64) -> Result<Vec<ChannelMessage>> {
@@ -382,6 +417,10 @@ struct HubState {
     mark: f64,
     next_id: u64,
     subscriptions: Vec<SubscriptionState>,
+    /// Event-bus channels whose bus has been opened in this process. This is
+    /// the 2.5 activation boundary for automatic mutation events; it is
+    /// process-local, exactly as the manager's `_event_manager` was.
+    active: std::collections::HashSet<String>,
 }
 
 /// The dispatcher one open database owns. 2.5 had exactly one `PubSubEngine`
@@ -437,6 +476,17 @@ impl Hub {
             .retain(|subscription| subscription.id != id);
     }
 
+    /// Open this event-bus channel for automatic mutation events in this
+    /// process. Idempotent.
+    pub(crate) fn activate(&self, channel: &str) {
+        lock(&self.state).active.insert(channel.to_owned());
+    }
+
+    /// Whether automatic mutation events for this channel are enabled.
+    pub(crate) fn is_active(&self, channel: &str) -> bool {
+        lock(&self.state).active.contains(channel)
+    }
+
     fn pop(&self, id: u64) -> Option<Buffered> {
         let mut state = lock(&self.state);
         let subscription = state
@@ -462,7 +512,7 @@ impl Hub {
         self.generation.load(Ordering::Acquire)
     }
 
-    fn wake(&self) {
+    pub(crate) fn wake(&self) {
         self.generation.fetch_add(1, Ordering::Release);
         #[cfg(not(target_arch = "wasm32"))]
         self.notify.notify_waiters();

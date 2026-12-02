@@ -95,4 +95,15 @@ impl PyBlob {
             blob.load_raw(strategy, items).await.map_err(error)
         })
     }
+
+    fn write_batch_raw<'py>(
+        &self,
+        py: Python<'py>,
+        items: Vec<(String, Vec<u8>, Option<String>)>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let blob = self.0.clone();
+        future_into_py(py, async move {
+            blob.write_batch_raw(items).await.map_err(error)
+        })
+    }
 }

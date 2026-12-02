@@ -1,0 +1,73 @@
+Measured automatic-event facts not represented in the JSON oracle
+=================================================================
+
+No-listener cost, 2000 sequential dict.set calls on this host:
+  cold (no bus opened):  1.349 s, 0 event rows
+  bus opened, no callback: 1.598 s, 2000 event rows
+The cold path adds no SQL; the gate is one hub-set lookup per mutation.
+
+Committed-only:
+  2.5's same-connection poller delivered an automatic set before a rollback.
+  3.0 delivered it only after commit (wheel test
+  test_transaction_commit_and_rollback; Rust tests
+  automatic_events_join_the_mutation_transaction and
+  automatic_load_events_join_the_mutation_transaction).
+  A rollback left the mutation and its event both absent. A rolled-back
+  load leaves neither imported rows nor event rows (wheel test
+  test_load_without_a_bus_and_a_rolled_back_load_emit_nothing; Rust test
+  a_load_without_a_bus_writes_no_event_and_a_rollback_publishes_none).
+
+Load imports:
+  2.5's six load() methods called the decorated methods per item. The oracle's
+  12 load cases (six managers, overwrite and append) match exactly:
+    dict   overwrite: clear, set, set      append: set, set
+    list   overwrite: clear, push, push    append: push, push
+    queue  overwrite: put, put             append: put, put
+    log    overwrite: clear, log, log      append: log, log
+    blob   overwrite: clear, put, put      append: put, put
+    docs   overwrite: index, index         append: index, index
+  The queue and documents clears carry no event in 2.5, so neither import
+  publishes one. A malformed load publishes none on either side path:
+  3.0 parses and writes inside one transaction, so the overwrite clear and
+  the earlier rows roll back with the rejected record (Rust test
+  a_malformed_load_publishes_nothing; wheel test
+  test_a_malformed_load_publishes_nothing_for_every_manager).
+  A typed manager's load uses the same plain payloads; the wheel test attaches
+  its cached callback to an untyped bus because 2.5's typed manager bus also
+  rejects the released automatic payloads against the value model.
+
+Batch scopes and raw operations:
+  dict, list, blob, log and docs .batched() wrote no event rows on either side
+  (oracle cases batch.*; wheel test test_batch_scopes_emit_nothing; Rust test
+  automatic_events_cover_blob_set_and_batch_silence). Blob's batch scope now
+  calls the silent native write_batch_raw path instead of load_raw, so the
+  import events do not leak into .batched().
+  Single raw Rust operations keep their 2.5 payloads when one exists
+  (put_raw, set_raw, append_raw with JSON, publish_raw with JSON). A raw append
+  or publish that is not JSON stores its row and writes no event, because 2.5
+  always had a Python value and no faithful payload exists. Batch raw paths
+  stay silent, as their 2.5 scopes did.
+
+Vector delete:
+  2.5 ran both DELETEs unconditionally, so deleting an absent id returned
+  successfully and published delete {"id": ...}. 3.0 now does the same
+  (oracle case vectors.delete.missing; Rust test
+  deleting_an_absent_vector_is_a_successful_eventful_no_op; wheel test
+  test_deleting_an_absent_vector_emits_the_released_event).
+
+Cross-process (true mixed clients):
+  3.0 writer -> installed-2.5 listener: received set {"key": "k"}.
+  2.5 writer -> 3.0 wheel listener: received set {"key": "k"}.
+  3.0 writer with no bus -> 2.5 listener: nothing (killed after 0.8 s).
+  2.5 writer with no bus -> 3.0 listener: nothing (Rust test waits 700 ms).
+  Load imports, all six managers: Rust -> installed 2.5 and installed 2.5 ->
+  Rust each delivered the same 16 rows (cargo test --test events -- --ignored,
+  tests installed_25_receives_rust_load_events and
+  rust_receives_installed_25_load_events). The wheel covers the same two
+  directions in test_installed_25_receives_wheel_load_events and
+  test_wheel_receives_installed_25_load_events.
+
+Storm bound:
+  With the dict bus, the event channel's publish bus and the next-level publish
+  bus all open, one dict mutation wrote one set row, and one manual emit wrote
+  exactly one publish row; the next level stayed empty.

@@ -1,4 +1,4 @@
-# HISTORICAL, not the current pin: superseded by channel_coverage.txt (9020/1376, 32 modules).
+# HISTORICAL, not the current pin: superseded by channel_coverage.txt (9469/1412, 32 modules).
 # lock.rs and lock_schema.rs, native + Node WASM union (2026-12-01, head 6a17a4a)
 lines	native	wasm-probe	combined
 lock.rs	302/302	146/274	303/303

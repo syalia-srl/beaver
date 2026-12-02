@@ -54,7 +54,15 @@
    "AsyncBeaverLog",
    "AsyncBeaverQueue",
    "AsyncBeaverBlob",
+   "AsyncBeaverChannel",
+   "AsyncBeaverEvents",
+   "ChannelMessage",
+   "AsyncBeaverGraph",
+   "AsyncBeaverLock",
    "AsyncBeaverSketch",
+   "Edge",
+   "Event",
+   "EventHandler",
    "AsyncBlobBatch",
    "AsyncBeaverDocuments",
    "AsyncDocumentsBatch",
@@ -88,6 +96,6 @@
    "AsyncSketchBatch"
   ],
   "star_missing_from_all": [],
-  "version": null
+  "version": "0.1.0"
  }
 }

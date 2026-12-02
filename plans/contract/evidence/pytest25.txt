@@ -9,11 +9,6 @@ The event loop scope for asynchronous fixtures will default to the fixture scope
 ........................................................................ [ 95%]
 ................                                                         [100%]
 =============================== warnings summary ===============================
-<SITE>/lib/python/site-packages/_pytest/config/__init__.py:1636
-  <SITE>/lib/python/site-packages/_pytest/config/__init__.py:1636: PytestConfigWarning: Unknown config option: timeout
-  
-    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
-
 tests/unit/test_field_indexing.py::test_extract_path_flat
   tests/unit/test_field_indexing.py:45: PytestWarning: The test <Function test_extract_path_flat> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
     def test_extract_path_flat():
@@ -64,7 +59,7 @@ tests/unit/test_field_indexing.py::test_compile_scan_filters_supports_nested_pat
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
 ================================ tests coverage ================================
-_______________ coverage: platform linux, python 3.12.3-final-0 ________________
+_______________ coverage: platform linux, python 3.12.16-final-0 _______________
 
 Name                      Stmts   Miss  Cover
 ---------------------------------------------
@@ -100,4 +95,4 @@ beaver/sketches.py          172      8    95%
 beaver/vectors.py           183     25    86%
 ---------------------------------------------
 TOTAL                      3761    432    89%
-376 passed, 13 warnings in 70.47s (0:01:10)
+376 passed, 12 warnings in 19.48s

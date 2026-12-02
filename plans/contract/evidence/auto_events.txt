@@ -1,0 +1,4 @@
+Automatic mutation-event oracle
+Cases: 72
+Envelopes: 2.5 106, 3.0 106
+Every case matches on channel, event, payload, id shape, timestamp shape and failure status.

@@ -2,6 +2,7 @@
 use crate::operation::reserve_write;
 use crate::{
     Database, Error, Result, Session, check_cancel,
+    events::{self, AutoEvent},
     json::batch_entries,
     operation::Owner,
     security::{Credential, now},
@@ -177,9 +178,65 @@ impl Dictionary {
         self.owner.operate(write, operation).await
     }
 
+    /// One write that also appends the automatic events inside the same
+    /// transaction, after the mutation and its credential check succeeded.
+    async fn operate_notify<T: Send + 'static>(
+        &self,
+        notices: Vec<AutoEvent>,
+        operation: impl FnOnce(&Connection, &str, Option<&Credential>, &AtomicBool) -> Result<T>
+        + Send
+        + 'static,
+    ) -> Result<T> {
+        validate_namespace(&self.name)?;
+        let wake = !notices.is_empty();
+        let name = self.name.clone();
+        let credential = self.credential.clone();
+        let operation = move |c: &Connection, flag: &AtomicBool| {
+            Credential::authorize(c, &name, credential.as_deref())?;
+            let value = operation(c, &name, credential.as_deref(), flag)?;
+            for notice in &notices {
+                events::write(c, Some(notice))?;
+            }
+            Ok(value)
+        };
+        self.owner.operate_notifying(wake, operation).await
+    }
+
+    /// One streaming write whose events are built per item inside the same
+    /// transaction. `load` cannot know the whole notice list up front without
+    /// buffering the input, so it receives the topic instead.
+    pub(crate) async fn operate_with_topic<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(
+            &Connection,
+            &str,
+            Option<&Credential>,
+            &AtomicBool,
+            &events::Topic,
+        ) -> Result<T>
+        + Send
+        + 'static,
+    ) -> Result<T> {
+        validate_namespace(&self.name)?;
+        let topic = events::topic(&self.owner.database(), "dict", &self.name);
+        let wake = topic.active();
+        let name = self.name.clone();
+        let credential = self.credential.clone();
+        let operation = move |c: &Connection, flag: &AtomicBool| {
+            Credential::authorize(c, &name, credential.as_deref())?;
+            operation(c, &name, credential.as_deref(), flag, &topic)
+        };
+        self.owner.operate_notifying(wake, operation).await
+    }
+
     pub async fn set(&self, key: &str, value: Value, ttl: Option<f64>) -> Result<()> {
         let key = key.to_owned();
-        self.operate(true, move |c, name, credential, _| {
+        let topic = events::topic(&self.owner.database(), "dict", &self.name);
+        let notices = topic
+            .event("set", || Some(json!({"key": &key})))
+            .into_iter()
+            .collect();
+        self.operate_notify(notices, move |c, name, credential, _| {
             set(c, name, credential, &key, &value, ttl)
         })
         .await
@@ -201,7 +258,12 @@ impl Dictionary {
         Ok(serde_json::from_value(self.get(key).await?)?)
     }
 
-    async fn lookup(&self, key: &str, pop: bool) -> Result<Option<Value>> {
+    async fn lookup(
+        &self,
+        key: &str,
+        pop: bool,
+        notice: Option<AutoEvent>,
+    ) -> Result<Option<Value>> {
         let lookup_key = key.to_owned();
         let write = pop || cfg!(target_arch = "wasm32");
         let (value, expired_at) = self.operate(write, move |c, name, credential, _| {
@@ -223,6 +285,13 @@ impl Dictionary {
             };
             if write && (expired_at.is_some() || pop) {
                 delete(c, name, &lookup_key)?;
+                // 2.5's pop reached delete() only for a live row; an expired
+                // row was deleted by the read path without an event. Inside
+                // this block a live row means `pop` is true, so the extra
+                // `pop` check would be a branch no native path can take.
+                if expired_at.is_none() {
+                    events::write(c, notice.as_ref())?;
+                }
             }
             Ok((value, expired_at))
         })
@@ -244,27 +313,42 @@ impl Dictionary {
     }
 
     pub async fn get(&self, key: &str) -> Result<Value> {
-        self.lookup(key, false)
+        self.lookup(key, false, None)
             .await?
             .ok_or_else(|| Error::Missing(key.into()))
     }
 
     pub async fn fetch(&self, key: &str, default: Value) -> Result<Value> {
-        Ok(self.lookup(key, false).await?.unwrap_or(default))
+        Ok(self.lookup(key, false, None).await?.unwrap_or(default))
     }
 
     pub async fn pop(&self, key: &str, default: Value) -> Result<Value> {
-        Ok(self.lookup(key, true).await?.unwrap_or(default))
+        let topic = events::topic(&self.owner.database(), "dict", &self.name);
+        let notice = topic.event("del", || Some(json!({"key": key})));
+        let active = notice.is_some();
+        let value = self.lookup(key, true, notice).await?;
+        if active && value.is_some() {
+            self.owner.database().channels().wake();
+        }
+        Ok(value.unwrap_or(default))
     }
 
     pub async fn delete(&self, key: &str) -> Result<()> {
         let key = key.to_owned();
-        self.operate(true, move |c, name, _, _| delete(c, name, &key))
+        let topic = events::topic(&self.owner.database(), "dict", &self.name);
+        let notices = topic
+            .event("del", || Some(json!({"key": &key})))
+            .into_iter()
+            .collect();
+        self.operate_notify(notices, move |c, name, _, _| delete(c, name, &key))
             .await
     }
 
     pub async fn clear(&self) -> Result<()> {
-        self.operate(true, |c, name, _, _| clear(c, name)).await
+        let topic = events::topic(&self.owner.database(), "dict", &self.name);
+        let notices = topic.event("clear", || Some(json!({}))).into_iter().collect();
+        self.operate_notify(notices, |c, name, _, _| clear(c, name))
+            .await
     }
 
     pub async fn contains(&self, key: &str) -> Result<bool> {

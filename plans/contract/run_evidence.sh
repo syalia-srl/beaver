@@ -7,6 +7,10 @@
 # by uv.lock (0.120.4 / 0.49.3). Without it the 2.5 unit lane uses whatever is
 # installed, which may be the newer pair that produces the five known failures.
 # When it is set, the loaded pair is measured and must equal the lock file.
+#
+# Optional: PY30_WHEEL is the wheel file installed in PY30. It is hashed into
+# the head-wheel provenance. For the differential lane, PY30 must also have
+# beaver-db 2.5 importable; the CI wheel environment installs both.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 EVID="$ROOT/plans/contract/evidence"
@@ -24,7 +28,9 @@ sanitize() {
       -E -e "s#[^\" ]*/lib/python3\.[0-9]+/site-packages#<SITE>/lib/python/site-packages#g" \
       -e "s#${ROOT}#<worktree>#g" \
       -e "s#${TARGET}#<target>#g" \
-      -e "s#/tmp/beaver-[A-Za-z0-9._-]+#<temp>#g"
+      -e "s#/tmp/beaver-[A-Za-z0-9._-]+#<temp>#g" \
+      -e $'s/\x1b\\[[0-9;]*[A-Za-z]//g' \
+      -e '/^ *(Updating|Downloading|Downloaded) /d'
 }
 
 # Append and verify a cargo summary line. The page quotes these numbers, so a
@@ -62,6 +68,19 @@ echo "== operation probes"
   | tee "$EVID/probe_30.txt"
 "$PY25" "$ROOT/plans/contract/probe_wal.py" --json "$EVID/probe_wal.json" \
   | tee "$EVID/probe_wal.txt"
+
+echo "== automatic mutation-event oracle"
+"$PY25" "$ROOT/plans/contract/probe_auto_events.py" --impl 25 \
+  --json "$EVID/probe_auto_events_25.json" \
+  | sanitize | tee "$EVID/probe_auto_events_25.txt"
+"$PY30" "$ROOT/plans/contract/probe_auto_events.py" --impl 30 \
+  --json "$EVID/probe_auto_events_30.json" \
+  | sanitize | tee "$EVID/probe_auto_events_30.txt"
+python3 "$ROOT/plans/contract/compare_auto_events.py" \
+  --reference "$EVID/probe_auto_events_25.json" \
+  --wheel "$EVID/probe_auto_events_30.json" \
+  --out "$EVID/auto_events.txt"
+cat "$EVID/auto_events.txt"
 
 # Route enumeration, not execution: app.openapi() only, 0 HTTP requests.
 echo "== route enumeration on 2.5 main and installed 2.5.0 (no HTTP requests)"
@@ -143,26 +162,50 @@ fi
     "$PY25" -m pytest tests/unit -q --cov=beaver --cov-report=term ) \
   2>&1 | sanitize | tee "$EVID/pytest25.txt"
 
+echo "== head-wheel provenance"
+{
+  echo "head=$(git -C "$ROOT" rev-parse HEAD)"
+  "$PY30" -c 'import importlib.metadata as m; d=m.distribution("beaver_dict_spike"); print("package=" + d.metadata["Name"]); print("version=" + d.version)'
+  if [ -n "${PY30_WHEEL:-}" ]; then
+    echo "wheel=$(basename "$PY30_WHEEL")"
+    echo "sha256=$(sha256sum "$PY30_WHEEL" | cut -d' ' -f1)"
+  fi
+} | sanitize | tee "$EVID/head_wheel_provenance.txt"
+
 echo "== 3.0 Python adapter suite and coverage"
 ( cd "$ROOT/spike/dict" && "$PY30" -m pytest -q -o asyncio_mode=auto \
     tests/test_python_*.py tests/test_native_runtime.py \
     --cov=beaver_spike --cov-report=term ) 2>&1 | sanitize | tee "$EVID/pytest30.txt"
 
+echo "== 3.0 automatic mutation-event suites"
+( cd "$ROOT/spike/dict" && REFERENCE_PYTHON="$PY30" "$PY30" -m pytest -q \
+    -o asyncio_mode=auto \
+    tests/test_auto_events.py tests/test_auto_events_typed.py \
+    tests/test_auto_events_differential.py ) \
+  2>&1 | sanitize | tee "$EVID/pytest30_auto_events.txt"
+
 echo "== Rust library, integration and reference suites"
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" cargo test --release --locked --lib ) \
   2>&1 | sanitize > "$EVID/cargo_lib.txt"
-summarize "$EVID/cargo_lib.txt" "1 suites, 428 passed, 0 failed, 1 ignored"
+summarize "$EVID/cargo_lib.txt" "1 suites, 433 passed, 0 failed, 1 ignored"
 # One test thread keeps child worker summaries from interleaving with the
 # parent suite's summary line.
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" \
     cargo test --release --locked --tests -- --test-threads=1 ) \
   2>&1 | sanitize > "$EVID/cargo_tests.txt"
-summarize "$EVID/cargo_tests.txt" "75 suites, 635 passed, 0 failed, 19 ignored"
+summarize "$EVID/cargo_tests.txt" "75 suites, 661 passed, 0 failed, 24 ignored"
+REFERENCE_VERSION=$(
+  "$PY25" -c 'import importlib.metadata as m; print(m.version("beaver-db"))'
+)
+if [ "$REFERENCE_VERSION" != "2.5.0" ]; then
+  echo "PY25 reports beaver-db $REFERENCE_VERSION, not the released 2.5.0" >&2
+  exit 1
+fi
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" \
     BEAVER_REFERENCE_PYTHON="$PY25" REFERENCE_PYTHON="$PY25" \
     cargo test --release --locked --test engine --test list --test queue --test log --test graph --test lock --test events -- --ignored ) \
   2>&1 | sanitize > "$EVID/cargo_reference.txt"
-summarize "$EVID/cargo_reference.txt" "7 suites, 9 passed, 0 failed, 0 ignored"
+summarize "$EVID/cargo_reference.txt" "7 suites, 14 passed, 0 failed, 0 ignored"
 
 echo "== browser probes"
 ( cd "$ROOT/spike/dict" && for probe in browser list_browser queue_client_browser \

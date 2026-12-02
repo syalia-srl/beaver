@@ -260,6 +260,67 @@ async fn closing_a_stream_unregisters_it_and_next_reports_closed() {
     assert!(error.contains("closed"), "{error}");
 }
 
+#[test]
+fn an_event_id_is_a_uuid4_hex_string() {
+    let id = new_id().unwrap();
+    assert_eq!(id.len(), 32);
+    assert!(
+        id.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    );
+    assert_eq!(&id[12..13], "4");
+    assert!(matches!(&id[16..17], "8" | "9" | "a" | "b"));
+}
+
+#[test]
+fn an_envelope_keeps_the_released_field_order_and_types() {
+    let raw = super::envelope("set", &json!({"key": "a"})).unwrap();
+    assert!(raw.starts_with("{\"id\":\""));
+    assert!(raw.contains(",\"event\":\"set\",\"payload\":{\"key\":\"a\"},\"timestamp\":"));
+    let parsed: Value = crate::parse_json(&raw).unwrap();
+    assert_eq!(parsed["event"], "set");
+    assert_eq!(parsed["payload"], json!({"key": "a"}));
+    assert!(parsed["timestamp"].is_f64());
+}
+
+#[tokio::test]
+async fn the_topic_gate_follows_the_bus_activation_boundary() {
+    let db = open("topic-gate").await;
+    let closed = topic(&db, "dict", "notes");
+    assert!(!closed.active());
+    assert!(closed.event("set", || Some(json!({}))).is_none());
+
+    db.events("dict:notes").unwrap();
+    let opened = topic(&db, "dict", "notes");
+    assert!(opened.active());
+    assert!(opened.event("set", || Some(json!({}))).is_some());
+
+    // A malformed topic cannot happen for a validated manager name, but the
+    // empty fallback stays closed instead of panicking.
+    let empty = topic(&db, "", "");
+    assert!(!empty.active());
+    write(&*db.connection.lock().await, None).unwrap();
+}
+
+#[tokio::test]
+async fn a_transaction_fault_is_not_an_event_only_failure() {
+    // Only a statement-local event failure is swallowed; a database-wide
+    // error must reach the caller through the savepoint or the commit. Drop
+    // the event table so the automatic insert fails with a non-event code.
+    let db = open("event-wide").await;
+    let event = AutoEvent {
+        channel: "__events_dict:x__".into(),
+        event: "set".into(),
+        payload: json!({"key": "a"}),
+    };
+    let connection = db.connection.lock().await;
+    connection
+        .execute_batch("DROP TABLE __beaver_pubsub_log__")
+        .unwrap();
+    let error = write(&connection, Some(&event)).unwrap_err();
+    assert!(!event_only(&error));
+}
+
 #[tokio::test]
 async fn the_callback_lifecycle_and_its_accessors() {
     use std::sync::{Arc, Mutex};

@@ -98,9 +98,9 @@ EXPECTED_PLANNED = 257
 # The page's current status claims are read from the committed evidence, then
 # asserted here, so a stale number in prose cannot pass as a measured result.
 EVIDENCE = CONTRACT / "evidence"
-EXPECTED_CARGO_LIB = {"suites": 1, "passed": 428, "failed": 0, "ignored": 1}
-EXPECTED_CARGO_TESTS = {"suites": 75, "passed": 635, "failed": 0, "ignored": 19}
-EXPECTED_SHARED = {"lines": 9035, "branches": 1374, "modules": 32}
+EXPECTED_CARGO_LIB = {"suites": 1, "passed": 433, "failed": 0, "ignored": 1}
+EXPECTED_CARGO_TESTS = {"suites": 75, "passed": 661, "failed": 0, "ignored": 24}
+EXPECTED_SHARED = {"lines": 9469, "branches": 1412, "modules": 32}
 
 # Decisions C14 and C2 partition the 52 undecorated 2.5 operations. The page
 # prints these totals in prose, so they are derived and checked here too.
@@ -145,12 +145,12 @@ EXPECTED_RUST_MAPPING = {
 # Rust: public (bare ``pub``) functions only. Scope is the nearest top-level
 # impl block; cfg-gated functions are counted in their own column.
 EXPECTED_RUST = {
-    "manager": 174,
+    "manager": 175,
     "factory": 31,
     "helper": 44,
     "free": 1,
     "nested": 0,
-    "total": 250,
+    "total": 251,
     "cfg": 2,
 }
 
@@ -1494,6 +1494,12 @@ def check_html(data: dict, page: str) -> list[str]:
     missing = sorted(set(expected) - {row.get("op") for row in found})
     extra = sorted({row.get("op") for row in found} - set(expected))
     problems = []
+    displayed_ids = re.findall(r'<td data-label="ID">([^<]+)</td>', page)
+    repeated_ids = sorted(
+        {value for value in displayed_ids if displayed_ids.count(value) > 1}
+    )
+    if repeated_ids:
+        problems.append(f"duplicate displayed evidence IDs: {repeated_ids}")
     if duplicates:
         problems.append(f"duplicate rows: {duplicates[:10]}")
     if missing:

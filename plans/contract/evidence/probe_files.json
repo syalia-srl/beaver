@@ -14,7 +14,7 @@
   "migration_source_unchanged": true,
   "sketch_30_fails_late_in_25": true,
   "sync_facade_idioms": true,
-  "writable_25_adds_six_tables": true
+  "writable_25_adds_the_missing_tables": true
  },
  "ok": true,
  "phase_25": {
@@ -53,8 +53,8 @@
    },
    "orders": 1,
    "secret": {
-    "hash": "tFAMe+pn2M6Q8iMA04jgfDGVuvS24iDm4SgrgqYBdH8=",
-    "salt": "HkXtt1hWpVJU4BSPCqQFFA=="
+    "hash": "SB0sj4v+4uw6HevBKHa0EPOca47u87zg8rsa9OUg3WA=",
+    "salt": "LDWBol60Fv4czZrnnmnECg=="
    },
    "shim_rows": 1
   },
@@ -67,15 +67,12 @@
   },
   "writable_tables": {
    "added": [
-    "__beaver_edges__",
-    "__beaver_lock_waiters__",
     "__beaver_lsh_config__",
     "__beaver_lsh_index__",
-    "__beaver_manager_versions__",
-    "__beaver_pubsub_log__"
+    "__beaver_manager_versions__"
    ],
    "after": 28,
-   "before": 22
+   "before": 25
   }
  },
  "phase_30": {
@@ -88,8 +85,8 @@
    },
    "orders": 1,
    "secret": {
-    "hash": "tFAMe+pn2M6Q8iMA04jgfDGVuvS24iDm4SgrgqYBdH8=",
-    "salt": "HkXtt1hWpVJU4BSPCqQFFA=="
+    "hash": "SB0sj4v+4uw6HevBKHa0EPOca47u87zg8rsa9OUg3WA=",
+    "salt": "LDWBol60Fv4czZrnnmnECg=="
    },
    "shim_rows": 1
   },
@@ -115,8 +112,8 @@
    "log": 1,
    "queue": 1,
    "secret": {
-    "hash": "hSddcIuQbzNAvPIHmaMeyzOpL4CsH/tLVkkiAXfyFHw=",
-    "salt": "SfeDHn9Z050nkkmNGa74Hw=="
+    "hash": "MuVv9Br4PlrV/GFcFdv3UDHEgKrTVvpXrTcMa6R4kSA=",
+    "salt": "RS4JJZqizjT4AqQIg038lA=="
    },
    "sketch": 0,
    "vector_get": [

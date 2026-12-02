@@ -1,7 +1,10 @@
 use crate::field_index::Filter;
 use crate::log::Order;
 use crate::{
-    Database, Error, Format, LoadStrategy, Result, Session, check_cancel, operation::Owner, work,
+    Database, Error, Format, LoadStrategy, Result, Session, check_cancel,
+    events::{self, AutoEvent},
+    operation::Owner,
+    work,
 };
 use rusqlite::{Connection, OptionalExtension, params, types::Value as SqlValue};
 use serde_json::{Value, json};
@@ -83,10 +86,26 @@ impl Docs {
             .await
     }
 
+    async fn operate_notify<T: Send + 'static>(
+        &self,
+        notices: Vec<AutoEvent>,
+        operation: impl FnOnce(&Connection, &str, &AtomicBool) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let name = self.name.clone();
+        self.owner
+            .operate_notify(notices, move |c, flag| operation(c, &name, flag))
+            .await
+    }
+
+    fn topic(&self) -> events::Topic {
+        events::topic(&self.owner.database(), "documents", &self.name)
+    }
+
     /// Store or replace one document and rebuild its index rows. The body must
     /// be one JSON value; the text is stored verbatim, as the host wrote it.
     pub async fn index_raw(&self, id: String, body: String, fts: bool, fuzzy: bool) -> Result<()> {
-        self.operate(true, move |c, name, _| {
+        let notices = self.topic().event("index", || Some(json!({}))).into_iter().collect();
+        self.operate_notify(notices, move |c, name, _| {
             insert_document(c, name, &id, &body, fts, fuzzy)
         })
         .await
@@ -159,8 +178,20 @@ impl Docs {
     /// Remove one document and both of its index entries. Dropping a missing id
     /// is not an error, matching the released client.
     pub async fn drop(&self, id: &str) -> Result<()> {
+        self.drop_with_target(id, id).await
+    }
+
+    /// The same drop with the 2.5 event's `target` text. The released payload
+    /// was `str(id_or_document)`, so a Python caller that passed a `Document`
+    /// carries its repr; a Rust caller passing an id gets the id.
+    pub(crate) async fn drop_with_target(&self, id: &str, target: &str) -> Result<()> {
         let wanted = id.to_owned();
-        self.operate(true, move |c, name, _| {
+        let notices = self
+            .topic()
+            .event("drop", || Some(json!({"target": target})))
+            .into_iter()
+            .collect();
+        self.operate_notify(notices, move |c, name, _| {
             c.execute(
                 "DELETE FROM __beaver_documents__
                  WHERE collection COLLATE BINARY=? AND item_id COLLATE BINARY=?",
@@ -289,13 +320,23 @@ impl Docs {
     }
 
     /// Apply host-decoded `(id, body)` pairs atomically. Body text must be one
-    /// JSON value and is stored verbatim.
+    /// JSON value and is stored verbatim. 2.5 reached the decorated `index`
+    /// per item; its `clear` carried no event, so an overwrite publishes only
+    /// the per-item `index` rows.
     pub async fn load_raw(
         &self,
         strategy: LoadStrategy,
         items: Vec<(String, String)>,
     ) -> Result<()> {
-        self.operate(true, move |c, name, flag| {
+        let topic = self.topic();
+        let notices = if topic.active() {
+            (0..items.len())
+                .filter_map(|_| topic.event("index", || Some(json!({}))))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.operate_notify(notices, move |c, name, flag| {
             if strategy == LoadStrategy::Overwrite {
                 clear(c, name)?;
             }

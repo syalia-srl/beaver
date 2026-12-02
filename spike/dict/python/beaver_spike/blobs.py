@@ -75,7 +75,7 @@ class AsyncBlobBatch:
         if exc_type is not None or not self._pending:
             return
         pending, self._pending = self._pending, []
-        await self._manager._handle().load_raw("append", pending)
+        await self._manager._handle().write_batch_raw(pending)
 
 
 class AsyncBeaverBlob(_EventsMixin):

@@ -20,14 +20,18 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 | `check_exports.py` | Gates the export lane: the fresh JSON must carry the complete check set, be well formed, and fail only `wheel_exports_three` or nothing. `--self-test` exercises 14 missing, stale, malformed, crashed, renamed and additional-failure inputs. |
 | `probe_routes.py` | Enumerates `app.openapi()` on 2.5 main and installed 2.5.0, compares main with the manifest, and records `http_requests: 0`. A wire row is `enumerated`, never `executed`. |
 | `probe_wal.py` | A separate live writer, a committed hot WAL, 2.5 read-only and writable opens, snapshots, a post-checkpoint control and a fresh schema-in-WAL case. Asserts the returned hot values, the post-checkpoint values and the fresh immutable schema, and rejects a tampered observation. Records Python/SQLite/aiosqlite/beaver versions and a scope statement. |
+| `probe_auto_events.py` | The 72-case automatic mutation-event oracle. Runs each public mutation and each of the six `load()` imports against installed 2.5 or the 3.0 wheel on a fresh file, opens the manager's bus, and records the event rows in order with the envelope id and timestamp checked for shape. `spike/dict/tests/test_auto_events_differential.py` runs both and asserts exact parity. |
+| `spike/dict/tests/test_auto_events.py` | Wheel-boundary fault injection: an event-only trigger failure commits the mutation without the row, a partial multi-event sequence keeps the events that wrote, an explicit emit error propagates, a `RAISE(ROLLBACK)` fault is not reported as success, and an explicit transaction commits or rolls back the pair. |
+| `spike/dict/tests/test_auto_events_typed.py` | The #85 handoff: a typed manager's automatic event carries raw metadata on the untyped manager bus, while `db.events(name, model=...)` keeps typed validation. |
+| `spike/dict/benchmarks/auto_events_cold_compare.py` | Alternates parent and head wheels over three cold-path 256 KiB runs, hashes both wheels, the fixed payload and every JSONL output, and records per-case medians. |
 | `mutation_test.py` | Copies the tree, proves the clean page check passes, then deletes `AsyncBeaverBase.on`, adds a base method, changes a signature and shifts every `dicts.py` line by one. Each must fail. The working tree is never edited. |
 | `run_evidence.sh` | Re-runs every lane and writes sanitized files to `evidence/`. `set -euo pipefail`; measures the loaded FastAPI/Starlette pair against `uv.lock`, validates the export JSON and its exit code, and pins the cargo suite summaries. |
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` includes the graph, lock, channel and events modules.
-The current native plus Node WASM union pin is **9,035/9,035 lines and
-1,374/1,374 branches over 32 modules**, measured on the events core plus
-lifecycle sources with async poll-panic isolation at `f0f2f9c` and recorded in
+The current native plus Node WASM union pin is **9,469/9,469 lines and
+1,412/1,412 branches over 32 modules**, measured on the automatic-event,
+load, vector and lifecycle sources at `438db96` and recorded in
 `evidence/channel_coverage.txt`. The
 earlier owner-policy measurement at `6a17a4a` recorded 8,312/1,292 in
 `evidence/lock_coverage.txt`; that file is historical and must not be quoted
@@ -48,14 +52,36 @@ make contract-check
 PY25=... PY30=... PY25_OVERLAY=... CHROMIUM=... bash plans/contract/run_evidence.sh
 ```
 
+The installed-wheel job (`.github/workflows/core-coverage.yml`) runs the
+automatic-event, typed-manager and differential suites and records
+`wheel_provenance.txt` (head commit, wheel name, SHA-256) as an artifact. To
+test one branch without widening the pull-request trigger:
+
+```bash
+gh workflow run core-coverage.yml --ref <branch> \
+  -f lanes=wheel -f benchmark=true
+```
+
+`lanes=wheel` skips the Rust, reference, evidence and coverage jobs;
+`lanes=reference` runs only the installed-2.5 exchange suites and fails unless
+the interpreter reports `beaver-db==2.5.0` and the pinned
+`7 suites, 14 passed` summary appears; `lanes=evidence` builds the wheel and
+the browser package, creates the 2.5 and 3.0 interpreters with the locked
+FastAPI/Starlette overlay, and runs `plans/contract/run_evidence.sh` end to
+end. `benchmark=true` adds the alternating 256 KiB parent/head lane. The
+benchmark parent defaults to `a2ecd14` and can be overridden with
+`parent_sha`.
+
 `make contract-check` runs the row/count check (including the visible Rust
-suite summaries, the shared-core pin and the C14/C2 totals), an exact page
-rebuild check, the mutation self-test and the export-gate self-test. It does
-not run the Rust suites, the wheel suite, coverage or the browser probes; those
-lanes write the evidence first and CI does not execute them. The evidence
-files are sanitized: `<worktree>`,
-`<PY25>`, `<PY30>`, `<target>` and `<temp>` replace machine paths. No
-downstream checkout, user database or credential is committed.
+suite summaries, the shared-core pin, the C14/C2 totals and unique displayed
+evidence IDs), an exact page rebuild check, the mutation self-test and the
+export-gate self-test. It does not run the Rust suites, the wheel suite,
+coverage or the browser probes; those lanes write the evidence first. The
+`evidence` lane in the public workflow executes that whole script and uploads
+its regenerated `plans/contract/evidence` directory. The evidence files are
+sanitized: `<worktree>`, `<PY25>`, `<PY30>`, `<target>` and `<temp>` replace
+machine paths. No downstream checkout, user database or credential is
+committed.
 
 ## Locked baseline
 
@@ -66,7 +92,7 @@ five failures because the tests assert on the private `app.routes` shape; it
 collects the same 376 tests (371 pass + 5 fail). `app.openapi()` still reports
 the same routes, now recorded by `probe_routes.py`. The dependency ceiling and
 the route assertions are implementation backlog, not contract evidence. The
-two Python coverage lanes are below 100%: 2.5 covers 3,329 of 3,761 statements
-(88.51%; coverage prints 89%), 3.0 covers 1,222 of 1,270 (96.22%; coverage
+two Python coverage lanes are below 100%: 2.5 covers 3,328 of 3,761 statements
+(88.49%; coverage prints 88%), 3.0 covers 1,620 of 1,686 (96.09%; coverage
 prints 96%). Browser and whole-port coverage were not run. See sections 12 and
 15 of the page.

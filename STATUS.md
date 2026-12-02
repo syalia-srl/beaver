@@ -70,25 +70,25 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 | blob at 1M/1% | 1,214,581 B | 1,214,581 B |
 | a million addends end to end | 2.2 s, 100 commits | ≤ 5 s |
 
-Tests: `cargo test --lib` **403 pass, 1 ignored**; the wheel suite **144
+Tests: `cargo test --lib` **433 pass, 1 ignored**; the release wheel suite **196
 pass**, twelve of them sketch tests, seven graph tests, twenty-two lock tests
-and fifteen channel tests. `cargo test --tests` reports **585 passed, 0 failed, 16 ignored**
-(72 result groups, child workers included), and the installed 2.5 reference
-suites **7 suites, 9 passed**. The shared-core coverage
+and fifteen channel tests. `cargo test --tests` reports **661 passed, 0 failed, 24 ignored**
+(75 suites, child workers included), and the installed 2.5 reference lane
+**7 suites, 14 passed**, including the seven event exchanges. The shared-core coverage
 gate includes the four sketch modules, the two graph modules, the two lock
 modules, the two channel modules and `events.rs`. Native covers `graph.rs`
-**175/175 lines and 20/20 branches**
+**202/202 lines and 20/20 branches**
 and `graph_schema.rs` **53/53 lines and 12/12 branches**. The lock slice adds
 `lock.rs` **303/303 lines and 40/40 branches** and `lock_schema.rs` **54/54
 lines and 12/12 branches**, on both lanes: the WASM probe creates, excludes and
-releases a lock. The native plus Node WASM union pin is **9,035/9,035 lines and
-1,374/1,374 branches** in `coverage/log_core.sh` and `coverage/README.md`,
-measured on the merged events core and lifecycle sources with async poll-panic
-isolation at `f0f2f9c` on 2026-12-01. The channel slice adds
-`channel.rs` **277/277 lines and 26/26 branches** and `channel_schema.rs`
+releases a lock. The native plus Node WASM union pin is **9,469/9,469 lines and
+1,412/1,412 branches** in `coverage/log_core.sh` and `coverage/README.md`,
+measured on the automatic-event, load, vector and lifecycle sources at
+`438db96` on 2026-12-02. The channel slice adds
+`channel.rs` **304/304 lines and 30/30 branches** and `channel_schema.rs`
 **59/59 lines and 12/12 branches**, on both lanes: the WASM probe publishes,
-reads, clears and waits on a channel. The events core and lifecycle add
-`events.rs` **384/384 lines and 42/42 branches** on the native lane. A WASM build can keep a
+reads, clears and waits on a channel. The events slice adds `events.rs`
+**437/437 lines and 48/48 branches**, including the six atomic load imports and the savepoint fault path. A WASM build can keep a
 non-dummy coverage record for
 an unused inline function while dropping its counter array and its
 `__llvm_prf_names` entry, which made `llvm-cov` 22.1.2 reject the whole object
@@ -261,7 +261,7 @@ replay boundary. Cross-process delivery has the 100 ms poll as its latency
 bound; same-process delivery is woken without that timer, subject to normal
 task scheduling.
 
-### Events — ✅ storage and dispatch slice
+### Events — ✅ storage, dispatch and automatic mutation events
 
 The released `__events_<topic>__` channel carries the 2.5 envelope
 `{id, event, payload, timestamp}`. `events.rs` maps a topic to that channel,
@@ -306,13 +306,21 @@ not delivery, and the registration boundary inherits the #83 wall-clock limits
 The queue is unbounded, as the released `asyncio.Queue` was. Closing the
 database cancels each bus, closes its subscription and leaves no pending task.
 
-Automatic mutation events (`@emits` in 2.5) are not in this slice. They are
-implemented separately in #87 against the installed-2.5 oracle
-(`plans/contract/probe_auto_events.py`), which is authoritative for names,
-order and payloads; the 2.5 measurement record is in
-[issue 84](issues/84-port-events-motor-to-3-0-rust-core.md) §3, not as an
-implementation contract. Until #87 lands, `manager.on("set", ...)` receives
-`manager.events.emit("set", ...)` but `manager.set(...)` does not emit.
+Automatic mutation events (`@emits` in 2.5) are in the shared core too. The
+manager mutates and appends its envelope in the same transaction, so commit
+publishes both and rollback publishes neither; no callback runs under the
+write lock. The released names, payloads, order and duplicates are reproduced,
+including `blob.set`'s `put` then `set` and `list.insert`'s `prepend`/`push`
+plus `insert`. Emission is gated on the manager's bus having been opened in
+the writing process, as 2.5's `_event_manager is not None` was: no bus means
+no row, and another process's listener sees the row only when the writer
+opened its bus. The six atomic `load()` imports publish the 2.5 per-item
+events in the same transaction: `clear` then the item events for dict, list,
+log and blob, item events only for queue and docs, and nothing for a rejected
+import or a rollback. `vectors.delete` of a missing id succeeds and publishes
+`delete {"id": ...}`, as 2.5 did. The full 72-case matrix matches installed
+2.5.0 exactly; [issue 86](issues/86-automatic-mutation-events-in-the-3-0-core.md)
+records the matrix, decisions and limits.
 
 ### Vectors — ✅ on `main`
 

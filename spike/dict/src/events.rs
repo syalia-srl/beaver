@@ -24,7 +24,13 @@
 //!
 //! * `emit` appends one envelope through the [`Owner`] path: a database
 //!   handle commits it, a transaction handle joins the caller's transaction.
-//!   A rollback removes the row and nothing is delivered.
+//!   A rollback removes the row and nothing is delivered. An explicit `emit`
+//!   error reaches the caller.
+//! * An automatic mutation event also joins its mutation's transaction, so a
+//!   successful write keeps the released commit/rollback visibility. Its write
+//!   is best effort, as 2.5's `try/except` was: an event-only statement failure
+//!   is rolled back to its own savepoint and the mutation commits. A
+//!   database-wide failure is not swallowed.
 //! * `attach` registers the callback and awaits the channel subscription
 //!   before it returns, so an `emit` after `await attach(...)` is preserved
 //!   even when the [`Events::dispatch`] driver starts later. Events published
@@ -63,8 +69,9 @@
 
 use crate::{Channel, Database, Error, Result, Session, Subscription};
 use async_lock::{Mutex as AsyncMutex, OnceCell};
+use rusqlite::Connection;
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     fmt,
@@ -210,6 +217,11 @@ impl Database {
     /// database share one registry; a closed bus is replaced by a fresh one.
     pub fn events(&self, topic: &str) -> Result<Events> {
         let channel = channel_name(topic)?;
+        // 2.5 emitted a mutation's event only when the manager's bus had been
+        // created in the writing process (`beaver/manager.py:216-225`). The
+        // registered fact is what an automatic mutation checks, so a mutation
+        // with no bus open pays one set lookup and writes no row.
+        self.channels().activate(&channel);
         let mut cache = lock(&self.events);
         if let Some(bus) = cache.get(topic).and_then(Weak::upgrade)
             && !bus.closed.load(Ordering::Acquire)
@@ -228,6 +240,7 @@ impl Session {
     /// as `Channel::listen` is.
     pub fn events(&self, topic: &str) -> Result<Events> {
         let channel = channel_name(topic)?;
+        self.database().channels().activate(&channel);
         Ok(Events {
             bus: Arc::new(Bus::new(self.channel(&channel)?, topic)),
         })
@@ -423,6 +436,130 @@ impl EventStream {
     pub fn close(&self) {
         self.subscription.close();
     }
+}
+
+/// The automatic mutations a manager may append. Construction is gated on the
+/// process having opened the topic's bus, so `None` means "write no row", not
+/// "no listener": 2.5 wrote a row for a bus that existed even with no callback
+/// attached, and the oracle records that distinction.
+#[derive(Clone)]
+pub(crate) struct Topic {
+    channel: String,
+    active: bool,
+}
+
+impl Topic {
+    pub(crate) fn active(&self) -> bool {
+        self.active
+    }
+
+    /// Build one automatic event only when the bus is active. The closure is
+    /// not called on the cold path, so a manager does not serialize a payload
+    /// (or parse a large raw value) for a bus nobody opened.
+    pub(crate) fn event<F>(&self, event: &str, payload: F) -> Option<AutoEvent>
+    where
+        F: FnOnce() -> Option<Value>,
+    {
+        if !self.active {
+            return None;
+        }
+        Some(AutoEvent {
+            channel: self.channel.clone(),
+            event: event.to_owned(),
+            payload: payload()?,
+        })
+    }
+}
+
+/// One envelope an automatic mutation appends in the mutation's SQL
+/// transaction.
+pub(crate) struct AutoEvent {
+    channel: String,
+    event: String,
+    payload: Value,
+}
+
+impl AutoEvent {
+    /// Append inside the caller's transaction. This writes one channel row; it
+    /// never calls a callback and never uses `Channel::publish`, so an automatic
+    /// event cannot trigger another automatic `publish` event (the 2.5 storm a
+    /// user could build by subscribing to the bus channel's own events).
+    pub(crate) fn write(&self, c: &Connection) -> Result<()> {
+        let raw = envelope(&self.event, &self.payload)?;
+        crate::channel::append_now(c, &self.channel, &raw)?;
+        Ok(())
+    }
+}
+
+/// The automatic-event topic for one manager, with its activation bit read
+/// once. `kind` is the 2.5 class prefix: `dict`, `list`, `queue`, `log`,
+/// `blob`, `documents`, `vectors`, `graph`, `channel`.
+pub(crate) fn topic(db: &Database, kind: &str, name: &str) -> Topic {
+    let channel = channel_name(&format!("{kind}:{name}")).unwrap_or_default();
+    let active = db.channels().is_active(&channel);
+    Topic { channel, active }
+}
+
+/// Write one optional automatic event inside a transaction.
+///
+/// 2.5 wrapped its automatic emit in `try/except` (`beaver/manager.py`): a
+/// failed notification never failed the mutation. The event still shares the
+/// mutation's transaction, so a successful write keeps the released
+/// commit/rollback visibility, but an event-only statement failure is rolled
+/// back to its own savepoint and the mutation commits. A database-wide fault
+/// (disk full, I/O, corruption, a rollback trigger) is not swallowed: the
+/// savepoint rollback or the transaction commit reports it.
+pub(crate) fn write(c: &Connection, event: Option<&AutoEvent>) -> Result<()> {
+    let Some(event) = event else {
+        // No active bus, or no faithful payload: no savepoint is opened.
+        return Ok(());
+    };
+    // `rusqlite::Connection::savepoint` needs `&mut`, and every manager passes
+    // the shared `&Connection` from its operation closure. The equivalent
+    // released SQL works on `&Connection` and nests inside the operation's own
+    // savepoint.
+    c.execute_batch("SAVEPOINT beaver_auto_event")?;
+    match event.write(c) {
+        Ok(()) => {
+            c.execute_batch("RELEASE beaver_auto_event")?;
+            Ok(())
+        }
+        Err(error) if event_only(&error) => {
+            c.execute_batch("ROLLBACK TO beaver_auto_event")?;
+            c.execute_batch("RELEASE beaver_auto_event")?;
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// A statement-local fault of the event row, not the database. A trigger's
+/// `RAISE(ABORT)` arrives as `ConstraintViolation`; an oversized envelope is
+/// `TooBig`; a malformed value is `TypeMismatch`. Everything else is a
+/// transaction-level failure and must reach the caller.
+fn event_only(error: &Error) -> bool {
+    use rusqlite::ErrorCode;
+
+    matches!(
+        error,
+        Error::Sql(rusqlite::Error::SqliteFailure(code, _))
+            if matches!(
+                code.code,
+                ErrorCode::ConstraintViolation | ErrorCode::TooBig | ErrorCode::TypeMismatch
+            )
+    )
+}
+
+/// The exact 2.5 envelope: `id` is a UUID4 hex string, `timestamp` is the wall
+/// clock as a float, and the field order is the released model's.
+fn envelope(event: &str, payload: &Value) -> Result<String> {
+    let value = json!({
+        "id": new_id()?,
+        "event": event,
+        "payload": payload,
+        "timestamp": wallclock()?,
+    });
+    Ok(serde_json::to_string(&value)?)
 }
 
 /// The per-database, per-topic state. Only `Events` holds it strongly.

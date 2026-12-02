@@ -169,6 +169,16 @@ def drift_visible_total(target: Path) -> None:
     page.write_text(text.replace(row, drifted, 1))
 
 
+def duplicate_evidence_id(target: Path) -> None:
+    """Repeat a displayed evidence ID cell without changing any generated row."""
+    page = target / "page.html"
+    text = page.read_text()
+    match = re.search(r'<td data-label="ID">(B3-E\d+)</td>', text)
+    if match is None:
+        raise SystemExit("cannot find a displayed evidence ID")
+    page.write_text(text.replace(match.group(0), match.group(0) * 2, 1))
+
+
 def replace_once(page: Path, old: str, new: str, label: str) -> None:
     text = page.read_text()
     if text.count(old) != 1:
@@ -269,6 +279,15 @@ def main() -> int:
             return 1
 
         page.write_text(original_page)
+        duplicate_evidence_id(work)
+        duplicated = run_check(work, page)
+        print(f"duplicate displayed evidence ID: exit {duplicated.returncode}")
+        print((duplicated.stdout or duplicated.stderr).strip().splitlines()[-3:])
+        if duplicated.returncode == 0:
+            print("expected a failure after a duplicate evidence ID", file=sys.stderr)
+            return 1
+
+        page.write_text(original_page)
         final = run_check(work, page)
         print(f"restored visible table: exit {final.returncode}")
         if final.returncode != 0:
@@ -278,7 +297,7 @@ def main() -> int:
         # intact; the check reads the numbers from the committed evidence.
         replace_once(
             page,
-            "428 passed, 1 ignored",
+            "433 passed, 1 ignored",
             "389 passed, 1 ignored",
             "Rust library summary",
         )
@@ -303,7 +322,7 @@ def main() -> int:
             print("expected a rebuild failure after a C14 drift", file=sys.stderr)
             return 1
 
-        page.write_text(original_page.replace("9,035/9,035", "8,355/8,355"))
+        page.write_text(original_page.replace("9,469/9,469", "8,355/8,355"))
         stale_pin = run_check(work, page)
         print(f"stale shared-core line pin: exit {stale_pin.returncode}")
         print((stale_pin.stdout or stale_pin.stderr).strip().splitlines()[-3:])
@@ -324,7 +343,8 @@ def main() -> int:
     print(
         "mutation self-test passed: clean=0, delete!=0, restore=0, "
         "add!=0, signature!=0, shift!=0, visible!=0, total!=0, "
-        "stale-summary!=0, c14-rebuild!=0, stale-pin!=0, final=0"
+        "duplicate-evidence!=0, stale-summary!=0, c14-rebuild!=0, "
+        "stale-pin!=0, final=0"
     )
     return 0
 

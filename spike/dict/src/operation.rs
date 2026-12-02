@@ -11,6 +11,16 @@ pub(crate) enum Owner {
 }
 
 impl Owner {
+    /// The database that owns this handle. Cloning is cheap (the connection
+    /// and hub are shared), and automatic events need the hub to check whether
+    /// the topic's bus was opened in this process.
+    pub(crate) fn database(&self) -> Database {
+        match self {
+            Owner::Database(db) => db.clone(),
+            Owner::Session(session) => session.database(),
+        }
+    }
+
     pub(crate) async fn session(&self, write: bool) -> Result<Session> {
         match self {
             Owner::Database(db) => db.session(write.then_some(true)).await,
@@ -66,6 +76,40 @@ impl Owner {
             session.finish(true).await?;
         }
         Ok(result)
+    }
+
+    /// Run one write and wake same-process subscribers afterwards. The event
+    /// rows themselves are written by the closure, inside the transaction, so
+    /// no callback can run while the SQLite lock is held.
+    pub(crate) async fn operate_notifying<T: Send + 'static>(
+        &self,
+        wake: bool,
+        operation: impl FnOnce(&Connection, &AtomicBool) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let result = self.operate(true, operation).await?;
+        if wake {
+            self.database().channels().wake();
+        }
+        Ok(result)
+    }
+
+    /// Run one write and append its automatic events in the same transaction.
+    /// Each event is best effort (an event-only savepoint); the mutation is
+    /// not rolled back because a notification could not be written.
+    pub(crate) async fn operate_notify<T: Send + 'static>(
+        &self,
+        notices: Vec<crate::events::AutoEvent>,
+        operation: impl FnOnce(&Connection, &AtomicBool) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let wake = !notices.is_empty();
+        self.operate_notifying(wake, move |c, flag| {
+            let value = operation(c, flag)?;
+            for notice in &notices {
+                crate::events::write(c, Some(notice))?;
+            }
+            Ok(value)
+        })
+        .await
     }
 }
 

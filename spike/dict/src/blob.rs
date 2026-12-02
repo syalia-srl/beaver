@@ -1,5 +1,8 @@
 use crate::{
-    Database, Error, Format, LoadStrategy, Result, Session, check_cancel, operation::Owner, work,
+    Database, Error, Format, LoadStrategy, Result, Session, check_cancel,
+    events::{self, AutoEvent},
+    operation::Owner,
+    work,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -68,6 +71,21 @@ impl Blob {
             .await
     }
 
+    async fn operate_notify<T: Send + 'static>(
+        &self,
+        notices: Vec<AutoEvent>,
+        operation: impl FnOnce(&Connection, &str, &AtomicBool) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let name = self.name.clone();
+        self.owner
+            .operate_notify(notices, move |c, flag| operation(c, &name, flag))
+            .await
+    }
+
+    fn topic(&self) -> events::Topic {
+        events::topic(&self.owner.database(), "blob", &self.name)
+    }
+
     /// Store the payload verbatim. The engine does not inspect the metadata
     /// text; the host is responsible for writing valid JSON, as in 2.5.
     pub async fn put_raw(
@@ -76,7 +94,12 @@ impl Blob {
         data: Vec<u8>,
         metadata: Option<String>,
     ) -> Result<()> {
-        self.operate(true, move |c, name, _| {
+        let notices = self
+            .topic()
+            .event("put", || Some(json!({"key": &key})))
+            .into_iter()
+            .collect();
+        self.operate_notify(notices, move |c, name, _| {
             insert(c, name, &key, &data, metadata.as_deref())
         })
         .await
@@ -103,13 +126,28 @@ impl Blob {
     }
 
     /// Alias for `put_raw` without metadata, matching the released `set`.
+    /// 2.5's `set` called `put`, so one call publishes `put` and then `set`;
+    /// both rows stay in this one transaction.
     pub async fn set_raw(&self, key: String, data: Vec<u8>) -> Result<()> {
-        self.put_raw(key, data, None).await
+        let topic = self.topic();
+        let notices = [("put", &key), ("set", &key)]
+            .into_iter()
+            .filter_map(|(event, key)| topic.event(event, || Some(json!({"key": key}))))
+            .collect();
+        self.operate_notify(notices, move |c, name, _| {
+            insert(c, name, &key, &data, None)
+        })
+        .await
     }
 
     pub async fn delete(&self, key: &str) -> Result<()> {
         let wanted = key.to_owned();
-        self.operate(true, move |c, name, _| {
+        let notices = self
+            .topic()
+            .event("del", || Some(json!({"key": key})))
+            .into_iter()
+            .collect();
+        self.operate_notify(notices, move |c, name, _| {
             if c.execute(
                 "DELETE FROM __beaver_blobs__
                  WHERE store_name COLLATE BINARY=? AND key COLLATE BINARY=?",
@@ -141,7 +179,9 @@ impl Blob {
     }
 
     pub async fn clear(&self) -> Result<()> {
-        self.operate(true, |c, name, _| clear(c, name)).await
+        let notices = self.topic().event("clear", || Some(json!({}))).into_iter().collect();
+        self.operate_notify(notices, |c, name, _| clear(c, name))
+            .await
     }
 
     /// Capture the keys in insertion order before yielding control.
@@ -258,15 +298,45 @@ impl Blob {
     }
 
     /// Apply host-decoded entries atomically, keeping insertion order.
+    /// 2.5 reached the decorated `clear` and `put` per item, so a successful
+    /// import publishes `clear` on overwrite and one `put` per entry, all in
+    /// this transaction.
     pub async fn load_raw(
         &self,
         strategy: LoadStrategy,
         items: Vec<(String, Vec<u8>, Option<String>)>,
     ) -> Result<()> {
-        self.operate(true, move |c, name, flag| {
+        let topic = self.topic();
+        let mut notices = Vec::new();
+        if topic.active() {
+            if strategy == LoadStrategy::Overwrite {
+                notices.extend(topic.event("clear", || Some(json!({}))));
+            }
+            for (key, _, _) in &items {
+                notices.extend(topic.event("put", || Some(json!({"key": key}))));
+            }
+        }
+        self.operate_notify(notices, move |c, name, flag| {
             if strategy == LoadStrategy::Overwrite {
                 clear(c, name)?;
             }
+            for (key, data, metadata) in items {
+                check_cancel(flag)?;
+                insert(c, name, &key, &data, metadata.as_deref())?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Apply buffered writes atomically without automatic events. 2.5's
+    /// `.batched()` scope used `executemany` directly, so it is the raw batch
+    /// path and must stay silent even though `load_raw` now emits.
+    pub async fn write_batch_raw(
+        &self,
+        items: Vec<(String, Vec<u8>, Option<String>)>,
+    ) -> Result<()> {
+        self.operate(true, move |c, name, flag| {
             for (key, data, metadata) in items {
                 check_cancel(flag)?;
                 insert(c, name, &key, &data, metadata.as_deref())?;

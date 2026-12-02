@@ -1,4 +1,4 @@
-use crate::{Dictionary, Result, check_cancel, dictionary, json::JsonValue};
+use crate::{Dictionary, Result, check_cancel, dictionary, events, json::JsonValue};
 use serde::{
     Deserialize, Serialize,
     de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
@@ -113,19 +113,24 @@ impl Dictionary {
 
     /// Stream entries through a single savepoint. Any parse, I/O, or SQL error
     /// rolls back the entire import, including an overwrite's initial clear.
+    /// 2.5 called the decorated `clear` and `set` per item, so a successful
+    /// import publishes `clear` (on overwrite) then one `set` per entry. The
+    /// rows stay in this transaction: a rejected import publishes none.
     pub async fn import<R: BufRead + Send + 'static>(
         &self,
         format: Format,
         strategy: LoadStrategy,
         input: R,
     ) -> Result<()> {
-        self.operate(true, move |c, name, credential, flag| {
+        self.operate_with_topic(move |c, name, credential, flag, topic| {
             if strategy == LoadStrategy::Overwrite {
                 dictionary::clear(c, name)?;
+                events::write(c, topic.event("clear", || Some(json!({}))).as_ref())?;
             }
             let mut apply = |item: Item| {
                 check_cancel(flag)?;
-                dictionary::set(c, name, credential, &item.key, &item.value, None)
+                dictionary::set(c, name, credential, &item.key, &item.value, None)?;
+                events::write(c, topic.event("set", || Some(json!({"key": &item.key}))).as_ref())
             };
             read_items(format, input, flag, &mut apply)
         })
