@@ -77,17 +77,18 @@ and fifteen channel tests. `cargo test --tests` reports **585 passed, 0 failed, 
 suites **7 suites, 9 passed**. The shared-core coverage
 gate includes the four sketch modules, the two graph modules, the two lock
 modules, the two channel modules and `events.rs`. Native covers `graph.rs`
-**175/175 lines and 20/20 branches**
+**202/202 lines and 20/20 branches**
 and `graph_schema.rs` **53/53 lines and 12/12 branches**. The lock slice adds
 `lock.rs` **303/303 lines and 40/40 branches** and `lock_schema.rs` **54/54
 lines and 12/12 branches**, on both lanes: the WASM probe creates, excludes and
-releases a lock. The native plus Node WASM union pin is **8,728/8,728 lines and
-1,334/1,334 branches** in `coverage/log_core.sh` and `coverage/README.md`,
-measured on the events slice sources at `b3a2c27` on 2026-12-01. The channel slice adds
-`channel.rs` **277/277 lines and 26/26 branches** and `channel_schema.rs`
+releases a lock. The native plus Node WASM union pin is **9,155/9,155 lines and
+1,368/1,368 branches** in `coverage/log_core.sh` and `coverage/README.md`,
+measured on the automatic-event load-parity sources at `e88ffd0` on
+2026-12-02. The channel slice adds
+`channel.rs` **300/300 lines and 28/28 branches** and `channel_schema.rs`
 **59/59 lines and 12/12 branches**, on both lanes: the WASM probe publishes,
 reads, clears and waits on a channel. The events slice adds `events.rs`
-**78/78 lines and 2/2 branches** on the native lane. A WASM build can keep a
+**128/128 lines and 6/6 branches**, including the six atomic load imports. A WASM build can keep a
 non-dummy coverage record for
 an unused inline function while dropping its counter array and its
 `__llvm_prf_names` entry, which made `llvm-cov` 22.1.2 reject the whole object
