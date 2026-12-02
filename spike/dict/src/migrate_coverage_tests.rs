@@ -580,7 +580,7 @@ fn helper_predicates_and_serialization_are_consistent() {
 
 #[test]
 fn rejects_a_legacy_column_order_that_does_not_match() {
-    let (_directory, source) = fixture();
+    let (directory, source) = fixture();
     let connection = Connection::open(&source).unwrap();
     connection
         .execute_batch(
