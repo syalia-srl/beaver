@@ -633,6 +633,8 @@ jobs:
         contains(toJSON(github.event.pull_request.labels), 'shared-core-coverage'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      MIGRATION_PARENT_SHA: ${{ inputs.migration_parent_sha || '5075275875b4556f4c14f2c36c868281108ee3da' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -649,7 +651,10 @@ jobs:
         with:
           enable-cache: false
       - name: Check out the pre-fix migration source
-        run: git worktree add --detach "$RUNNER_TEMP/parent" "${{ inputs.migration_parent_sha }}"
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.MIGRATION_PARENT_SHA }}
+          path: parent
       - name: Build both release wheels
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/target
@@ -671,7 +676,7 @@ jobs:
           set -euo pipefail
           {
             echo "head=$(git rev-parse HEAD)"
-            echo "parent=${{ inputs.migration_parent_sha }}"
+            echo "parent=$MIGRATION_PARENT_SHA"
             for side in head parent; do
               wheel=$(basename "$RUNNER_TEMP"/$side-dist/*.whl)
               sha=$(sha256sum "$RUNNER_TEMP"/$side-dist/*.whl | cut -d' ' -f1)
