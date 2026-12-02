@@ -2,8 +2,7 @@
 """Compare the 2.5 and 3.0 automatic-event oracle documents.
 
 Exit 0 only when every case's channels, event names, payloads, envelope shape
-and failure status match, except the differences recorded in
-``RECORDED_DIFFERENCES``. Prints a compact summary and can write it as text.
+and failure status match. Prints a compact summary and can write it as text.
 """
 
 from __future__ import annotations
@@ -13,12 +12,7 @@ import json
 import sys
 from pathlib import Path
 
-RECORDED_DIFFERENCES = {
-    "vectors.delete.missing": (
-        "2.5 deletes a missing vector and emits `delete`; the 3.0 vectors port"
-        " raises Error::Missing by its own contract, so no event is written."
-    )
-}
+RECORDED_DIFFERENCES = {}
 
 
 def signature(case):
@@ -43,7 +37,7 @@ def compare(reference, wheel):
     for name in left:
         same_events = signature(left[name]) == signature(right[name])
         same_failure = (left[name]["error"] is None) == (right[name]["error"] is None)
-        if (not same_events or not same_failure) and name not in RECORDED_DIFFERENCES:
+        if not same_events or not same_failure:
             unexpected.append(name)
     return left, [], unexpected
 
@@ -68,13 +62,8 @@ def main():
         "Automatic mutation-event oracle\n"
         f"Cases: {len(left)}\n"
         f"Envelopes: 2.5 {envelopes_25}, 3.0 {envelopes_30}\n"
-        f"Recorded differences: {', '.join(sorted(RECORDED_DIFFERENCES))}\n"
-        + "".join(
-            f"  {name}: {reason}\n"
-            for name, reason in sorted(RECORDED_DIFFERENCES.items())
-        )
-        + "Every other case matches on channel, event, payload, id shape,"
-        " timestamp shape and failure status.\n"
+        "Every case matches on channel, event, payload, id shape, timestamp"
+        " shape and failure status.\n"
     )
     print(text, end="")
     if args.out:

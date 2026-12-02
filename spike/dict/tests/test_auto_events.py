@@ -1,6 +1,8 @@
 """Automatic mutation events through the 3.0 wheel and against installed 2.5."""
 
 import asyncio
+import base64
+import io
 import json
 import os
 import sqlite3
@@ -9,12 +11,119 @@ from pathlib import Path
 
 import pytest
 
+from pydantic import BaseModel
+
 from beaver_spike import AsyncBeaverDB, Document
 
 
 REFERENCE = Path(__file__).with_name("events_exchange_25.py")
 PY25 = os.environ.get("REFERENCE_PYTHON")
 needs_25 = pytest.mark.skipif(not PY25, reason="set REFERENCE_PYTHON to beaver-db==2.5.0")
+
+
+LOAD_DUMPS = {
+    "dict": {
+        "metadata": {"type": "Dict", "name": "x", "count": 2},
+        "items": [{"key": "a", "value": 1}, {"key": "b", "value": 2}],
+    },
+    "list": {
+        "metadata": {"type": "List", "name": "x", "count": 2},
+        "items": ["a", "b"],
+    },
+    "queue": {
+        "metadata": {"type": "Queue", "name": "x", "count": 2},
+        "items": [
+            {"priority": 1.0, "timestamp": 10.0, "data": {"a": 1}},
+            {"priority": 2.0, "timestamp": 11.0, "data": {"b": 2}},
+        ],
+    },
+    "log": {
+        "metadata": {"type": "Log", "name": "x", "count": 2},
+        "items": [
+            {"timestamp": 10.0, "data": {"a": 1}},
+            {"timestamp": 11.0, "data": {"b": 2}},
+        ],
+    },
+    "blob": {
+        "metadata": {"type": "BlobStore", "name": "x", "count": 2},
+        "items": [
+            {
+                "key": "a",
+                "metadata": None,
+                "size": 1,
+                "payload": base64.b64encode(b"1").decode(),
+            },
+            {
+                "key": "b",
+                "metadata": None,
+                "size": 1,
+                "payload": base64.b64encode(b"2").decode(),
+            },
+        ],
+    },
+    "docs": {
+        "metadata": {"type": "Documents", "name": "x", "count": 2},
+        "items": [
+            {"id": "a", "body": {"text": "one"}},
+            {"id": "b", "body": {"text": "two"}},
+        ],
+    },
+}
+
+LOAD_EVENTS = {
+    "dict": ("set", "clear"),
+    "list": ("push", "clear"),
+    "queue": ("put",),
+    "log": ("log", "clear"),
+    "blob": ("put", "clear"),
+    "docs": ("index",),
+}
+
+LOAD_EXPECTED = {
+    "dict": [
+        {"event": "clear", "payload": {}},
+        {"event": "set", "payload": {"key": "a"}},
+        {"event": "set", "payload": {"key": "b"}},
+    ],
+    "list": [
+        {"event": "clear", "payload": {}},
+        {"event": "push", "payload": {}},
+        {"event": "push", "payload": {}},
+    ],
+    "queue": [
+        {"event": "put", "payload": {}},
+        {"event": "put", "payload": {}},
+    ],
+    "log": [
+        {"event": "clear", "payload": {}},
+        {"event": "log", "payload": {"data": {"a": 1}}},
+        {"event": "log", "payload": {"data": {"b": 2}}},
+    ],
+    "blob": [
+        {"event": "clear", "payload": {}},
+        {"event": "put", "payload": {"key": "a"}},
+        {"event": "put", "payload": {"key": "b"}},
+    ],
+    "docs": [
+        {"event": "index", "payload": {}},
+        {"event": "index", "payload": {}},
+    ],
+}
+
+
+class Entry(BaseModel):
+    n: int
+
+
+def topic(kind):
+    return "documents" if kind == "docs" else kind
+
+
+async def load_all(db):
+    for kind, document in LOAD_DUMPS.items():
+        manager = getattr(db, kind)("x")
+        _ = manager.events
+        await manager.load(io.StringIO(json.dumps(document)), strategy="overwrite")
 
 
 def pubsub(path):
@@ -161,10 +270,6 @@ async def test_failed_calls_write_nothing(tmp_path):
         _ = blob.events
         with pytest.raises(KeyError):
             await blob.delete("missing")
-        vectors = db.vectors("v")
-        _ = vectors.events
-        with pytest.raises(KeyError):
-            await vectors.delete("missing")
     assert pubsub(path) == []
 
 
@@ -302,3 +407,140 @@ async def test_wheel_writer_without_a_bus_delivers_nothing(tmp_path):
     child.terminate()
     await child.wait()
     assert pubsub(path) == []
+
+
+@pytest.mark.asyncio
+async def test_load_events_follow_the_released_matrix(tmp_path):
+    path = tmp_path / "load-matrix.db"
+    async with AsyncBeaverDB(path) as db:
+        await load_all(db)
+    rows = pubsub(path)
+    for kind, expected in LOAD_EXPECTED.items():
+        channel = f"__events_{topic(kind)}:x__"
+        received = [
+            {"event": event["event"], "payload": event["payload"]}
+            for name, event in rows
+            if name == channel
+        ]
+        assert received == expected, (kind, received)
+
+
+@pytest.mark.asyncio
+async def test_load_events_use_the_plain_payload_with_a_typed_manager(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "load-typed.db") as db:
+        # 2.5's typed manager bus validates payloads against the manager model,
+        # which the released automatic payloads do not carry. Attach the cached
+        # callback to an untyped bus so the typed load path itself is exercised
+        # and the payload stays the plain released one.
+        dictionary = db.dict("d", model=Entry)
+        seen = []
+        await db.events("dict:d").attach(
+            "set", lambda event: seen.append(event.payload)
+        )
+        await dictionary.load(
+            io.StringIO('{"items":[{"key":"a","value":{"n":1}}]}'),
+            strategy="overwrite",
+        )
+        assert await wait_until(lambda: seen == [{"key": "a"}]), seen
+
+        log = db.log("l", model=Entry)
+        logged = []
+        await db.events("log:l").attach(
+            "log", lambda event: logged.append(event.payload)
+        )
+        await log.load(
+            io.StringIO('{"items":[{"timestamp":1.0,"data":{"n":2}}]}'),
+            strategy="overwrite",
+        )
+        assert await wait_until(lambda: logged == [{"data": {"n": 2}}]), logged
+
+
+@pytest.mark.asyncio
+async def test_load_without_a_bus_and_a_rolled_back_load_emit_nothing(tmp_path):
+    path = tmp_path / "load-cold.db"
+    async with AsyncBeaverDB(path) as db:
+        cold = db.dict("cold")
+        await cold.load(
+            io.StringIO('{"items":[{"key":"a","value":1}]}'), strategy="overwrite"
+        )
+        assert pubsub(path) == []
+        assert await cold.count() == 1
+
+        rolled = db.dict("rolled")
+        _ = rolled.events
+        with pytest.raises(RuntimeError):
+            async with db.transaction():
+                await rolled.load(
+                    io.StringIO('{"items":[{"key":"a","value":1}]}'),
+                    strategy="overwrite",
+                )
+                raise RuntimeError("rollback")
+        assert pubsub(path) == []
+        assert await rolled.count() == 0
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_load_publishes_nothing_for_every_manager(tmp_path):
+    path = tmp_path / "load-bad.db"
+    malformed = '{"items":['
+    async with AsyncBeaverDB(path) as db:
+        for kind in LOAD_DUMPS:
+            manager = getattr(db, kind)("x")
+            _ = manager.events
+            with pytest.raises(Exception):
+                await manager.load(io.StringIO(malformed), strategy="overwrite")
+            assert await manager.count() == 0
+    assert pubsub(path) == []
+
+
+@pytest.mark.asyncio
+async def test_deleting_an_absent_vector_emits_the_released_event(tmp_path):
+    path = tmp_path / "load-vector.db"
+    async with AsyncBeaverDB(path) as db:
+        vectors = db.vectors("v")
+        _ = vectors.events
+        await vectors.delete("missing")
+    rows = pubsub(path)
+    assert [(event["event"], event["payload"]) for _, event in rows] == [
+        ("delete", {"id": "missing"})
+    ]
+
+
+@pytest.mark.asyncio
+@needs_25
+async def test_installed_25_receives_wheel_load_events(tmp_path):
+    path, ready, go = tmp_path / "load-a.db", tmp_path / "ready", tmp_path / "go"
+    child = await spawn_reference("load-listen", path, ready, go)
+    async with AsyncBeaverDB(path) as db:
+        assert await wait_until(ready.exists)
+        await load_all(db)
+    go.write_text("go")
+    stdout, stderr = await asyncio.wait_for(child.communicate(), 30)
+    assert child.returncode == 0, stderr.decode()
+    assert json.loads(stdout)["received"] == LOAD_EXPECTED
+
+
+@pytest.mark.asyncio
+@needs_25
+async def test_wheel_receives_installed_25_load_events(tmp_path):
+    path, ready, go = tmp_path / "load-b.db", tmp_path / "ready", tmp_path / "go"
+    async with AsyncBeaverDB(path) as db:
+        seen = {kind: [] for kind in LOAD_DUMPS}
+        for kind in LOAD_DUMPS:
+            manager = getattr(db, kind)("x")
+            for event_name in LOAD_EVENTS[kind]:
+                await manager.on(
+                    event_name,
+                    lambda event, kind=kind: seen[kind].append(
+                        {"event": event.event, "payload": event.payload}
+                    ),
+                )
+        child = await spawn_reference("load-write", path, ready, go)
+        assert await wait_until(ready.exists)
+        go.write_text("go")
+        assert await wait_until(
+            lambda: sum(len(rows) for rows in seen.values()) == 16, timeout=10
+        ), seen
+        assert seen == LOAD_EXPECTED
+    stdout, stderr = await asyncio.wait_for(child.communicate(), 30)
+    assert child.returncode == 0, stderr.decode()

@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import io
 import json
 import re
 import sqlite3
@@ -518,6 +520,72 @@ async def _(db, impl):
     async with m.batched() as batch:
         batch.index(id="a", body={"text": "one"})
         batch.index(id="b", body={"text": "two"})
+
+
+LOAD_DUMPS = {
+    "dict": {
+        "metadata": {"type": "Dict", "name": "x", "count": 2},
+        "items": [{"key": "a", "value": 1}, {"key": "b", "value": 2}],
+    },
+    "list": {
+        "metadata": {"type": "List", "name": "x", "count": 2},
+        "items": ["a", "b"],
+    },
+    "queue": {
+        "metadata": {"type": "Queue", "name": "x", "count": 2},
+        "items": [
+            {"priority": 1.0, "timestamp": 10.0, "data": {"a": 1}},
+            {"priority": 2.0, "timestamp": 11.0, "data": {"b": 2}},
+        ],
+    },
+    "log": {
+        "metadata": {"type": "Log", "name": "x", "count": 2},
+        "items": [
+            {"timestamp": 10.0, "data": {"a": 1}},
+            {"timestamp": 11.0, "data": {"b": 2}},
+        ],
+    },
+    "blob": {
+        "metadata": {"type": "BlobStore", "name": "x", "count": 2},
+        "items": [
+            {
+                "key": "a",
+                "metadata": None,
+                "size": 1,
+                "payload": base64.b64encode(b"1").decode(),
+            },
+            {
+                "key": "b",
+                "metadata": None,
+                "size": 1,
+                "payload": base64.b64encode(b"2").decode(),
+            },
+        ],
+    },
+    "docs": {
+        "metadata": {"type": "Documents", "name": "x", "count": 2},
+        "items": [
+            {"id": "a", "body": {"text": "one"}},
+            {"id": "b", "body": {"text": "two"}},
+        ],
+    },
+}
+
+
+def load_case(kind, strategy):
+    async def run(db, impl):
+        manager = getattr(db, kind)("x")
+        bus(manager)
+        await manager.load(io.StringIO(json.dumps(LOAD_DUMPS[kind])), strategy=strategy)
+
+    return run
+
+
+for _kind in ("dict", "list", "queue", "log", "blob", "docs"):
+    for _strategy in ("overwrite", "append"):
+        CASE = f"load.{_kind}.{_strategy}"
+        CASES[CASE] = load_case(_kind, _strategy)
+        FAILED[CASE] = False
 
 
 @case("transaction.commit")

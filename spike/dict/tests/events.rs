@@ -351,6 +351,283 @@ async fn automatic_events_follow_the_released_matrix() {
 }
 
 #[tokio::test]
+async fn automatic_load_events_follow_the_released_matrix() {
+    use beaver_dict::{Format, LoadStrategy};
+    use std::io::Cursor;
+
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("auto-load.db")).await;
+
+    // dict: overwrite publishes the decorated clear, then one set per entry.
+    db.events("dict:d").unwrap();
+    db.dict("d")
+        .import(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(
+                r#"{"metadata":{"type":"Dict","name":"d","count":2},
+                    "items":[{"key":"a","value":1},{"key":"b","value":2}]}"#,
+            ),
+        )
+        .await
+        .unwrap();
+    let rows = history(&db, "dict:d").await;
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["event"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["clear", "set", "set"]
+    );
+    assert_eq!(rows[1]["payload"], json!({"key": "a"}));
+    assert_eq!(rows[2]["payload"], json!({"key": "b"}));
+
+    // list: overwrite clear, then one push per entry.
+    db.events("list:l").unwrap();
+    db.list("l")
+        .load(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(r#"{"items":["a","b"]}"#),
+        )
+        .await
+        .unwrap();
+    let rows = history(&db, "list:l").await;
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["event"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["clear", "push", "push"]
+    );
+    assert_eq!(rows[1]["payload"], json!({}));
+
+    // queue: its 2.5 clear carries no event, so only the two puts.
+    db.events("queue:q").unwrap();
+    db.queue("q")
+        .unwrap()
+        .load(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(
+                r#"{"items":[{"priority":1.0,"timestamp":10,"data":{"a":1}},
+                              {"priority":2.0,"timestamp":11,"data":{"b":2}}]}"#,
+            ),
+        )
+        .await
+        .unwrap();
+    let rows = history(&db, "queue:q").await;
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["event"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["put", "put"]
+    );
+
+    // log: clear, then one log per entry with the stored JSON payload.
+    db.events("log:l").unwrap();
+    db.log("l")
+        .unwrap()
+        .load(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(
+                r#"{"items":[{"timestamp":10.0,"data":{"a":1}},
+                              {"timestamp":11.0,"data":{"b":2}}]}"#,
+            ),
+        )
+        .await
+        .unwrap();
+    let rows = history(&db, "log:l").await;
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["event"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["clear", "log", "log"]
+    );
+    assert_eq!(rows[1]["payload"], json!({"data": {"a": 1}}));
+    assert_eq!(rows[2]["payload"], json!({"data": {"b": 2}}));
+
+    // blob: clear, then one put per entry.
+    db.events("blob:b").unwrap();
+    db.blob("b")
+        .unwrap()
+        .load(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(
+                r#"{"items":[{"key":"a","payload":"MQ=="},
+                              {"key":"b","payload":"Mg=="}]}"#,
+            ),
+        )
+        .await
+        .unwrap();
+    let rows = history(&db, "blob:b").await;
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["event"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["clear", "put", "put"]
+    );
+    assert_eq!(rows[1]["payload"], json!({"key": "a"}));
+
+    // docs: clear carries no event, so only the per-item index rows.
+    db.events("documents:d").unwrap();
+    db.docs("d")
+        .unwrap()
+        .load(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(
+                r#"{"items":[{"id":"a","body":{"text":"one"}},
+                              {"id":"b","body":{"text":"two"}}]}"#,
+            ),
+        )
+        .await
+        .unwrap();
+    let rows = history(&db, "documents:d").await;
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["event"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["index", "index"]
+    );
+    assert_eq!(rows[0]["payload"], json!({}));
+}
+
+#[tokio::test]
+async fn a_load_without_a_bus_writes_no_event_and_a_rollback_publishes_none() {
+    use beaver_dict::{Format, LoadStrategy};
+    use std::io::Cursor;
+
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("auto-load-cold.db")).await;
+
+    // No bus: the data lands and no event row is written.
+    db.dict("cold")
+        .import(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(r#"{"items":[{"key":"a","value":1}]}"#),
+        )
+        .await
+        .unwrap();
+    assert!(history(&db, "dict:cold").await.is_empty());
+    assert_eq!(db.dict("cold").count().await.unwrap(), 1);
+
+    // A rollback removes the imported rows and their events.
+    db.events("dict:rolled").unwrap();
+    let transaction = db.transaction().await.unwrap();
+    transaction
+        .dict("rolled")
+        .import(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(r#"{"items":[{"key":"a","value":1}]}"#),
+        )
+        .await
+        .unwrap();
+    transaction.finish(false).await.unwrap();
+    assert!(history(&db, "dict:rolled").await.is_empty());
+    assert_eq!(db.dict("rolled").count().await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn automatic_load_events_join_the_mutation_transaction() {
+    use beaver_dict::{Format, LoadStrategy};
+    use std::io::Cursor;
+
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("auto-load-tx.db")).await;
+    db.events("dict:d").unwrap();
+
+    let transaction = db.transaction().await.unwrap();
+    transaction
+        .dict("d")
+        .import(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(r#"{"items":[{"key":"a","value":1}]}"#),
+        )
+        .await
+        .unwrap();
+    transaction.finish(true).await.unwrap();
+    let rows = history(&db, "dict:d").await;
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["event"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["clear", "set"]
+    );
+}
+
+#[tokio::test]
+async fn automatic_load_events_follow_append_without_a_clear() {
+    use beaver_dict::{Format, LoadStrategy};
+    use std::io::Cursor;
+
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("auto-load-append.db")).await;
+    db.events("dict:d").unwrap();
+    db.dict("d")
+        .import(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(r#"{"items":[{"key":"a","value":1}]}"#),
+        )
+        .await
+        .unwrap();
+    db.dict("d")
+        .import(
+            Format::Json,
+            LoadStrategy::Append,
+            Cursor::new(r#"{"items":[{"key":"b","value":2}]}"#),
+        )
+        .await
+        .unwrap();
+    let rows = history(&db, "dict:d").await;
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["event"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["clear", "set", "set"]
+    );
+    assert_eq!(db.dict("d").count().await.unwrap(), 2);
+}
+
+#[tokio::test]
+async fn a_malformed_load_publishes_nothing() {
+    use beaver_dict::{Format, LoadStrategy};
+    use std::io::Cursor;
+
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("auto-load-bad.db")).await;
+    db.events("dict:d").unwrap();
+    db.dict("d")
+        .import(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(r#"{"items":[{"key":"a","value":1},{"key":"b"}]}"#),
+        )
+        .await
+        .unwrap_err();
+    assert!(history(&db, "dict:d").await.is_empty());
+    assert_eq!(db.dict("d").count().await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn deleting_an_absent_vector_is_a_successful_eventful_no_op() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("auto-vector-missing.db")).await;
+    db.events("vectors:v").unwrap();
+    let vectors = db.vectors("v").unwrap();
+    vectors.delete("missing").await.unwrap();
+    let rows = history(&db, "vectors:v").await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["event"], "delete");
+    assert_eq!(rows[0]["payload"], json!({"id": "missing"}));
+    assert_eq!(vectors.count().await.unwrap(), 0);
+}
+
+#[tokio::test]
 async fn automatic_events_cover_the_list_duplicates_and_no_ops() {
     let directory = tempdir().unwrap();
     let db = open(&directory.path().join("auto-list.db")).await;
@@ -392,6 +669,19 @@ async fn automatic_events_cover_blob_set_and_batch_silence() {
     assert_eq!(rows[1]["event"], "set");
     assert_eq!(rows[0]["payload"], json!({"key": "k"}));
     assert_eq!(rows[1]["payload"], json!({"key": "k"}));
+
+    // The released blob batch scope used `executemany` and emitted nothing;
+    // it must not inherit the load path's per-item events.
+    db.events("blob:batch").unwrap();
+    db.blob("batch")
+        .unwrap()
+        .write_batch_raw(vec![
+            ("a".into(), vec![1], None),
+            ("b".into(), vec![2], None),
+        ])
+        .await
+        .unwrap();
+    assert!(history(&db, "blob:batch").await.is_empty());
 
     // The released batch scope used raw SQL and emitted nothing.
     db.dict("d");
@@ -654,4 +944,188 @@ async fn automatic_events_cover_every_ported_manager() {
     let channelled = history(&db, "channel:c").await;
     assert_eq!(channelled[0]["payload"], json!({"payload": {"x": 1}}));
     assert_eq!(channelled[1]["event"], "clear");
+}
+
+async fn load_all_six(db: &Database) {
+    use beaver_dict::{Format, LoadStrategy};
+    use std::io::Cursor;
+
+    db.events("dict:x").unwrap();
+    db.dict("x")
+        .import(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(
+                r#"{"items":[{"key":"a","value":1},{"key":"b","value":2}]}"#,
+            ),
+        )
+        .await
+        .unwrap();
+    db.events("list:x").unwrap();
+    db.list("x")
+        .load(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(r#"{"items":["a","b"]}"#),
+        )
+        .await
+        .unwrap();
+    db.events("queue:x").unwrap();
+    db.queue("x")
+        .unwrap()
+        .load(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(
+                r#"{"items":[{"priority":1.0,"timestamp":10,"data":{"a":1}},
+                              {"priority":2.0,"timestamp":11,"data":{"b":2}}]}"#,
+            ),
+        )
+        .await
+        .unwrap();
+    db.events("log:x").unwrap();
+    db.log("x")
+        .unwrap()
+        .load(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(
+                r#"{"items":[{"timestamp":10.0,"data":{"a":1}},
+                              {"timestamp":11.0,"data":{"b":2}}]}"#,
+            ),
+        )
+        .await
+        .unwrap();
+    db.events("blob:x").unwrap();
+    db.blob("x")
+        .unwrap()
+        .load(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(
+                r#"{"items":[{"key":"a","payload":"MQ=="},
+                              {"key":"b","payload":"Mg=="}]}"#,
+            ),
+        )
+        .await
+        .unwrap();
+    db.events("documents:x").unwrap();
+    db.docs("x")
+        .unwrap()
+        .load(
+            Format::Json,
+            LoadStrategy::Overwrite,
+            Cursor::new(
+                r#"{"items":[{"id":"a","body":{"text":"one"}},
+                              {"id":"b","body":{"text":"two"}}]}"#,
+            ),
+        )
+        .await
+        .unwrap();
+}
+
+fn load_expected(topic: &str) -> Vec<(&'static str, Value)> {
+    match topic {
+        "dict" => vec![
+            ("clear", json!({})),
+            ("set", json!({"key": "a"})),
+            ("set", json!({"key": "b"})),
+        ],
+        "list" => vec![("clear", json!({})), ("push", json!({})), ("push", json!({}))],
+        "queue" => vec![("put", json!({})), ("put", json!({}))],
+        "log" => vec![
+            ("clear", json!({})),
+            ("log", json!({"data": {"a": 1}})),
+            ("log", json!({"data": {"b": 2}})),
+        ],
+        "blob" => vec![
+            ("clear", json!({})),
+            ("put", json!({"key": "a"})),
+            ("put", json!({"key": "b"})),
+        ],
+        "documents" => vec![("index", json!({})), ("index", json!({}))],
+        other => panic!("no load expectation for {other}"),
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires REFERENCE_PYTHON with beaver-db==2.5.0"]
+async fn installed_25_receives_rust_load_events() {
+    let python = PathBuf::from(std::env::var_os("REFERENCE_PYTHON").expect("set REFERENCE_PYTHON"));
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("load-rust-write.db");
+    let ready = directory.path().join("ready");
+    let go = directory.path().join("go");
+
+    let child = reference_background_args(&python, &path, "load-listen", &ready, &go, &[]);
+    wait_for_file(&ready);
+    {
+        let db = open(&path).await;
+        load_all_six(&db).await;
+    }
+    std::fs::write(&go, "go").unwrap();
+    let printed = reference_output(child, "2.5 load-listen");
+    assert_eq!(
+        printed["received"],
+        json!({
+            "dict": [
+                {"event": "clear", "payload": {}},
+                {"event": "set", "payload": {"key": "a"}},
+                {"event": "set", "payload": {"key": "b"}},
+            ],
+            "list": [
+                {"event": "clear", "payload": {}},
+                {"event": "push", "payload": {}},
+                {"event": "push", "payload": {}},
+            ],
+            "queue": [
+                {"event": "put", "payload": {}},
+                {"event": "put", "payload": {}},
+            ],
+            "log": [
+                {"event": "clear", "payload": {}},
+                {"event": "log", "payload": {"data": {"a": 1}}},
+                {"event": "log", "payload": {"data": {"b": 2}}},
+            ],
+            "blob": [
+                {"event": "clear", "payload": {}},
+                {"event": "put", "payload": {"key": "a"}},
+                {"event": "put", "payload": {"key": "b"}},
+            ],
+            "docs": [
+                {"event": "index", "payload": {}},
+                {"event": "index", "payload": {}},
+            ],
+        })
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires REFERENCE_PYTHON with beaver-db==2.5.0"]
+async fn rust_receives_installed_25_load_events() {
+    let python = PathBuf::from(std::env::var_os("REFERENCE_PYTHON").expect("set REFERENCE_PYTHON"));
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("load-rust-listen.db");
+    let ready = directory.path().join("ready");
+    let go = directory.path().join("go");
+
+    let db = open(&path).await;
+    let mut streams = Vec::new();
+    for topic in ["dict", "list", "queue", "log", "blob", "documents"] {
+        streams.push((
+            topic,
+            db.events(&format!("{topic}:x")).unwrap().subscribe().await.unwrap(),
+        ));
+    }
+    let mut child = reference_background_args(&python, &path, "load-write", &ready, &go, &[]);
+    wait_for_file(&ready);
+    std::fs::write(&go, "go").unwrap();
+    for (topic, stream) in &streams {
+        for (event, payload) in load_expected(topic) {
+            let record = next(stream).await;
+            assert_eq!(record.event, event, "{topic}");
+            assert_eq!(record.payload, payload, "{topic}");
+        }
+    }
+    assert!(child.wait().unwrap().success());
 }

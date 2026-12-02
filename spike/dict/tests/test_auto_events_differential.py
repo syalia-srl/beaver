@@ -8,12 +8,7 @@ import pytest
 
 
 PROBE = Path(__file__).parents[3] / "plans" / "contract" / "probe_auto_events.py"
-RECORDED_DIFFERENCES = {
-    "vectors.delete.missing": (
-        "2.5 deleted a missing vector and emitted `delete`; 3.0's port raises"
-        " Error::Missing, so the operation has no event (vectors contract)."
-    )
-}
+RECORDED_DIFFERENCES = {}
 
 
 def load_probe():
@@ -38,14 +33,14 @@ def signature(case):
 
 
 @pytest.mark.asyncio
-async def test_oracle_matrix_matches_except_recorded_deviations():
+async def test_oracle_matrix_matches():
     probe = load_probe()
     reference = await probe.main("25", set())
     wheel = await probe.main("30", set())
     left = {case["name"]: case for case in reference["cases"]}
     right = {case["name"]: case for case in wheel["cases"]}
     assert set(left) == set(right)
-    assert len(left) == 60
+    assert len(left) == 72
 
     differences = []
     for name in left:
@@ -62,8 +57,8 @@ async def test_oracle_matrix_matches_except_recorded_deviations():
     assert [event["event"] for event in missing["events"]] == ["delete"]
     assert missing["events"][0]["payload"] == {"id": "missing"}
     assert missing["error"] is None
-    assert right["vectors.delete.missing"]["events"] == []
-    assert right["vectors.delete.missing"]["error"] == "KeyError"
+    assert signature(right["vectors.delete.missing"]) == signature(missing)
+    assert right["vectors.delete.missing"]["error"] is None
 
 
 @pytest.mark.asyncio

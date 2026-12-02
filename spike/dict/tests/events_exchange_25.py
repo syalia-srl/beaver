@@ -16,6 +16,8 @@ signals GO and exits.
 """
 
 import asyncio
+import base64
+import io
 import json
 import sqlite3
 import sys
@@ -171,6 +173,125 @@ async def auto_write(db, ready, go, cold="0"):
     print(json.dumps({"written": 1}))
 
 
+LOAD_DUMPS = {
+    "dict": {
+        "metadata": {"type": "Dict", "name": "x", "count": 2},
+        "items": [{"key": "a", "value": 1}, {"key": "b", "value": 2}],
+    },
+    "list": {
+        "metadata": {"type": "List", "name": "x", "count": 2},
+        "items": ["a", "b"],
+    },
+    "queue": {
+        "metadata": {"type": "Queue", "name": "x", "count": 2},
+        "items": [
+            {"priority": 1.0, "timestamp": 10.0, "data": {"a": 1}},
+            {"priority": 2.0, "timestamp": 11.0, "data": {"b": 2}},
+        ],
+    },
+    "log": {
+        "metadata": {"type": "Log", "name": "x", "count": 2},
+        "items": [
+            {"timestamp": 10.0, "data": {"a": 1}},
+            {"timestamp": 11.0, "data": {"b": 2}},
+        ],
+    },
+    "blob": {
+        "metadata": {"type": "BlobStore", "name": "x", "count": 2},
+        "items": [
+            {
+                "key": "a",
+                "metadata": None,
+                "size": 1,
+                "payload": base64.b64encode(b"1").decode(),
+            },
+            {
+                "key": "b",
+                "metadata": None,
+                "size": 1,
+                "payload": base64.b64encode(b"2").decode(),
+            },
+        ],
+    },
+    "docs": {
+        "metadata": {"type": "Documents", "name": "x", "count": 2},
+        "items": [
+            {"id": "a", "body": {"text": "one"}},
+            {"id": "b", "body": {"text": "two"}},
+        ],
+    },
+}
+
+LOAD_EVENTS = {
+    "dict": ("set", "clear"),
+    "list": ("push", "clear"),
+    "queue": ("put",),
+    "log": ("log", "clear"),
+    "blob": ("put", "clear"),
+    "docs": ("index",),
+}
+LOAD_CHANNELS = {
+    kind: f"__events_{'documents' if kind == 'docs' else kind}:x__"
+    for kind in LOAD_DUMPS
+}
+LOAD_TOTAL = 16
+
+
+async def load_write(db, ready=None, go=None):
+    """Load all six managers after opening each bus, in the released order."""
+    managers = {kind: getattr(db, kind)("x") for kind in LOAD_DUMPS}
+    for manager in managers.values():
+        _ = manager.events
+    if ready:
+        Path(ready).write_text("ready")
+    if go:
+        deadline = time.time() + 30
+        while not Path(go).exists():
+            if time.time() > deadline:
+                raise AssertionError("the load listener never started")
+            await asyncio.sleep(0.005)
+    for kind, manager in managers.items():
+        await manager.load(
+            io.StringIO(json.dumps(LOAD_DUMPS[kind])), strategy="overwrite"
+        )
+    print(json.dumps({"loaded": len(managers)}))
+
+
+async def load_listen(db, ready, go):
+    """Listen to all six load topics and print the rows each one received."""
+    received = {kind: [] for kind in LOAD_DUMPS}
+
+    def record(kind):
+        def callback(event):
+            received[kind].append({"event": event.event, "payload": event.payload})
+
+        return callback
+
+    for kind in LOAD_DUMPS:
+        manager = getattr(db, kind)("x")
+        for event_name in LOAD_EVENTS[kind]:
+            await manager.events.attach(event_name, record(kind))
+
+    engine = await db.pubsub_engine()
+    deadline = time.time() + 30
+    while not all(engine._listeners.get(channel) for channel in LOAD_CHANNELS.values()):
+        if time.time() > deadline:
+            raise AssertionError("a load listener never registered")
+        await asyncio.sleep(0.005)
+    Path(ready).write_text("ready")
+    deadline = time.time() + 30
+    while not Path(go).exists():
+        if time.time() > deadline:
+            raise AssertionError("the load writer never started")
+        await asyncio.sleep(0.005)
+    deadline = time.time() + 30
+    while sum(len(rows) for rows in received.values()) < LOAD_TOTAL:
+        if time.time() > deadline:
+            raise AssertionError(f"incomplete load events: {received}")
+        await asyncio.sleep(0.005)
+    print(json.dumps({"received": received}))
+
+
 async def main():
     action, path, *rest = sys.argv[1:]
     db = await AsyncBeaverDB(path).connect()
@@ -189,6 +310,10 @@ async def main():
             await auto_listen(db, *rest)
         elif action == "auto-write":
             await auto_write(db, *rest)
+        elif action == "load-write":
+            await load_write(db, *rest)
+        elif action == "load-listen":
+            await load_listen(db, *rest)
         else:
             raise SystemExit(f"unknown action {action}")
     finally:
