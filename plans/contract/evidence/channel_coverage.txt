@@ -10,7 +10,7 @@ pin: 9925/9925 lines, 1498/1498 branches
 native lane: 9889/9892 lines, 1494/1496 branches
 wasm-probe lane: 4717/9504 lines, 517/1424 branches
 combined: 9925/9925 lines, 1498/1498 branches
-migration lane: 784/810 lines, 106/128 branches
+migration lane: 786/812 lines, 106/128 branches
 blob.rs: combined 385/385 lines, 36/36 branches
 blob_schema.rs: combined 63/63 lines, 8/8 branches
 channel.rs: combined 304/304 lines, 30/30 branches

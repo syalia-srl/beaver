@@ -55,7 +55,7 @@ rounding (1,000). Guide:
 [`spike/dict/LEGACY-MIGRATION.html`](spike/dict/LEGACY-MIGRATION.html).
 
 The native-only migrator is measured separately from the shared-core union by
-`coverage/migrate_core.py`, with a line and branch pin: **784/810 executable
+`coverage/migrate_core.py`, with a line and branch pin: **786/812 executable
 lines and 106/128 branches**. It is not in the native+WASM union because the
 module is compiled only for non-WASM targets. The coverage lane also proves the
 migration pin can fail, alongside the shared pin, lane-set and source-digest
