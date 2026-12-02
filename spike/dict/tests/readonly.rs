@@ -531,6 +531,8 @@ async fn a_sidecar_of_the_wrong_type_is_a_typed_failure() {
     let text = path.to_string_lossy().into_owned();
     seed(&text).await;
     let wal = PathBuf::from(format!("{}-wal", path.display()));
+    let _ = std::fs::remove_file(&wal);
+    let _ = std::fs::remove_file(format!("{}-shm", path.display()));
     std::fs::create_dir(&wal).unwrap();
     let before = digest(&path);
     let error = Database::open_read_only(text).await.err().unwrap();
@@ -568,13 +570,13 @@ async fn a_2_5_shaped_archive_is_read_from_a_private_snapshot() {
             .unwrap();
     }
     drop(raw);
-    let before = snapshot(dir.path());
+    let before = data_snapshot(dir.path());
 
     let read = Database::open_read_only(text.clone()).await.unwrap();
     assert_eq!(read.dict("sealed").get("first").await.unwrap(), json!(1));
     assert_eq!(read.list("letters").get(0).await.unwrap(), json!("a"));
     drop(read);
-    assert_eq!(snapshot(dir.path()), before);
+    assert_eq!(data_snapshot(dir.path()), before);
     // The source never gained the 3.0 side tables.
     let raw = Connection::open(&path).unwrap();
     let state: bool = raw
