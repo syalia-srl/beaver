@@ -1,15 +1,15 @@
 beaver shared core: native + Node WASM union gate
-head: 4db8c73 (read-only clients, extended-code journal mapping, legacy sketch reads)
-run: coverage/log_core.sh on fresh lanes, Core coverage workflow run 46844504081, 2026-12-02
+head: 7135803 (read-only clients, legacy sketch truncation, native copy migration)
+run: coverage/log_core.sh on fresh lanes, Core coverage workflow run 46859643383, 2026-12-02
 modules: 33
-pin: 9923/9923 lines, 1496/1496 branches
-native lane: 9887/9890 lines, 1492/1494 branches
-wasm-probe lane: 4716/9502 lines, 516/1422 branches
-combined: 9923/9923 lines, 1496/1496 branches
+pin: 9925/9925 lines, 1498/1498 branches
+native lane: 9889/9892 lines, 1494/1496 branches
+wasm-probe lane: 4715/9504 lines, 516/1424 branches
+combined: 9925/9925 lines, 1498/1498 branches
 lib.rs: combined 783/783 lines, 160/160 branches
 dictionary.rs: combined 428/428 lines, 44/44 branches
 operation.rs: combined 102/102 lines, 24/24 branches
-sketch.rs: combined 256/256 lines, 42/42 branches
+sketch.rs: combined 258/258 lines, 44/44 branches
 sketch_db.rs: combined 445/445 lines, 68/68 branches
 sketch_format.rs: combined 240/240 lines, 82/82 branches
 sketch_schema.rs: combined 181/181 lines, 26/26 branches
