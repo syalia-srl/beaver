@@ -81,7 +81,7 @@ jobs:
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/cargo_tests.txt"
-          cargo test --release --locked --tests -- --test-threads=1 2>&1 | tee "$out"
+          timeout --kill-after=30s 1200 cargo test --release --locked --tests -- --test-threads=1 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" --tests \
             --expect-suites 76 --expect-passed 690 --expect-ignored 26 \
             --library-suites 1 --library-passed 449 --library-ignored 1

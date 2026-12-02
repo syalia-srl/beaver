@@ -1,9 +1,10 @@
 """Derive a cargo test lane's totals from its individual result lines.
 
 The release contract quotes the Rust suite totals, so a summary line is never
-trusted on its own. Every total is recomputed from the ``test result:`` lines
-the test harness prints, and the appended summary is accepted only when it is
-the final non-empty line and exactly equals that derivation.
+trusted on its own. Every total is recomputed from the top-level ``Running``
+blocks in the log; a child test process prints its own ``test result:`` line
+inside the parent block and is not a suite. The appended summary is accepted
+only when it is the final non-empty line and exactly equals that derivation.
 
 ``cargo test --tests`` also runs the library target's harness. Its result line
 comes first, so the appended summary names the library and integration suite

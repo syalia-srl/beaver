@@ -221,10 +221,11 @@ echo "== Rust library, integration and reference suites"
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" cargo test --release --locked --lib ) \
   2>&1 | sanitize > "$EVID/cargo_lib.txt"
 summarize_lib "$EVID/cargo_lib.txt"
-# One test thread keeps child worker summaries from interleaving with the
-# parent suite's summary line.
+# One test thread keeps the log readable. Child fixtures still print their own
+# result lines inside the parent block; cargo_summary.py takes only the last
+# result in each top-level Running block, so those child lines are not suites.
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" \
-    cargo test --release --locked --tests -- --test-threads=1 ) \
+    timeout --kill-after=30s 1200 cargo test --release --locked --tests -- --test-threads=1 ) \
   2>&1 | sanitize > "$EVID/cargo_tests.txt"
 summarize_tests "$EVID/cargo_tests.txt"
 REFERENCE_VERSION=$(
