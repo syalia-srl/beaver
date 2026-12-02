@@ -85,9 +85,7 @@ def main(argv: list[str] | None = None) -> int:
         rust = key_values(evidence_identity)
     else:
         raise SystemExit("no rust lane identity or contract evidence identity")
-    coverage = key_values(
-        coverage_artifact / "coverage/channel_coverage.txt"
-    )
+    coverage = key_values(coverage_artifact / "coverage/channel_coverage.txt")
     fault = key_values(fault_artifact / "fault_provenance.txt")
     evidence = key_values(evidence_identity) if evidence_identity else {}
 

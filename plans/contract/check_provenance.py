@@ -109,9 +109,13 @@ def check(evidence: Path) -> list[str]:
                 f"{source} sha256 {values.get('sha256')!r} != head wheel {wheel_sha!r}"
             )
     if comparison.get("left wheel") != wheel_name:
-        errors.append("wheel_payload_comparison.txt left wheel does not match the head wheel")
+        errors.append(
+            "wheel_payload_comparison.txt left wheel does not match the head wheel"
+        )
     if comparison.get("left sha256") != wheel_sha:
-        errors.append("wheel_payload_comparison.txt left sha256 does not match the head wheel")
+        errors.append(
+            "wheel_payload_comparison.txt left sha256 does not match the head wheel"
+        )
 
     if head.get("wheel_run") != wheel.get("run"):
         errors.append(
@@ -127,9 +131,13 @@ def check(evidence: Path) -> list[str]:
     fault_sha = _field(fault, "sha256", "fault_provenance.txt", errors)
     fault_name = _field(fault, "wheel", "fault_provenance.txt", errors)
     if comparison.get("right wheel") != fault_name:
-        errors.append("wheel_payload_comparison.txt right wheel does not match the fault wheel")
+        errors.append(
+            "wheel_payload_comparison.txt right wheel does not match the fault wheel"
+        )
     if comparison.get("right sha256") != fault_sha:
-        errors.append("wheel_payload_comparison.txt right sha256 does not match the fault wheel")
+        errors.append(
+            "wheel_payload_comparison.txt right sha256 does not match the fault wheel"
+        )
 
     compared = comparison.get("payload members compared (all but RECORD and SBOM)")
     identical = comparison.get("payload members byte-identical")
@@ -188,10 +196,16 @@ def check(evidence: Path) -> list[str]:
             return None
 
     expected = {
-        ("pytest30.txt", "evidence_selected_passed"): head.get("evidence_selected_passed"),
-        ("pytest30.txt", "evidence_selected_skipped"): head.get("evidence_selected_skipped"),
+        ("pytest30.txt", "evidence_selected_passed"): head.get(
+            "evidence_selected_passed"
+        ),
+        ("pytest30.txt", "evidence_selected_skipped"): head.get(
+            "evidence_selected_skipped"
+        ),
         ("pytest30_full.txt", "evidence_full_passed"): head.get("evidence_full_passed"),
-        ("pytest30_full.txt", "evidence_full_skipped"): head.get("evidence_full_skipped"),
+        ("pytest30_full.txt", "evidence_full_skipped"): head.get(
+            "evidence_full_skipped"
+        ),
         ("faults.txt", "fault_passed"): head.get("fault_passed"),
         ("faults.txt", "fault_skipped"): head.get("fault_skipped"),
     }
@@ -234,13 +248,17 @@ def self_test(evidence: Path) -> int:
         if not any("different measured sources" in error for error in errors):
             print("provenance self-test: a stale head mixed with a fresh wheel passed")
             return 1
-    print("provenance self-test: consistent evidence passes; stale head with fresh wheel is rejected")
+    print(
+        "provenance self-test: consistent evidence passes; stale head with fresh wheel is rejected"
+    )
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--evidence", type=Path, default=Path(__file__).parent / "evidence")
+    parser.add_argument(
+        "--evidence", type=Path, default=Path(__file__).parent / "evidence"
+    )
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)
     if args.self_test:
