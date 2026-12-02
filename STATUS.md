@@ -70,10 +70,10 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 | blob at 1M/1% | 1,214,581 B | 1,214,581 B |
 | a million addends end to end | 2.2 s, 100 commits | ≤ 5 s |
 
-Tests: `cargo test --lib` **433 pass, 1 ignored**; the release wheel suite **196
+Tests: `cargo test --lib` **437 pass, 1 ignored**; the release wheel suite **196
 pass**, twelve of them sketch tests, seven graph tests, twenty-two lock tests
-and fifteen channel tests. `cargo test --tests` reports **661 passed, 0 failed, 24 ignored**
-(75 suites, child workers included), and the installed 2.5 reference lane
+and fifteen channel tests. `cargo test --tests` reports **669 passed, 0 failed, 24 ignored**
+(76 suites, child workers included), and the installed 2.5 reference lane
 **7 suites, 14 passed**, including the seven event exchanges. The shared-core coverage
 gate includes the four sketch modules, the two graph modules, the two lock
 modules, the two channel modules and `events.rs`. Native covers `graph.rs`
@@ -81,10 +81,10 @@ modules, the two channel modules and `events.rs`. Native covers `graph.rs`
 and `graph_schema.rs` **53/53 lines and 12/12 branches**. The lock slice adds
 `lock.rs` **303/303 lines and 40/40 branches** and `lock_schema.rs` **54/54
 lines and 12/12 branches**, on both lanes: the WASM probe creates, excludes and
-releases a lock. The native plus Node WASM union pin is **9,469/9,469 lines and
-1,412/1,412 branches** in `coverage/log_core.sh` and `coverage/README.md`,
-measured on the automatic-event, load, vector and lifecycle sources at
-`438db96` on 2026-12-02. The channel slice adds
+releases a lock. The native plus Node WASM union pin is **9,578/9,578 lines and
+1,446/1,446 branches** in `coverage/log_core.sh` and `coverage/README.md`,
+measured on the read-only clients, sidecar guards and automatic-event, load,
+vector and lifecycle sources at `095a396` on 2026-12-02. The channel slice adds
 `channel.rs` **304/304 lines and 30/30 branches** and `channel_schema.rs`
 **59/59 lines and 12/12 branches**, on both lanes: the WASM probe publishes,
 reads, clears and waits on a channel. The events slice adds `events.rs`
