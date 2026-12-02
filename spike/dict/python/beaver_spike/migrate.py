@@ -1,9 +1,12 @@
 """Migrate a beaver 1.x database to the 2.5 schema.
 
 The copy and inspection logic live in the native core; this module only maps
-the report and formats it the way ``beaver.migrate`` did. The source is opened
-read-only through a SQLite snapshot, and the destination is a new file that is
-published with a no-clobber operation.
+the report and formats it the way ``beaver.migrate`` did. The source is resolved
+to one canonical path and read through one SQLite read-only transaction, so a
+plan and the copy see the same committed snapshot. A live WAL is read through
+SQLite's own locks; no ``VACUUM INTO`` image is written to a system temporary
+directory. The destination is a new file that is fsynced, chmodded to the
+caller's umask and published with a no-clobber operation.
 
 Use it exactly like the released 2.5 module::
 
@@ -11,16 +14,26 @@ Use it exactly like the released 2.5 module::
 
     plan_migration("old.db")                    # report only
     await migrate_database("old.db", "new.db")  # write a 2.5 copy
+
+A source on media that cannot take SQLite's shared read lock is refused with
+instructions. ``immutable=True`` is an explicit caller contract that no writer
+exists or ever will; it is never inferred from permission bits or sidecars.
 """
 
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import json
 from dataclasses import dataclass, field
 
 from . import BeaverIncompatibleSchemaError
-from ._native import migrate_legacy_database, plan_legacy_migration
+from ._native import (
+    MigrationCancel,
+    MigrationCancelled,
+    migrate_legacy_database,
+    plan_legacy_migration,
+)
 
 __all__ = [
     "BeaverLegacySchemaError",
@@ -91,15 +104,26 @@ def _report(raw: str) -> MigrationReport:
 
 def _legacy(error: BeaverIncompatibleSchemaError) -> BeaverLegacySchemaError | None:
     text = str(error)
-    if "no beaver 1.x tables" in text or "SPLIT-BRAIN" in text:
+    markers = (
+        "no beaver 1.x tables",
+        "SPLIT-BRAIN",
+        "has legacy 1.x tables but is missing",
+        "has columns",
+    )
+    if any(marker in text for marker in markers):
         return BeaverLegacySchemaError(text)
     return None
 
 
-def plan_migration(source: str) -> MigrationReport:
-    """Inspect a 1.x database read-only and report what a migration would do."""
+def plan_migration(source: str, *, immutable: bool = False) -> MigrationReport:
+    """Inspect a 1.x database read-only and report what a migration would do.
+
+    ``immutable=True`` asserts that the source and all its sidecars are sealed
+    and no writer exists or ever will. The default uses SQLite's shared read
+    lock and refuses safely when the media cannot take it.
+    """
     try:
-        return _report(plan_legacy_migration(str(source)))
+        return _report(plan_legacy_migration(str(source), bool(immutable)))
     except BeaverIncompatibleSchemaError as error:
         legacy = _legacy(error)
         if legacy is not None:
@@ -107,22 +131,63 @@ def plan_migration(source: str) -> MigrationReport:
         raise
 
 
-async def migrate_database(source: str, destination: str) -> MigrationReport:
+async def _finish(future: concurrent.futures.Future) -> str:
+    """Wait for an already-started native call despite task cancellation.
+
+    A thread cannot be cancelled, so the coroutine must not return a
+    cancellation result until it knows whether the publish boundary was crossed.
+    """
+    while True:
+        try:
+            return await asyncio.shield(asyncio.wrap_future(future))
+        except asyncio.CancelledError:
+            if future.cancelled():
+                raise
+            continue
+
+
+async def migrate_database(
+    source: str, destination: str, *, immutable: bool = False
+) -> MigrationReport:
     """Write a 2.5 copy of the 1.x database at ``source`` to ``destination``.
 
     The source is opened read-only and never modified. ``destination`` must not
-    already exist.
+    already exist. The native copy releases the GIL and checks a cooperative
+    token at each batch and immediately before the no-clobber publish:
+
+    * cancelled before the publish boundary: no destination can appear later;
+      the coroutine raises ``asyncio.CancelledError`` after the native call has
+      stopped;
+    * the publish won: the coroutine returns the completed report, never a
+      timeout with an ambiguous late file.
     """
+    loop = asyncio.get_running_loop()
+    token = MigrationCancel()
+    done: concurrent.futures.Future[str] = concurrent.futures.Future()
+
+    def run() -> None:
+        try:
+            done.set_result(
+                migrate_legacy_database(
+                    str(source), str(destination), bool(immutable), token
+                )
+            )
+        except BaseException as error:  # noqa: BLE001 - delivered to the caller
+            done.set_exception(error)
+
+    loop.run_in_executor(None, run)
     try:
-        raw = await asyncio.to_thread(
-            migrate_legacy_database, str(source), str(destination)
-        )
+        raw = await asyncio.wrap_future(done)
+    except asyncio.CancelledError:
+        token.cancel()
+        try:
+            raw = await _finish(done)
+        except MigrationCancelled as error:
+            raise asyncio.CancelledError() from error
         return _report(raw)
-    except BeaverIncompatibleSchemaError as error:
-        legacy = _legacy(error)
-        if legacy is not None:
-            raise legacy from error
-        raise
+    except MigrationCancelled as error:
+        raise asyncio.CancelledError() from error
+    return _report(raw)
 
 
 def format_report(report: MigrationReport) -> str:

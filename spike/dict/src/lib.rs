@@ -49,7 +49,10 @@ pub use log::{
     CancelToken, FieldIndex, Filter, Log, LogCursor, LogItem, LogRange, Operator, Order, QueryPlan,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use migrate::{MigrationReport, migrate_database, plan_migration};
+pub use migrate::{
+    Cancellation, MigrationReport, migrate_database, migrate_database_with, plan_migration,
+    plan_migration_with,
+};
 pub use queue::{Queue, QueueItem};
 pub use sketch::{Sketch, SketchOptions};
 pub use sketch_db::{SketchStats, SketchStore};
@@ -95,6 +98,8 @@ pub enum Error {
     LegacySchema(String),
     #[error("destination already exists: {0}")]
     DestinationExists(String),
+    #[error("{0}")]
+    PublishedNotDurable(String),
     #[error("database was opened read-only; writes are not allowed")]
     ReadOnly,
     #[error(
@@ -751,7 +756,7 @@ pub(crate) fn read_only_error(extended_code: i32, detail: String) -> Error {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn read_only_failure(error: Error) -> Error {
+pub(crate) fn read_only_failure(error: Error) -> Error {
     if let Error::Sql(sql) = &error {
         if let rusqlite::Error::SqliteFailure(code, message) = sql {
             let detail = message.clone().unwrap_or_else(|| format!("{code:?}"));

@@ -2,9 +2,21 @@
 //!
 //! The released 2.5 migrator reads the legacy tables with a read-only
 //! connection and writes a new 2.5 file. This module does the same work with
-//! the native engine: the source is never written, a live WAL is read through
-//! SQLite's own snapshot (`VACUUM INTO`), and the destination is published only
-//! after a complete, committed 2.5 file exists in a private temporary path.
+//! the native engine. The source is resolved to one canonical path and read
+//! through one SQLite read-only transaction, so planning and the row stream see
+//! the same committed snapshot and SQLite itself performs lock acquisition and
+//! journal/WAL recovery. No `VACUUM INTO` image is materialized in a system
+//! temporary directory.
+//!
+//! The destination is written to a staging file in the destination directory,
+//! fsynced, chmodded to the caller's umask, then linked into place with a
+//! no-clobber operation and the parent directory is fsynced. The source is
+//! never written.
+//!
+//! A source on media that cannot take SQLite's shared read lock is refused by
+//! default. `immutable=True` is an explicit caller contract that no writer
+//! exists or will ever exist; it is never inferred from permission bits, a
+//! symlink's location, or sidecar sizes.
 //!
 //! The 2.5 shape is deliberate. Contract C8 keeps 1.x -> 2.5 -> 3.0 as the
 //! supported chain: 2.5 reads the copy directly, and 3.0 opens it through its
@@ -16,7 +28,10 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// The 1.x table names. Their presence is the positive 1.x signal: 2.x and
@@ -94,11 +109,11 @@ pub(crate) const DROPPED: [(&str, &str); 5] = [
     ),
     (
         "beaver_manager_versions",
-        "cache-invalidation bookkeeping, 2.5 starts fresh at 0",
+        "cache-invalidation bookkeeping, 2.x starts fresh at 0",
     ),
     (
         "beaver_vector_change_log",
-        "1.x incremental-index bookkeeping with no 2.5 equivalent",
+        "1.x incremental-index bookkeeping with no 2.x equivalent",
     ),
     (
         "beaver_lock_waiters",
@@ -119,6 +134,50 @@ const MODERN_STORES: [(&str, &str, &str); 4] = [
 
 const BATCH: usize = 500;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A cooperative cancellation flag shared with the caller.
+///
+/// The native copy checks it at every batch boundary and immediately before the
+/// no-clobber publish. A cancellation that arrives before that check aborts the
+/// copy and leaves no destination; one that arrives while the link is in flight
+/// loses the race and the call returns the completed report.
+#[derive(Clone, Debug, Default)]
+pub struct Cancellation {
+    flag: Arc<AtomicBool>,
+}
+
+impl Cancellation {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.flag.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.flag.load(Ordering::SeqCst)
+    }
+}
+
+fn check_cancel(cancel: &Cancellation) -> Result<()> {
+    if cancel.is_cancelled() {
+        Err(Error::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+/// Fault-injection pacing used by the remote fault/provenance lane. It is
+/// inert unless `BEAVER_MIGRATE_TEST_PACE_MS` is set, and it lets a test cancel
+/// or kill a migration deterministically at a batch boundary.
+fn pace() {
+    if let Ok(value) = std::env::var("BEAVER_MIGRATE_TEST_PACE_MS") {
+        if let Ok(millis) = value.parse::<u64>() {
+            std::thread::sleep(Duration::from_millis(millis.min(1_000)));
+        }
+    }
+}
 
 /// What a migration did, or what a dry run would do.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -150,134 +209,304 @@ impl MigrationReport {
 }
 
 /// Inspect a 1.x archive read-only and report what a migration would do.
-/// The source is snapshotted, so the report describes one coherent view even
-/// while a writer is appending to its WAL.
+///
+/// The source is resolved to one canonical path and read inside one SQLite
+/// read-only transaction, so the report describes one coherent committed view
+/// even while a writer is appending to its WAL. No temporary copy is written.
 pub fn plan_migration(source: impl AsRef<Path>) -> Result<MigrationReport> {
-    let source = source.as_ref();
-    let connection = open_source(source)?;
-    let snapshot = tempfile::tempdir()?;
-    let snapshot_path = snapshot.path().join("snapshot.db");
-    snapshot_into(&connection, &snapshot_path)?;
-    drop(connection);
-    let copy = open_snapshot(&snapshot_path)?;
-    inspect(&copy, source, None, true)
+    plan_migration_with(source, false)
+}
+
+/// Inspect a 1.x archive, optionally under the caller's explicit immutable
+/// contract. The flag is never inferred from the file system.
+pub fn plan_migration_with(source: impl AsRef<Path>, immutable: bool) -> Result<MigrationReport> {
+    let source = Source::open(source.as_ref(), immutable)?;
+    let report = inspect(
+        &source.connection,
+        &source.original,
+        None,
+        true,
+        source.wal_bytes,
+    )?;
+    source.finish()?;
+    Ok(report)
 }
 
 /// Write a 2.5 copy of the 1.x archive at `source` to `destination`.
 ///
-/// `destination` must not exist. The source is read through a private snapshot
-/// and never written. The output is committed in a private temporary file and
-/// published with a no-clobber operation, so a failure leaves no destination.
+/// `destination` must not exist, including as a dangling symlink. The source is
+/// read through one private read-only transaction and never written. The output
+/// is committed and fsynced in a private staging file in the destination
+/// directory, then published with a no-clobber link; the destination directory
+/// is fsynced afterwards. A failure before the link leaves no destination.
 pub fn migrate_database(
     source: impl AsRef<Path>,
     destination: impl AsRef<Path>,
 ) -> Result<MigrationReport> {
-    let source = source.as_ref();
+    migrate_database_with(source, destination, false, &Cancellation::new())
+}
+
+/// Migration with the explicit immutable-source contract and a cooperative
+/// cancellation flag. See [`Cancellation`] for the publish-boundary rule.
+pub fn migrate_database_with(
+    source: impl AsRef<Path>,
+    destination: impl AsRef<Path>,
+    immutable: bool,
+    cancel: &Cancellation,
+) -> Result<MigrationReport> {
+    migrate_database_hooked(source, destination, immutable, cancel, &mut || {})
+}
+
+/// The implementation behind [`migrate_database_with`], with a test seam that
+/// runs after each copied batch. Production passes a no-op.
+pub(crate) fn migrate_database_hooked(
+    source: impl AsRef<Path>,
+    destination: impl AsRef<Path>,
+    immutable: bool,
+    cancel: &Cancellation,
+    on_batch: &mut dyn FnMut(),
+) -> Result<MigrationReport> {
+    check_cancel(cancel)?;
     let destination = destination.as_ref();
-    if destination.exists() {
-        return Err(Error::DestinationExists(display(destination)));
-    }
+    refuse_existing_destination(destination)?;
+    let source = Source::open(source.as_ref(), immutable)?;
 
-    let connection = open_source(source)?;
-    let snapshot = tempfile::tempdir()?;
-    let snapshot_path = snapshot.path().join("snapshot.db");
-    snapshot_into(&connection, &snapshot_path)?;
-    drop(connection);
-    let copy = open_snapshot(&snapshot_path)?;
-    let report = inspect(&copy, source, Some(destination), false)?;
+    let report = inspect(
+        &source.connection,
+        &source.original,
+        Some(destination),
+        false,
+        source.wal_bytes,
+    )?;
     if report.split_brain {
-        let names = table_names(&copy)?;
-        return Err(split_brain_error(source, &legacy_tables(&names), &report));
+        let names = table_names(&source.connection)?;
+        return Err(split_brain_error(
+            &source.original,
+            &legacy_tables(&names),
+            &report,
+        ));
     }
+    check_cancel(cancel)?;
 
-    let directory = destination.parent().unwrap_or_else(|| Path::new("."));
+    let directory = destination
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     let staging = tempfile::Builder::new()
         .prefix(".beaver-migrate-")
         .suffix(".db")
         .tempfile_in(directory)?;
-    copy_into(&copy, staging.path(), report.clone())?;
-    drop(copy);
+    copy_into(
+        &source.connection,
+        staging.path(),
+        report.clone(),
+        cancel,
+        on_batch,
+    )?;
+    source.finish()?;
 
+    // Ordering: commit, set the final mode, flush the staging inode and its
+    // metadata, re-check cancellation, link into place atomically, then flush
+    // the directory entry.
+    set_destination_mode(staging.path())?;
+    sync_staging(staging.path())?;
+    check_cancel(cancel)?;
     staging
         .persist_noclobber(destination)
         .map_err(|error| match error.error.kind() {
-            std::io::ErrorKind::AlreadyExists => Error::DestinationExists(display(destination)),
+            ErrorKind::AlreadyExists => Error::DestinationExists(display(destination)),
             _ => Error::Io(error.error),
         })?;
+    sync_directory(destination, directory)?;
     Ok(report)
 }
 
-/// Open the source without writing it. A locked read sees a committed WAL; a
-/// sealed read (`immutable=1`) is selected only when no WAL frame can be lost.
-fn open_source(source: &Path) -> Result<Connection> {
-    let text = source
-        .to_str()
-        .ok_or_else(|| Error::Invalid("source path is not valid UTF-8".into()))?;
-    let file = crate::readable_file(text)?;
-    let wal = wal_bytes(source);
-    if sealed_media(source) {
-        return match wal {
-            Some(bytes) if bytes > 0 => Err(Error::ReadOnlyUnavailable(format!(
-                "the source is on read-only media and has a -wal sidecar of {bytes} \
-                 bytes, and a sealed open would omit committed frames. Checkpoint it \
-                 with a writable open, move the source to a writable directory, or \
-                 copy a consistent snapshot with SQLite's backup API or VACUUM INTO"
-            ))),
-            _ => crate::open_sealed(&file, BUSY_TIMEOUT),
-        };
+/// One resolved source: the path the caller named, the canonical path every
+/// sidecar and database operation uses, and the read-only connection holding
+/// the snapshot transaction.
+struct Source {
+    original: PathBuf,
+    connection: Connection,
+    wal_bytes: Option<u64>,
+    locked: bool,
+}
+
+impl Source {
+    fn open(source: &Path, immutable: bool) -> Result<Self> {
+        let text = source
+            .to_str()
+            .ok_or_else(|| Error::Invalid("source path is not valid UTF-8".into()))?;
+        // `readable_file` checks that the path is a regular file and returns
+        // the canonical path. Every later sidecar lookup uses this path.
+        let canonical = crate::readable_file(text)?;
+        let wal = wal_bytes(&canonical);
+        if immutable {
+            verify_immutable_contract(&canonical, wal)?;
+            let connection = crate::open_sealed(&canonical, BUSY_TIMEOUT)?;
+            connection.pragma_update(None, "query_only", "ON")?;
+            connection.pragma_update(None, "temp_store", "MEMORY")?;
+            return Ok(Self {
+                original: source.to_path_buf(),
+                connection,
+                wal_bytes: wal,
+                locked: false,
+            });
+        }
+        let connection =
+            crate::open_locked(&canonical, BUSY_TIMEOUT).map_err(source_unavailable)?;
+        connection.pragma_update(None, "query_only", "ON")?;
+        connection.pragma_update(None, "temp_store", "MEMORY")?;
+        // A deferred transaction begins a read snapshot on the first read.
+        // The probe forces SQLite to acquire the shared lock and, if a hot
+        // rollback journal is present, to report `SQLITE_READONLY_ROLLBACK`
+        // now instead of halfway through the copy.
+        connection.execute_batch("BEGIN DEFERRED")?;
+        connection
+            .query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(crate::read_only_failure)
+            .map_err(source_unavailable)?;
+        Ok(Self {
+            original: source.to_path_buf(),
+            connection,
+            wal_bytes: wal,
+            locked: true,
+        })
     }
-    match crate::open_locked(&file, BUSY_TIMEOUT) {
-        Ok(connection) => Ok(connection),
-        Err(Error::ReadOnlyUnavailable(detail)) => match wal {
-            Some(bytes) if bytes > 0 => Err(Error::ReadOnlyUnavailable(format!(
-                "{detail}; the source has a -wal sidecar of {bytes} bytes, and a \
-                 sealed open would omit committed frames. Checkpoint it with a \
-                 writable open, move the source to a writable directory, or copy \
-                 a consistent snapshot with SQLite's backup API or VACUUM INTO"
-            ))),
-            _ => crate::open_sealed(&file, BUSY_TIMEOUT),
-        },
-        Err(error) => Err(error),
+
+    fn finish(&self) -> Result<()> {
+        if self.locked {
+            self.connection.execute_batch("ROLLBACK")?;
+        }
+        Ok(())
     }
 }
 
-/// The directory holding the source has no write bit for anyone. This is the
-/// condition that makes SQLite's `mode=ro` snapshot fail even though the open
-/// itself succeeds; `immutable=1` is safe only when no WAL frame is pending.
-fn sealed_media(source: &Path) -> bool {
-    let directory = source.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::metadata(directory)
-        .map(|metadata| metadata.permissions().readonly())
-        .unwrap_or(false)
-}
-
-fn open_snapshot(path: &Path) -> Result<Connection> {
-    let connection = Connection::open_with_flags(
-        path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    connection.busy_timeout(BUSY_TIMEOUT)?;
-    Ok(connection)
-}
-
-/// Materialize one coherent view of the source, WAL included, with SQLite's
-/// own copy semantics. The source connection's busy timeout governs a live
-/// writer; the source is only read.
-pub(crate) fn snapshot_into(source: &Connection, path: &Path) -> Result<()> {
-    let path = path
-        .to_str()
-        .ok_or_else(|| Error::Invalid("snapshot path is not valid UTF-8".into()))?;
-    source.execute("VACUUM INTO ?1", [path])?;
+/// Refuse a destination that exists in any form, including a dangling symlink.
+/// The check is advisory; the no-clobber link is the authority if another
+/// process races us.
+fn refuse_existing_destination(destination: &Path) -> Result<()> {
+    if std::fs::symlink_metadata(destination).is_ok() {
+        return Err(Error::DestinationExists(display(destination)));
+    }
+    if destination.as_os_str().is_empty() {
+        return Err(Error::Invalid("destination must be a nonempty path".into()));
+    }
     Ok(())
 }
 
+fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut value = path.as_os_str().to_os_string();
+    value.push(suffix);
+    PathBuf::from(value)
+}
+
+/// The explicit immutable contract: the caller asserts that no writer exists
+/// now or ever. Even then a `-journal` or a nonempty `-wal` contradicts the
+/// assertion, so it is refused rather than silently read through `immutable=1`.
+fn verify_immutable_contract(source: &Path, wal: Option<u64>) -> Result<()> {
+    let journal = sidecar(source, "-journal");
+    if std::fs::symlink_metadata(&journal).is_ok() {
+        return Err(Error::HotJournal(format!(
+            "{} exists, so the source is not the checkpointed, writer-free file the \
+             immutable contract requires. Recover it with a writable open (or remove \
+             the journal after verifying the data), then retry. Generic migration \
+             never assumes immutability from permissions, symlinks or sidecar sizes.",
+            journal.display()
+        )));
+    }
+    if let Some(bytes) = wal {
+        if bytes > 0 {
+            return Err(Error::ReadOnlyUnavailable(format!(
+                "the source has a -wal sidecar of {bytes} bytes, and an immutable read \
+                 would omit committed frames. Checkpoint it with a writable open or \
+                 move the database and its sidecars to a writable directory and use \
+                 the default locked read."
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn source_unavailable(error: Error) -> Error {
+    match error {
+        Error::ReadOnlyUnavailable(detail) => Error::ReadOnlyUnavailable(format!(
+            "cannot take SQLite's shared read snapshot: {detail}. Move the database and \
+             its -wal/-shm/-journal sidecars to a writable directory and retry, checkpoint \
+             the source with a writable open first, or copy a consistent snapshot with \
+             SQLite's backup API. A migration never infers immutability from permission \
+             bits, a symlink's location or sidecar sizes; pass immutable=True only when \
+             you can guarantee that no process will ever write the source."
+        )),
+        other => other,
+    }
+}
+
+/// Flush the staging inode before its name becomes visible.
+fn sync_staging(path: &Path) -> Result<()> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)?
+        .sync_all()?;
+    Ok(())
+}
+
+/// Set the published file to what `open(..., 0666)` would have produced under
+/// the caller's umask, matching installed 2.5 instead of tempfile's private
+/// 0600.
+#[cfg(unix)]
+fn set_destination_mode(path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = 0o666 & !current_umask();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn set_destination_mode(_path: &Path) -> Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+pub(crate) fn current_umask() -> u32 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                line.strip_prefix("Umask:")
+                    .and_then(|value| u32::from_str_radix(value.trim(), 8).ok())
+            })
+        })
+        .unwrap_or(0o022)
+}
+
+/// Flush the directory entry after the no-clobber link. The destination is
+/// already complete and visible if this fails; the typed error says so and
+/// tells the caller not to delete or overwrite it blindly.
+fn sync_directory(destination: &Path, directory: &Path) -> Result<()> {
+    match std::fs::File::open(directory).and_then(|handle| handle.sync_all()) {
+        Ok(()) => Ok(()),
+        Err(error) => Err(Error::PublishedNotDurable(format!(
+            "destination {} was published and is complete, but syncing its directory {} \
+             failed: {error}. The name may not survive a crash. Do not remove or overwrite \
+             the destination blindly: verify it with a writable open or integrity_check, \
+             then retry the durability step.",
+            display(destination),
+            display(directory)
+        ))),
+    }
+}
+
 fn inspect(
-    copy: &Connection,
+    connection: &Connection,
     source: &Path,
     destination: Option<&Path>,
     dry_run: bool,
+    wal_bytes: Option<u64>,
 ) -> Result<MigrationReport> {
-    let names = table_names(copy)?;
+    let names = table_names(connection)?;
     let legacy = legacy_tables(&names);
     if legacy.is_empty() {
         return Err(Error::LegacySchema(format!(
@@ -286,13 +515,26 @@ fn inspect(
             display(source)
         )));
     }
+    // `beaver_dicts` and `beaver_lists` are the 1.x anchors: every genuine
+    // archive has them and 2.5's migrator reads them unconditionally. A file
+    // with only some legacy tables is a partial archive; refusing it with a
+    // typed error is unambiguous, unlike 2.5's raw `no such table` failure.
+    for required in ["beaver_dicts", "beaver_lists"] {
+        if !names.contains(required) {
+            return Err(Error::UnsupportedSchema(format!(
+                "Database {} has legacy 1.x tables but is missing {required}; a complete \
+                 1.x archive always has it. Refusing to migrate a partial archive.",
+                display(source)
+            )));
+        }
+    }
     let modern = modern_tables(&names);
     let mut report = MigrationReport {
         source: display(source),
         destination: destination.map(display),
-        legacy_version: legacy_version(copy, &names)?,
+        legacy_version: legacy_version(connection)?,
         dry_run,
-        wal_bytes: wal_bytes(source),
+        wal_bytes,
         dicts: BTreeMap::new(),
         lists: BTreeMap::new(),
         documents: BTreeMap::new(),
@@ -303,23 +545,23 @@ fn inspect(
         split_brain: !modern.is_empty(),
         modern: BTreeMap::new(),
     };
-    validate_legacy_shape(copy, &names)?;
+    validate_legacy_shape(connection, &names)?;
     if !modern.is_empty() {
-        report.modern = modern_side(copy, &modern)?;
+        report.modern = modern_side(connection, &modern)?;
     }
 
     if names.contains("beaver_dicts") {
-        for (name, count) in grouped_counts(copy, "beaver_dicts", "dict_name", true)? {
+        for (name, count) in grouped_counts(connection, "beaver_dicts", "dict_name", true)? {
             report.dicts.insert(name, count);
         }
     }
     if names.contains("beaver_lists") {
-        for (name, count) in grouped_counts(copy, "beaver_lists", "list_name", false)? {
+        for (name, count) in grouped_counts(connection, "beaver_lists", "list_name", false)? {
             report.lists.insert(name, count);
         }
     }
     if names.contains("beaver_collections") {
-        for (name, docs, vectors) in collection_counts(copy)? {
+        for (name, docs, vectors) in collection_counts(connection)? {
             if docs > 0 {
                 report.documents.insert(name.clone(), docs);
             }
@@ -330,7 +572,7 @@ fn inspect(
     }
     for (legacy_table, _, _) in STRAIGHT_COPY {
         if names.contains(legacy_table) {
-            let count = count(copy, legacy_table)?;
+            let count = count(connection, legacy_table)?;
             if count > 0 {
                 report.copied.insert(legacy_table.to_string(), count);
             }
@@ -343,7 +585,7 @@ fn inspect(
     }
     for (table, why) in DROPPED {
         if names.contains(table) {
-            let count = count(copy, table)?;
+            let count = count(connection, table)?;
             report
                 .dropped
                 .insert(table.to_string(), format!("{why} ({count} rows)"));
@@ -352,11 +594,7 @@ fn inspect(
     Ok(report)
 }
 
-fn split_brain_error(
-    source: &Path,
-    legacy: &[String],
-    report: &MigrationReport,
-) -> Error {
+fn split_brain_error(source: &Path, legacy: &[String], report: &MigrationReport) -> Error {
     let modern: Vec<String> = report.modern.keys().cloned().collect();
     Error::LegacySchema(format!(
         "Database {} is SPLIT-BRAIN: it holds both a beaver 1.x dataset and a \
@@ -418,7 +656,10 @@ fn grouped_counts(
     );
     let mut statement = connection.prepare(&sql)?;
     let rows = statement.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?.max(0) as u64))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, i64>(1)?.max(0) as u64,
+        ))
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
@@ -438,13 +679,7 @@ fn collection_counts(connection: &Connection) -> Result<Vec<(String, u64, u64)>>
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-pub(crate) fn legacy_version(
-    connection: &Connection,
-    names: &BTreeSet<String>,
-) -> Result<String> {
-    if !names.contains("beaver_dicts") {
-        return Ok("unknown".into());
-    }
+pub(crate) fn legacy_version(connection: &Connection) -> Result<String> {
     let value: Option<String> = connection
         .query_row(
             "SELECT value FROM beaver_dicts \
@@ -477,7 +712,10 @@ fn modern_side(
             Err(_) => continue,
         };
         let rows = statement.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?.max(0) as u64))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?.max(0) as u64,
+            ))
         });
         let Ok(rows) = rows else { continue };
         let mut stores = BTreeMap::new();
@@ -508,11 +746,14 @@ fn modern_side(
 
 /// Create the 2.5 schema in `path` and copy every supported row. The database
 /// is written in one transaction; any error rolls it back and the private
-/// staging file is discarded by its owner.
+/// staging file is discarded by its owner. `on_batch` is a test seam that runs
+/// after each committed batch; production passes a no-op.
 pub(crate) fn copy_into(
     source: &Connection,
     path: &Path,
     report: MigrationReport,
+    cancel: &Cancellation,
+    on_batch: &mut dyn FnMut(),
 ) -> Result<()> {
     let mut output = Connection::open(path)?;
     output.busy_timeout(BUSY_TIMEOUT)?;
@@ -525,15 +766,16 @@ pub(crate) fn copy_into(
     {
         let transaction = output.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if table_exists(source, "beaver_dicts")? {
-            copy_dicts(source, &transaction)?;
+            copy_dicts(source, &transaction, cancel, on_batch)?;
         }
         if table_exists(source, "beaver_lists")? {
-            copy_lists(source, &transaction)?;
+            copy_lists(source, &transaction, cancel, on_batch)?;
         }
-        copy_straight(source, &transaction, &report)?;
+        copy_straight(source, &transaction, &report, cancel, on_batch)?;
         if table_exists(source, "beaver_collections")? {
-            copy_collections(source, &transaction)?;
+            copy_collections(source, &transaction, cancel, on_batch)?;
         }
+        check_cancel(cancel)?;
         transaction.pragma_update(None, "user_version", 1)?;
         transaction.commit()?;
     }
@@ -672,13 +914,19 @@ CREATE TABLE __beaver_lsh_index__ (
 CREATE INDEX idx_lsh_lookup ON __beaver_lsh_index__ (collection, bucket_id);
 "#;
 
-fn copy_dicts(source: &Connection, output: &rusqlite::Transaction<'_>) -> Result<()> {
+fn copy_dicts(
+    source: &Connection,
+    output: &rusqlite::Transaction<'_>,
+    cancel: &Cancellation,
+    on_batch: &mut dyn FnMut(),
+) -> Result<()> {
     let mut read = source.prepare(
         "SELECT dict_name, key, value, expires_at FROM beaver_dicts \
          WHERE dict_name != '__metadata__'",
     )?;
     let mut rows = read.query([])?;
     loop {
+        check_cancel(cancel)?;
         let mut batch = Vec::with_capacity(BATCH);
         while batch.len() < BATCH {
             let Some(row) = rows.next()? else { break };
@@ -699,34 +947,55 @@ fn copy_dicts(source: &Connection, output: &rusqlite::Transaction<'_>) -> Result
         for row in batch {
             insert.execute(rusqlite::params![row.0, row.1, row.2, row.3])?;
         }
+        drop(insert);
+        on_batch();
+        std::thread::yield_now();
+        pace();
     }
     Ok(())
 }
 
-fn copy_lists(source: &Connection, output: &rusqlite::Transaction<'_>) -> Result<()> {
+fn copy_lists(
+    source: &Connection,
+    output: &rusqlite::Transaction<'_>,
+    cancel: &Cancellation,
+    on_batch: &mut dyn FnMut(),
+) -> Result<()> {
     let names: Vec<String> = {
-        let mut statement = source.prepare(
-            "SELECT DISTINCT list_name FROM beaver_lists ORDER BY list_name",
-        )?;
+        let mut statement =
+            source.prepare("SELECT DISTINCT list_name FROM beaver_lists ORDER BY list_name")?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
     for name in names {
-        let values: Vec<String> = {
-            let mut statement = source
-                .prepare("SELECT item_value FROM beaver_lists WHERE list_name = ?1 ORDER BY item_order")?;
-            let rows = statement.query_map([name.as_str()], |row| row.get::<_, String>(0))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        };
+        let mut read = source.prepare(
+            "SELECT item_value FROM beaver_lists WHERE list_name = ?1 ORDER BY item_order",
+        )?;
+        let mut rows = read.query([name.as_str()])?;
         let mut insert = output.prepare(
             "INSERT INTO __beaver_lists__ (list_name, item_order, item_value) \
              VALUES (?1, ?2, ?3)",
         )?;
         let mut previous: Option<String> = None;
-        for value in values {
-            let key = crate::fracdex::between(previous.as_deref(), None)?;
-            insert.execute(rusqlite::params![name, key, value])?;
-            previous = Some(key);
+        loop {
+            check_cancel(cancel)?;
+            let mut batch: Vec<(String, String)> = Vec::with_capacity(BATCH);
+            while batch.len() < BATCH {
+                let Some(row) = rows.next()? else { break };
+                let value: String = row.get(0)?;
+                let key = crate::fracdex::between(previous.as_deref(), None)?;
+                previous = Some(key.clone());
+                batch.push((key, value));
+            }
+            if batch.is_empty() {
+                break;
+            }
+            for (key, value) in batch {
+                insert.execute(rusqlite::params![name, key, value])?;
+            }
+            on_batch();
+            std::thread::yield_now();
+            pace();
         }
     }
     Ok(())
@@ -736,6 +1005,8 @@ fn copy_straight(
     source: &Connection,
     output: &rusqlite::Transaction<'_>,
     report: &MigrationReport,
+    cancel: &Cancellation,
+    on_batch: &mut dyn FnMut(),
 ) -> Result<()> {
     for (legacy, modern, columns) in STRAIGHT_COPY {
         if !report.copied.contains_key(legacy) {
@@ -747,13 +1018,12 @@ fn copy_straight(
             .collect::<Vec<_>>()
             .join(", ");
         let select = format!("SELECT {column_list} FROM {legacy}");
-        let insert = format!(
-            "INSERT INTO {modern} ({column_list}) VALUES ({placeholders})"
-        );
+        let insert = format!("INSERT INTO {modern} ({column_list}) VALUES ({placeholders})");
         let mut read = source.prepare(&select)?;
         let mut rows = read.query([])?;
         let mut write = output.prepare(&insert)?;
         loop {
+            check_cancel(cancel)?;
             let mut batch = Vec::with_capacity(BATCH);
             while batch.len() < BATCH {
                 let Some(row) = rows.next()? else { break };
@@ -769,6 +1039,9 @@ fn copy_straight(
             for values in batch {
                 write.execute(rusqlite::params_from_iter(values))?;
             }
+            on_batch();
+            std::thread::yield_now();
+            pace();
         }
     }
     Ok(())
@@ -777,13 +1050,15 @@ fn copy_straight(
 fn copy_collections(
     source: &Connection,
     output: &rusqlite::Transaction<'_>,
+    cancel: &Cancellation,
+    on_batch: &mut dyn FnMut(),
 ) -> Result<()> {
     let fuzzy = fuzzy_collections(source)?;
-    let mut read = source.prepare(
-        "SELECT collection, item_id, metadata, item_vector FROM beaver_collections",
-    )?;
+    let mut read = source
+        .prepare("SELECT collection, item_id, metadata, item_vector FROM beaver_collections")?;
     let mut rows = read.query([])?;
     loop {
+        check_cancel(cancel)?;
         let mut batch = Vec::with_capacity(BATCH);
         while batch.len() < BATCH {
             let Some(row) = rows.next()? else { break };
@@ -807,8 +1082,7 @@ fn copy_collections(
                 if let Ok(body) = serde_json::from_str::<Json>(text) {
                     let mut flat = Vec::new();
                     flatten(&body, "", &mut flat);
-                    for (path, content) in
-                        flat.iter().filter(|(_, value)| !value.trim().is_empty())
+                    for (path, content) in flat.iter().filter(|(_, value)| !value.trim().is_empty())
                     {
                         fts.push((
                             collection.clone(),
@@ -826,11 +1100,7 @@ fn copy_collections(
                             .join(" ")
                             .to_lowercase();
                         for trigram in trigrams_of(&full) {
-                            trigrams.insert((
-                                collection.clone(),
-                                item_id.clone(),
-                                trigram,
-                            ));
+                            trigrams.insert((collection.clone(), item_id.clone(), trigram));
                         }
                     }
                 }
@@ -875,6 +1145,9 @@ fn copy_collections(
                 insert.execute(rusqlite::params![row.0, row.1, row.2, row.3])?;
             }
         }
+        on_batch();
+        std::thread::yield_now();
+        pace();
     }
     Ok(())
 }
@@ -907,7 +1180,10 @@ fn validate_legacy_shape(connection: &Connection, names: &BTreeSet<String>) -> R
             "beaver_dicts",
             &["dict_name", "key", "value", "expires_at"][..],
         ),
-        ("beaver_lists", &["list_name", "item_order", "item_value"][..]),
+        (
+            "beaver_lists",
+            &["list_name", "item_order", "item_value"][..],
+        ),
         (
             "beaver_collections",
             &["collection", "item_id", "item_vector", "metadata"][..],
@@ -986,9 +1262,7 @@ pub(crate) fn trigrams_of(text: &str) -> BTreeSet<String> {
 }
 
 pub(crate) fn wal_bytes(source: &Path) -> Option<u64> {
-    let mut path = source.as_os_str().to_os_string();
-    path.push("-wal");
-    std::fs::metadata(PathBuf::from(path))
+    std::fs::metadata(sidecar(source, "-wal"))
         .ok()
         .map(|metadata| metadata.len())
 }
