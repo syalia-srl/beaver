@@ -47,7 +47,7 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The union gate pins 9,925/9,925 executable lines and 1,498/1,498 branch
+The union gate pins 9,935/9,935 executable lines and 1,502/1,502 branch
 outcomes across all shared modules, the vector graph and its schema, the sketch
 value, manager and schema, the lock manager and schema, the channel manager and
 schema and the events manager included. The pin is the measured union of the
