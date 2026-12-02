@@ -34,7 +34,7 @@ async def read(path: str, secret: str) -> dict:
         values = {
             "theme": await db.dict("settings").get("theme"),
             "list": [value async for value in db.list("events")],
-            "log": [item.data async for item in db.log("audit").range()],
+            "log": [item.data for item in await db.log("audit").range()],
             "blob": list(await db.blob("media").get("k1")),
             "vector": list((await db.vectors("chunks").get("item-1")).vector),
             "match": [
