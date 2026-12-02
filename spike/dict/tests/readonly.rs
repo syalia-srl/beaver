@@ -486,7 +486,11 @@ async fn a_missing_file_is_not_found_and_memory_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("loop.db");
         std::fs::write(&path, b"not a database").unwrap();
-        std::os::unix::fs::symlink("loop.db-wal", dir.path().join("loop.db-wal")).unwrap();
+        std::os::unix::fs::symlink(
+            "loop.db-journal",
+            dir.path().join("loop.db-journal"),
+        )
+        .unwrap();
         let error = Database::open_read_only(path.to_string_lossy().into_owned())
             .await
             .err()
@@ -571,10 +575,11 @@ async fn a_hot_journal_is_typed_and_the_file_is_unchanged() {
     // alone must not turn a readable file into a refusal.
     std::fs::remove_file(format!("{}-journal", path.display())).unwrap();
     std::fs::write(format!("{}-journal", path.display()), b"").unwrap();
+    let empty_journal = data_snapshot(dir.path());
     let db = Database::open_read_only(text).await.unwrap();
     assert_eq!(db.dict("sealed").get("first").await.unwrap(), json!(1));
     drop(db);
-    assert_eq!(data_snapshot(dir.path()), before);
+    assert_eq!(data_snapshot(dir.path()), empty_journal);
 }
 
 #[tokio::test]
