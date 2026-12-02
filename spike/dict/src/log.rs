@@ -580,6 +580,9 @@ impl Log {
     }
 
     /// Apply host-decoded entries atomically. Raw data stays byte-for-byte.
+    /// 2.5 reached the decorated `clear` and `log` per item, so a successful
+    /// import publishes `clear` on overwrite and one `log` per entry. The
+    /// payload uses the stored JSON value, never the manager's value model.
     pub async fn load_raw(
         &self,
         strategy: LoadStrategy,
@@ -592,7 +595,21 @@ impl Log {
             };
         }
         self.ensure_declared().await?;
-        self.operate(true, move |c, name, flag| {
+        let topic = self.topic();
+        let mut notices = Vec::new();
+        if topic.active() {
+            if strategy == LoadStrategy::Overwrite {
+                notices.extend(topic.event("clear", json!({})));
+            }
+            for (_, data) in &entries {
+                // A raw entry that is not JSON has no faithful payload, as in
+                // `append_raw`; the row is still stored.
+                if let Ok(value) = crate::parse_json(data) {
+                    notices.extend(topic.event("log", json!({"data": value})));
+                }
+            }
+        }
+        self.operate_notify(notices, move |c, name, flag| {
             if strategy == LoadStrategy::Overwrite {
                 clear_rows(c, name)?;
             }

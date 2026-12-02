@@ -385,8 +385,19 @@ impl Queue {
     }
 
     /// Apply host-decoded entries atomically. Input timestamps are discarded.
+    /// 2.5's `clear` carried no event and each item reached the decorated
+    /// `put`, so an import publishes one `put` per entry and nothing on
+    /// overwrite. All rows stay in this transaction.
     pub async fn load_raw(&self, strategy: LoadStrategy, items: Vec<(f64, String)>) -> Result<()> {
-        self.operate(true, move |c, name, flag| {
+        let topic = self.topic();
+        let notices = if topic.active() {
+            (0..items.len())
+                .filter_map(|_| topic.event("put", json!({})))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.operate_notify(notices, move |c, name, flag| {
             if strategy == LoadStrategy::Overwrite {
                 clear(c, name)?;
             }

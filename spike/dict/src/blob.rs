@@ -298,15 +298,45 @@ impl Blob {
     }
 
     /// Apply host-decoded entries atomically, keeping insertion order.
+    /// 2.5 reached the decorated `clear` and `put` per item, so a successful
+    /// import publishes `clear` on overwrite and one `put` per entry, all in
+    /// this transaction.
     pub async fn load_raw(
         &self,
         strategy: LoadStrategy,
         items: Vec<(String, Vec<u8>, Option<String>)>,
     ) -> Result<()> {
-        self.operate(true, move |c, name, flag| {
+        let topic = self.topic();
+        let mut notices = Vec::new();
+        if topic.active() {
+            if strategy == LoadStrategy::Overwrite {
+                notices.extend(topic.event("clear", json!({})));
+            }
+            for (key, _, _) in &items {
+                notices.extend(topic.event("put", json!({"key": key})));
+            }
+        }
+        self.operate_notify(notices, move |c, name, flag| {
             if strategy == LoadStrategy::Overwrite {
                 clear(c, name)?;
             }
+            for (key, data, metadata) in items {
+                check_cancel(flag)?;
+                insert(c, name, &key, &data, metadata.as_deref())?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Apply buffered writes atomically without automatic events. 2.5's
+    /// `.batched()` scope used `executemany` directly, so it is the raw batch
+    /// path and must stay silent even though `load_raw` now emits.
+    pub async fn write_batch_raw(
+        &self,
+        items: Vec<(String, Vec<u8>, Option<String>)>,
+    ) -> Result<()> {
+        self.operate(true, move |c, name, flag| {
             for (key, data, metadata) in items {
                 check_cancel(flag)?;
                 insert(c, name, &key, &data, metadata.as_deref())?;

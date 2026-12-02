@@ -320,13 +320,23 @@ impl Docs {
     }
 
     /// Apply host-decoded `(id, body)` pairs atomically. Body text must be one
-    /// JSON value and is stored verbatim.
+    /// JSON value and is stored verbatim. 2.5 reached the decorated `index`
+    /// per item; its `clear` carried no event, so an overwrite publishes only
+    /// the per-item `index` rows.
     pub async fn load_raw(
         &self,
         strategy: LoadStrategy,
         items: Vec<(String, String)>,
     ) -> Result<()> {
-        self.operate(true, move |c, name, flag| {
+        let topic = self.topic();
+        let notices = if topic.active() {
+            (0..items.len())
+                .filter_map(|_| topic.event("index", json!({})))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.operate_notify(notices, move |c, name, flag| {
             if strategy == LoadStrategy::Overwrite {
                 clear(c, name)?;
             }

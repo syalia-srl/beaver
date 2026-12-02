@@ -202,6 +202,33 @@ impl Dictionary {
         self.owner.operate_notifying(wake, operation).await
     }
 
+    /// One streaming write whose events are built per item inside the same
+    /// transaction. `load` cannot know the whole notice list up front without
+    /// buffering the input, so it receives the topic instead.
+    pub(crate) async fn operate_with_topic<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(
+            &Connection,
+            &str,
+            Option<&Credential>,
+            &AtomicBool,
+            &events::Topic,
+        ) -> Result<T>
+        + Send
+        + 'static,
+    ) -> Result<T> {
+        validate_namespace(&self.name)?;
+        let topic = events::topic(&self.owner.database(), "dict", &self.name);
+        let wake = topic.active();
+        let name = self.name.clone();
+        let credential = self.credential.clone();
+        let operation = move |c: &Connection, flag: &AtomicBool| {
+            Credential::authorize(c, &name, credential.as_deref())?;
+            operation(c, &name, credential.as_deref(), flag, &topic)
+        };
+        self.owner.operate_notifying(wake, operation).await
+    }
+
     pub async fn set(&self, key: &str, value: Value, ttl: Option<f64>) -> Result<()> {
         let key = key.to_owned();
         let topic = events::topic(&self.owner.database(), "dict", &self.name);

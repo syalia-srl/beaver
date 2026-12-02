@@ -368,22 +368,31 @@ impl List {
     }
 
     /// Stream a dump through one write scope. Invalid input rolls back the entire load.
+    /// 2.5 called the decorated `clear` and `push` per item, so a successful
+    /// overwrite publishes `clear` then one `push` per entry, all in this
+    /// transaction; a rejected load publishes none.
     pub async fn load<R: BufRead + Send + 'static>(
         &self,
         format: Format,
         strategy: LoadStrategy,
         input: R,
     ) -> Result<()> {
-        self.operate(true, move |c, name, flag| {
-            if strategy == LoadStrategy::Overwrite {
-                clear(c, name)?;
-            }
-            let mut append = EndWriter::new(c, name, true)?;
-            read_items(format, input, flag, |ListJsonValue(value)| {
-                append.write(value, flag)
+        let topic = self.topic();
+        let wake = topic.active();
+        let name = self.name.clone();
+        self.owner
+            .operate_notifying(wake, move |c, flag| {
+                if strategy == LoadStrategy::Overwrite {
+                    clear(c, &name)?;
+                    events::write(c, topic.event("clear", json!({})).as_ref())?;
+                }
+                let mut append = EndWriter::new(c, &name, true)?;
+                read_items(format, input, flag, |ListJsonValue(value)| {
+                    append.write(value, flag)?;
+                    events::write(c, topic.event("push", json!({})).as_ref())
+                })
             })
-        })
-        .await
+            .await
     }
 }
 
