@@ -28,6 +28,7 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 | `spike/dict/tests/test_auto_events.py` | Wheel-boundary fault injection: an event-only trigger failure commits the mutation without the row, a partial multi-event sequence keeps the events that wrote, an explicit emit error propagates, a `RAISE(ROLLBACK)` fault is not reported as success, and an explicit transaction commits or rolls back the pair. |
 | `spike/dict/tests/test_auto_events_typed.py` | The #85 handoff: a typed manager's automatic event carries raw metadata on the untyped manager bus, while `db.events(name, model=...)` keeps typed validation. |
 | `spike/dict/benchmarks/auto_events_cold_compare.py` | Alternates parent and head wheels over three cold-path 256 KiB runs, hashes both wheels, the fixed payload and every JSONL output, and records per-case medians. |
+| `spike/dict/benchmarks/list_migration_cost.py` | Builds one synthetic 1.x archive per size and runs the parent and head release wheels in separate interpreters. Records wall time, peak RSS, destination bytes, copied key bytes and longest key, the ordered-value digest and the unchanged source hash. |
 | `mutation_test.py` | Copies the tree, proves the clean page check passes, then deletes `AsyncBeaverBase.on`, adds a base method, changes a signature and shifts every `dicts.py` line by one. Each must fail. The working tree is never edited. |
 | `run_evidence.sh` | Re-runs every lane and writes sanitized files to `evidence/`. `set -euo pipefail`; measures the loaded FastAPI/Starlette pair against `uv.lock`, validates the export JSON and its exit code, and appends each cargo summary through `cargo_summary.py`. The evidence lane sets `SKIP_EVIDENCE_PAGE_CHECK=1` because it regenerates the evidence before the docs commit that quotes it. |
 
@@ -50,8 +51,8 @@ records before export and the exact union total guards the rows.
 `cargo test --release --locked --lib` runs one library harness. `cargo test
 --release --locked --tests -- --test-threads=1` selects every target whose
 manifest sets `test = true`, and that includes the library target: its result
-line comes first and its 482 tests are part of the 669 total. The committed
-summary therefore reads `22 suites (1 library + 21 integration), 669 passed, 0
+line comes first and its 483 tests are part of the 671 total. The committed
+summary therefore reads `22 suites (1 library + 21 integration), 671 passed, 0
 failed, 26 ignored`; the 1 suite is the library harness, not an integration
 suite. `cargo_summary.py --self-test` proves the checker rejects a hand-edited
 final total, a second appended summary, a missing summary and a removed suite
@@ -104,6 +105,11 @@ FastAPI/Starlette overlay, and runs `plans/contract/run_evidence.sh` end to
 end. `benchmark=true` adds the alternating 256 KiB parent/head lane. The
 benchmark parent defaults to `a2ecd14` and can be overridden with
 `parent_sha`.
+
+`lanes=migration` rebuilds the parent commit and the head wheel and runs
+`spike/dict/benchmarks/list_migration_cost.py` at 1k/8k/30k/60k parent and
+1k/8k/30k/60k/120k head; it uploads `list_migration_cost.json`,
+`list_migration_cost.md` and the wheel provenance.
 
 `make contract-check` runs the cargo-summary self-test, the row/count check
 (including the visible Rust suite summaries, the shared-core pin and source

@@ -135,6 +135,109 @@ const MODERN_STORES: [(&str, &str, &str); 4] = [
 const BATCH: usize = 500;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Compact, order-preserving base-62 keys for a copied list of known length.
+///
+/// A 1.x list has no 2.5 key to preserve, only an order. Chaining
+/// `fracdex::between(previous, None)` extends the previous key on every row,
+/// so the copied key bytes grow quadratically: 83,834 bytes for 1,000 rows and
+/// 75,015,000 for 30,000 in the parent-wheel measurement. Knowing `n` up front
+/// lets the copy write a compact run instead:
+///
+/// ```text
+/// row i -> base62(2 * 62^(w-1) + 1 + 2*i), left-padded with '0' to w
+/// ```
+///
+/// where `w` is the smallest width with `29 * 62^(w-1) >= n`. The keys are
+/// still plain base-62 fractional keys: no marker, column or version changes,
+/// and both released readers order them with `ORDER BY item_order`. The shape
+/// is chosen for later writes through either released engine:
+///
+/// - every key has the same width, so no key is a prefix of another and every
+///   adjacent pair has room for an `insert`;
+/// - the even values stay free for inserts between neighbours;
+/// - the first key's leading digit is `2`, so the released Python
+///   `key_between(None, first)` returns a proper predecessor;
+/// - no key ends in `0`, so a released `key_between(left, right)` never lands
+///   on the adjacent-carry form `X...0` that its midpoint routine cannot go
+///   below;
+/// - the last key's leading digit stays below `z`, so a released `push` still
+///   finds a key above it.
+///
+/// `compact_list_keys_are_short_ordered_and_insertable` checks the predecessor,
+/// the successor and every adjacent pair at each width boundary.
+///
+/// Stored key bytes are `n * w` and the key work is `O(n * w)`, never
+/// quadratic. The iterator holds only its cursor, so the copy stays streaming.
+pub(crate) mod list_keys {
+    const DIGITS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    const BASE: u128 = 62;
+    /// Keys per leading digit, leaving the top of each width free.
+    const HEADROOM: u128 = 29;
+
+    fn capacity(width: usize) -> u128 {
+        HEADROOM * BASE.pow((width - 1) as u32)
+    }
+
+    /// The smallest fixed width that holds `count` keys, or 0 for empty.
+    pub(crate) fn width(count: u64) -> usize {
+        if count == 0 {
+            return 0;
+        }
+        let mut width = 2;
+        while capacity(width) < u128::from(count) {
+            width += 1;
+        }
+        width
+    }
+
+    /// Stream the keys for `count` rows in list order.
+    pub(crate) struct CompactKeys {
+        width: usize,
+        value: u128,
+        remaining: u64,
+    }
+
+    impl CompactKeys {
+        pub(crate) fn new(count: u64) -> Self {
+            let width = width(count);
+            let value = if count == 0 {
+                0
+            } else {
+                2 * BASE.pow((width - 1) as u32) + 1
+            };
+            Self {
+                width,
+                value,
+                remaining: count,
+            }
+        }
+    }
+
+    impl Iterator for CompactKeys {
+        type Item = String;
+
+        fn next(&mut self) -> Option<String> {
+            if self.remaining == 0 {
+                return None;
+            }
+            self.remaining -= 1;
+            let key = encode(self.value, self.width);
+            self.value += 2;
+            Some(key)
+        }
+    }
+
+    fn encode(mut value: u128, width: usize) -> String {
+        let mut digits = vec![b'0'; width];
+        for slot in digits.iter_mut().rev() {
+            *slot = DIGITS[(value % BASE) as usize];
+            value /= BASE;
+        }
+        debug_assert_eq!(value, 0, "key does not fit the planned width");
+        String::from_utf8(digits).expect("base-62 digits are ASCII")
+    }
+}
+
 /// A cooperative cancellation flag shared with the caller.
 ///
 /// The native copy checks it at every batch boundary and immediately before the
@@ -969,6 +1072,16 @@ fn copy_lists(
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
     for name in names {
+        // The source is held in one read transaction, so this count and the
+        // row stream below describe the same committed snapshot.
+        let count: i64 = source.query_row(
+            "SELECT count(*) FROM beaver_lists WHERE list_name = ?1",
+            [name.as_str()],
+            |row| row.get(0),
+        )?;
+        let count = u64::try_from(count)
+            .map_err(|_| Error::Invalid("legacy list row count is negative".into()))?;
+        let mut keys = list_keys::CompactKeys::new(count);
         let mut read = source.prepare(
             "SELECT item_value FROM beaver_lists WHERE list_name = ?1 ORDER BY item_order",
         )?;
@@ -977,22 +1090,24 @@ fn copy_lists(
             "INSERT INTO __beaver_lists__ (list_name, item_order, item_value) \
              VALUES (?1, ?2, ?3)",
         )?;
-        let mut previous: Option<String> = None;
         loop {
             check_cancel(cancel)?;
             let mut batch: Vec<(String, String)> = Vec::with_capacity(BATCH);
             while batch.len() < BATCH {
                 let Some(row) = rows.next()? else { break };
                 let value: String = row.get(0)?;
-                let key = crate::fracdex::between(previous.as_deref(), None)?;
-                previous = Some(key.clone());
+                // `count` and the stream share one snapshot, so the iterator
+                // cannot run dry before the rows do.
+                let key = keys
+                    .next()
+                    .ok_or_else(|| Error::Invalid("legacy list count changed".into()))?;
                 batch.push((key, value));
             }
             if batch.is_empty() {
                 break;
             }
             for (key, value) in batch {
-                insert.execute(rusqlite::params![name, key, value])?;
+                insert.execute(rusqlite::params![&name, key, value])?;
             }
             on_batch();
             std::thread::yield_now();

@@ -1278,3 +1278,48 @@ fn migrates_a_source_without_a_trigram_table() {
         .unwrap();
     assert_eq!(trigrams, 0);
 }
+
+#[test]
+fn compact_list_keys_are_short_ordered_and_insertable() {
+    use crate::fracdex::between;
+    use crate::migrate::list_keys::{CompactKeys, width};
+
+    assert_eq!(width(0), 0);
+    assert_eq!(width(1), 2);
+    assert_eq!(width(1_798), 2);
+    assert_eq!(width(1_799), 3);
+    assert_eq!(width(111_476), 3);
+    assert_eq!(width(111_477), 4);
+
+    assert_eq!(CompactKeys::new(0).count(), 0);
+    assert_eq!(CompactKeys::new(3).collect::<Vec<_>>(), ["21", "23", "25"]);
+    assert_eq!(CompactKeys::new(30_000).next().as_deref(), Some("201"));
+
+    for count in [1, 2, 61, 62, 1_798, 1_799, 5_001, 30_000] {
+        let keys: Vec<String> = CompactKeys::new(count).collect();
+        assert_eq!(keys.len(), count as usize);
+        let width = width(count);
+        assert!(keys.iter().all(|key| key.len() == width), "{count}");
+        assert!(keys.windows(2).all(|pair| pair[0] < pair[1]), "{count}");
+        assert!(keys[0].as_bytes()[0] >= b'2', "{count}");
+        assert!(
+            keys.iter().all(|key| key.as_bytes()[width - 1] != b'0'),
+            "{count}"
+        );
+        let predecessor = between(None, Some(keys[0].as_str())).unwrap();
+        assert!(predecessor < keys[0], "{count}");
+        let successor = between(keys.last().map(String::as_str), None).unwrap();
+        assert!(
+            successor.as_str() > keys.last().unwrap().as_str(),
+            "{count}"
+        );
+        for pair in keys.windows(2) {
+            let middle = between(Some(pair[0].as_str()), Some(pair[1].as_str())).unwrap();
+            assert!(pair[0] < middle && middle < pair[1], "{count}: {pair:?}");
+        }
+        assert_eq!(
+            keys.iter().map(String::len).sum::<usize>(),
+            count as usize * width
+        );
+    }
+}
