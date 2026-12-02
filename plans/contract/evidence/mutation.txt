@@ -19,10 +19,10 @@ duplicate displayed evidence ID: exit 1
 ["duplicate displayed evidence IDs: ['B3-E01']"]
 restored visible table: exit 0
 stale Rust library summary: exit 1
-['B3-E05 does not display \'449 passed, 1 ignored\': \'d data-label="Command"><code>cargo test --release --locked --lib</code></td><td data-label="Result"><span class="tag e">E</span> 389 passed, 1 ignored</td></tr>\'']
+['B3-E05 does not display \'482 passed, 1 ignored\': \'d data-label="Command"><code>cargo test --release --locked --lib</code></td><td data-label="Result"><span class="tag e">E</span> 389 passed, 1 ignored</td></tr>\'']
 drifted C14 count: rebuild exit 1
 ['page rebuild mismatch at line 150: page=\'<div class="callout ok"><div class="ct">Third review: the five blockers and three minors</div><p><strong>B1</strong> <code>run_evidence.sh</code> deletes and re\' rebuilt=\'<div class="callout ok"><div class="ct">Third review: the five blockers and three minors</div><p><strong>B1</strong> <code>run_evidence.sh</code> deletes and re\'']
 stale shared-core line pin: exit 1
-["page does not display the shared-core pin '9,923/9,923 lines and 1,496/1,496 branches'"]
+["page does not display the shared-core pin '9,925/9,925 lines and 1,498/1,498 branches'"]
 restored evidence and page: exit 0/0
 mutation self-test passed: clean=0, delete!=0, restore=0, add!=0, signature!=0, shift!=0, visible!=0, total!=0, duplicate-evidence!=0, stale-summary!=0, c14-rebuild!=0, stale-pin!=0, final=0

@@ -1,15 +1,14 @@
 beaver shared core: native + Node WASM union gate
-head: e783810681dc8ca50bc9048d26bd74f0c0cb4b55
-run: 46889580291
-job: 143489700377
-run_url: https://github.com/syalia-srl/beaver/actions/runs/46889580291
-job_url: https://github.com/syalia-srl/beaver/actions/runs/46889580291/job/143489700377
-measured_at: 2026-12-02T13:21:05Z
-final_head: e783810681dc8ca50bc9048d26bd74f0c0cb4b55
+head: 106a8f11e7ca155d4133f28d4c4a7e9c8181787e
+run: 46927428667
+job: coverage
+run_url: https://github.com/syalia-srl/beaver/actions/runs/46927428667
+measured_at: 2026-12-02T16:43:46Z
+final_head: 106a8f11e7ca155d4133f28d4c4a7e9c8181787e
 modules: 33
 pin: 9925/9925 lines, 1498/1498 branches
 native lane: 9889/9892 lines, 1494/1496 branches
-wasm-probe lane: 4708/9504 lines, 514/1424 branches
+wasm-probe lane: 4717/9504 lines, 517/1424 branches
 combined: 9925/9925 lines, 1498/1498 branches
 migration lane: 784/810 lines, 106/128 branches
 blob.rs: combined 385/385 lines, 36/36 branches
@@ -46,6 +45,7 @@ vector_graph.rs: combined 525/525 lines, 82/82 branches
 vectors.rs: combined 1560/1560 lines, 210/210 branches
 vectors_schema.rs: combined 96/96 lines, 32/32 branches
 combined misses: none
+measurement_scope: the counters belong to head; a later commit that changes only docs or evidence is not a new measured source.
 source digests: 33 files
 source-sha256: blob.rs a1cca5834ea6a013af1ce84b947702179efe3d14fb351b03bcaf99d41e61c052
 source-sha256: blob_schema.rs 68255690083d3dfbd714784e6aa45d88afd5b9c11c1acbec35410ec7a6bbdb9a
@@ -81,5 +81,5 @@ source-sha256: vector_graph.rs 7873c3dd01defae96744feda40e200b5dacbce674189f95f6
 source-sha256: vectors.rs 607461e3fe5152f01df6ade359bf5cf2e276104be050c6303f1bb9e1632ec6df
 source-sha256: vectors_schema.rs 2368e6a5ce9f5daeffe24e9511e616eaa668dae084b79427ee2aa5807c19c2c7
 audit: the gate TSVs are recomputed from the two lane LCOV files and from check/native.json plus check/wasm-probe.json; both unions match, and the negative controls (pin, lane set, source digest) fail as expected.
-toolchain: rustc 1.96.0 (ac68faa20 2026-05-25), LLVM 22.1.2-rust-1.96.0-stable
+toolchain: rustc 1.96.0 (ac68faa20 2026-05-25), LLVM (http://llvm.org/):
 result: PASS on the combined sources (full union, no combined misses).

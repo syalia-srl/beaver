@@ -35,13 +35,13 @@ warning: method `values_of` is never used
     |                   ^^^^^^^^^
 
 warning: `beaver-dict-spike` (lib) generated 3 warnings
-    Finished `release` profile [optimized] target(s) in 0.03s
+    Finished `release` profile [optimized] target(s) in 0.04s
      Running tests/engine.rs (<target>/release/deps/engine-3f4cb485b48ac1d0)
 
 running 1 test
 test released_25_encryption_and_dump_exchange ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.51s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.53s
 
      Running tests/events.rs (<target>/release/deps/events-fa495dcf3a13263d)
 
@@ -54,28 +54,28 @@ test an_installed_25_writer_without_a_bus_writes_nothing ... ok
 test rust_receives_an_installed_25_automatic_event ... ok
 test rust_receives_installed_25_load_events ... ok
 
-test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 1.36s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 1.35s
 
      Running tests/graph.rs (<target>/release/deps/graph-75b6fe896d73909b)
 
 running 1 test
 test installed_25_graph_exchange_both_directions ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.51s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.44s
 
      Running tests/list.rs (<target>/release/deps/list-8ce3b4ba7ef3459d)
 
 running 1 test
 test installed_beaver_25_lists_exchange_both_directions ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.52s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.47s
 
      Running tests/lock.rs (<target>/release/deps/lock-b6eadf2810a1d461)
 
 running 1 test
 test installed_25_lock_exchange_both_directions ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1.42s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1.41s
 
      Running tests/log.rs (<target>/release/deps/log-b8b858debf387bfe)
 
@@ -83,13 +83,13 @@ running 2 tests
 test installed_25_writer_cannot_hide_rows_from_a_rust_index ... ok
 test installed_25_log_files_and_dumps_both_directions ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 0.51s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 0.52s
 
      Running tests/queue.rs (<target>/release/deps/queue-fac8917d2b15b1ba)
 
 running 1 test
 test installed_25_queue_files_both_directions ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.64s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.69s
 
 7 suites, 14 passed, 0 failed, 0 ignored

@@ -52,7 +52,7 @@ outcomes across all shared modules, the vector graph and its schema, the sketch
 value, manager and schema, the lock manager and schema, the channel manager and
 schema and the events manager included. The pin is the measured union of the
 native and Node WASM lanes on the read-only clients and coverage sources at
-`e783810` on 2026-12-02: native 9,889/9,892 lines and 1,494/1,496 branches,
+`106a8f11e7ca155d4133f28d4c4a7e9c8181787e` on 2026-12-02: native 9,889/9,892 lines and 1,494/1,496 branches,
 the WASM lane's additional executable rows, and its coverage of the native
 misses. The native lane exercises the read-only open, its extended-code journal
 mapping, the encrypted-dictionary gate, the sketch add, add_many,

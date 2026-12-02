@@ -108,12 +108,17 @@ and fifteen channel tests (223 in the full `tests/test_*.py` run). `cargo test -
 so the library's 482 tests are not counted twice), and the installed 2.5
 reference lane **7 suites, 14 passed**, including the seven event exchanges.
 The installed wheel lane built `beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl`
-with SHA-256 `6fcdd25ff45dd58dd16a0b8eaad3df3062e9f7e7931b56633fde3ef783ee4263`;
+with SHA-256 `2239337bafece808c024ea034509d7853096005cb6bdbf08cd0c8010192a2af2`;
 the fault lane built a separate wheel with SHA-256
-`b83bd416ae50e68b87c7ecfc10c6a8cc8efac52220fec8efa5b19b532b56606f`. The
+`b3b12e670243665dda8218e9290a8f936f548b2b6b63814c6148fb8118783174`. The
 whole-wheel hashes differ because RECORD and the SBOM vary per build; all 18 code
 payload members are byte-identical, recorded in
-`plans/contract/evidence/wheel_payload_comparison.txt`. The shared-core coverage
+`plans/contract/evidence/wheel_payload_comparison.txt`. At `e783810` the same
+pair was `6fcdd25ff45dd58dd16a0b8eaad3df3062e9f7e7931b56633fde3ef783ee4263`
+(installed) and
+`b83bd416ae50e68b87c7ecfc10c6a8cc8efac52220fec8efa5b19b532b56606f` (fault);
+both runs compare 18/18 payload members and neither calls the whole-wheel
+hashes equal. The shared-core coverage
 gate includes the four sketch modules, the two graph modules, the two lock
 modules, the two channel modules and `events.rs`. Native covers `graph.rs`
 **202/202 lines and 20/20 branches**
@@ -123,8 +128,8 @@ lines and 12/12 branches**, on both lanes: the WASM probe creates, excludes and
 releases a lock. The native plus Node WASM union pin is **9,925/9,925 lines and
 1,498/1,498 branches** in `coverage/log_core.sh` and `coverage/README.md`,
 measured on the read-only clients, their extended-code journal mapping, legacy sketch
-reads and automatic-event, load, vector and lifecycle sources at `e783810` on
-2026-12-02 (coverage run 46889580291, job 143489700377; the generated
+reads and automatic-event, load, vector and lifecycle sources at `106a8f11e7ca155d4133f28d4c4a7e9c8181787e` on
+2026-12-02 (coverage run 46927428667, job coverage; the generated
 `evidence/channel_coverage.txt` carries the run, job and source digests).
 The channel slice adds
 `channel.rs` **304/304 lines and 30/30 branches** and `channel_schema.rs`

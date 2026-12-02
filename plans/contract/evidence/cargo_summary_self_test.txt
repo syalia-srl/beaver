@@ -1,0 +1,1 @@
+cargo summary self-test: 2 clean logs accepted, 8 mutations rejected (child worker lines are not suites)

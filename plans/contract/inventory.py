@@ -1470,18 +1470,21 @@ def _shared_evidence(text: str) -> dict:
         if ": " in line:
             key, value = line.split(": ", 1)
             fields.setdefault(key, value)
-    required = ("head", "run", "job", "run_url", "job_url", "modules", "pin")
+    required = ("head", "run", "job", "run_url", "modules", "pin")
     missing = [key for key in required if key not in fields]
     if missing:
         raise SystemExit(f"channel_coverage.txt is missing {missing}")
     if not re.fullmatch(r"[0-9a-f]{40}", fields["head"]):
         raise SystemExit("channel_coverage.txt head is not a 40-hex commit")
-    if not fields["run"].isdigit() or not fields["job"].isdigit():
-        raise SystemExit("channel_coverage.txt run/job are not numeric ids")
+    if not fields["run"].isdigit():
+        raise SystemExit("channel_coverage.txt run is not a numeric id")
+    if not fields["job"].strip():
+        raise SystemExit("channel_coverage.txt has no job name")
     run_url = f"/actions/runs/{fields['run']}"
-    job_url = f"{run_url}/job/{fields['job']}"
-    if run_url not in fields["run_url"] or job_url not in fields["job_url"]:
-        raise SystemExit("channel_coverage.txt run/job URLs disagree with the ids")
+    if run_url not in fields["run_url"]:
+        raise SystemExit("channel_coverage.txt run URL disagrees with the id")
+    if "job_url" in fields and run_url not in fields["job_url"]:
+        raise SystemExit("channel_coverage.txt job URL disagrees with the run")
     pin = re.search(r"^pin: (\d+)/(\d+) lines, (\d+)/(\d+) branches$", text, re.M)
     if not pin:
         raise SystemExit("channel_coverage.txt has no pin")
@@ -1533,7 +1536,6 @@ def _shared_evidence(text: str) -> dict:
         "run": fields["run"],
         "job": fields["job"],
         "run_url": fields["run_url"],
-        "job_url": fields["job_url"],
     }
 
 

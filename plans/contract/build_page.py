@@ -943,7 +943,7 @@ def page_text() -> str:
     repository = identity["repository"]
 
     def run_link(run: str, job: str) -> str:
-        return _link(server, repository, run, f"actions/runs/{run}/job/{job}")
+        return _link(server, repository, run, f"actions/runs/{run}") + f" ({job})"
 
     values = {
         "MANAGER_ROWS": manager_rows(),

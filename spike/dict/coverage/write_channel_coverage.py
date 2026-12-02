@@ -94,7 +94,6 @@ def main(argv: list[str] | None = None) -> int:
         f"run: {args.run}",
         f"job: {args.job}",
         f"run_url: {args.server}/{args.repository}/actions/runs/{args.run}",
-        f"job_url: {args.server}/{args.repository}/actions/runs/{args.run}/job/{args.job}",
         f"measured_at: {args.measured_at}",
     ]
     if args.final_head and args.final_head != args.head:

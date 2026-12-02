@@ -50,9 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     root = args.artifacts
-    evidence_identity = sorted(
-        root.glob("contract-evidence-*/evidence/run_identity.txt")
-    )
+    evidence_identity = sorted(root.glob("contract-evidence-*/**/run_identity.txt"))
     rust = key_values(
         evidence_identity[0]
         if evidence_identity
