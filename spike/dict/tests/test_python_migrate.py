@@ -268,7 +268,7 @@ async def test_rust_migrator_matches_installed_25_and_both_read_back(tmp_path):
         assert [
             hit.document.id for hit in await db.docs("chunks").search("Habana")
         ] == ["item-1"]
-        assert (await db.vectors("chunks").get("item-1")).vector == [1.0, 2.0]
+        assert await db.vectors("chunks").get("item-1") == [1.0, 2.0]
         assert (await db.graph("g").get("a", "b", "knows")).metadata == {"w": 1}
 
 
