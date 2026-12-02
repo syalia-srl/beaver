@@ -318,6 +318,36 @@ async def test_a_25_archive_on_sealed_media_reads_without_modification(tmp_path)
 
 
 @pytest.mark.asyncio
+async def test_an_empty_or_ignored_journal_is_not_reported_as_recovery(tmp_path):
+    path = tmp_path / "cold-journal.db"
+    await build(path)
+    before = data_fingerprint(path)
+    journal = Path(f"{path}-journal")
+
+    # Neither a zero-byte journal nor a stale zeroed one is a transaction that
+    # needs recovery. On 0444/0555 media the real failure is SQLite's shared
+    # snapshot, so the message must name that and not a journal rollback.
+    for cold in (b"", bytes(512)):
+        journal.write_bytes(cold)
+        with sealed(path):
+            with pytest.raises(BeaverReadOnlyError) as raised:
+                await AsyncBeaverDB(str(path), read_only=True).connect()
+        message = str(raised.value)
+        assert "shared read snapshot" in message, message
+        assert "hot -journal" not in message, message
+
+    # A journal SQLite asks to roll back keeps its typed message.
+    journal.write_bytes(b"hot")
+    with sealed(path):
+        with pytest.raises(BeaverReadOnlyError) as raised:
+            await AsyncBeaverDB(str(path), read_only=True).connect()
+    assert "hot -journal" in str(raised.value)
+
+    journal.unlink()
+    assert data_fingerprint(path) == before
+
+
+@pytest.mark.asyncio
 async def test_missing_file_is_not_found_and_memory_is_refused(tmp_path):
     with pytest.raises(FileNotFoundError):
         await AsyncBeaverDB(str(tmp_path / "missing.db"), read_only=True).connect()

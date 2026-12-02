@@ -610,6 +610,43 @@ async fn a_hot_journal_is_typed_and_the_file_is_unchanged() {
 }
 
 #[tokio::test]
+async fn an_empty_or_ignored_journal_is_not_a_recovery_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cold-journal.db");
+    let text = path.to_string_lossy().into_owned();
+    seed(&text).await;
+    let before = data_snapshot(dir.path());
+    let journal = PathBuf::from(format!("{}-journal", path.display()));
+
+    // A zero-byte journal has no transaction to recover, and a zeroed page is
+    // a stale journal SQLite ignores. On 0444/0555 media the failure that
+    // remains is the shared-memory coordination file, so the open must name
+    // that; a mere journal file on disk is not a recovery request.
+    for cold in [&b""[..], &[0u8; 512][..]] {
+        std::fs::write(&journal, cold).unwrap();
+        #[cfg(unix)]
+        seal(dir.path(), &path);
+        let error = Database::open_read_only(text.clone()).await.err().unwrap();
+        assert!(matches!(error, Error::ReadOnlyUnavailable(_)), "{error}");
+        #[cfg(unix)]
+        unseal(dir.path(), &path);
+    }
+
+    // A journal SQLite itself asks to roll back keeps its own typed error,
+    // even on the same read-only media.
+    std::fs::write(&journal, b"hot").unwrap();
+    #[cfg(unix)]
+    seal(dir.path(), &path);
+    let error = Database::open_read_only(text).await.err().unwrap();
+    assert!(matches!(error, Error::HotJournal(_)), "{error}");
+    #[cfg(unix)]
+    unseal(dir.path(), &path);
+
+    std::fs::remove_file(&journal).unwrap();
+    assert_eq!(data_snapshot(dir.path()), before);
+}
+
+#[tokio::test]
 async fn an_unusual_path_reads_in_both_modes() {
     let dir = tempfile::tempdir().unwrap();
     let odd = dir.path().join("odd % ? # space");
