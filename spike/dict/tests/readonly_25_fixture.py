@@ -16,7 +16,6 @@ async def main(path: str) -> None:
     try:
         await db.dict("legacy").set("k", {"n": 1})
         await db.sketch("seen", capacity=1000, error_rate=0.01).add("member")
-        await db.sketch("seen").flush()
     finally:
         await db.close()
 
