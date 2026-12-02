@@ -156,6 +156,12 @@ async def _finish(
             return await asyncio.shield(wrapped)
         except asyncio.CancelledError:
             token.cancel()
+            # If the worker has not claimed the Future yet, this wins the
+            # PENDING -> CANCELLED transition and the queued invocation turns
+            # into a no-op, so the coroutine can finish without waiting for a
+            # free executor thread. If the worker already claimed it, cancel()
+            # is a no-op and the cooperative token stops the native copy.
+            future.cancel()
             if future.cancelled():
                 raise
 

@@ -493,8 +493,10 @@ fn sync_directory(destination: &Path, directory: &Path) -> Result<()> {
             "destination {} was published and is complete, but syncing its directory {} \
              failed: {error}. The name may not survive a crash. Do not remove or overwrite \
              the destination blindly: verify it with a writable open or integrity_check, \
-             then retry the durability step.",
+             then fsync {} with OS tools or migrate again to a new destination. There is \
+             no API that retries only the directory sync.",
             display(destination),
+            display(directory),
             display(directory)
         ))),
     }

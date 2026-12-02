@@ -16,6 +16,7 @@ differential lane lives in ``test_python_migrate.py``.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import gc
 import hashlib
 import os
@@ -23,6 +24,7 @@ import sqlite3
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from pathlib import Path
 
@@ -378,6 +380,106 @@ def test_repeated_cancellation_before_publish_leaves_no_unobserved_future(
             task.cancel()
             await asyncio.sleep(0.002)
         with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not destination.exists()
+
+    raised, errors = run_isolated(scenario())
+    assert raised is None, raised
+    assert not errors, [context.get("message") for context in errors]
+
+
+def test_a_queued_cancellation_resolves_before_the_saturated_executor_drains(
+    tmp_path,
+):
+    source = tmp_path / "legacy.db"
+    make_fixture(source)
+    destination = tmp_path / "copy.db"
+    workers = 2
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+        loop.set_default_executor(executor)
+        started = [threading.Event() for _ in range(workers)]
+        release = threading.Event()
+
+        def blocker(index: int) -> None:
+            started[index].set()
+            release.wait(30)
+
+        blockers = [
+            loop.run_in_executor(None, blocker, index) for index in range(workers)
+        ]
+        deadline = time.monotonic() + 5
+        while not all(event.is_set() for event in started):
+            assert time.monotonic() < deadline, "the blockers did not start"
+            await asyncio.sleep(0.001)
+
+        task = asyncio.create_task(migrate_database(str(source), str(destination)))
+        try:
+            await asyncio.sleep(0.05)
+            assert not task.done(), "the migration started despite a saturated executor"
+            for _ in range(3):
+                task.cancel()
+                await asyncio.sleep(0.001)
+            try:
+                await asyncio.wait_for(asyncio.shield(task), timeout=2)
+            except asyncio.CancelledError:
+                pass
+            assert task.done(), "cancellation waited for a free executor thread"
+            assert (
+                not release.is_set()
+            ), "the blockers were released before the assertion"
+            assert not destination.exists()
+            assert not list(tmp_path.glob(".beaver-migrate-*.db"))
+
+            release.set()
+            await asyncio.gather(*blockers)
+            executor.shutdown(wait=True)
+            assert not destination.exists()
+            assert not list(tmp_path.glob(".beaver-migrate-*.db"))
+        finally:
+            release.set()
+            await asyncio.gather(*blockers, return_exceptions=True)
+            executor.shutdown(wait=True)
+            if not task.done():
+                task.cancel()
+            try:
+                await task
+            except BaseException:
+                pass
+
+    raised, errors = run_isolated(scenario())
+    assert raised is None, raised
+    assert not errors, [context.get("message") for context in errors]
+
+
+def test_a_native_failure_after_cancellation_reaches_the_caller(tmp_path, monkeypatch):
+    source = tmp_path / "legacy.db"
+    make_fixture(source)
+    destination = tmp_path / "copy.db"
+    entered = threading.Event()
+    release = threading.Event()
+
+    def fail(*_args, **_kwargs):
+        entered.set()
+        release.wait(10)
+        raise OSError("native copy exploded")
+
+    monkeypatch.setattr("beaver_spike.migrate.migrate_legacy_database", fail)
+
+    async def scenario():
+        task = asyncio.create_task(migrate_database(str(source), str(destination)))
+        deadline = time.monotonic() + 5
+        while not entered.is_set():
+            assert time.monotonic() < deadline, "the native call did not start"
+            await asyncio.sleep(0.001)
+        for _ in range(3):
+            task.cancel()
+            await asyncio.sleep(0.001)
+        assert not task.done(), "cancellation dropped a running native call"
+        release.set()
+        with pytest.raises(OSError, match="native copy exploded"):
             await task
         assert not destination.exists()
 

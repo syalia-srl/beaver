@@ -78,8 +78,9 @@ directory fsync fails
 after the link, the call raises <code>PublishedNotDurable</code>, an
 <code>OSError</code> subclass. Its message names the complete destination and
 the directory whose sync failed, and gives the recovery rule: verify the file
-with a writable open or <code>integrity_check</code>, then retry the durability
-step; do not delete or overwrite it blindly. Catch it by the named type;
+with a writable open or <code>integrity_check</code>, then fsync that directory
+with OS tools or migrate again to a new destination. No API retries only the
+directory sync; do not delete or overwrite the published file blindly. Catch it by the named type;
 existing <code>except OSError</code> handlers still work. Before the link, any
 failure leaves no destination.</li>
 <li><strong>Cancellation at the publish boundary.</strong> The native copy
@@ -87,7 +88,10 @@ releases the GIL and yields between batches, so an event loop keeps running.
 A cooperative token is checked at each batch and again immediately before the
 link. A cancellation that arrives before that check aborts and no destination
 can appear later; if the link wins, the coroutine returns the completed report,
-never a timeout with an ambiguous late file. Repeated cancellation while the
+never a timeout with an ambiguous late file. A cancellation that arrives while the worker is still queued cancels the
+worker Future before the drain, so the coroutine resolves without waiting for a
+free executor thread; once the worker runs, its cooperative token stops the copy.
+Repeated cancellation while the
 worker drains is absorbed. The coroutine delivers exactly one outcome after the
 native call stops: the report, the native error, or one
 <code>CancelledError</code>; the worker Future and its executor Future leave no
@@ -173,7 +177,8 @@ fixture, compares the table contents and the rendered report byte-for-byte,
 and reads both copies through installed 2.5 and the 3.0 wheel. An opt-in
 fault/provenance lane runs the installed wheel through the hot-journal,
 symlink, writer-descriptor, constrained-<code>TMPDIR</code>, cancellation at
-every batch boundary, repeated cancellation, directory-sync-failure,
+every batch boundary, a saturated executor with a queued invocation, repeated
+cancellation, directory-sync-failure,
 SIGKILL and digest cases, captures the event loop's exception handler to prove
 no Future exception is unobserved, and records the head and wheel SHA-256.</p>
 
