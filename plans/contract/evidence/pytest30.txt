@@ -3,8 +3,8 @@ The event loop scope for asynchronous fixtures will default to the fixture scope
 
   warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
 ........................................................................ [ 37%]
-....................................ssss................................ [ 75%]
-..............................................                           [100%]
+........................................................................ [ 75%]
+................................................                         [100%]
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.16-final-0 _______________
 
@@ -20,11 +20,11 @@ Name                                                                            
 <SITE>/lib/python/site-packages/beaver_spike/lists.py        147      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/locks.py         76      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/logs.py         148      0   100%
-<SITE>/lib/python/site-packages/beaver_spike/migrate.py      148     72    51%
+<SITE>/lib/python/site-packages/beaver_spike/migrate.py      149     29    81%
 <SITE>/lib/python/site-packages/beaver_spike/queries.py       38      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/queues.py       117      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/sketches.py      90      4    96%
 <SITE>/lib/python/site-packages/beaver_spike/vectors.py       72      3    96%
 ------------------------------------------------------------------------------------------------------------
-TOTAL                                                                                     1841    138    93%
-186 passed, 4 skipped in 15.25s
+TOTAL                                                                                     1842     95    95%
+192 passed in 24.36s
