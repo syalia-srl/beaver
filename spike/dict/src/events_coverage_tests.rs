@@ -302,6 +302,13 @@ async fn the_topic_gate_follows_the_bus_activation_boundary() {
     write(&*db.connection.lock().await, None).unwrap();
 }
 
+#[test]
+fn a_transaction_fault_is_not_an_event_only_failure() {
+    // Only a statement-local event failure is swallowed; a database-wide
+    // error must reach the caller through the savepoint or the commit.
+    assert!(!event_only(&Error::Invalid("disk gone".into())));
+}
+
 #[tokio::test]
 async fn the_callback_lifecycle_and_its_accessors() {
     use std::sync::{Arc, Mutex};

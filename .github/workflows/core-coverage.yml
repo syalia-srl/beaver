@@ -147,6 +147,28 @@ jobs:
             tests/test_events_differential.py \
             tests/test_auto_events.py tests/test_auto_events_typed.py \
             tests/test_auto_events_differential.py
+      - name: Automatic-event oracle (installed 2.5 vs wheel)
+        working-directory: ${{ github.workspace }}
+        run: |
+          wheel_python="$RUNNER_TEMP/wheel/bin/python"
+          "$wheel_python" plans/contract/probe_auto_events.py --impl 25 \
+            --json "$RUNNER_TEMP/probe_auto_events_25.json"
+          "$wheel_python" plans/contract/probe_auto_events.py --impl 30 \
+            --json "$RUNNER_TEMP/probe_auto_events_30.json"
+          python3 plans/contract/compare_auto_events.py \
+            --reference "$RUNNER_TEMP/probe_auto_events_25.json" \
+            --wheel "$RUNNER_TEMP/probe_auto_events_30.json" \
+            --out "$RUNNER_TEMP/auto_events.txt"
+      - name: Upload the oracle evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auto-events-oracle-${{ github.event.pull_request.head.sha || github.sha }}
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/probe_auto_events_25.json
+            ${{ runner.temp }}/probe_auto_events_30.json
+            ${{ runner.temp }}/auto_events.txt
       - name: Upload the tested wheel
         if: always()
         uses: actions/upload-artifact@v4

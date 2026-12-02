@@ -496,7 +496,7 @@ impl AutoEvent {
 /// `blob`, `documents`, `vectors`, `graph`, `channel`.
 pub(crate) fn topic(db: &Database, kind: &str, name: &str) -> Topic {
     let channel = channel_name(&format!("{kind}:{name}")).unwrap_or_default();
-    let active = !channel.is_empty() && db.channels().is_active(&channel);
+    let active = db.channels().is_active(&channel);
     Topic { channel, active }
 }
 
