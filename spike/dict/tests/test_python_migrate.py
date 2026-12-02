@@ -106,6 +106,7 @@ def make_fixture(path: Path, workspace: Path) -> None:
     sketch_db = workspace / "sketch.db"
     run_reference("make-sketch", str(sketch_db), "1000")
     capacity, error_rate, data = run_reference("sketch-blob", str(sketch_db))
+    data = bytes(data)
 
     connection = sqlite3.connect(path)
     connection.executescript(DDL)
