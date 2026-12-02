@@ -21,6 +21,8 @@ mod lock;
 mod lock_schema;
 mod log;
 mod log_schema;
+#[cfg(not(target_arch = "wasm32"))]
+mod migrate;
 mod operation;
 mod queue;
 mod queue_schema;
@@ -46,6 +48,8 @@ pub use lock::{Lock, LockOptions};
 pub use log::{
     CancelToken, FieldIndex, Filter, Log, LogCursor, LogItem, LogRange, Operator, Order, QueryPlan,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use migrate::{MigrationReport, migrate_database, plan_migration};
 pub use queue::{Queue, QueueItem};
 pub use sketch::{Sketch, SketchOptions};
 pub use sketch_db::{SketchStats, SketchStore};
@@ -89,6 +93,8 @@ pub enum Error {
     UnsupportedSchema(String),
     #[error("legacy Beaver table: {0}")]
     LegacySchema(String),
+    #[error("destination already exists: {0}")]
+    DestinationExists(String),
     #[error("database was opened read-only; writes are not allowed")]
     ReadOnly,
     #[error(
@@ -665,7 +671,7 @@ async fn open_read_only_native(
 /// creates a file, so a missing path keeps `NotFound` instead of SQLite's
 /// generic `cannot open`.
 #[cfg(not(target_arch = "wasm32"))]
-fn readable_file(path: &str) -> Result<std::path::PathBuf> {
+pub(crate) fn readable_file(path: &str) -> Result<std::path::PathBuf> {
     let candidate = std::path::PathBuf::from(path);
     if candidate.as_os_str().is_empty() {
         return Err(Error::Invalid(
@@ -683,7 +689,7 @@ fn readable_file(path: &str) -> Result<std::path::PathBuf> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn open_locked(file: &std::path::Path, timeout: Duration) -> Result<Connection> {
+pub(crate) fn open_locked(file: &std::path::Path, timeout: Duration) -> Result<Connection> {
     let connection = Connection::open_with_flags(
         file,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -694,7 +700,7 @@ fn open_locked(file: &std::path::Path, timeout: Duration) -> Result<Connection> 
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn open_sealed(file: &std::path::Path, timeout: Duration) -> Result<Connection> {
+pub(crate) fn open_sealed(file: &std::path::Path, timeout: Duration) -> Result<Connection> {
     let uri = format!("file:{}?immutable=1", uri_path(file)?);
     let connection = Connection::open_with_flags(
         &uri,
@@ -717,7 +723,7 @@ fn open_sealed(file: &std::path::Path, timeout: Duration) -> Result<Connection> 
 /// an empty journal, or a stale one SQLite ignores, is never reported as a
 /// journal that needs recovery.
 #[cfg(not(target_arch = "wasm32"))]
-fn open_failure(error: rusqlite::Error) -> Error {
+pub(crate) fn open_failure(error: rusqlite::Error) -> Error {
     if let rusqlite::Error::SqliteFailure(code, message) = &error {
         let detail = message.clone().unwrap_or_else(|| format!("{code:?}"));
         match code.code {
@@ -736,7 +742,7 @@ fn open_failure(error: rusqlite::Error) -> Error {
 /// Only SQLite's own "the journal must be rolled back" verdict is a hot
 /// journal; every other read-only code is a missing shared snapshot.
 #[cfg(not(target_arch = "wasm32"))]
-fn read_only_error(extended_code: i32, detail: String) -> Error {
+pub(crate) fn read_only_error(extended_code: i32, detail: String) -> Error {
     if extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK {
         Error::HotJournal(detail)
     } else {
@@ -1293,6 +1299,8 @@ mod web;
 mod durability_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod list_coverage_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod migrate_coverage_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod readonly_coverage_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]

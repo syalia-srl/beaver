@@ -29,6 +29,19 @@ Python and in the browser. Of the 2.5 consumer surface (#36), dict, list,
 queue, log and sketch are exposed; blob, docs, vectors and graph are the next four.
 `dump`/`load` stay out of scope for vectors and sketches, as they were in 2.5.
 
+### 1.x archives — native copy migration
+
+`spike/dict/src/migrate.rs` writes a genuine 2.5 copy of a 1.x archive without
+the 2.5 Python engine. The source is read-only, a live WAL is materialised with
+SQLite's `VACUUM INTO`, and the destination is published with a no-clobber
+operation so a failed run leaves nothing. The report, dry run, refusals and
+table mapping match `beaver.migrate`; `beaver_spike.migrate` exposes the 2.5
+names over the Rust functions. The archived-sketch reader now truncates a
+legacy estimate exactly as 2.5 did (999 for the 1,000-member fixture) while a
+native 3.0 sketch keeps rounding (1,000). The differential lane runs installed
+2.5 and the Rust migrator on one synthetic fixture and reads both copies through
+2.5 and the 3.0 wheel. Guide: [`spike/dict/LEGACY-MIGRATION.html`](spike/dict/LEGACY-MIGRATION.html).
+
 ### Sketches — ✅ six slices, on `main`
 
 One 64-byte header and one fixed-size blob per sketch in the same SQLite

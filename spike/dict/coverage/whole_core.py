@@ -68,6 +68,8 @@ EXCLUDED = {
     "vectors_coverage_tests.rs",
     "vector_graph_tests.rs",
     "sketch_coverage_tests.rs",
+    "migrate.rs",
+    "migrate_coverage_tests.rs",
     "durability_tests.rs",
     "readonly_coverage_tests.rs",
 }

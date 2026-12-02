@@ -1,0 +1,214 @@
+"""Migrate a beaver 1.x database to the 2.5 schema.
+
+The copy and inspection logic live in the native core; this module only maps
+the report and formats it the way ``beaver.migrate`` did. The source is opened
+read-only through a SQLite snapshot, and the destination is a new file that is
+published with a no-clobber operation.
+
+Use it exactly like the released 2.5 module::
+
+    from beaver_spike.migrate import plan_migration, migrate_database
+
+    plan_migration("old.db")                    # report only
+    await migrate_database("old.db", "new.db")  # write a 2.5 copy
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass, field
+
+from . import BeaverIncompatibleSchemaError
+from ._native import migrate_legacy_database, plan_legacy_migration
+
+__all__ = [
+    "BeaverLegacySchemaError",
+    "MigrationReport",
+    "format_report",
+    "migrate_database",
+    "plan_migration",
+]
+
+
+class BeaverLegacySchemaError(BeaverIncompatibleSchemaError):
+    """The source is not a plain, untouched 1.x database.
+
+    The 2.5 class was a subclass of ``BeaverIncompatibleSchemaError``; keeping
+    the relationship lets a caller catch either name.
+    """
+
+
+@dataclass
+class MigrationReport:
+    """What a migration did, or (dry run) what it would do."""
+
+    source: str
+    destination: str | None
+    legacy_version: str
+    dry_run: bool
+    wal_bytes: int | None = None
+    dicts: dict[str, int] = field(default_factory=dict)
+    lists: dict[str, int] = field(default_factory=dict)
+    documents: dict[str, int] = field(default_factory=dict)
+    vectors: dict[str, int] = field(default_factory=dict)
+    copied: dict[str, int] = field(default_factory=dict)
+    rebuilt: dict[str, str] = field(default_factory=dict)
+    dropped: dict[str, str] = field(default_factory=dict)
+    split_brain: bool = False
+    modern: dict[str, dict[str, int]] = field(default_factory=dict)
+
+    @property
+    def total_rows(self) -> int:
+        return (
+            sum(self.dicts.values())
+            + sum(self.lists.values())
+            + sum(self.documents.values())
+            + sum(self.vectors.values())
+            + sum(self.copied.values())
+        )
+
+
+def _report(raw: str) -> MigrationReport:
+    data = json.loads(raw)
+    return MigrationReport(
+        source=data["source"],
+        destination=data["destination"],
+        legacy_version=data["legacy_version"],
+        dry_run=data["dry_run"],
+        wal_bytes=data["wal_bytes"],
+        dicts=data["dicts"],
+        lists=data["lists"],
+        documents=data["documents"],
+        vectors=data["vectors"],
+        copied=data["copied"],
+        rebuilt=data["rebuilt"],
+        dropped=data["dropped"],
+        split_brain=data["split_brain"],
+        modern=data["modern"],
+    )
+
+
+def _legacy(error: BeaverIncompatibleSchemaError) -> BeaverLegacySchemaError | None:
+    text = str(error)
+    if "no beaver 1.x tables" in text or "SPLIT-BRAIN" in text:
+        return BeaverLegacySchemaError(text)
+    return None
+
+
+def plan_migration(source: str) -> MigrationReport:
+    """Inspect a 1.x database read-only and report what a migration would do."""
+    try:
+        return _report(plan_legacy_migration(str(source)))
+    except BeaverIncompatibleSchemaError as error:
+        legacy = _legacy(error)
+        if legacy is not None:
+            raise legacy from error
+        raise
+
+
+async def migrate_database(source: str, destination: str) -> MigrationReport:
+    """Write a 2.5 copy of the 1.x database at ``source`` to ``destination``.
+
+    The source is opened read-only and never modified. ``destination`` must not
+    already exist.
+    """
+    try:
+        raw = await asyncio.to_thread(
+            migrate_legacy_database, str(source), str(destination)
+        )
+        return _report(raw)
+    except BeaverIncompatibleSchemaError as error:
+        legacy = _legacy(error)
+        if legacy is not None:
+            raise legacy from error
+        raise
+
+
+def format_report(report: MigrationReport) -> str:
+    """Render a report for the terminal, matching the 2.5 wording."""
+    lines: list[str] = []
+    verb = "would migrate" if report.dry_run else "migrated"
+    lines.append(f"source:      {report.source}  (beaver {report.legacy_version})")
+    lines.append(f"destination: {report.destination or '(dry run — nothing written)'}")
+    if report.wal_bytes:
+        lines.append(
+            f"note:        a -wal sidecar of {report.wal_bytes} bytes is present and IS "
+            "included in this read.\n"
+            "             Any copy of this database must carry the -wal file with it."
+        )
+    lines.append("")
+
+    def section(title: str, items: dict[str, int]) -> None:
+        if not items:
+            return
+        lines.append(f"{title} ({len(items)}):")
+        for name, n in sorted(items.items()):
+            lines.append(f"  {name:<48} {n:>7} rows")
+        lines.append("")
+
+    if report.split_brain:
+        lines.append("*** SPLIT-BRAIN — THIS DATABASE CANNOT BE MIGRATED ***")
+        lines.append("")
+        lines.append(
+            "It holds a beaver 1.x dataset and a beaver 2.x dataset side by side.\n"
+            "A 2.x process opened the 1.x file, read it as empty, and wrote its\n"
+            "data into the 2.x tables. The two sides are disjoint: neither is a\n"
+            "superset of the other, and no automatic merge is possible because\n"
+            "deciding which writes win is an application-level judgement.\n"
+            "\n"
+            "Below is what each side holds, so you can make that decision. The\n"
+            "real `beaver migrate` run refuses this database by design."
+        )
+        lines.append("")
+        lines.append("--- 1.x side (the original data) ---")
+        lines.append("")
+
+    section("dicts", report.dicts)
+    section(
+        (
+            "lists"
+            if report.split_brain
+            else "lists (ordering regenerated REAL -> fractional index)"
+        ),
+        report.lists,
+    )
+    section("collections -> documents", report.documents)
+    section("collections -> vectors", report.vectors)
+    section("copied verbatim", report.copied)
+
+    if not report.split_brain:
+        if report.rebuilt:
+            lines.append(f"rebuilt ({len(report.rebuilt)}):")
+            for name, why in sorted(report.rebuilt.items()):
+                lines.append(f"  {name:<28} {why}")
+            lines.append("")
+        if report.dropped:
+            lines.append(f"dropped ({len(report.dropped)}):")
+            for name, why in sorted(report.dropped.items()):
+                lines.append(f"  {name:<28} {why}")
+            lines.append("")
+
+        lines.append(f"total rows {verb}: {report.total_rows}")
+        return "\n".join(lines)
+
+    lines.append("--- 2.x side (written since that accidental open) ---")
+    lines.append("")
+    if not report.modern:
+        lines.append("  (2.x tables exist but are all empty)")
+        lines.append("")
+    for kind, stores in report.modern.items():
+        section(kind, stores)
+
+    lines.append(
+        f"1.x side: {report.total_rows} rows   |   "
+        f"2.x side: {sum(sum(store.values()) for store in report.modern.values())} rows"
+    )
+    lines.append("")
+    lines.append(
+        "No migration path exists without a human decision. Take a copy of the\n"
+        "file first, then dump each side and merge deliberately. Rolling back to\n"
+        "beaver 1.x loses the 2.x side; continuing with 2.x leaves the 1.x side\n"
+        "unreachable. See docs/migration-1x-to-2x.md."
+    )
+    return "\n".join(lines)
