@@ -1,9 +1,9 @@
 beaver bounded raw SQL: native-only module
-head: 260f801da88ae2d4237d334258bbd52dd2285bb6
-run: 46969131402
+head: 9a5fc5dd490dd39ad2acffe2751fe58ea8649786
+run: 46977164954
 job: coverage
-run_url: https://github.com/syalia-srl/beaver/actions/runs/46969131402
-measured_at: 2026-12-02T21:04:28Z
+run_url: https://github.com/syalia-srl/beaver/actions/runs/46977164954
+measured_at: 2026-12-02T21:46:33Z
 lane: native
 sql.rs: 338/427 lines, 23/38 branches
 source-sha256: sql.rs 980ade0ffabcdcb3ba4b7f611001ffdf385e2b3d17b506f9ae122d18ece8f32f
