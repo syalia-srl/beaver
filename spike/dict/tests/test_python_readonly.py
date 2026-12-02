@@ -64,9 +64,7 @@ def run_sql(path: Path, *statements: str) -> None:
 async def build(path: Path) -> None:
     async with AsyncBeaverDB(str(path)) as db:
         await db.dict("sealed").set("first", {"n": 1})
-        await db.dict("locked", secret=SECRET).set(
-            "credential", {"role": "admin"}
-        )
+        await db.dict("locked", secret=SECRET).set("credential", {"role": "admin"})
         await db.list("letters").push("a")
         await db.queue("jobs").put({"n": 1}, 0.0)
         events = db.log("events", indexed=["n"])
@@ -95,9 +93,7 @@ async def assert_modalities(db: AsyncBeaverDB) -> None:
     assert await db.sketch("s").contains(b"member")
     assert await db.channel("c").count() == 1
 
-    assert await db.dict("locked", secret=SECRET).get("credential") == {
-        "role": "admin"
-    }
+    assert await db.dict("locked", secret=SECRET).get("credential") == {"role": "admin"}
     with pytest.raises(CredentialError):
         await db.dict("locked", secret="wrong secret").get("credential")
     with pytest.raises(CredentialError):
@@ -212,7 +208,9 @@ async def test_an_expired_ttl_is_absent_without_a_cleanup_write(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_writer_after_open_is_visible_and_a_read_transaction_is_stable(tmp_path):
+async def test_a_writer_after_open_is_visible_and_a_read_transaction_is_stable(
+    tmp_path,
+):
     path = tmp_path / "after.db"
     await build(path)
     async with AsyncBeaverDB(str(path), read_only=True) as db:
@@ -291,9 +289,7 @@ async def test_a_25_archive_reads_read_only_without_modification(tmp_path):
         assert db.read_only is True
         assert await db.dict("legacy").get("k") == {"n": 1}
         assert await db.list("thread").get(0) == "first"
-        assert await db.dict("accounts", secret=SECRET).get("ben") == {
-            "role": "admin"
-        }
+        assert await db.dict("accounts", secret=SECRET).get("ben") == {"role": "admin"}
         with pytest.raises(CredentialError):
             await db.dict("accounts", secret="wrong").get("ben")
         with pytest.raises(CredentialError):
