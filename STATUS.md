@@ -64,8 +64,8 @@ copy drops from 3.711 s to 0.116 s, from 75,015,000 to 90,000 key bytes, from a
 ordered values and the untouched source are identical on both sides.
 
 The native-only migrator is measured separately from the shared-core union by
-`coverage/migrate_core.py`, with a line and branch pin: **784/810 executable
-lines and 106/128 branches**. It is not in the native+WASM union because the
+`coverage/migrate_core.py`, with a line and branch pin: **833/862 executable
+lines and 114/136 branches**. It is not in the native+WASM union because the
 module is compiled only for non-WASM targets. The coverage lane also proves the
 migration pin can fail, alongside the shared pin, lane-set and source-digest
 negative controls. The opt-in fault/provenance lane runs the installed wheel
