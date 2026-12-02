@@ -31,10 +31,10 @@ use pyo3::{
     types::PyBytes,
 };
 use queues::PyQueue;
-use sketches::PySketch;
-use vectors::PyVectors;
 use serde_json::Value;
+use sketches::PySketch;
 use std::io::{BufReader, Read};
+use vectors::PyVectors;
 
 create_exception!(_native, CredentialError, PyValueError);
 create_exception!(_native, TransactionTimeoutError, PyTimeoutError);
@@ -61,7 +61,7 @@ fn error(e: Error) -> PyErr {
         Error::UnsupportedSchema(_) | Error::LegacySchema(_) => {
             BeaverIncompatibleSchemaError::new_err(message)
         }
-        Error::ReadOnly | Error::PendingWal(_) | Error::HotJournal(_) => {
+        Error::ReadOnly | Error::ReadOnlyUnavailable(_) | Error::HotJournal(_) => {
             BeaverReadOnlyError::new_err(message)
         }
         Error::LockTimeout => TransactionTimeoutError::new_err(message),
@@ -103,20 +103,31 @@ fn data_format(format: &str) -> PyResult<Format> {
 struct Db(Database);
 
 #[pyfunction]
-#[pyo3(signature = (path, timeout=None, synchronous=false, read_only=false))]
+#[pyo3(signature = (path, timeout=None, synchronous=false, read_only=false, sealed=false))]
 fn open_db(
     py: Python<'_>,
     path: String,
     timeout: Option<f64>,
     synchronous: bool,
     read_only: bool,
+    sealed: bool,
 ) -> PyResult<Bound<'_, PyAny>> {
     let timeout = timeout.map(duration).transpose()?;
+    if sealed && !read_only {
+        return Err(PyValueError::new_err(
+            "sealed=True is a read-only contract; pass read_only=True",
+        ));
+    }
     if path != ":memory:" {
         sqlite::require_shared_image(py)?;
     }
     future_into_py(py, async move {
-        let opened = if read_only {
+        let opened = if sealed {
+            match timeout {
+                Some(timeout) => Database::open_sealed_read_only_with_timeout(path, timeout).await,
+                None => Database::open_sealed_read_only(path).await,
+            }
+        } else if read_only {
             match timeout {
                 Some(timeout) => Database::open_read_only_with_timeout(path, timeout).await,
                 None => Database::open_read_only(path).await,
@@ -589,10 +600,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
             "BeaverIncompatibleSchemaError",
             py.get_type::<BeaverIncompatibleSchemaError>(),
         ),
-        (
-            "BeaverReadOnlyError",
-            py.get_type::<BeaverReadOnlyError>(),
-        ),
+        ("BeaverReadOnlyError", py.get_type::<BeaverReadOnlyError>()),
     ] {
         m.add(name, exception)?;
     }

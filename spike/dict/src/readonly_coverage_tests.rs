@@ -2,7 +2,7 @@ use super::{Database, Error, sidecar, uri_path};
 use std::path::Path;
 
 #[test]
-fn the_immutable_uri_escapes_only_uri_structure() {
+fn the_sealed_uri_escapes_only_uri_structure() {
     let encoded = uri_path(Path::new("/srv/odd% ?#/desk.db")).unwrap();
     assert_eq!(encoded, "/srv/odd%25 %3F%23/desk.db");
     let uri = format!("file:{encoded}?immutable=1");
@@ -20,23 +20,29 @@ fn sidecars_are_missing_when_the_file_is_plain() {
 }
 
 #[tokio::test]
-async fn a_read_only_memory_open_is_refused_before_sqlite() {
-    let error = Database::open_read_only(":memory:".into())
-        .await
-        .err().unwrap();
-    assert!(matches!(error, Error::Invalid(_)));
+async fn read_only_memory_opens_are_refused_before_sqlite() {
+    for error in [
+        Database::open_read_only(":memory:".into()).await.err(),
+        Database::open_sealed_read_only(":memory:".into())
+            .await
+            .err(),
+    ] {
+        assert!(matches!(error, Some(Error::Invalid(_))));
+    }
 }
 
 #[test]
-fn read_only_errors_name_the_write_and_the_checkpoint_rule() {
+fn read_only_errors_name_the_failure_and_the_escape_hatch() {
     assert_eq!(
         Error::ReadOnly.to_string(),
         "database was opened read-only; writes are not allowed"
     );
-    assert!(Error::PendingWal("x.db-wal (4152 bytes)".into())
-        .to_string()
-        .contains("checkpoint it with no live writer"));
-    assert!(Error::HotJournal("x.db-journal (15 bytes)".into())
-        .to_string()
-        .contains("recover it with a writable open"));
+    let unavailable = Error::ReadOnlyUnavailable("database is locked".into()).to_string();
+    assert!(unavailable.contains("open_sealed_read_only"));
+    assert!(unavailable.contains("consistent snapshot"));
+    assert!(
+        Error::HotJournal("x.db-journal needs recovery".into())
+            .to_string()
+            .contains("recover it with a writable open")
+    );
 }
