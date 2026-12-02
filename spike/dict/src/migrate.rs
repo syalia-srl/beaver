@@ -44,22 +44,22 @@ pub(crate) const STRAIGHT_COPY: [(&str, &str, &[&str]); 5] = [
     (
         "beaver_blobs",
         "__beaver_blobs__",
-        &["store_name", "key", "data", "metadata"][..],
+        &["store_name", "key", "data", "metadata"],
     ),
     (
         "beaver_logs",
         "__beaver_logs__",
-        &["log_name", "timestamp", "data"][..],
+        &["log_name", "timestamp", "data"],
     ),
     (
         "beaver_priority_queues",
         "__beaver_priority_queues__",
-        &["queue_name", "priority", "timestamp", "data"][..],
+        &["queue_name", "priority", "timestamp", "data"],
     ),
     (
         "beaver_sketches",
         "__beaver_sketches__",
-        &["name", "type", "capacity", "error_rate", "data"][..],
+        &["name", "type", "capacity", "error_rate", "data"],
     ),
     (
         "beaver_edges",
@@ -70,7 +70,7 @@ pub(crate) const STRAIGHT_COPY: [(&str, &str, &[&str]); 5] = [
             "target_item_id",
             "label",
             "metadata",
-        ][..],
+        ],
     ),
 ];
 
@@ -519,7 +519,7 @@ pub(crate) fn copy_into(
 }
 
 pub(crate) fn create_25_schema(connection: &Connection) -> Result<()> {
-    connection.execute_batch(SCHEMA_25)
+    Ok(connection.execute_batch(SCHEMA_25)?)
 }
 
 const SCHEMA_25: &str = r#"
@@ -871,7 +871,7 @@ fn fuzzy_collections(source: &Connection) -> Result<BTreeSet<String>> {
     Ok(rows.collect::<rusqlite::Result<BTreeSet<_>>>()?)
 }
 
-fn table_exists(connection: &Connection, table: &str) -> Result<bool> {
+pub(crate) fn table_exists(connection: &Connection, table: &str) -> Result<bool> {
     Ok(connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
         [table],

@@ -489,7 +489,7 @@ fn opens_a_sealed_wal_mode_source_through_the_sealed_fallback() {
 
 #[test]
 fn refuses_a_hot_wal_on_sealed_media() {
-    let (directory, source) = fixture();
+    let (_directory, source) = fixture();
     populate(&source);
     let writer = Connection::open(&source).unwrap();
     writer.pragma_update(None, "journal_mode", "wal").unwrap();
@@ -519,7 +519,7 @@ fn refuses_a_hot_wal_on_sealed_media() {
 
 #[test]
 fn reads_the_legacy_version_stamp_or_reports_unknown() {
-    let (directory, source) = fixture();
+    let (_directory, source) = fixture();
     let connection = Connection::open(&source).unwrap();
     connection
         .execute(
@@ -540,7 +540,7 @@ fn reads_the_legacy_version_stamp_or_reports_unknown() {
 
 #[test]
 fn helper_predicates_and_serialization_are_consistent() {
-    let (directory, source) = fixture();
+    let (_directory, source) = fixture();
     let connection = Connection::open(&source).unwrap();
     let names = table_names(&connection).unwrap();
     assert!(legacy_tables(&names).contains(&"beaver_dicts".to_string()));
@@ -580,7 +580,7 @@ fn helper_predicates_and_serialization_are_consistent() {
 
 #[test]
 fn rejects_a_legacy_column_order_that_does_not_match() {
-    let (directory, source) = fixture();
+    let (_directory, source) = fixture();
     let connection = Connection::open(&source).unwrap();
     connection
         .execute_batch(
