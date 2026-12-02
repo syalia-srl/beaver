@@ -35,7 +35,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: core-coverage-${{ github.ref }}
+  # One run per lane and ref: the opt-in reference, wheel and evidence lanes
+  # do not have to wait behind each other.
+  group: core-coverage-${{ github.ref }}-${{ github.event.inputs.lanes || 'pr' }}
   cancel-in-progress: false
 
 env:
