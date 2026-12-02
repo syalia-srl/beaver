@@ -1,6 +1,6 @@
-head=106a8f11e7ca155d4133f28d4c4a7e9c8181787e
-run=46927428667
+head=e217684ad91a574e3cfc5bab7cc1277527f09bab
+run=46940173579
 job=evidence
 server=https://github.com
 repository=syalia-srl/beaver
-measured_at=2026-12-02T16:46:57Z
+measured_at=2026-12-02T18:37:39Z

@@ -88,23 +88,25 @@ including the exact order.
 
 ## Measured
 
-Release wheels built from `5075275` (parent) and this change (head), one
-synthetic 1.x archive per size with every legacy table populated, one fresh
-process per migration. `key B` is `sum(length(item_order))` for the copied
-list; `key max` is its longest key; `out B` is the whole destination file.
-Peak RSS stayed between 38.9 MB and 47.2 MB on both sides.
+Release wheels built on GitHub Actions: parent `5075275` (wheel SHA-256
+`79bcf607…`), head `b47e0ce` (wheel SHA-256 `a8d804a2…`). One synthetic 1.x
+archive per size with every legacy table populated, one fresh process per
+migration. `key B` is `sum(length(item_order))` for the copied list; `key max`
+is its longest key; `out B` is the whole destination file. Peak RSS stayed
+between 38.9 MB and 47.2 MB on both sides.
 
 | items | parent s | parent key B | parent key max | head s | head key B | head key max | out B parent | out B head |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1,000 | 0.028 | 83,834 | 167 | 0.019 | 2,000 | 2 | 430,080 | 258,048 |
-| 8,000 | 0.271 | 5,337,334 | 1,334 | 0.042 | 24,000 | 3 | 19,349,504 | 598,016 |
-| 30,000 | 3.711 | 75,015,000 | 5,000 | 0.116 | 90,000 | 3 | 208,478,208 | 1,675,264 |
-| 60,000 | not run | — | — | 0.254 | 180,000 | 3 | — | 3,203,072 |
-| 120,000 | not run | — | — | 0.399 | 480,000 | 4 | — | 6,516,736 |
+| 1,000 | 0.014 | 83,834 | 167 | 0.008 | 2,000 | 2 | 430,080 | 258,048 |
+| 8,000 | 0.200 | 5,337,334 | 1,334 | 0.019 | 24,000 | 3 | 19,349,504 | 598,016 |
+| 30,000 | 2.632 | 75,015,000 | 5,000 | 0.050 | 90,000 | 3 | 208,478,208 | 1,675,264 |
+| 60,000 | 9.999 | 300,030,000 | 10,000 | 0.098 | 180,000 | 3 | 734,564,352 | 3,203,072 |
+| 120,000 | not run | — | — | 0.210 | 480,000 | 4 | — | 6,516,736 |
 
 The ordered value digest is identical on both sides at every shared size
-(`edae85e7…` at 1,000, `a17280ff…` at 8,000, `cf109956…` at 30,000), and the
-source SHA-256 is unchanged after every run. At 30,000 rows the key bytes drop
-by 833x, the destination by 124x, and the copy time by 32x. The GitHub Actions
-`list-migration-cost` lane rebuilds both wheels and reruns the table; the
-committed evidence records that run.
+(`edae85e7…` at 1,000, `a17280ff…` at 8,000, `cf109956…` at 30,000, and the
+60,000 run on both sides), and the source SHA-256 is unchanged after every run.
+At 30,000 rows the key bytes drop by 833x, the destination by 124x, and the
+copy time by 53x. Provenance and the machine-readable record are in
+`plans/contract/evidence/migration_provenance.txt` and
+`list_migration_cost.json` (`run=46940806598`, `job=migration-cost`).

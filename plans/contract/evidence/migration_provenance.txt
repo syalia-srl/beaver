@@ -1,0 +1,9 @@
+head=b47e0ce42dd3dbe20be7981417969bd4d0a6cca6
+parent=5075275875b4556f4c14f2c36c868281108ee3da
+head-wheel=beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
+head-sha256=a8d804a2b6135b30a40ce669b0ac10d1801448a28228b5de037b72739e4147c4
+parent-wheel=beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
+parent-sha256=79bcf60704116c57541f1f666f45e5e315bbd1b94beace657676efdb7b97aec7
+run=46940806598
+job=migration-cost
+measured_at=2026-12-02T18:36:20Z

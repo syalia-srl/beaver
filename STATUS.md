@@ -58,10 +58,12 @@ installed 2.5 and the 3.0 wheel order and continue the run unchanged. The shape
 keeps the first digit at or above `2`, never ends a key in `0`, and stays below
 `z`, which are the three cases where the released Python midpoint cannot mint a
 predecessor, a between key or a successor. On release wheels at 30,000 rows the
-copy drops from 3.711 s to 0.116 s, from 75,015,000 to 90,000 key bytes, from a
-5,000-character longest key to 3, and from a 208 MB to a 1.7 MB destination
-(`benchmarks/list_migration_cost.py`, `list-migration-cost` CI lane); the
-ordered values and the untouched source are identical on both sides.
+copy drops from 2.632 s to 0.050 s, from 75,015,000 to 90,000 key bytes, from a
+5,000-character longest key to 3, and from a 208 MB to a 1.7 MB destination;
+at 60,000 rows it drops from 9.999 s and 300,030,000 key bytes to 0.098 s and
+180,000 (`benchmarks/list_migration_cost.py`, `list-migration-cost` CI lane,
+run 46940806598). The ordered values and the untouched source are identical on
+both sides.
 
 The native-only migrator is measured separately from the shared-core union by
 `coverage/migrate_core.py`, with a line and branch pin: **833/862 executable
