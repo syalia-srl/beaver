@@ -218,7 +218,8 @@ echo "== 3.0 automatic mutation-event suites"
   2>&1 | sanitize | tee "$EVID/pytest30_auto_events.txt"
 
 echo "== Rust library, integration and reference suites"
-( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" cargo test --release --locked --lib ) \
+( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" \
+    timeout --kill-after=30s 900 cargo test --release --locked --lib ) \
   2>&1 | sanitize > "$EVID/cargo_lib.txt"
 summarize_lib "$EVID/cargo_lib.txt"
 # One test thread keeps the log readable. Child fixtures still print their own
