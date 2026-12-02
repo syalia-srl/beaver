@@ -616,7 +616,9 @@ fn readonly_helper_writer() {
     let path = std::env::var("BEAVER_READONLY_PATH").unwrap();
     let key = std::env::var("BEAVER_READONLY_KEY").unwrap_or_else(|_| "second".into());
     let value = std::env::var("BEAVER_READONLY_VALUE").unwrap_or_else(|_| "2".into());
+    eprintln!("helper {mode}: opening {path}");
     let connection = Connection::open(&path).unwrap();
+    eprintln!("helper {mode}: opened");
     connection.busy_timeout(Duration::from_secs(20)).unwrap();
     connection
         .execute_batch("PRAGMA wal_autocheckpoint=0")
@@ -643,9 +645,11 @@ fn readonly_helper_writer() {
             std::io::stdin().read_line(&mut line).unwrap();
         }
         "prewarm" => {
+            eprintln!("helper {mode}: setting wal");
             let _: String = connection
                 .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
                 .unwrap();
+            eprintln!("helper {mode}: wal set, printing ready");
             println!("ready");
             std::io::stdout().flush().unwrap();
             let mut line = String::new();
@@ -678,6 +682,7 @@ fn spawn_helper(mode: &str, path: &Path, extra: &[(&str, &str)]) -> Child {
 }
 
 fn wait_ready(child: &mut Child) {
+    eprintln!("parent: waiting for helper ready (pid {})", child.id());
     let stdout = child.stdout.take().expect("helper stdout");
     let mut lines = BufReader::new(stdout).lines();
     loop {
