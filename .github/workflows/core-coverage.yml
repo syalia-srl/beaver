@@ -662,7 +662,7 @@ jobs:
           set -euo pipefail
           uv build --wheel --out-dir "$RUNNER_TEMP/head-dist" spike/dict
           uv build --wheel --out-dir "$RUNNER_TEMP/parent-dist" \
-            "$RUNNER_TEMP/parent/spike/dict"
+            parent/spike/dict
       - name: Create the two wheel environments
         run: |
           set -euo pipefail
