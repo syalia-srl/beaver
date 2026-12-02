@@ -130,6 +130,7 @@ class AsyncBeaverSketch(_EventsMixin):
             encoding=encoding,
             flush_every=flush_every,
         )
+        self._init_lifecycle()
 
     @property
     def name(self) -> str:

@@ -42,6 +42,7 @@ class AsyncBeaverGraph[T: BaseModel](_EventsMixin):
         self._db = db
         self._model = model
         self._edge_model = Edge[model] if model else Edge
+        self._init_lifecycle()
 
     @property
     def name(self) -> str:

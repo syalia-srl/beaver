@@ -37,7 +37,7 @@ mod vectors_schema;
 
 pub use blob::{Blob, BlobItem};
 pub use channel::{Channel, ChannelMessage, Subscription};
-pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry};
+pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry, is_system_name};
 pub use docs::{Doc, DocQuery, Docs, ScoredDoc};
 pub use events::{EventFailure, EventHandler, EventRecord, EventStream, Events};
 pub use format::{Format, LoadStrategy, StagedOutput};

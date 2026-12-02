@@ -88,6 +88,7 @@ class AsyncBeaverBlob(_EventsMixin):
             raise ValueError("blob store name must be nonempty")
         self._name = name
         self._db = db
+        self._init_lifecycle()
 
     def _handle(self):
         native = self._db._connected()

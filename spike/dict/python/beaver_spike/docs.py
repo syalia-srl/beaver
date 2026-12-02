@@ -141,6 +141,7 @@ class AsyncBeaverDocuments(Generic[T], _EventsMixin):
         self._db = db
         self._model = model
         self._doc_model = Document[model] if model else Document[Any]
+        self._init_lifecycle()
 
     def _handle(self):
         import asyncio

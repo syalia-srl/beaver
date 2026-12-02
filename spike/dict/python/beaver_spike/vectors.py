@@ -73,6 +73,7 @@ class AsyncBeaverVectors(_EventsMixin):
         self._dim = dim
         self._metric = metric
         self._exact_bytes = exact_bytes
+        self._init_lifecycle()
 
     @property
     def name(self) -> str:

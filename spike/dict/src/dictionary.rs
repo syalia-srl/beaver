@@ -142,6 +142,15 @@ impl Dictionary {
         Ok(self)
     }
 
+    /// Whether this name belongs to the engine's reserved system rows.
+    ///
+    /// This mirrors 2.5's ``AsyncBeaverDict.is_system``. It is a predicate,
+    /// not an exemption: every operation still goes through
+    /// `validate_namespace` and stays refused.
+    pub fn is_system(&self) -> bool {
+        is_system_name(&self.name)
+    }
+
     /// Reuse an authenticated dictionary inside a scope. Metadata is checked again.
     pub fn in_session(&self, session: &Session) -> Self {
         Self {
@@ -458,14 +467,27 @@ impl Dictionary {
     }
 }
 
+/// The names 2.5 reports from ``AsyncBeaverDict.is_system``.
+///
+/// These three rows belong to the engine itself. The predicate lives here so
+/// the Python compatibility shim reads one list instead of keeping a second
+/// copy, and `validate_namespace` uses the same list to keep the rows
+/// protected on every operation.
+pub fn is_system_name(name: &str) -> bool {
+    matches!(
+        name,
+        "__metadata__" | "__security__" | "__beaver_event_registry__"
+    )
+}
+
 fn validate_namespace(name: &str) -> Result<()> {
-    match name {
-        "" => Err(Error::Invalid("dictionary name must be nonempty".into())),
-        "__metadata__" | "__security__" | "__beaver_event_registry__" => {
-            Err(Error::ReservedNamespace(name.into()))
-        }
-        _ => Ok(()),
+    if name.is_empty() {
+        return Err(Error::Invalid("dictionary name must be nonempty".into()));
     }
+    if is_system_name(name) {
+        return Err(Error::ReservedNamespace(name.into()));
+    }
+    Ok(())
 }
 
 // JSON has no nonfinite values. Serde JSON normalizes nonfinite floats to null.

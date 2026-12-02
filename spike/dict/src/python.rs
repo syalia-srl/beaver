@@ -106,6 +106,11 @@ fn data_format(format: &str) -> PyResult<Format> {
 #[pyclass]
 struct Db(Database);
 
+#[pyfunction(name = "is_system_name")]
+fn py_is_system_name(name: &str) -> bool {
+    crate::is_system_name(name)
+}
+
 #[pyfunction]
 #[pyo3(signature = (path, timeout=None, synchronous=false, read_only=false, sealed=false))]
 fn open_db(
@@ -408,6 +413,11 @@ struct Dict(Dictionary);
 
 #[pymethods]
 impl Dict {
+    /// 2.5's public ``is_system``; the list lives in the Rust core.
+    fn is_system(&self) -> bool {
+        self.0.is_system()
+    }
+
     fn in_session(&self, tx: &Tx) -> Dict {
         Dict(self.0.in_session(&tx.0))
     }
@@ -587,6 +597,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         .import("atexit")?
         .call_method1("register", (wrap_pyfunction!(shutdown, m)?,))?;
     m.add_function(wrap_pyfunction!(open_db, m)?)?;
+    m.add_function(wrap_pyfunction!(py_is_system_name, m)?)?;
     m.add_class::<migrate::MigrationCancel>()?;
     m.add(
         "MigrationCancelled",

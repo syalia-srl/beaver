@@ -99,6 +99,24 @@ because that transaction holds the writer and the holder could not release.
 With the default no timeout, Beaver 2.5 never returned in that case when the
 outer transaction held the row; 3.0 raises `ValueError` instead.
 
+Every data manager carries the 2.5 base lifecycle: `locked`, `acquire`,
+`release`, `renew`, `cache` and `async with manager`. The names and defaults
+match the released manager base: `__lock__<kind>__<name>` with no timeout, a
+60-second TTL and a 100 ms poll, and `__internal_lock__<kind>__<name>` with a
+5-second timeout and TTL and a 5 ms poll. The rows live in
+`__beaver_lock_waiters__` and go through the same native lock. Because the
+native lock gives each task its own owner, two tasks sharing one manager
+contend; the old manager's one shared flag did not.
+
+`db.singleton(cls, name, **kwargs)` returns the one manager for a class, name
+and argument shape. Every factory uses it, and the key includes the factory
+arguments as on 2.5 `main`, so `db.dict("x", secret="s")` and `db.dict("x")`
+are different managers. `db.cache()` and `manager.cache` return the 2.5 no-op
+`DummyCache`; there is no working cache. `dict.is_system()` returns `True` for
+`__metadata__`, `__security__` and `__beaver_event_registry__` without
+exposing or unprotecting those rows: every operation on a reserved name still
+raises `ValueError`.
+
 `db.channel(name, model=None)` reads and writes the released
 `__beaver_pubsub_log__` table. `publish` appends one message, `history(limit)`
 returns the newest N oldest-first (`0` is empty, a negative limit is all),

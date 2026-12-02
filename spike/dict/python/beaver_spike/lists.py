@@ -38,6 +38,7 @@ class AsyncBeaverList[T: BaseModel](_EventsMixin):
         self._name = name
         self._db = db
         self._model = model
+        self._init_lifecycle()
 
     def _handle(self):
         native = self._db._connected()

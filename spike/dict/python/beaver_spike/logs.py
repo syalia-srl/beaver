@@ -101,6 +101,7 @@ class AsyncBeaverLog[T: BaseModel](_EventsMixin):
         self._db = db
         self._model = model
         self._indexed: list[str] = list(indexed or [])
+        self._init_lifecycle()
 
     def _handle(self):
         native = self._db._connected()

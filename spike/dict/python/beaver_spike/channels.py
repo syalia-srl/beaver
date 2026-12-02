@@ -59,6 +59,7 @@ class AsyncBeaverChannel[T: BaseModel](_EventsMixin):
         self._db = db
         self._model = model
         self._listeners = 0
+        self._init_lifecycle()
 
     @property
     def name(self) -> str:
