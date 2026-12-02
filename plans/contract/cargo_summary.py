@@ -57,30 +57,57 @@ def nonempty(text: str) -> list[str]:
     return [line.rstrip() for line in text.splitlines() if line.strip()]
 
 
-def result_lines(text: str) -> list[Totals]:
-    """One entry per ``test result:`` line, in file order."""
+RUNNING = re.compile(r"^\s*Running\s+")
+
+
+def blocks(text: str) -> list[list[str]]:
+    """Split a cargo log at its top-level ``Running`` markers.
+
+    A test can spawn another copy of the test binary (the migration child
+    fixtures do), and that child prints its own ``test result:`` line inside
+    the parent's block. Only the last result line in a block is the target's
+    own suite; earlier lines belong to child processes and are not suites.
+    """
+    groups: list[list[str]] = []
+    current: list[str] | None = None
+    for line in text.splitlines():
+        if RUNNING.match(line):
+            if current is not None:
+                groups.append(current)
+            current = [line]
+        elif current is not None:
+            current.append(line)
+    if current is not None:
+        groups.append(current)
+    return groups
+
+
+def suite_results(text: str) -> list[Totals]:
+    """One entry per top-level test target, in file order."""
+    groups = blocks(text)
+    if not groups:
+        groups = [text.splitlines()]
     found: list[Totals] = []
-    for number, line in enumerate(text.splitlines(), 1):
-        match = RESULT.match(line)
-        if match:
-            status, passed, failed, ignored = match.groups()
-            if status == "FAILED":
-                raise EvidenceError(
-                    f"line {number}: a failed cargo result is not green"
-                )
-            found.append(Totals(1, int(passed), int(failed), int(ignored)))
+    for number, group in enumerate(groups, 1):
+        results = [match for line in group if (match := RESULT.match(line))]
+        if not results:
+            raise EvidenceError(f"top-level target {number} has no 'test result:' line")
+        status, passed, failed, ignored = results[-1].groups()
+        if status == "FAILED":
+            raise EvidenceError(
+                f"top-level target {number} failed: {passed} passed, {failed} failed"
+            )
+        found.append(Totals(1, int(passed), int(failed), int(ignored)))
     return found
 
 
 def derive(text: str) -> Totals:
-    lines = result_lines(text)
-    if not lines:
-        raise EvidenceError("no 'test result:' line: the suite output is absent")
+    results = suite_results(text)
     return Totals(
-        len(lines),
-        sum(item.passed for item in lines),
-        sum(item.failed for item in lines),
-        sum(item.ignored for item in lines),
+        len(results),
+        sum(item.passed for item in results),
+        sum(item.failed for item in results),
+        sum(item.ignored for item in results),
     )
 
 
@@ -160,7 +187,7 @@ def validate(
     if tests_scope:
         if library is None:
             raise EvidenceError("--tests validation needs the library totals")
-        results = result_lines(text)
+        results = suite_results(text)
         if results[0] != library:
             raise EvidenceError(
                 f"the first result line is {results[0].as_dict()}, not the "
@@ -214,22 +241,29 @@ def totals_from_args(suites: int, passed: int, failed: int, ignored: int) -> Tot
 
 def self_test() -> int:
     """Prove the checker accepts a real log and rejects each mutation."""
-    lib = Totals(1, 449, 0, 1)
-    integration = Totals(2, 12, 0, 1)
-    tests = Totals(3, 461, 0, 2)
+    lib = Totals(1, 482, 0, 1)
+    tests = Totals(3, 494, 0, 2)
     lib_log = (
+        "     Running unittests src/lib.rs (target/release/deps/beaver_dict-abc)\n"
+        "running 483 tests\n"
         "test dictionary::a ... ok\n"
-        "test dictionary::b ... ignored\n\n"
-        "test result: ok. 449 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.0s\n"
+        "test dictionary::b ... ignored\n"
+        "running 1 test\n"
+        "test migrate::child ... ok\n\n"
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 482 filtered out; finished in 0.01s\n\n"
+        "test result: ok. 482 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.0s\n"
         + expected_summary(lib, False, None)
         + "\n"
     )
     tests_log = (
+        "     Running unittests src/lib.rs (target/release/deps/beaver_dict-abc)\n"
         "test dictionary::a ... ok\n\n"
-        "test result: ok. 449 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.0s\n"
+        "test result: ok. 482 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.0s\n"
+        "     Running tests/list.rs (target/release/deps/list-abc)\n"
         "test list::a ... ok\n"
         "test list::b ... ignored\n\n"
         "test result: ok. 11 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.1s\n"
+        "     Running tests/queue.rs (target/release/deps/queue-abc)\n"
         "test queue::a ... ok\n\n"
         "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.1s\n"
         + expected_summary(tests, True, lib)
@@ -242,10 +276,15 @@ def self_test() -> int:
     validate(tests_log, tests, tests_scope=True, library=lib)
     accepted += 1
 
-    edited = lib_log.replace("449 passed", "463 passed")
-    appended = lib_log + "1 suites, 463 passed, 0 failed, 1 ignored\n"
+    edited = lib_log.replace("482 passed", "463 passed")
+    appended = lib_log + "1 suite, 463 passed, 0 failed, 1 ignored\n"
     absent = lib_log.rsplit("\n", 2)[0] + "\n"
-    removed_suite = tests_log.replace(
+    removed_parent = lib_log.replace(
+        "test result: ok. 482 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.0s\n",
+        "",
+    )
+    removed_target = tests_log.replace(
+        "     Running tests/queue.rs (target/release/deps/queue-abc)\n"
         "test queue::a ... ok\n\n"
         "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.1s\n",
         "",
@@ -254,16 +293,23 @@ def self_test() -> int:
         "3 suites (1 library + 2 integration)", "3 integration suites"
     )
     failed = lib_log.replace(
-        "test result: ok. 449 passed; 0 failed; 1 ignored",
-        "test result: FAILED. 448 passed; 1 failed; 1 ignored",
+        "test result: ok. 482 passed; 0 failed; 1 ignored",
+        "test result: FAILED. 481 passed; 1 failed; 1 ignored",
+    )
+    extra_child = lib_log.replace(
+        "test result: ok. 482 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.0s",
+        "test result: ok. 482 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.0s\n"
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 482 filtered out; finished in 0.00s",
     )
     cases = [
         (edited, lib, False, None),
         (appended, lib, False, None),
         (absent, lib, False, None),
-        (removed_suite, tests, True, lib),
+        (removed_parent, lib, False, None),
+        (removed_target, tests, True, lib),
         (mislabelled, tests, True, lib),
         (failed, lib, False, None),
+        (extra_child, lib, False, None),
     ]
     for text, totals, tests_scope, library in cases:
         try:
@@ -274,7 +320,7 @@ def self_test() -> int:
             raise SystemExit("cargo summary self-test accepted a mutated log")
     print(
         f"cargo summary self-test: {accepted} clean logs accepted, "
-        f"{rejected} mutations rejected"
+        f"{rejected} mutations rejected (child worker lines are not suites)"
     )
     return 0
 

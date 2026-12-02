@@ -76,7 +76,7 @@ jobs:
           out="$RUNNER_TEMP/cargo_lib.txt"
           cargo test --release --locked --lib 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" \
-            --expect-suites 1 --expect-passed 449 --expect-ignored 1
+            --expect-suites 1 --expect-passed 482 --expect-ignored 1
       - name: Integration suites
         run: |
           set -o pipefail
