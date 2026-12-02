@@ -296,10 +296,10 @@ def main() -> int:
         # A stale suite summary must fail even though every structural row is
         # intact; the check reads the numbers from the committed evidence.
         page_text = page.read_text()
-        if page_text.count("482 passed, 1 ignored") < 2:
+        if page_text.count("483 passed, 1 ignored") < 2:
             raise SystemExit("cannot find the Rust library summary in the page")
         page.write_text(
-            page_text.replace("482 passed, 1 ignored", "389 passed, 1 ignored", 1)
+            page_text.replace("483 passed, 1 ignored", "389 passed, 1 ignored", 1)
         )
         stale = run_check(work, page)
         print(f"stale Rust library summary: exit {stale.returncode}")

@@ -54,9 +54,26 @@ mapping match `beaver.migrate`, including the exact `format_report` text;
 rounding (1,000). Guide:
 [`spike/dict/LEGACY-MIGRATION.html`](spike/dict/LEGACY-MIGRATION.html).
 
+Copied lists are compact. The migration counts each list before it streams the
+rows, so `copy_lists` writes a fixed-width run of plain base-62 fractional keys
+(`base62(2*62^(w-1) + 1 + 2i)`, even values left free) instead of chaining
+`fracdex::between` once per row. No marker, column or `user_version` changes:
+installed 2.5 and the 3.0 wheel order and continue the run unchanged. The first
+key starts with `2`, no key ends in `0`, and the last key stays below `z`; the
+compact-key test checks the predecessor, successor and every adjacent pair, and
+the 2.5 exchange test prepends, appends and inserts into a migrated 30,000-row
+list. On release wheels at 30,000 rows the copy drops from 2.632 s to 0.050 s,
+from 75,015,000 to 90,000 key bytes, from a 5,000-character longest key to 3,
+and from a 208 MB to a 1.7 MB destination; at 60,000 rows it drops from 9.999 s
+and 300,030,000 key bytes to 0.098 s and 180,000. A three-row list costs 3 key
+bytes before and 6 after, since every copied key is two characters; the saving
+is on long lists. (`benchmarks/list_migration_cost.py`, `list-migration-cost`
+CI lane, run 46940806598, head `b47e0ce`.) The ordered values and the untouched
+source are identical on both sides.
+
 The native-only migrator is measured separately from the shared-core union by
-`coverage/migrate_core.py`, with a line and branch pin: **786/812 executable
-lines and 106/128 branches**. It is not in the native+WASM union because the
+`coverage/migrate_core.py`, with a line and branch pin: **835/864 executable
+lines and 114/136 branches**. It is not in the native+WASM union because the
 module is compiled only for non-WASM targets. The coverage lane also proves the
 migration pin can fail, alongside the shared pin, lane-set and source-digest
 negative controls. The opt-in fault/provenance lane runs the installed wheel

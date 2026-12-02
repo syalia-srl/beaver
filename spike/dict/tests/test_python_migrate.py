@@ -171,6 +171,39 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+LIST_TABLE = "__beaver_lists__"
+SIDECARS = ("-wal", "-shm", "-journal")
+
+
+def visible_files(path: Path) -> set[Path]:
+    """Entries a caller can rely on; SQLite may checkpoint sidecars away."""
+    return {entry for entry in path.iterdir() if not entry.name.endswith(SIDECARS)}
+
+
+def list_contents(path: Path) -> dict[str, list[str]]:
+    connection = sqlite3.connect(path)
+    try:
+        grouped: dict[str, list[str]] = {}
+        for name, value in connection.execute(
+            "SELECT list_name, item_value FROM __beaver_lists__ "
+            "ORDER BY list_name, item_order"
+        ):
+            grouped.setdefault(name, []).append(value)
+        return grouped
+    finally:
+        connection.close()
+
+
+def assert_same_semantic_contents(left: Path, right: Path) -> None:
+    """Compare every table and the list values in order, not the key spelling."""
+    left_dump = dump(left)
+    right_dump = dump(right)
+    left_dump["tables"].pop(LIST_TABLE, None)
+    right_dump["tables"].pop(LIST_TABLE, None)
+    assert left_dump == right_dump
+    assert list_contents(left) == list_contents(right)
+
+
 def dump(path: Path) -> dict:
     connection = sqlite3.connect(path)
     try:
@@ -237,7 +270,7 @@ async def test_rust_migrator_matches_installed_25_and_both_read_back(tmp_path):
         "formatted"
     ].replace(str(released), "<dest>")
 
-    assert dump(rust) == dump(released)
+    assert_same_semantic_contents(rust, released)
 
     # The installed 2.5 package reads the Rust copy directly.
     released_read = run_reference("read", str(released), SECRET)
@@ -290,9 +323,9 @@ async def test_dry_run_errors_and_native_rounding(tmp_path):
         await migrate_database(str(source), str(destination))
     assert destination.read_bytes() == b"occupied"
     destination.unlink()
-    before = set(tmp_path.iterdir())
+    before = visible_files(tmp_path)
     assert plan_migration(str(source)).dry_run
-    assert set(tmp_path.iterdir()) == before
+    assert visible_files(tmp_path) == before
 
     plain = tmp_path / "plain.db"
     connection = sqlite3.connect(plain)
@@ -372,7 +405,7 @@ async def test_multi_chunk_archive_matches_25(tmp_path):
     assert report.lists["bulk-list"] == 1_201
     assert report.documents["bulk"] == 701
     assert report.vectors["bulk"] == 701
-    assert dump(rust) == dump(released)
+    assert_same_semantic_contents(rust, released)
 
 
 @pytest.mark.asyncio
@@ -398,3 +431,125 @@ async def test_partial_legacy_archive_is_refused_with_a_typed_error(tmp_path):
     # typed subclass is the deliberate 3.0 improvement.
     with pytest.raises(Exception):
         run_reference("migrate", str(source), str(tmp_path / "reference.db"))
+
+
+@pytest.mark.asyncio
+async def test_compact_large_list_copies_read_and_write_from_25_and_30(tmp_path):
+    source = tmp_path / "legacy.db"
+    make_fixture(source, tmp_path)
+    sizes = {
+        "single": 1,
+        "batch-499": 499,
+        "batch-500": 500,
+        "batch-501": 501,
+        "bulk": 30_000,
+    }
+    connection = sqlite3.connect(source)
+    connection.execute("BEGIN")
+    for name, size in sizes.items():
+        connection.executemany(
+            "INSERT INTO beaver_lists VALUES (?, ?, ?)",
+            [
+                (name, index + 1.0, json.dumps(f"item-{index:05}"))
+                for index in range(size)
+            ],
+        )
+    connection.execute("COMMIT")
+    connection.close()
+
+    destination = tmp_path / "copy.db"
+    report = await migrate_database(str(source), str(destination))
+    assert report.lists["bulk"] == 30_000
+
+    connection = sqlite3.connect(destination)
+    try:
+        for name, size in sizes.items():
+            width = 2 if size <= 1_798 else 3
+            count, total, longest = connection.execute(
+                "SELECT count(*), sum(length(item_order)), "
+                "max(length(item_order)) FROM __beaver_lists__ WHERE list_name=?",
+                (name,),
+            ).fetchone()
+            assert (count, total, longest) == (size, size * width, width), name
+        bulk_keys = [
+            row[0]
+            for row in connection.execute(
+                "SELECT item_order FROM __beaver_lists__ WHERE list_name='bulk' "
+                "ORDER BY item_order"
+            )
+        ]
+        prefix = [
+            row[0]
+            for row in connection.execute(
+                "SELECT item_order FROM __beaver_lists__ WHERE list_name='batch-501' "
+                "ORDER BY item_order"
+            )
+        ]
+        batch_499 = [
+            row[0]
+            for row in connection.execute(
+                "SELECT item_order FROM __beaver_lists__ WHERE list_name='batch-499' "
+                "ORDER BY item_order"
+            )
+        ]
+        batch_500 = [
+            row[0]
+            for row in connection.execute(
+                "SELECT item_order FROM __beaver_lists__ WHERE list_name='batch-500' "
+                "ORDER BY item_order"
+            )
+        ]
+    finally:
+        connection.close()
+
+    assert bulk_keys[:3] == ["201", "203", "205"]
+    assert bulk_keys[-1] == "Hbj"
+    assert len(set(bulk_keys)) == len(bulk_keys) == 30_000
+    assert all(left < right for left, right in zip(bulk_keys, bulk_keys[1:]))
+    assert batch_499 == prefix[:499]
+    assert batch_500 == prefix[:500]
+
+    expected = [f"item-{index:05}" for index in range(30_000)]
+    assert run_reference("list", str(destination), "bulk") == expected
+    async with AsyncBeaverDB(str(destination)) as db:
+        assert [value async for value in db.list("bulk")] == expected
+
+    # The released 2.5 engine writes into the migrated run.
+    released = run_reference("list-write", str(destination), "bulk")
+    assert released[:4] == ["25-front", "25-head", "25-second", "item-00000"]
+    assert released[-1] == "25-tail"
+    assert len(released) == 30_004
+    async with AsyncBeaverDB(str(destination)) as db:
+        assert [value async for value in db.list("bulk")] == released
+
+    # The 3.0 wheel writes into the same run after the 2.5 writes.
+    async with AsyncBeaverDB(str(destination)) as db:
+        bulk = db.list("bulk")
+        await bulk.push("30-tail")
+        await bulk.prepend("30-head")
+        await bulk.insert(1, "30-second")
+        await bulk.insert(0, "30-front")
+        after = [value async for value in bulk]
+    expected_after = ["30-front", "30-head", "30-second"] + released + ["30-tail"]
+    assert after == expected_after
+    assert run_reference("list", str(destination), "bulk") == expected_after
+
+    # A 1.x list with one row keeps its one value and accepts both writes.
+    copy = tmp_path / "single.db"
+    source_single = tmp_path / "single-legacy.db"
+    connection = sqlite3.connect(source_single)
+    connection.executescript(DDL)
+    connection.execute(
+        "INSERT INTO beaver_dicts VALUES ('__metadata__', 'version', '\"1.3.0\"', NULL)"
+    )
+    connection.execute("INSERT INTO beaver_lists VALUES ('only', 1.0, '\"solo\"')")
+    connection.commit()
+    connection.close()
+    await migrate_database(str(source_single), str(copy))
+    assert run_reference("list", str(copy), "only") == ["solo"]
+    async with AsyncBeaverDB(str(copy)) as db:
+        only = db.list("only")
+        await only.prepend("before")
+        await only.push("after")
+        assert [value async for value in only] == ["before", "solo", "after"]
+    assert run_reference("list", str(copy), "only") == ["before", "solo", "after"]
