@@ -2,29 +2,32 @@
 The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
 
   warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
-........................................................................ [ 38%]
-....................................sssss............................... [ 77%]
-...........................................                              [100%]
+........................................................................ [ 32%]
+......................................................................ss [ 65%]
+sss..................................................................... [ 97%]
+.....                                                                    [100%]
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.16-final-0 _______________
 
-Name                                                                                     Stmts   Miss  Cover
-------------------------------------------------------------------------------------------------------------
-<SITE>/lib/python/site-packages/beaver_spike/__init__.py     399     26    93%
-<SITE>/lib/python/site-packages/beaver_spike/_streams.py      11      4    64%
-<SITE>/lib/python/site-packages/beaver_spike/blobs.py        117      1    99%
-<SITE>/lib/python/site-packages/beaver_spike/channels.py      75      1    99%
-<SITE>/lib/python/site-packages/beaver_spike/docs.py         181     11    94%
-<SITE>/lib/python/site-packages/beaver_spike/events.py       160     16    90%
-<SITE>/lib/python/site-packages/beaver_spike/graphs.py        62      0   100%
-<SITE>/lib/python/site-packages/beaver_spike/lists.py        147      0   100%
-<SITE>/lib/python/site-packages/beaver_spike/locks.py         76      0   100%
-<SITE>/lib/python/site-packages/beaver_spike/logs.py         148      0   100%
-<SITE>/lib/python/site-packages/beaver_spike/migrate.py      135     68    50%
-<SITE>/lib/python/site-packages/beaver_spike/queries.py       38      0   100%
-<SITE>/lib/python/site-packages/beaver_spike/queues.py       117      0   100%
-<SITE>/lib/python/site-packages/beaver_spike/sketches.py      90      4    96%
-<SITE>/lib/python/site-packages/beaver_spike/vectors.py       72      3    96%
-------------------------------------------------------------------------------------------------------------
-TOTAL                                                                                     1828    134    93%
-182 passed, 5 skipped in 13.04s
+Name                                                                                      Stmts   Miss  Cover
+-------------------------------------------------------------------------------------------------------------
+<SITE>/lib/python/site-packages/beaver_spike/__init__.py      420     27    94%
+<SITE>/lib/python/site-packages/beaver_spike/_streams.py       11      4    64%
+<SITE>/lib/python/site-packages/beaver_spike/blobs.py         118      1    99%
+<SITE>/lib/python/site-packages/beaver_spike/cache.py          37      2    95%
+<SITE>/lib/python/site-packages/beaver_spike/channels.py       76      1    99%
+<SITE>/lib/python/site-packages/beaver_spike/docs.py          182     11    94%
+<SITE>/lib/python/site-packages/beaver_spike/events.py        163     16    90%
+<SITE>/lib/python/site-packages/beaver_spike/graphs.py         63      0   100%
+<SITE>/lib/python/site-packages/beaver_spike/lifecycle.py      29      2    93%
+<SITE>/lib/python/site-packages/beaver_spike/lists.py         148      0   100%
+<SITE>/lib/python/site-packages/beaver_spike/locks.py          76      0   100%
+<SITE>/lib/python/site-packages/beaver_spike/logs.py          149      0   100%
+<SITE>/lib/python/site-packages/beaver_spike/migrate.py       135     67    50%
+<SITE>/lib/python/site-packages/beaver_spike/queries.py        38      0   100%
+<SITE>/lib/python/site-packages/beaver_spike/queues.py        118      0   100%
+<SITE>/lib/python/site-packages/beaver_spike/sketches.py       91      4    96%
+<SITE>/lib/python/site-packages/beaver_spike/vectors.py        73      3    96%
+-------------------------------------------------------------------------------------------------------------
+TOTAL                                                                                      1927    138    93%
+216 passed, 5 skipped in 15.59s
