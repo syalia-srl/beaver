@@ -1,25 +1,22 @@
 beaver shared core: native + Node WASM union gate
-head: 290d33e (automatic-event load-parity sources)
+head: b106eb5 (automatic events, loads, vectors, lifecycle)
 run: coverage/log_core.sh on fresh lanes, Core coverage workflow, 2026-12-02
 modules: 32
-pin: 9155/9155 lines, 1368/1368 branches
-native lane: 9124/9128 lines, 1366/1368 branches
-wasm-probe lane: 4660/8895 lines, 494/1316 branches
-combined: 9155/9155 lines, 1368/1368 branches
-events.rs: combined 128/128 lines, 6/6 branches
-channel.rs: combined 300/300 lines, 28/28 branches
+pin: 9469/9469 lines, 1412/1412 branches
+native lane: 9438/9442 lines, 1410/1412 branches
+wasm-probe lane: 4662/9209 lines, 496/1360 branches
+combined: 9469/9469 lines, 1412/1412 branches
+events.rs: combined 437/437 lines, 48/48 branches
+channel.rs: combined 304/304 lines, 30/30 branches
 channel_schema.rs: combined 59/59 lines, 12/12 branches
-native misses: the read-side dictionary branch and the WASM-only rows; the
-WASM lane hits that branch and contributes the rows the native lane does not
-instantiate, so the union is 100%. The automatic load tests cover the wake,
-append, empty-queue and raw payload arms on the native lane.
-audit: the gate TSVs were recomputed independently from the two lane LCOV files
-and from check/native.json plus check/wasm-probe.json; both unions match.
-note: the earlier 8728 pin was measured before the events slice added the
-automatic writer, the callbacks and the six atomic load paths, and before
-channel.rs grew to 300 executable lines. This file replaces it.
+native misses: four lines and two branches that only the WASM lane instantiates;
+the WASM lane contributes the lock and channel probes plus the rows the native
+lane does not instantiate, so the union is 100%. The automatic-event, load,
+callback and savepoint tests run on the native lane.
+audit: the gate TSVs are recomputed from the two lane LCOV files and from
+check/native.json plus check/wasm-probe.json; both unions match, and the
+negative controls (pin, lane set, source digest) fail as expected.
 toolchain: rustc 1.96.0 (ac68faa20 2026-05-25), LLVM 22.1.2-rust-1.96.0-stable,
 wasm-bindgen 0.2.130, Node 22, clang 18.1.3, wasm32-unknown-unknown; installed
 reference Beaver 2.5.0 in an isolated venv.
-result: PASS after the pin update (full union, no misses; the gate and its
-negative controls are green in the Core coverage workflow)
+result: PASS on the combined sources (full union, no combined misses).
