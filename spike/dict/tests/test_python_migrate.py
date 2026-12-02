@@ -225,11 +225,17 @@ async def test_rust_migrator_matches_installed_25_and_both_read_back(tmp_path):
     assert plan.copied == reference_report["copied"]
     assert plan.total_rows == reference_report["total_rows"]
     assert "SPLIT-BRAIN" not in format_report(plan)
+    # The dry-run text is byte-for-byte the installed 2.5 text, including the
+    # DROPPED reasons that used to say "2.5" instead of "2.x".
+    assert format_report(plan) == run_reference("format-plan", str(source))
 
     rust = tmp_path / "rust.db"
     report = await migrate_database(str(source), str(rust))
     assert report.total_rows == reference_report["total_rows"]
     assert digest(source) == before
+    assert format_report(report).replace(str(rust), "<dest>") == reference_report[
+        "formatted"
+    ].replace(str(released), "<dest>")
 
     assert dump(rust) == dump(released)
 
@@ -315,3 +321,76 @@ async def test_dry_run_errors_and_native_rounding(tmp_path):
         for index in range(1000):
             await sketch.add(f"member-{index}".encode())
         assert abs(await sketch.count() - 1000) <= 10
+
+
+@pytest.mark.asyncio
+async def test_multi_chunk_archive_matches_25(tmp_path):
+    source = tmp_path / "legacy.db"
+    make_fixture(source, tmp_path)
+    connection = sqlite3.connect(source)
+    connection.execute("BEGIN")
+    connection.executemany(
+        "INSERT INTO beaver_dicts VALUES ('bulk', ?, ?, NULL)",
+        [(f"k{index:05}", json.dumps(f"v{index}")) for index in range(1_237)],
+    )
+    connection.executemany(
+        "INSERT INTO beaver_lists VALUES ('bulk-list', ?, ?)",
+        [(index + 1.0, json.dumps(f"item-{index:05}")) for index in range(1_201)],
+    )
+    connection.executemany(
+        "INSERT INTO beaver_logs VALUES ('bulk', ?, ?)",
+        [(index + 1.0, json.dumps({"n": index})) for index in range(701)],
+    )
+    connection.executemany(
+        "INSERT INTO beaver_blobs VALUES ('bulk', ?, ?, NULL)",
+        [(f"b{index:05}", bytes([index % 256]) * 3) for index in range(701)],
+    )
+    connection.executemany(
+        "INSERT INTO beaver_priority_queues VALUES ('bulk', 1.0, ?, ?)",
+        [(index + 1.0, json.dumps(f"q{index}")) for index in range(701)],
+    )
+    connection.executemany(
+        "INSERT INTO beaver_collections VALUES ('bulk', ?, ?, ?)",
+        [
+            (f"d{index:05}", bytes([index % 256]) * 4, json.dumps({"content": f"doc {index}"}))
+            for index in range(701)
+        ],
+    )
+    connection.execute("COMMIT")
+    connection.close()
+
+    released = tmp_path / "released.db"
+    reference_report = run_reference("migrate", str(source), str(released))
+    rust = tmp_path / "rust.db"
+    report = await migrate_database(str(source), str(rust))
+    assert report.total_rows == reference_report["total_rows"]
+    assert report.dicts["bulk"] == 1_237
+    assert report.lists["bulk-list"] == 1_201
+    assert report.documents["bulk"] == 701
+    assert report.vectors["bulk"] == 701
+    assert dump(rust) == dump(released)
+
+
+@pytest.mark.asyncio
+async def test_partial_legacy_archive_is_refused_with_a_typed_error(tmp_path):
+    source = tmp_path / "partial.db"
+    connection = sqlite3.connect(source)
+    connection.execute(
+        "CREATE TABLE beaver_logs ("
+        "log_name TEXT NOT NULL, timestamp REAL NOT NULL, data TEXT NOT NULL, "
+        "PRIMARY KEY (log_name, timestamp))"
+    )
+    connection.commit()
+    connection.close()
+
+    with pytest.raises(BeaverLegacySchemaError, match="missing beaver_dicts"):
+        plan_migration(str(source))
+    destination = tmp_path / "copy.db"
+    with pytest.raises(BeaverLegacySchemaError, match="missing beaver_dicts"):
+        await migrate_database(str(source), str(destination))
+    assert not destination.exists()
+
+    # Installed 2.5 also refuses, although with a raw OperationalError. The
+    # typed subclass is the deliberate 3.0 improvement.
+    with pytest.raises(Exception):
+        run_reference("migrate", str(source), str(tmp_path / "reference.db"))

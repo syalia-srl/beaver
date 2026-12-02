@@ -12,7 +12,7 @@ import sys
 
 
 async def migrate(source: str, destination: str) -> dict:
-    from beaver.migrate import migrate_database
+    from beaver.migrate import format_report, migrate_database
 
     report = await migrate_database(source, destination)
     return {
@@ -23,7 +23,14 @@ async def migrate(source: str, destination: str) -> dict:
         "copied": report.copied,
         "legacy_version": report.legacy_version,
         "total_rows": report.total_rows,
+        "formatted": format_report(report),
     }
+
+
+def format_plan(source: str) -> str:
+    from beaver.migrate import format_report, plan_migration
+
+    return format_report(plan_migration(source))
 
 
 async def read(path: str, secret: str) -> dict:
@@ -91,6 +98,8 @@ def main() -> int:
     command = sys.argv[1]
     if command == "migrate":
         print(json.dumps(asyncio.run(migrate(sys.argv[2], sys.argv[3]))))
+    elif command == "format-plan":
+        print(json.dumps(format_plan(sys.argv[2])))
     elif command == "read":
         print(json.dumps(asyncio.run(read(sys.argv[2], sys.argv[3]))))
     elif command == "encrypted":
