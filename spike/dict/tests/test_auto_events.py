@@ -18,7 +18,9 @@ from beaver_spike import AsyncBeaverDB, Document
 
 REFERENCE = Path(__file__).with_name("events_exchange_25.py")
 PY25 = os.environ.get("REFERENCE_PYTHON")
-needs_25 = pytest.mark.skipif(not PY25, reason="set REFERENCE_PYTHON to beaver-db==2.5.0")
+needs_25 = pytest.mark.skipif(
+    not PY25, reason="set REFERENCE_PYTHON to beaver-db==2.5.0"
+)
 
 
 LOAD_DUMPS = {
@@ -201,7 +203,9 @@ async def test_manager_on_receives_each_released_event(tmp_path):
         for kind, event, mutate, payload in cases:
             manager = getattr(db, kind)("x")
             seen = []
-            handler = await manager.on(event, lambda e, seen=seen: seen.append(e.payload))
+            handler = await manager.on(
+                event, lambda e, seen=seen: seen.append(e.payload)
+            )
             await mutate(manager)
             assert await wait_until(lambda: seen), (kind, event)
             assert seen == [payload], (kind, event, seen)
@@ -372,9 +376,7 @@ async def test_installed_25_receives_a_wheel_automatic_event(tmp_path):
     go.write_text("go")
     stdout, stderr = await asyncio.wait_for(child.communicate(), 30)
     assert child.returncode == 0, stderr.decode()
-    assert json.loads(stdout)["received"] == [
-        {"event": "set", "payload": {"key": "k"}}
-    ]
+    assert json.loads(stdout)["received"] == [{"event": "set", "payload": {"key": "k"}}]
 
 
 @pytest.mark.asyncio

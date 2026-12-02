@@ -53,7 +53,9 @@ def main():
     wheel = json.loads(args.wheel.read_text())
     left, incomplete, unexpected = compare(reference, wheel)
     if left is None or incomplete or unexpected:
-        print(f"oracle comparison failed: incomplete={incomplete} unexpected={unexpected}")
+        print(
+            f"oracle comparison failed: incomplete={incomplete} unexpected={unexpected}"
+        )
         return 1
 
     envelopes_25 = sum(len(case["events"]) for case in left.values())

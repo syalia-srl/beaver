@@ -143,12 +143,12 @@ def main():
                 "file_sha256": [
                     run["file_sha256"]
                     for run in runs
-                    if run["side"] == side and any(r["case"] == case for r in run["rows"])
+                    if run["side"] == side
+                    and any(r["case"] == case for r in run["rows"])
                 ],
             }
         entry["head_over_parent"] = (
-            entry["head"]["median_per_second"]
-            / entry["parent"]["median_per_second"]
+            entry["head"]["median_per_second"] / entry["parent"]["median_per_second"]
         )
         summary["cases"][case] = entry
 

@@ -807,7 +807,7 @@ async fn an_explicit_emit_failure_reaches_the_caller() {
     inject_event_failure(&path, "manual", "tick", "ABORT");
 
     // Unlike an automatic notification, an explicit emit is the operation.
-    assert!(bus.emit(&envelope("tick", json!(1))).await.is_err());
+    assert!(bus.emit_raw(&envelope("tick", json!(1))).await.is_err());
     assert!(history(&db, "manual").await.is_empty());
 }
 
@@ -888,7 +888,7 @@ async fn a_publish_subscriber_cannot_storm_the_bus() {
     // that internal write.
     db.events("dict:d")
         .unwrap()
-        .emit(&envelope("manual", json!(1)))
+        .emit_raw(&envelope("manual", json!(1)))
         .await
         .unwrap();
     let publishes = history(&db, "channel:__events_dict:d__").await;
