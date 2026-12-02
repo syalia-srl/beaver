@@ -55,6 +55,31 @@ async def read(path: str, secret: str) -> dict:
         await db.close()
 
 
+async def list_values(path: str, name: str) -> list:
+    from beaver import AsyncBeaverDB
+
+    db = await AsyncBeaverDB(path).connect()
+    try:
+        return [value async for value in db.list(name)]
+    finally:
+        await db.close()
+
+
+async def list_write(path: str, name: str) -> list:
+    from beaver import AsyncBeaverDB
+
+    db = await AsyncBeaverDB(path).connect()
+    try:
+        target = db.list(name)
+        await target.push("25-tail")
+        await target.prepend("25-head")
+        await target.insert(1, "25-second")
+        await target.insert(0, "25-front")
+        return [value async for value in target]
+    finally:
+        await db.close()
+
+
 async def encrypted(path: str, secret: str) -> None:
     from beaver import AsyncBeaverDB
 
@@ -102,6 +127,10 @@ def main() -> int:
         print(json.dumps(format_plan(sys.argv[2])))
     elif command == "read":
         print(json.dumps(asyncio.run(read(sys.argv[2], sys.argv[3]))))
+    elif command == "list":
+        print(json.dumps(asyncio.run(list_values(sys.argv[2], sys.argv[3]))))
+    elif command == "list-write":
+        print(json.dumps(asyncio.run(list_write(sys.argv[2], sys.argv[3]))))
     elif command == "encrypted":
         asyncio.run(encrypted(sys.argv[2], sys.argv[3]))
     elif command == "make-sketch":

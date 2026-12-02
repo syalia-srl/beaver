@@ -20,7 +20,7 @@ on:
       lanes:
         description: Which shared-core lane to run
         type: choice
-        options: [wheel, rust, reference, evidence, coverage, faults, all]
+        options: [wheel, rust, reference, evidence, coverage, faults, migration, all]
         default: wheel
       benchmark:
         description: Run the 256 KiB cold-path parent/head benchmark
@@ -30,6 +30,10 @@ on:
         description: Parent commit for the cold-path benchmark
         type: string
         default: a2ecd141087451bf16b76a5bde30d971efde3b13
+      migration_parent_sha:
+        description: Pre-fix commit for the list migration cost lane
+        type: string
+        default: 5075275875b4556f4c14f2c36c868281108ee3da
 
 permissions:
   contents: read
@@ -76,15 +80,15 @@ jobs:
           out="$RUNNER_TEMP/cargo_lib.txt"
           timeout --kill-after=30s 900 cargo test --release --locked --lib 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" \
-            --expect-suites 1 --expect-passed 482 --expect-ignored 1
+            --expect-suites 1 --expect-passed 483 --expect-ignored 1
       - name: Integration suites
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/cargo_tests.txt"
           timeout --kill-after=30s 1200 cargo test --release --locked --tests -- --test-threads=1 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" --tests \
-            --expect-suites 22 --expect-passed 669 --expect-ignored 26 \
-            --library-suites 1 --library-passed 482 --library-ignored 1
+            --expect-suites 22 --expect-passed 671 --expect-ignored 26 \
+            --library-suites 1 --library-passed 483 --library-ignored 1
       - name: Record the Rust lane identity
         run: |
           {
@@ -619,6 +623,103 @@ jobs:
           path: |
             ${{ runner.temp }}/events.jsonl
             ${{ runner.temp }}/dist/wheel.sha256
+
+  migration-cost:
+    name: List migration cost on parent and head wheels
+    if: >-
+      (github.event_name == 'workflow_dispatch' &&
+        (inputs.lanes == 'all' || inputs.lanes == 'migration')) ||
+      (github.event_name != 'workflow_dispatch' &&
+        contains(toJSON(github.event.pull_request.labels), 'shared-core-coverage'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - name: Install SQLite headers
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.REFERENCE_PYTHON_VERSION }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: Check out the pre-fix migration source
+        run: git worktree add --detach "$RUNNER_TEMP/parent" "${{ inputs.migration_parent_sha }}"
+      - name: Build both release wheels
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+        run: |
+          set -euo pipefail
+          uv build --wheel --out-dir "$RUNNER_TEMP/head-dist" spike/dict
+          uv build --wheel --out-dir "$RUNNER_TEMP/parent-dist" \
+            "$RUNNER_TEMP/parent/spike/dict"
+      - name: Create the two wheel environments
+        run: |
+          set -euo pipefail
+          for side in head parent; do
+            uv venv "$RUNNER_TEMP/$side" --python "${{ env.REFERENCE_PYTHON_VERSION }}"
+            VIRTUAL_ENV="$RUNNER_TEMP/$side" uv pip install --no-cache \
+              pydantic "$RUNNER_TEMP/$side-dist"/*.whl
+          done
+      - name: Record the wheel provenance
+        run: |
+          set -euo pipefail
+          {
+            echo "head=$(git rev-parse HEAD)"
+            echo "parent=${{ inputs.migration_parent_sha }}"
+            for side in head parent; do
+              wheel=$(basename "$RUNNER_TEMP"/$side-dist/*.whl)
+              sha=$(sha256sum "$RUNNER_TEMP"/$side-dist/*.whl | cut -d' ' -f1)
+              echo "$side-wheel=$wheel"
+              echo "$side-sha256=$sha"
+            done
+            echo "run=${GITHUB_RUN_ID}"
+            echo "job=${GITHUB_JOB}"
+            echo "measured_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } | tee "$RUNNER_TEMP/migration_provenance.txt"
+      - name: Measure parent and head migration cost
+        run: |
+          set -o pipefail
+          python3 spike/dict/benchmarks/list_migration_cost.py \
+            --before-python "$RUNNER_TEMP/parent/bin/python" \
+            --before-wheel "$RUNNER_TEMP"/parent-dist/*.whl \
+            --after-python "$RUNNER_TEMP/head/bin/python" \
+            --after-wheel "$RUNNER_TEMP"/head-dist/*.whl \
+            --sizes 1000,8000,30000,60000 \
+            --after-sizes 1000,8000,30000,60000,120000 \
+            --out "$RUNNER_TEMP/list_migration_cost.json" \
+            --markdown "$RUNNER_TEMP/list_migration_cost.md" \
+            2>&1 | tee "$RUNNER_TEMP/list_migration_cost.txt"
+      - name: Post the measured table
+        if: always()
+        run: |
+          {
+            echo "### List migration cost (native 1.x -> 2.5 copy)"
+            echo '```'
+            if [ -f "$RUNNER_TEMP/list_migration_cost.md" ]; then
+              cat "$RUNNER_TEMP/list_migration_cost.md"
+            else
+              echo "benchmark output missing"
+            fi
+            echo '```'
+            echo "Head: \`${{ github.event.pull_request.head.sha || github.sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the migration cost evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: list-migration-cost-${{ github.event.pull_request.head.sha || github.sha }}
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/list_migration_cost.json
+            ${{ runner.temp }}/list_migration_cost.md
+            ${{ runner.temp }}/list_migration_cost.txt
+            ${{ runner.temp }}/migration_provenance.txt
 
   cold-path:
     name: Cold-path 256 KiB parent/head benchmark
