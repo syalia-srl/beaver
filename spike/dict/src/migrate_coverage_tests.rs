@@ -500,7 +500,7 @@ fn opens_a_clean_sealed_source_only_through_the_explicit_contract() {
     // The generic call refuses rather than inferring immutability.
     let generic = migrate_database(&source, &target);
     // The explicit contract accepts a checkpointed, writer-free file.
-    let explicit = migrate_database_with(&source, &target, true, &Cancellation::new());
+    let explicit = migrate_database_with(&source, &target, true, &MigrateCancellation::new());
     fs::set_permissions(directory.path(), fs::Permissions::from_mode(directory_mode)).unwrap();
     fs::set_permissions(&source, fs::Permissions::from_mode(mode)).unwrap();
     assert!(matches!(
@@ -536,7 +536,7 @@ fn refuses_a_hot_wal_on_sealed_media() {
     let destination = tempfile::tempdir().unwrap();
     let target = destination.path().join("copy.db");
     let generic = migrate_database(&sealed_source, &target);
-    let explicit = migrate_database_with(&sealed_source, &target, true, &Cancellation::new());
+    let explicit = migrate_database_with(&sealed_source, &target, true, &MigrateCancellation::new());
     fs::set_permissions(sealed.path(), fs::Permissions::from_mode(0o755)).unwrap();
     drop(writer);
     let generic = generic.unwrap_err();
@@ -1003,7 +1003,7 @@ fn cancellation_before_publish_leaves_no_destination_or_staging() {
     drop(connection);
 
     let destination = directory.path().join("copy.db");
-    let cancel = Cancellation::new();
+    let cancel = MigrateCancellation::new();
     let trigger = cancel.clone();
     let mut batches = 0;
     let error = migrate_database_hooked(&source, &destination, false, &cancel, &mut || {
@@ -1019,7 +1019,7 @@ fn cancellation_before_publish_leaves_no_destination_or_staging() {
     assert!(staging_files(directory.path()).is_empty());
     assert!(!destination.with_file_name("copy.db-journal").exists());
 
-    let already = Cancellation::new();
+    let already = MigrateCancellation::new();
     already.cancel();
     let error = migrate_database_with(&source, destination, false, &already).unwrap_err();
     assert!(matches!(error, Error::Cancelled));
@@ -1214,7 +1214,7 @@ fn the_explicit_immutable_contract_refuses_a_hot_journal() {
     assert!(!status.success());
     let destination = directory.path().join("copy.db");
     let error =
-        migrate_database_with(&source, &destination, true, &Cancellation::new()).unwrap_err();
+        migrate_database_with(&source, &destination, true, &MigrateCancellation::new()).unwrap_err();
     assert!(matches!(error, Error::HotJournal(_)), "{error:?}");
     assert!(!destination.exists());
 }

@@ -17,7 +17,7 @@ create_exception!(
 /// the completed report instead of a cancellation error.
 #[pyclass]
 pub(super) struct MigrationCancel {
-    cancellation: crate::Cancellation,
+    cancellation: crate::MigrateCancellation,
 }
 
 #[pymethods]
@@ -25,7 +25,7 @@ impl MigrationCancel {
     #[new]
     fn new() -> Self {
         Self {
-            cancellation: crate::Cancellation::new(),
+            cancellation: crate::MigrateCancellation::new(),
         }
     }
 

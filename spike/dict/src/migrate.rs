@@ -142,11 +142,11 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 /// copy and leaves no destination; one that arrives while the link is in flight
 /// loses the race and the call returns the completed report.
 #[derive(Clone, Debug, Default)]
-pub struct Cancellation {
+pub struct MigrateCancellation {
     flag: Arc<AtomicBool>,
 }
 
-impl Cancellation {
+impl MigrateCancellation {
     pub fn new() -> Self {
         Self::default()
     }
@@ -160,7 +160,7 @@ impl Cancellation {
     }
 }
 
-fn check_cancel(cancel: &Cancellation) -> Result<()> {
+fn check_cancel(cancel: &MigrateCancellation) -> Result<()> {
     if cancel.is_cancelled() {
         Err(Error::Cancelled)
     } else {
@@ -243,16 +243,16 @@ pub fn migrate_database(
     source: impl AsRef<Path>,
     destination: impl AsRef<Path>,
 ) -> Result<MigrationReport> {
-    migrate_database_with(source, destination, false, &Cancellation::new())
+    migrate_database_with(source, destination, false, &MigrateCancellation::new())
 }
 
 /// Migration with the explicit immutable-source contract and a cooperative
-/// cancellation flag. See [`Cancellation`] for the publish-boundary rule.
+/// cancellation flag. See [`MigrateCancellation`] for the publish-boundary rule.
 pub fn migrate_database_with(
     source: impl AsRef<Path>,
     destination: impl AsRef<Path>,
     immutable: bool,
-    cancel: &Cancellation,
+    cancel: &MigrateCancellation,
 ) -> Result<MigrationReport> {
     migrate_database_hooked(source, destination, immutable, cancel, &mut || {})
 }
@@ -263,7 +263,7 @@ pub(crate) fn migrate_database_hooked(
     source: impl AsRef<Path>,
     destination: impl AsRef<Path>,
     immutable: bool,
-    cancel: &Cancellation,
+    cancel: &MigrateCancellation,
     on_batch: &mut dyn FnMut(),
 ) -> Result<MigrationReport> {
     check_cancel(cancel)?;
@@ -365,6 +365,7 @@ impl Source {
             .query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
                 row.get::<_, i64>(0)
             })
+            .map_err(Error::from)
             .map_err(crate::read_only_failure)
             .map_err(source_unavailable)?;
         Ok(Self {
@@ -752,7 +753,7 @@ pub(crate) fn copy_into(
     source: &Connection,
     path: &Path,
     report: MigrationReport,
-    cancel: &Cancellation,
+    cancel: &MigrateCancellation,
     on_batch: &mut dyn FnMut(),
 ) -> Result<()> {
     let mut output = Connection::open(path)?;
@@ -917,7 +918,7 @@ CREATE INDEX idx_lsh_lookup ON __beaver_lsh_index__ (collection, bucket_id);
 fn copy_dicts(
     source: &Connection,
     output: &rusqlite::Transaction<'_>,
-    cancel: &Cancellation,
+    cancel: &MigrateCancellation,
     on_batch: &mut dyn FnMut(),
 ) -> Result<()> {
     let mut read = source.prepare(
@@ -958,7 +959,7 @@ fn copy_dicts(
 fn copy_lists(
     source: &Connection,
     output: &rusqlite::Transaction<'_>,
-    cancel: &Cancellation,
+    cancel: &MigrateCancellation,
     on_batch: &mut dyn FnMut(),
 ) -> Result<()> {
     let names: Vec<String> = {
@@ -1005,7 +1006,7 @@ fn copy_straight(
     source: &Connection,
     output: &rusqlite::Transaction<'_>,
     report: &MigrationReport,
-    cancel: &Cancellation,
+    cancel: &MigrateCancellation,
     on_batch: &mut dyn FnMut(),
 ) -> Result<()> {
     for (legacy, modern, columns) in STRAIGHT_COPY {
@@ -1050,7 +1051,7 @@ fn copy_straight(
 fn copy_collections(
     source: &Connection,
     output: &rusqlite::Transaction<'_>,
-    cancel: &Cancellation,
+    cancel: &MigrateCancellation,
     on_batch: &mut dyn FnMut(),
 ) -> Result<()> {
     let fuzzy = fuzzy_collections(source)?;

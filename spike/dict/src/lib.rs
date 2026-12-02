@@ -50,7 +50,7 @@ pub use log::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use migrate::{
-    Cancellation, MigrationReport, migrate_database, migrate_database_with, plan_migration,
+    MigrationReport, MigrateCancellation, migrate_database, migrate_database_with, plan_migration,
     plan_migration_with,
 };
 pub use queue::{Queue, QueueItem};
