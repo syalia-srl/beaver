@@ -302,11 +302,23 @@ async fn the_topic_gate_follows_the_bus_activation_boundary() {
     write(&*db.connection.lock().await, None).unwrap();
 }
 
-#[test]
-fn a_transaction_fault_is_not_an_event_only_failure() {
+#[tokio::test]
+async fn a_transaction_fault_is_not_an_event_only_failure() {
     // Only a statement-local event failure is swallowed; a database-wide
-    // error must reach the caller through the savepoint or the commit.
-    assert!(!event_only(&Error::Invalid("disk gone".into())));
+    // error must reach the caller through the savepoint or the commit. Drop
+    // the event table so the automatic insert fails with a non-event code.
+    let db = open("event-wide").await;
+    let event = AutoEvent {
+        channel: "__events_dict:x__".into(),
+        event: "set".into(),
+        payload: json!({"key": "a"}),
+    };
+    let connection = db.connection.lock().await;
+    connection
+        .execute_batch("DROP TABLE __beaver_pubsub_log__")
+        .unwrap();
+    let error = write(&connection, Some(&event)).unwrap_err();
+    assert!(!event_only(&error));
 }
 
 #[tokio::test]
