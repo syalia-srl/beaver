@@ -71,9 +71,11 @@ echo "== operation probes"
 
 echo "== automatic mutation-event oracle"
 "$PY25" "$ROOT/plans/contract/probe_auto_events.py" --impl 25 \
-  --json "$EVID/probe_auto_events_25.json" | tee "$EVID/probe_auto_events_25.txt"
+  --json "$EVID/probe_auto_events_25.json" \
+  | sanitize | tee "$EVID/probe_auto_events_25.txt"
 "$PY30" "$ROOT/plans/contract/probe_auto_events.py" --impl 30 \
-  --json "$EVID/probe_auto_events_30.json" | tee "$EVID/probe_auto_events_30.txt"
+  --json "$EVID/probe_auto_events_30.json" \
+  | sanitize | tee "$EVID/probe_auto_events_30.txt"
 python3 "$ROOT/plans/contract/compare_auto_events.py" \
   --reference "$EVID/probe_auto_events_25.json" \
   --wheel "$EVID/probe_auto_events_30.json" \
