@@ -124,8 +124,10 @@ after a failed run and each refusal. A differential lane runs installed
 <code>beaver-db==2.5.0</code> <code>migrate_database</code> and this migrator on
 the same synthetic 1.x fixture, compares the table contents, and reads both
 copies through installed 2.5 and the 3.0 wheel. The native-only module is
-measured in the shared-core coverage job and reported separately from the
-native plus WASM union; the figures are pinned in <code>STATUS.md</code>.</p>
+measured separately from the shared-core union: 588/634 executable lines and
+79/110 branches in Core coverage run 46864043041 at d257988. The remaining
+rows are the batch-boundary refill, the publish race and refusal arms that need
+another fixture shape; they are the next bounded coverage pass.</p>
 
 <div class="note"><strong>Boundary.</strong> The migrator creates the 2.5
 intermediate shape. It does not rewrite the source in place, and it does not

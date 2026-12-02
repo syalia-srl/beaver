@@ -42,6 +42,12 @@ native 3.0 sketch keeps rounding (1,000). The differential lane runs installed
 2.5 and the Rust migrator on one synthetic fixture and reads both copies through
 2.5 and the 3.0 wheel. Guide: [`spike/dict/LEGACY-MIGRATION.html`](spike/dict/LEGACY-MIGRATION.html).
 
+The native-only migrator is measured separately from the shared-core union:
+**588/634 executable lines and 79/110 branches** in the Core coverage run
+`46864043041` at `d257988`. The uncovered rows are the batch-boundary refill,
+the no-clobber publish race, and refusal arms that need a second fixture shape;
+they are the next bounded coverage pass, not part of the shared-core gate.
+
 ### Sketches — ✅ six slices, on `main`
 
 One 64-byte header and one fixed-size blob per sketch in the same SQLite
