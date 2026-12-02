@@ -382,12 +382,9 @@ impl SketchStore {
     pub async fn flush(&self) -> Result<()> {
         let arena = self.shared().await?;
         if self.db.read_only() {
-            // A read-only `bytes()` may flush an unchanged, loaded arena.
-            // There is nothing to write then; any pending addend is a write.
-            if arena.lock().pending == 0 {
-                return Ok(());
-            }
-            return Err(Error::ReadOnly);
+            // Every add is refused at entry, so a read-only arena is unchanged
+            // and a loaded sketch has nothing to write.
+            return Ok(());
         }
         self.record(&arena);
         let (bytes, pending, capacity, error) = {

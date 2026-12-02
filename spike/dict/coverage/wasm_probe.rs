@@ -350,6 +350,24 @@ pub async fn exercise_log() {
     assert_eq!(target.count().await.unwrap(), 5);
 }
 
+/// The browser has no sealed file to open. Both read-only constructors must
+/// refuse with a typed error instead of opening a writable connection.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub async fn exercise_readonly() {
+    use beaver_dict::{Database, Error};
+    use std::time::Duration;
+
+    assert!(matches!(
+        Database::open_read_only(":memory:".into()).await,
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        Database::open_read_only_with_timeout(":memory:".into(), Duration::from_secs(1)).await,
+        Err(Error::Invalid(_))
+    ));
+}
+
 /// Locks have no browser binding yet, but the shared core compiles into WASM.
 /// One create, exclude and release cycle keeps the module measured here.
 #[cfg(target_arch = "wasm32")]

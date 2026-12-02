@@ -11,6 +11,7 @@ use rusqlite::Connection;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 fn snapshot(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut files = BTreeMap::new();
@@ -185,6 +186,31 @@ async fn a_sealed_file_reads_every_modality_and_refuses_every_write() {
         Err(Error::ReadOnly)
     ));
     assert!(matches!(
+        db.sketch("s", SketchOptions::default())
+            .unwrap()
+            .add_many(&[b"many".to_vec()])
+            .await,
+        Err(Error::ReadOnly)
+    ));
+    assert!(matches!(
+        db.sketch("s", SketchOptions::default())
+            .unwrap()
+            .clear()
+            .await,
+        Err(Error::ReadOnly)
+    ));
+    assert!(matches!(
+        db.sketch("s", SketchOptions::default())
+            .unwrap()
+            .merge(&db.sketch("other", SketchOptions::default()).unwrap())
+            .await,
+        Err(Error::ReadOnly)
+    ));
+    assert!(matches!(
+        db.encrypted_dict("vault", "fixture".into()).await,
+        Err(Error::ReadOnly)
+    ));
+    assert!(matches!(
         db.channel("c").unwrap().publish(&json!("no")).await,
         Err(Error::ReadOnly)
     ));
@@ -210,6 +236,14 @@ async fn a_sealed_file_reads_every_modality_and_refuses_every_write() {
 
     drop(db);
 
+    // The timeout variant seals the same file and reads it the same way.
+    let timed = Database::open_read_only_with_timeout(text.clone(), Duration::from_secs(1))
+        .await
+        .unwrap();
+    assert!(timed.read_only());
+    assert_eq!(timed.dict("sealed").get("first").await.unwrap(), json!(1));
+    drop(timed);
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -231,6 +265,36 @@ async fn a_missing_file_is_not_found_and_memory_is_refused() {
 
     let error = Database::open_read_only(":memory:".into()).await.err().unwrap();
     assert!(matches!(error, Error::Invalid(_)));
+
+    // A `file:` URI and a directory both name something with no sealed file
+    // behind it; the first is refused before SQLite, the second by SQLite.
+    let error = Database::open_read_only("file:/tmp/sealed.db".into())
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(error, Error::Invalid(_)));
+
+    let directory = tempfile::tempdir().unwrap();
+    let error = Database::open_read_only(directory.path().to_string_lossy().into_owned())
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(error, Error::Sql(_)), "{error}");
+
+    // A sidecar that exists but cannot be inspected is an error, not a file
+    // with no sidecar.
+    #[cfg(unix)]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("loop.db");
+        std::fs::write(&path, b"not a database").unwrap();
+        std::os::unix::fs::symlink("loop.db-wal", dir.path().join("loop.db-wal")).unwrap();
+        let error = Database::open_read_only(path.to_string_lossy().into_owned())
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(error, Error::Io(_)), "{error}");
+    }
 }
 
 #[tokio::test]
@@ -349,7 +413,20 @@ async fn a_hot_wal_from_a_live_writer_is_refused_and_a_checkpointed_one_reads() 
         .unwrap();
     drop(writer);
 
-    let db = Database::open_read_only(text).await.unwrap();
+    let db = Database::open_read_only(text.clone()).await.unwrap();
     assert_eq!(db.dict("sealed").get("first").await.unwrap(), json!(1));
+    assert_eq!(db.dict("sealed").get("second").await.unwrap(), json!(2));
+    drop(db);
+
+    // A WAL that holds only its header has no frame to lose, and an empty
+    // rollback journal has no transaction to recover.
+    std::fs::write(format!("{}-wal", path.display()), [0u8; 32]).unwrap();
+    let db = Database::open_read_only(text.clone()).await.unwrap();
+    assert_eq!(db.dict("sealed").get("first").await.unwrap(), json!(1));
+    drop(db);
+    std::fs::remove_file(format!("{}-wal", path.display())).unwrap();
+
+    std::fs::write(format!("{}-journal", path.display()), b"").unwrap();
+    let db = Database::open_read_only(text).await.unwrap();
     assert_eq!(db.dict("sealed").get("second").await.unwrap(), json!(2));
 }
