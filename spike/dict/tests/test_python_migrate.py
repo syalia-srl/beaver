@@ -352,7 +352,11 @@ async def test_multi_chunk_archive_matches_25(tmp_path):
     connection.executemany(
         "INSERT INTO beaver_collections VALUES ('bulk', ?, ?, ?)",
         [
-            (f"d{index:05}", bytes([index % 256]) * 4, json.dumps({"content": f"doc {index}"}))
+            (
+                f"d{index:05}",
+                bytes([index % 256]) * 4,
+                json.dumps({"content": f"doc {index}"}),
+            )
             for index in range(701)
         ],
     )

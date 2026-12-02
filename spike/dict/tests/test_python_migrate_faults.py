@@ -123,8 +123,7 @@ def current_umask() -> int:
 
 
 def leave_hot_journal(path: Path) -> None:
-    script = textwrap.dedent(
-        """
+    script = textwrap.dedent("""
         import os
         import signal
         import sqlite3
@@ -140,8 +139,7 @@ def leave_hot_journal(path: Path) -> None:
                 (f"k{index}", '"uncommitted"'),
             )
         os.kill(os.getpid(), signal.SIGKILL)
-        """
-    )
+        """)
     result = subprocess.run(
         [sys.executable, "-c", script, str(path)], capture_output=True, check=False
     )
@@ -258,8 +256,7 @@ def test_plan_and_migration_do_not_need_system_temporary_space(tmp_path):
     constrained.mkdir()
     constrained.chmod(0o555)
     destination = tmp_path / "copy.db"
-    script = textwrap.dedent(
-        """
+    script = textwrap.dedent("""
         import asyncio
         import sys
 
@@ -268,8 +265,7 @@ def test_plan_and_migration_do_not_need_system_temporary_space(tmp_path):
         plan_migration(sys.argv[1])
         asyncio.run(migrate_database(sys.argv[1], sys.argv[2]))
         print("ok")
-        """
-    )
+        """)
     environment = os.environ | {"TMPDIR": str(constrained)}
     result = subprocess.run(
         [sys.executable, "-c", script, str(source), str(destination)],
@@ -286,9 +282,7 @@ def test_plan_and_migration_do_not_need_system_temporary_space(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_cancellation_before_publish_leaves_no_destination(
-    tmp_path, monkeypatch
-):
+async def test_cancellation_before_publish_leaves_no_destination(tmp_path, monkeypatch):
     source = tmp_path / "legacy.db"
     make_fixture(source, bulk=100_000)
     destination = tmp_path / "copy.db"
@@ -341,16 +335,14 @@ def test_sigkill_leaves_no_destination_and_preserves_the_source(tmp_path):
     make_fixture(source, bulk=50_000)
     before = digest(source)
     destination = tmp_path / "copy.db"
-    script = textwrap.dedent(
-        """
+    script = textwrap.dedent("""
         import asyncio
         import sys
 
         from beaver_spike.migrate import migrate_database
 
         asyncio.run(migrate_database(sys.argv[1], sys.argv[2]))
-        """
-    )
+        """)
     environment = os.environ | {"BEAVER_MIGRATE_TEST_PACE_MS": "10"}
     process = subprocess.Popen(
         [sys.executable, "-c", script, str(source), str(destination)],
@@ -425,9 +417,12 @@ def test_success_preserves_source_digests_and_writes_an_integrity_ok_copy(tmp_pa
     writer.close()
     connection = sqlite3.connect(destination)
     assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    assert connection.execute(
-        "SELECT COUNT(*) FROM __beaver_dicts__ WHERE dict_name != '__metadata__'"
-    ).fetchone()[0] == 2
+    assert (
+        connection.execute(
+            "SELECT COUNT(*) FROM __beaver_dicts__ WHERE dict_name != '__metadata__'"
+        ).fetchone()[0]
+        == 2
+    )
     connection.close()
 
 
