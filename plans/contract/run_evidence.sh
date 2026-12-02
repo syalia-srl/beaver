@@ -29,7 +29,8 @@ sanitize() {
       -e "s#${ROOT}#<worktree>#g" \
       -e "s#${TARGET}#<target>#g" \
       -e "s#/tmp/beaver-[A-Za-z0-9._-]+#<temp>#g" \
-      -e $'s/\x1b\\[[0-9;]*[A-Za-z]//g'
+      -e $'s/\x1b\\[[0-9;]*[A-Za-z]//g' \
+      -e '/^ *\(Updating\|Downloading\|Downloaded\) /d'
 }
 
 # Append and verify a cargo summary line. The page quotes these numbers, so a
