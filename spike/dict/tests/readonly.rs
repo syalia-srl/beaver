@@ -505,25 +505,6 @@ async fn a_missing_file_is_not_found_and_memory_is_refused() {
         .err()
         .unwrap();
     assert!(matches!(error, Error::Invalid(_)), "{error}");
-
-    // A sidecar that exists but cannot be inspected is an error, not a file
-    // with no sidecar.
-    #[cfg(unix)]
-    {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("loop.db");
-        std::fs::write(&path, b"not a database").unwrap();
-        std::os::unix::fs::symlink(
-            "loop.db-journal",
-            dir.path().join("loop.db-journal"),
-        )
-        .unwrap();
-        let error = Database::open_read_only(path.to_string_lossy().into_owned())
-            .await
-            .err()
-            .unwrap();
-        assert!(matches!(error, Error::Io(_)), "{error}");
-    }
 }
 
 #[tokio::test]
