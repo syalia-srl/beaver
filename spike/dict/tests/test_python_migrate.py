@@ -260,7 +260,7 @@ async def test_rust_migrator_matches_installed_25_and_both_read_back(tmp_path):
             "second",
             "third",
         ]
-        assert [item.data async for item in db.log("audit").range()] == [
+        assert [item.data for item in await db.log("audit").range()] == [
             {"actor": "ana"}
         ]
         assert list(await db.blob("media").get("k1")) == [0, 1, 255]

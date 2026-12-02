@@ -50,8 +50,11 @@ def main() -> int:
     ]
     for obj in rest:
         command.extend(["-object", obj])
-    command.append(SOURCE)
-    result = subprocess.run(command, capture_output=True, check=True, text=True)
+    source = str(Path(SOURCE).resolve())
+    command.append(source)
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise SystemExit(result.stderr.strip() or result.stdout.strip())
     if result.stderr:
         raise SystemExit(result.stderr.strip())
     data = json.loads(result.stdout)["data"]
