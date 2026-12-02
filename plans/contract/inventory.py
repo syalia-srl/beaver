@@ -76,11 +76,11 @@ EXPECTED_CLI = 35
 EXPECTED_ROWS = 452
 # The 3.0 wheel is counted from the executed probe, not from prose. The wheel
 # total must reconcile with the 2.5 manifest: total = 103 - absent + new.
-EXPECTED_PY30_TOTAL = 117
-EXPECTED_PY30_ABSENT = 1
+EXPECTED_PY30_TOTAL = 118
+EXPECTED_PY30_ABSENT = 0
 EXPECTED_PY30_NEW = 15
 EXPECTED_PY30_PER_MANAGER = {
-    "dict": 14,
+    "dict": 15,
     "list": 15,
     "queue": 8,
     "log": 11,
@@ -131,7 +131,7 @@ EXPECTED_JS_SYMBOL_ITERATORS = 3
 # are the count of 2.5 operation names that have a named Rust implementation,
 # not the number of public Rust methods (that is EXPECTED_RUST above).
 EXPECTED_RUST_MAPPING = {
-    "dict": 12,
+    "dict": 13,
     "list": 14,
     "queue": 7,
     "log": 11,
@@ -148,12 +148,12 @@ EXPECTED_RUST_MAPPING = {
 # Rust: public (bare ``pub``) functions only. Scope is the nearest top-level
 # impl block; cfg-gated functions are counted in their own column.
 EXPECTED_RUST = {
-    "manager": 175,
+    "manager": 176,
     "factory": 31,
     "helper": 44,
-    "free": 1,
+    "free": 2,
     "nested": 0,
-    "total": 251,
+    "total": 253,
     "cfg": 2,
 }
 

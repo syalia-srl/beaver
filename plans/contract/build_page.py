@@ -99,7 +99,7 @@ TX_OVERRIDE = {
 # 2.5 operation -> Rust implementation name(s). None means no counterpart.
 RUST = {
     "dict": dict(
-        is_system=None,
+        is_system="is_system",
         set="set",
         get="get",
         delete="delete",
@@ -229,7 +229,6 @@ DIFF = {
     "vectors.get": "diff: 3.0 Python returns list[float]; 2.5 returns VectorItem",
     "vectors.near": "diff: 3.0 returns (list[VectorHit], dict); 2.5 returns list[VectorItem]; browser returns hits",
     "docs.query": "part: browser has search() but no fluent query()",
-    "dict.is_system": "part: method on 2.5, absent from the 3.0 Python surface",
     "sketch.contains": "same name; 3.0 adds cached= keyword",
     "graph.get": "diff: 3.0 returns metadata=None for a NULL row; 2.5 raised TypeError without a model and ValidationError with one",
     "queue.get": "same shape; 3.0 timeout is a float in Python",
@@ -759,9 +758,8 @@ def additions() -> str:
     out.append(
         f"<tr><td><strong>total</strong></td><td><strong>{total}</strong></td>"
         f"<td>{total} manager additions over the {baseline}-operation ten-modality "
-        "baseline; subtracting the one absent 2.5 operation "
-        "(<code>is_system</code>) gives "
-        f"{baseline - 1 + total} wheel operations</td></tr>"
+        "baseline; the ten-modality additions give "
+        f"{baseline + total} wheel operations</td></tr>"
     )
     return "\n".join(out)
 
@@ -838,8 +836,8 @@ def group_rows() -> str:
         (
             "<code>dict.is_system</code>",
             1,
-            "Python required; browser/Rust not applicable",
-            "local introspection; kept as a public method (C4)",
+            "Python required; Rust predicate; no browser method",
+            "local introspection; one list in the Rust core (C4)",
         ),
         (
             "Blob",
@@ -919,7 +917,8 @@ def page_text() -> str:
         "browser": counts["js_total"],
     }
     assert py30["total"] == counts["manager_ops"] - py30["absent"] + py30["new"]
-    assert py30["absent_ops"].count("dict.is_system") == 1
+    assert not py30["absent_ops"]
+    assert py30["per_manager"]["dict"] == 15
     lock = inventory.locked_pair()
     evidence = inventory.measured_evidence()
     decisions = inventory.decision_counts()
@@ -996,7 +995,6 @@ def page_text() -> str:
         "PY30_NET": f"{net:+d}",
         "PY30_BASELINE": str(baseline),
         "PY30_PER_MANAGER": "/".join(str(py30["per_manager"][m]) for m in PORTED),
-        "PY30_C2_ABSENT": str(py30["absent"] - 1),
         "PY30_TESTS": str(tests["tests"]),
         "PY30_STATEMENTS": f"{tests['statements']:,}",
         "PY30_MISSED": str(tests["missed"]),

@@ -74,6 +74,9 @@ echo "== operation probes"
   --json "$EVID/probe_inherited.json" | tee "$EVID/probe_inherited.txt"
 "$PY30" "$ROOT/plans/contract/probe_30.py" --json "$EVID/probe_30.json" \
   | tee "$EVID/probe_30.txt"
+"$PY30" "$ROOT/plans/contract/probe_lifecycle_surface.py" \
+  --json "$EVID/lifecycle_surface_wheel.json" \
+  | tee "$EVID/lifecycle_surface_wheel.txt"
 "$PY25" "$ROOT/plans/contract/probe_wal.py" --json "$EVID/probe_wal.json" \
   | tee "$EVID/probe_wal.txt"
 
