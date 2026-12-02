@@ -22,7 +22,7 @@ python3 coverage/whole_core.py "$output/manifest.json" "$output/check" \
     --expect-lines 9935 --expect-branches 1502
 python3 coverage/migrate_core.py "$output/native-lane" \
     --llvm-cov "$llvm/llvm-cov" \
-    --expect-lines 833 --expect-branches 114 \
+    --expect-lines 835 --expect-branches 114 \
     --json "$output/migrate.json"
 python3 coverage/write_channel_coverage.py "$output" \
     --out "$output/channel_coverage.txt" \

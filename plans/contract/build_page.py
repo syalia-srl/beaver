@@ -18,6 +18,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
+import check_provenance  # noqa: E402
 import inventory  # noqa: E402
 
 SPIKE = ROOT / "spike/dict"
@@ -729,12 +730,14 @@ def _pytest30() -> dict:
     """The wheel suite's own summary: tests and the adapter coverage total."""
     text = (HERE / "evidence/pytest30.txt").read_text()
     tests = re.search(r"(\d+) passed", text)
+    skipped = re.search(r"(\d+) skipped", text)
     total = re.search(r"^TOTAL\s+(\d+)\s+(\d+)\s+(\d+)%", text, re.MULTILINE)
     if not tests or not total:
         raise SystemExit("pytest30.txt has no test or TOTAL summary")
     statements, missed, _ = (int(value) for value in total.groups())
     return {
         "tests": int(tests.group(1)),
+        "skipped": int(skipped.group(1)) if skipped else 0,
         "statements": statements,
         "missed": missed,
         "percent": f"{100 * (statements - missed) / statements:.2f}%",
@@ -901,6 +904,11 @@ def group_rows() -> str:
 
 
 def page_text() -> str:
+    provenance_errors = check_provenance.check(HERE / "evidence")
+    if provenance_errors:
+        raise SystemExit(
+            "the page's provenance inputs disagree: " + "; ".join(provenance_errors)
+        )
     template = (HERE / "page_body.html").read_text()
     css = (HERE / "page.css").read_text()
     counts = DATA["counts"]
@@ -996,6 +1004,13 @@ def page_text() -> str:
         "PY30_BASELINE": str(baseline),
         "PY30_PER_MANAGER": "/".join(str(py30["per_manager"][m]) for m in PORTED),
         "PY30_TESTS": str(tests["tests"]),
+        "PY30_SKIPS": str(tests["skipped"]),
+        "WHEEL_SKIPS": identity.get("wheel_selected_skipped", "?"),
+        "FULL_SKIPS": identity.get("wheel_full_skipped", "?"),
+        "FAULT_N": identity.get("fault_passed", "?"),
+        "FAULT_SKIPS": identity.get("fault_skipped", "?"),
+        "CLEAN_N": identity.get("clean_wheel_selected_passed", "?"),
+        "CLEAN_SKIPS": identity.get("clean_wheel_selected_skipped", "?"),
         "PY30_STATEMENTS": f"{tests['statements']:,}",
         "PY30_MISSED": str(tests["missed"]),
         "PY30_PERCENT": tests["percent"],

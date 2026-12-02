@@ -44,6 +44,7 @@ create_exception!(_native, SnapshotConflictError, PyRuntimeError);
 create_exception!(_native, SessionClosedError, PyRuntimeError);
 create_exception!(_native, BeaverIncompatibleSchemaError, PyRuntimeError);
 create_exception!(_native, BeaverReadOnlyError, PyRuntimeError);
+create_exception!(_native, PublishedNotDurable, PyOSError);
 
 fn error(e: Error) -> PyErr {
     let message = e.to_string();
@@ -64,7 +65,7 @@ fn error(e: Error) -> PyErr {
             BeaverIncompatibleSchemaError::new_err(message)
         }
         Error::DestinationExists(_) => PyFileExistsError::new_err(message),
-        Error::PublishedNotDurable(_) => PyOSError::new_err(message),
+        Error::PublishedNotDurable(_) => PublishedNotDurable::new_err(message),
         Error::ReadOnly | Error::ReadOnlyUnavailable(_) | Error::HotJournal(_) => {
             BeaverReadOnlyError::new_err(message)
         }
@@ -623,6 +624,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
             py.get_type::<BeaverIncompatibleSchemaError>(),
         ),
         ("BeaverReadOnlyError", py.get_type::<BeaverReadOnlyError>()),
+        ("PublishedNotDurable", py.get_type::<PublishedNotDurable>()),
     ] {
         m.add(name, exception)?;
     }

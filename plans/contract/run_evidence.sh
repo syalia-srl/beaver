@@ -196,12 +196,30 @@ if [ -n "${PY30_WHEEL:-}" ]; then
 fi
 
 echo "== 3.0 Python adapter suite and coverage"
-( cd "$ROOT/spike/dict" && "$PY30" -m pytest -q -o asyncio_mode=auto \
+( cd "$ROOT/spike/dict" && REFERENCE_PYTHON="$PY30" "$PY30" -m pytest -q -o asyncio_mode=auto \
     tests/test_python_*.py tests/test_native_runtime.py \
     --cov=beaver_spike --cov-report=term ) 2>&1 | sanitize | tee "$EVID/pytest30.txt"
 echo "== 3.0 full wheel suite"
 ( cd "$ROOT/spike/dict" && REFERENCE_PYTHON="$PY30" \
     "$PY30" -m pytest -q tests/test_*.py ) 2>&1 | sanitize | tee "$EVID/pytest30_full.txt"
+count_pytest() {
+  python3 - "$1" <<'PY'
+import re
+import sys
+text = open(sys.argv[1]).read()
+passed = re.search(r"(\d+) passed", text)
+skipped = re.search(r"(\d+) skipped", text)
+print(passed.group(1) if passed else 0, skipped.group(1) if skipped else 0)
+PY
+}
+read -r SELECTED_PASSED SELECTED_SKIPPED <<<"$(count_pytest "$EVID/pytest30.txt")"
+read -r FULL_PASSED FULL_SKIPPED <<<"$(count_pytest "$EVID/pytest30_full.txt")"
+{
+  echo "selected_passed=$SELECTED_PASSED"
+  echo "selected_skipped=$SELECTED_SKIPPED"
+  echo "full_passed=$FULL_PASSED"
+  echo "full_skipped=$FULL_SKIPPED"
+} | tee -a "$EVID/head_wheel_provenance.txt"
 
 echo "== evidence source identity"
 {
@@ -211,6 +229,10 @@ echo "== evidence source identity"
   echo "server=${GITHUB_SERVER_URL:-https://github.com}"
   echo "repository=${GITHUB_REPOSITORY:-syalia-srl/beaver}"
   echo "measured_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "selected_passed=$SELECTED_PASSED"
+  echo "selected_skipped=$SELECTED_SKIPPED"
+  echo "full_passed=$FULL_PASSED"
+  echo "full_skipped=$FULL_SKIPPED"
 } | tee "$EVID/run_identity.txt"
 
 echo "== 3.0 automatic mutation-event suites"
