@@ -138,9 +138,10 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 /// Compact, order-preserving base-62 keys for a copied list of known length.
 ///
 /// A 1.x list has no 2.5 key to preserve, only an order. Chaining
-/// `fracdex::between(previous, None)` over `n` rows writes `n(n+1)/2` key
-/// characters because every append extends the previous key. Knowing `n` up
-/// front lets the copy write a compact run instead:
+/// `fracdex::between(previous, None)` extends the previous key on every row,
+/// so the copied key bytes grow quadratically: 83,834 bytes for 1,000 rows and
+/// 75,015,000 for 30,000 in the parent-wheel measurement. Knowing `n` up front
+/// lets the copy write a compact run instead:
 ///
 /// ```text
 /// row i -> base62(2 * 62^(w-1) + 1 + 2*i), left-padded with '0' to w
@@ -154,14 +155,16 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 /// - every key has the same width, so no key is a prefix of another and every
 ///   adjacent pair has room for an `insert`;
 /// - the even values stay free for inserts between neighbours;
-/// - the first key's leading digit is at least `2`, so the released Python
-///   `key_between(None, first)` returns a proper predecessor instead of a key
-///   above the upper bound;
+/// - the first key's leading digit is `2`, so the released Python
+///   `key_between(None, first)` returns a proper predecessor;
 /// - no key ends in `0`, so a released `key_between(left, right)` never lands
 ///   on the adjacent-carry form `X...0` that its midpoint routine cannot go
 ///   below;
 /// - the last key's leading digit stays below `z`, so a released `push` still
 ///   finds a key above it.
+///
+/// `compact_list_keys_are_short_ordered_and_insertable` checks the predecessor,
+/// the successor and every adjacent pair at each width boundary.
 ///
 /// Stored key bytes are `n * w` and the key work is `O(n * w)`, never
 /// quadratic. The iterator holds only its cursor, so the copy stays streaming.

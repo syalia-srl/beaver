@@ -41,10 +41,10 @@ This is a follow-up to the #91 evidence review; no runtime change is included in
 
 The native Rust copy migration (`spike/dict/src/migrate.rs::copy_lists`) used
 `fracdex::between(previous, None)` to mint one key per copied row. That is the
-same append chain the released engine uses, so a 1.x list of `n` rows wrote
-`n(n+1)/2` key characters and the copy time grew with the square of the list
-length. The migration knows `n` before it streams the rows, so it can write a
-compact run instead.
+same append chain the released engine uses, so the copied key bytes grew
+quadratically: 83,834 bytes for 1,000 rows and 75,015,000 for 30,000 (895x the
+bytes for 30x the rows). The migration knows `n` before it streams the rows, so
+it can write a compact run instead.
 
 For `n > 0`, let `w` be the smallest width with `29 * 62^(w-1) >= n`. Row `i`
 gets the fixed-width key
@@ -61,9 +61,12 @@ BINARY `ORDER BY`, no new format, marker or column is introduced, and
   adjacent pair has a non-empty interval for `insert`.
 - The even values in the same width are unused, leaving immediate room for
   inserts between neighbours.
-- The first key starts with a digit of at least `2`. The released 2.5 Python
-  `key_between(None, first)` cannot go below a key whose first digit is `0` or
-  `1`; from `2` it returns a proper predecessor.
+- The first key starts with `2`, so the released 2.5 Python
+  `key_between(None, first)` returns a one-character predecessor below it.
+  `compact_list_keys_are_short_ordered_and_insertable` checks that predecessor,
+  the successor and every adjacent pair's midpoint on the generated run at each
+  width boundary; the 2.5 exchange test then prepends, appends and inserts into
+  the migrated 30,000-row list.
 - No key ends in `0`, so the released 2.5 `key_between(left, right)` never hits
   the adjacent-carry case where the upper key is `X...0` and the midpoint
   routine returns a key above the upper bound.
@@ -89,11 +92,20 @@ including the exact order.
 ## Measured
 
 Release wheels built on GitHub Actions: parent `5075275` (wheel SHA-256
-`79bcf607…`), head `b47e0ce` (wheel SHA-256 `a8d804a2…`). One synthetic 1.x
-archive per size with every legacy table populated, one fresh process per
-migration. `key B` is `sum(length(item_order))` for the copied list; `key max`
-is its longest key; `out B` is the whole destination file. Peak RSS stayed
-between 38.9 MB and 47.2 MB on both sides.
+`79bcf607…`), head `b47e0ce` (wheel SHA-256 `a8d804a2…`), run `46940806598`
+(`job=migration-cost`). The later commits on this branch change docs and
+coverage pins only; they do not re-measure. Each size is one synthetic 1.x
+archive built from the benchmark DDL, migrated in a fresh process. The DDL
+creates the 14 ordinary legacy tables, but the fixture populates nine of them;
+`beaver_collection_versions`, `beaver_lock_waiters`,
+`beaver_manager_versions`, `beaver_pubsub_log` and `beaver_vector_change_log`
+stay empty, and the FTS index receives no rows. `key B` is
+`sum(length(item_order))` for the copied list; `key max` is its longest key;
+`out B` is the whole destination file. Peak RSS across the nine timed child
+migrations (parent and head at 1,000/8,000/30,000/60,000 rows, head alone at
+120,000) was 45.4–55.9 MiB: 46,464 KiB on the head run at 8,000 rows and
+57,232 KiB on the parent run at 60,000, read from `ru_maxrss` in each child
+(Linux reports KiB).
 
 | items | parent s | parent key B | parent key max | head s | head key B | head key max | out B parent | out B head |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -107,6 +119,8 @@ The ordered value digest is identical on both sides at every shared size
 (`edae85e7…` at 1,000, `a17280ff…` at 8,000, `cf109956…` at 30,000, and the
 60,000 run on both sides), and the source SHA-256 is unchanged after every run.
 At 30,000 rows the key bytes drop by 833x, the destination by 124x, and the
-copy time by 53x. Provenance and the machine-readable record are in
+copy time by 53x. The fixed width costs bytes on a tiny list: the three-row
+fixture goes from 3 key bytes to 6; the saving is on long lists. Provenance and
+the machine-readable record are in
 `plans/contract/evidence/migration_provenance.txt` and
 `list_migration_cost.json` (`run=46940806598`, `job=migration-cost`).
