@@ -39,6 +39,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  CARGO_TERM_COLOR: never
   RUST_VERSION: "1.96.0"
   WASM_BINDGEN_VERSION: "0.2.130"
   NODE_VERSION: "22"
@@ -273,6 +274,7 @@ jobs:
                 -e "s#${GITHUB_WORKSPACE}#<worktree>#g" \
                 -e "s#${CARGO_TARGET_DIR}#<target>#g" \
                 -e "s#${RUNNER_TEMP}#<temp>#g" \
+                -e $'s/\x1b\\[[0-9;]*[A-Za-z]//g' \
             | tee "$out"
           awk '/^test result: ok\./ {p+=$4; f+=$6; i+=$8; n++} END {printf "%d suites, %d passed, %d failed, %d ignored\n", n,p,f,i}' \
             "$out" >> "$out"

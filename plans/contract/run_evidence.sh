@@ -28,7 +28,8 @@ sanitize() {
       -E -e "s#[^\" ]*/lib/python3\.[0-9]+/site-packages#<SITE>/lib/python/site-packages#g" \
       -e "s#${ROOT}#<worktree>#g" \
       -e "s#${TARGET}#<target>#g" \
-      -e "s#/tmp/beaver-[A-Za-z0-9._-]+#<temp>#g"
+      -e "s#/tmp/beaver-[A-Za-z0-9._-]+#<temp>#g" \
+      -e $'s/\x1b\\[[0-9;]*[A-Za-z]//g'
 }
 
 # Append and verify a cargo summary line. The page quotes these numbers, so a
