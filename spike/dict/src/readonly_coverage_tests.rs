@@ -1,6 +1,6 @@
 use super::{
-    Database, Error, LEGACY_25_TABLES, open_failure, open_snapshot, read_only_failure,
-    schema_table_count, sidecar, uri_path,
+    Database, Error, open_failure, open_snapshot, read_only_failure, schema_table_count, sidecar,
+    uri_path,
 };
 use crate::sketch_format::{HEADER_BYTES, Shape};
 use crate::{Sketch, SketchOptions};
@@ -65,23 +65,18 @@ fn legacy_payload(capacity: u64, error_rate: f32) -> Vec<u8> {
 fn two_five_archive(path: &Path, capacity: u64, error_rate: f32) -> Vec<u8> {
     let payload = legacy_payload(capacity, error_rate);
     let raw = Connection::open(path).unwrap();
-    let mut statement = raw
-        .prepare(
-            "SELECT name FROM sqlite_schema
-             WHERE type='table' AND name NOT LIKE 'sqlite_%'",
-        )
-        .unwrap();
-    let names: Vec<String> = statement
-        .query_map([], |row| row.get(0))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap();
-    drop(statement);
-    for name in names {
-        if !LEGACY_25_TABLES.contains(&name.as_str()) {
-            raw.execute_batch(&format!("DROP TABLE \"{name}\""))
-                .unwrap();
-        }
+    // Drop only the tables a 3.0 open added. The FTS5 virtual table and its
+    // shadow tables are part of the 2.5 shape and must stay together.
+    for name in [
+        "__beaver_log_coverage__",
+        "__beaver_sketch_state__",
+        "__beaver_sketches_v2__",
+        "__beaver_vector_calibration__",
+        "__beaver_vector_config__",
+        "__beaver_vector_nodes__",
+    ] {
+        raw.execute_batch(&format!("DROP TABLE IF EXISTS \"{name}\""))
+            .unwrap();
     }
     raw.execute_batch(
         "CREATE TABLE IF NOT EXISTS __beaver_manager_versions__(
