@@ -77,9 +77,7 @@ def main() -> int:
     print(f"beaver 3.0 wheel read-only legacy count={head['count']}")
     print(f"difference={delta:+d} (a legacy payload truncates like 2.5)")
     if delta != 0:
-        print(
-            "the archived legacy count no longer matches 2.5", file=sys.stderr
-        )
+        print("the archived legacy count no longer matches 2.5", file=sys.stderr)
         return 1
     return 0
 
