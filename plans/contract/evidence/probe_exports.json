@@ -73,6 +73,7 @@
    "AsyncLogBatch",
    "AsyncDictBatch",
    "BeaverIncompatibleSchemaError",
+   "BeaverReadOnlyError",
    "BlobItem",
    "CredentialError",
    "Dictionary",

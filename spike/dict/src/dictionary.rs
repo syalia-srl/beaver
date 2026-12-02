@@ -1,5 +1,3 @@
-#[cfg(not(target_arch = "wasm32"))]
-use crate::operation::reserve_write;
 use crate::{
     Database, Error, Result, Session, check_cancel,
     events::{self, AutoEvent},
@@ -126,29 +124,20 @@ impl Dictionary {
         let secret = Zeroizing::new(secret);
         validate_namespace(&self.name)?;
         let name = self.name.clone();
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Owner::Database(db) = &self.owner {
-            self.credential = Some(Arc::new(
-                db.operate(true, move |c, _| Credential::open(c, &name, &secret))
-                    .await?,
-            ));
-            return Ok(self);
-        }
-        let session = self.owner.session(true).await?;
-        let credential = session
-            .run(move |c, flag| {
-                let savepoint = c.savepoint()?;
-                #[cfg(not(target_arch = "wasm32"))]
-                reserve_write(&savepoint)?;
-                let credential = Credential::open(&savepoint, &name, &secret)?;
-                check_cancel(flag)?;
-                savepoint.commit()?;
-                Ok(credential)
-            })
-            .await?;
-        if matches!(self.owner, Owner::Database(_)) {
-            session.finish(true).await?;
-        }
+        // A writable open may initialize a plaintext namespace's metadata. A
+        // read-only open only authenticates metadata that already exists; it
+        // never creates or rewrites a credential row.
+        let credential = if self.owner.database().read_only() {
+            self.owner
+                .operate(false, move |c, _| {
+                    Credential::open_existing(c, &name, &secret)
+                })
+                .await?
+        } else {
+            self.owner
+                .operate(true, move |c, _| Credential::open(c, &name, &secret))
+                .await?
+        };
         self.credential = Some(Arc::new(credential));
         Ok(self)
     }
@@ -297,17 +286,22 @@ impl Dictionary {
         })
         .await?;
         if let Some(cutoff) = expired_at.filter(|_| !write) {
-            let key = key.to_owned();
-            self.operate(true, move |c, name, _, _| {
-                // A concurrent writer may have refreshed or removed the row.
-                c.prepare_cached(
-                    "DELETE FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=?
+            // A read-only open must answer the TTL question without cleaning
+            // the row: cleanup is a user-data write, and the expired row is
+            // still absent from this and every later get/fetch.
+            if !self.owner.database().read_only() {
+                let key = key.to_owned();
+                self.operate(true, move |c, name, _, _| {
+                    // A concurrent writer may have refreshed or removed the row.
+                    c.prepare_cached(
+                        "DELETE FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=?
                      AND key COLLATE BINARY=? AND expires_at<?",
-                )?
-                .execute(params![name, key, cutoff])?;
-                Ok(())
-            })
-            .await?;
+                    )?
+                    .execute(params![name, key, cutoff])?;
+                    Ok(())
+                })
+                .await?;
+            }
         }
         Ok(value)
     }
@@ -346,7 +340,10 @@ impl Dictionary {
 
     pub async fn clear(&self) -> Result<()> {
         let topic = events::topic(&self.owner.database(), "dict", &self.name);
-        let notices = topic.event("clear", || Some(json!({}))).into_iter().collect();
+        let notices = topic
+            .event("clear", || Some(json!({})))
+            .into_iter()
+            .collect();
         self.operate_notify(notices, |c, name, _, _| clear(c, name))
             .await
     }

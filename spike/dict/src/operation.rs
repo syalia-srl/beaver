@@ -1,6 +1,4 @@
-#[cfg(not(target_arch = "wasm32"))]
-use crate::Error;
-use crate::{Database, Result, Session, check_cancel};
+use crate::{Database, Error, Result, Session, check_cancel};
 use rusqlite::Connection;
 use std::sync::atomic::AtomicBool;
 
@@ -42,6 +40,11 @@ impl Owner {
         write: bool,
         operation: impl FnOnce(&Connection, &AtomicBool) -> Result<T> + Send + 'static,
     ) -> Result<T> {
+        // A read-only session can still be handed a write by a manager. Catch
+        // it here so the error is beaver's, not SQLite's deferred rejection.
+        if write && self.database().read_only() {
+            return Err(Error::ReadOnly);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Owner::Database(db) = self {
             return db

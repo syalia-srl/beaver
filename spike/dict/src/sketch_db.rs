@@ -42,7 +42,13 @@ struct State {
 }
 
 impl Arena {
-    fn new(name: String, options: SketchOptions, value: Sketch, revision: i64, exists: bool) -> Self {
+    fn new(
+        name: String,
+        options: SketchOptions,
+        value: Sketch,
+        revision: i64,
+        exists: bool,
+    ) -> Self {
         Self {
             name,
             options,
@@ -88,13 +94,15 @@ impl SketchJournal {
             .snapshots
             .lock()
             .expect("the sketch journal is not poisoned");
-        snapshots.entry(name.to_string()).or_insert_with(|| Snapshot {
-            value: state.value.clone(),
-            pending: state.pending,
-            first_pending: state.first_pending,
-            revision: state.revision,
-            exists: state.exists,
-        });
+        snapshots
+            .entry(name.to_string())
+            .or_insert_with(|| Snapshot {
+                value: state.value.clone(),
+                pending: state.pending,
+                first_pending: state.first_pending,
+                revision: state.revision,
+                exists: state.exists,
+            });
     }
 
     /// Put every arena a rolled-back transaction touched back as it was.
@@ -226,8 +234,19 @@ impl SketchStore {
         self.options
     }
 
+    /// A read-only open never folds an addend into the in-memory arena and
+    /// defers the error to a later flush: the caller hears about the write now.
+    fn ensure_writable(&self) -> Result<()> {
+        if self.db.read_only() {
+            Err(Error::ReadOnly)
+        } else {
+            Ok(())
+        }
+    }
+
     /// Hash one item and fold it into both structures.
     pub async fn add(&self, item: &[u8]) -> Result<()> {
+        self.ensure_writable()?;
         let arena = self.shared().await?;
         self.record(&arena);
         let flush_first = arena
@@ -256,6 +275,7 @@ impl SketchStore {
         if items.is_empty() {
             return Ok(());
         }
+        self.ensure_writable()?;
         let arena = self.shared().await?;
         self.record(&arena);
         let flush_first = arena
@@ -299,7 +319,10 @@ impl SketchStore {
             self.refresh(&arena).await?;
         }
         let state = arena.lock();
-        items.iter().map(|item| state.value.contains(item)).collect()
+        items
+            .iter()
+            .map(|item| state.value.contains(item))
+            .collect()
     }
 
     /// The estimated number of distinct items.
@@ -338,13 +361,13 @@ impl SketchStore {
     /// Fold another sketch into this one. Both must have the same shape and
     /// encoding; the other one is flushed but otherwise left as it is.
     pub async fn merge(&self, other: &SketchStore) -> Result<()> {
+        self.ensure_writable()?;
         if other.name() == self.name() {
             return Err(Error::Invalid(
                 "a sketch cannot be merged into itself".into(),
             ));
         }
-        if matches!(&self.owner, Owner::Session(_)) != matches!(&other.owner, Owner::Session(_))
-        {
+        if matches!(&self.owner, Owner::Session(_)) != matches!(&other.owner, Owner::Session(_)) {
             return Err(Error::Invalid(
                 "a sketch in a transaction cannot merge with one outside it".into(),
             ));
@@ -368,6 +391,11 @@ impl SketchStore {
     /// Write the blob and bump the revision in one transaction.
     pub async fn flush(&self) -> Result<()> {
         let arena = self.shared().await?;
+        if self.db.read_only() {
+            // Every add is refused at entry, so a read-only arena is unchanged
+            // and a loaded sketch has nothing to write.
+            return Ok(());
+        }
         self.record(&arena);
         let (bytes, pending, capacity, error) = {
             let mut state = arena.lock();
@@ -432,12 +460,16 @@ impl SketchStore {
     /// Delete the sketch from the file and empty the arena. This is the call
     /// 2.5 got wrong: it emptied a copy and never wrote it.
     pub async fn clear(&self) -> Result<()> {
+        self.ensure_writable()?;
         let arena = self.shared().await?;
         self.record(&arena);
         let name = self.name().to_string();
         self.run(true, move |c, _| {
             c.execute("DELETE FROM __beaver_sketches__ WHERE name = ?1", [&name])?;
-            c.execute("DELETE FROM __beaver_sketch_state__ WHERE name = ?1", [&name])?;
+            c.execute(
+                "DELETE FROM __beaver_sketch_state__ WHERE name = ?1",
+                [&name],
+            )?;
             Ok(())
         })
         .await?;
@@ -470,7 +502,8 @@ impl SketchStore {
         }
         let name = self.name.clone();
         let options = self.options;
-        let (value, revision) = self
+        let read_only = self.db.read_only();
+        let (value, revision, exists) = self
             .run(false, move |c, _| {
                 let revision: i64 = c
                     .query_row(
@@ -486,9 +519,24 @@ impl SketchStore {
                             let shape = value.shape();
                             return Err(mismatch(&name, shape));
                         }
-                        Ok((value, revision))
+                        Ok((value, revision, true))
                     }
-                    None => Ok((Sketch::new(options)?, revision)),
+                    None if read_only => {
+                        // A 2.5 archive upgraded into the private snapshot left
+                        // its sketches aside. Read them through the old hash
+                        // instead of reporting a fresh empty sketch.
+                        match sketch_schema::load_legacy(c, &name)? {
+                            Some(value) => {
+                                if options.explicit && !fits(&options, value.shape()) {
+                                    let shape = value.shape();
+                                    return Err(mismatch(&name, shape));
+                                }
+                                Ok((value, revision, true))
+                            }
+                            None => Ok((Sketch::new(options)?, revision, false)),
+                        }
+                    }
+                    None => Ok((Sketch::new(options)?, revision, false)),
                 }
             })
             .await?;
@@ -497,7 +545,7 @@ impl SketchStore {
             options,
             value,
             revision,
-            revision > 0,
+            exists,
         ));
         map.insert(self.name.clone(), arena.clone());
         Ok(arena)

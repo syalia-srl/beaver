@@ -163,12 +163,36 @@ callback must return before shutdown can finish.
 
 This wheel uses the `beaver_spike` namespace. It preserves the released
 dictionary operation signatures and the transaction context signature.
-`AsyncBeaverDB` supports the database path, `connection_timeout` and
-`pragma_synchronous` from the released constructor. A disk database commits at
-WAL's NORMAL level unless `pragma_synchronous=True` asks for FULL. Pydantic
-dictionaries validate and normalize values on
+`AsyncBeaverDB` supports the database path, `connection_timeout`,
+`pragma_synchronous` and `read_only` from the released constructor. A disk
+database commits at WAL's NORMAL level unless `pragma_synchronous=True` asks
+for FULL. Pydantic dictionaries validate and normalize values on
 writes and imports as well as reads. Invalid imports roll back atomically.
 Reserved namespaces, enabling encryption on populated plaintext dictionaries,
 and incompatible schemas are rejected. Events, the synchronous facade, remote
-APIs, read-only opens, other SQLite constructor tunables, and other modalities
-are outside this slice.
+APIs, other SQLite constructor tunables, and other modalities are outside this
+slice.
+
+### Read-only opens
+
+`AsyncBeaverDB(path, read_only=True)` opens an existing file through SQLite's
+ordinary read-only connection: shared locks, the committed WAL, and a stable
+snapshot inside `transaction(write=False)`. A writer that was already open, or
+one that starts after the open, reads correctly; a hot WAL, a `FULL`/`TRUNCATE`
+checkpoint and a zero/header-only WAL all read. SQLite may create or map `-shm`;
+the database and `-wal` are not written, no table is created and no
+`user_version` is stamped, so a 0444 file in a 0555 directory opens through the explicit
+`sealed=True` mode. `db.read_only` is `True` and every write raises
+`BeaverReadOnlyError` before SQLite is touched. A missing file raises `FileNotFoundError`, and `:memory:`
+raises `ValueError`.
+
+`AsyncBeaverDB(..., read_only=True, sealed=True)` is the explicit immutable
+contract for a source with no writer now or ever. The default never falls back
+to it on a busy, recovering or permission-denied file.
+
+A partial, historical, foreign or 1.x schema raises
+`BeaverIncompatibleSchemaError` and is left byte-identical. A complete 2.5
+archive is read from a private `VACUUM INTO` snapshot upgraded in a temporary
+directory, including an encrypted dict and an archived sketch; the source is not
+modified. See the [read-only guide](READ-ONLY-GUIDE.html) and
+[validation](READ-ONLY-VALIDATION.html).

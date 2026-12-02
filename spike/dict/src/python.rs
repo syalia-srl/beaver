@@ -24,22 +24,24 @@ use logs::PyLog;
 use pyo3::{
     create_exception,
     exceptions::{
-        PyIndexError, PyKeyError, PyOSError, PyRuntimeError, PyTimeoutError, PyValueError,
+        PyFileNotFoundError, PyIndexError, PyKeyError, PyOSError, PyPermissionError,
+        PyRuntimeError, PyTimeoutError, PyValueError,
     },
     prelude::*,
     types::PyBytes,
 };
 use queues::PyQueue;
-use sketches::PySketch;
-use vectors::PyVectors;
 use serde_json::Value;
+use sketches::PySketch;
 use std::io::{BufReader, Read};
+use vectors::PyVectors;
 
 create_exception!(_native, CredentialError, PyValueError);
 create_exception!(_native, TransactionTimeoutError, PyTimeoutError);
 create_exception!(_native, SnapshotConflictError, PyRuntimeError);
 create_exception!(_native, SessionClosedError, PyRuntimeError);
 create_exception!(_native, BeaverIncompatibleSchemaError, PyRuntimeError);
+create_exception!(_native, BeaverReadOnlyError, PyRuntimeError);
 
 fn error(e: Error) -> PyErr {
     let message = e.to_string();
@@ -59,6 +61,9 @@ fn error(e: Error) -> PyErr {
         Error::UnsupportedSchema(_) | Error::LegacySchema(_) => {
             BeaverIncompatibleSchemaError::new_err(message)
         }
+        Error::ReadOnly | Error::ReadOnlyUnavailable(_) | Error::HotJournal(_) => {
+            BeaverReadOnlyError::new_err(message)
+        }
         Error::LockTimeout => TransactionTimeoutError::new_err(message),
         Error::SnapshotConflict => SnapshotConflictError::new_err(message),
         Error::SessionClosed => SessionClosedError::new_err(message),
@@ -67,7 +72,11 @@ fn error(e: Error) -> PyErr {
             if let Some(python) = e.get_ref().and_then(|cause| cause.downcast_ref::<PyErr>()) {
                 return Python::attach(|py| python.clone_ref(py));
             }
-            PyOSError::new_err(message)
+            match e.kind() {
+                std::io::ErrorKind::NotFound => PyFileNotFoundError::new_err(message),
+                std::io::ErrorKind::PermissionDenied => PyPermissionError::new_err(message),
+                _ => PyOSError::new_err(message),
+            }
         }
         _ => PyRuntimeError::new_err(message),
     }
@@ -94,27 +103,49 @@ fn data_format(format: &str) -> PyResult<Format> {
 struct Db(Database);
 
 #[pyfunction]
-#[pyo3(signature = (path, timeout=None, synchronous=false))]
+#[pyo3(signature = (path, timeout=None, synchronous=false, read_only=false, sealed=false))]
 fn open_db(
     py: Python<'_>,
     path: String,
     timeout: Option<f64>,
     synchronous: bool,
+    read_only: bool,
+    sealed: bool,
 ) -> PyResult<Bound<'_, PyAny>> {
     let timeout = timeout.map(duration).transpose()?;
+    if sealed && !read_only {
+        return Err(PyValueError::new_err(
+            "sealed=True is a read-only contract; pass read_only=True",
+        ));
+    }
     if path != ":memory:" {
         sqlite::require_shared_image(py)?;
     }
     future_into_py(py, async move {
-        Database::open_with_synchronous(path, timeout, synchronous)
-            .await
-            .map(Db)
-            .map_err(error)
+        let opened = if sealed {
+            match timeout {
+                Some(timeout) => Database::open_sealed_read_only_with_timeout(path, timeout).await,
+                None => Database::open_sealed_read_only(path).await,
+            }
+        } else if read_only {
+            match timeout {
+                Some(timeout) => Database::open_read_only_with_timeout(path, timeout).await,
+                None => Database::open_read_only(path).await,
+            }
+        } else {
+            Database::open_with_synchronous(path, timeout, synchronous).await
+        };
+        opened.map(Db).map_err(error)
     })
 }
 
 #[pymethods]
 impl Db {
+    /// Whether this handle was opened read-only.
+    fn read_only(&self) -> bool {
+        self.0.read_only()
+    }
+
     /// The SQLite synchronous level: 1 for NORMAL, 2 for FULL.
     fn synchronous<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let database = self.0.clone();
@@ -569,6 +600,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
             "BeaverIncompatibleSchemaError",
             py.get_type::<BeaverIncompatibleSchemaError>(),
         ),
+        ("BeaverReadOnlyError", py.get_type::<BeaverReadOnlyError>()),
     ] {
         m.add(name, exception)?;
     }

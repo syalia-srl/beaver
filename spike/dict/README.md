@@ -36,6 +36,49 @@ Dropping the last unfinished transaction handle rolls it back. Operations on
 the database wait for an active transaction to finish. Use the transaction
 handle for calls inside its scope.
 
+## Read-only opens
+
+```rust
+let db = beaver_dict::Database::open_read_only(path).await?;
+assert_eq!(db.dict("prefs").get("theme").await?, serde_json::json!("dark"));
+assert!(db.dict("prefs").set("theme", serde_json::json!("light"), None).await.is_err());
+```
+
+```python
+async with AsyncBeaverDB(path, read_only=True) as db:
+    assert db.read_only
+    assert await db.dict("prefs").get("theme") == "dark"
+```
+
+`open_read_only` (Rust) and `read_only=True` (Python) open an existing file
+through SQLite's ordinary read-only connection: shared read locks, the
+committed WAL and a stable snapshot inside a read transaction. A writer that is
+already open, or one that starts after the open, is safe; a hot WAL, a
+`FULL`/`TRUNCATE` checkpoint and a zero/header-only WAL all read normally.
+SQLite may create or map `-shm` (its coordination sidecar); the database and
+`-wal` are never written. No table is created and no `user_version` is stamped,
+so a 0444 file in a 0555 directory opens through the explicit sealed mode. The
+property is `Database::read_only()` and `AsyncBeaverDB.read_only`. Every write raises
+`Error::ReadOnly` in Rust and `BeaverReadOnlyError` in Python before SQLite runs
+it, including transactions, locks, events written by a mutation, sketch buffers
+and imports.
+
+`open_sealed_read_only` / `sealed=True` is the explicit contract for a source
+with no writer now or ever; only that mode opens `immutable=1`. The default
+never infers it from permissions, sidecar size, or a failed lock, and a busy,
+recovering or permission-denied source fails with `ReadOnlyUnavailable` or
+`HotJournal`. SQLite's extended code decides which: only
+`SQLITE_READONLY_ROLLBACK` is a hot journal, so an empty or stale journal stays
+`ReadOnlyUnavailable`.
+
+A partial, historical, foreign or 1.x schema raises the incompatible-schema
+error and is left byte-identical. A complete 2.5 archive is copied with
+`VACUUM INTO` into a private snapshot, upgraded there, and read without
+modifying the source, including archived sketches. See the
+[read-only guide](READ-ONLY-GUIDE.html) and
+[validation](READ-ONLY-VALIDATION.html). The browser has no read-only open in
+this slice.
+
 ## JavaScript
 
 ```javascript

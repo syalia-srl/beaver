@@ -90,10 +90,10 @@ No WASM list binding or browser runtime test is part of this slice.</li>
 </ul>
 
 <pre><code># Configure the shared caches and installed reference
-export CARGO_HOME=/mnt/data/beaver-build/cargo
-export SQLITE3_LIB_DIR=/mnt/data/beaver-runtime-build/sqlite
+export CARGO_HOME=$HOME/beaver-build/cargo
+export SQLITE3_LIB_DIR=$HOME/beaver-runtime-build/sqlite
 export LD_LIBRARY_PATH="$SQLITE3_LIB_DIR"
-export CARGO_TARGET_DIR=/mnt/data/beaver-build/slice2-target
+export CARGO_TARGET_DIR=$HOME/beaver-build/slice2-target
 export CC_wasm32_unknown_unknown=clang-18
 export REFERENCE_PYTHON=/tmp/beaver-review-287/.venv/bin/python
 export BEAVER_REFERENCE_PYTHON="$REFERENCE_PYTHON"
@@ -103,7 +103,7 @@ cargo fmt --check
 cargo test --locked
 cargo test --locked --release --test list installed_beaver_25_lists_exchange_both_directions -- --ignored
 cargo test --locked --test engine released_25_encryption_and_dump_exchange -- --ignored
-CARGO_TARGET_DIR=/mnt/data/beaver-build/slice1-wasm cargo build --locked --target wasm32-unknown-unknown --lib
+CARGO_TARGET_DIR=$HOME/beaver-build/slice1-wasm cargo build --locked --target wasm32-unknown-unknown --lib
 (cd ../.. &amp;&amp; rift check)</code></pre>
 
 <h2>Native LLVM coverage</h2>
@@ -164,8 +164,8 @@ Rust's unstable branch instrumentation. Start with a fresh profile directory.
 Each test executable, including process-test children, writes its own LLVM profile.</p>
 <pre><code># Instrument the crate and collect the profiles
 rustup component add llvm-tools-preview
-evidence=$(mktemp -d /mnt/data/beaver-build/list-coverage.XXXXXX)
-export CARGO_TARGET_DIR=/mnt/data/beaver-build/slice2-coverage-target
+evidence=$(mktemp -d $HOME/beaver-build/list-coverage.XXXXXX)
+export CARGO_TARGET_DIR=$HOME/beaver-build/slice2-coverage-target
 export RUSTC_BOOTSTRAP=1
 export RUSTFLAGS="-C instrument-coverage -Z coverage-options=branch"
 export LLVM_PROFILE_FILE="$evidence/profile/%m-%p.profraw"

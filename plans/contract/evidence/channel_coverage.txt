@@ -1,22 +1,38 @@
 beaver shared core: native + Node WASM union gate
-head: 438db96 (automatic events, loads, vectors, lifecycle)
-run: coverage/log_core.sh on fresh lanes, Core coverage workflow, 2026-12-02
-modules: 32
-pin: 9469/9469 lines, 1412/1412 branches
-native lane: 9438/9442 lines, 1410/1412 branches
-wasm-probe lane: 4664/9209 lines, 497/1360 branches
-combined: 9469/9469 lines, 1412/1412 branches
+head: 4db8c73 (read-only clients, extended-code journal mapping, legacy sketch reads)
+run: coverage/log_core.sh on fresh lanes, Core coverage workflow run 46844504081, 2026-12-02
+modules: 33
+pin: 9923/9923 lines, 1496/1496 branches
+native lane: 9887/9890 lines, 1492/1494 branches
+wasm-probe lane: 4716/9502 lines, 516/1422 branches
+combined: 9923/9923 lines, 1496/1496 branches
+lib.rs: combined 783/783 lines, 160/160 branches
+dictionary.rs: combined 428/428 lines, 44/44 branches
+operation.rs: combined 102/102 lines, 24/24 branches
+sketch.rs: combined 256/256 lines, 42/42 branches
+sketch_db.rs: combined 445/445 lines, 68/68 branches
+sketch_format.rs: combined 240/240 lines, 82/82 branches
+sketch_schema.rs: combined 181/181 lines, 26/26 branches
+legacy_hash.rs: combined 95/95 lines, 4/4 branches
 events.rs: combined 437/437 lines, 48/48 branches
 channel.rs: combined 304/304 lines, 30/30 branches
 channel_schema.rs: combined 59/59 lines, 12/12 branches
-native misses: four lines and two branches that only the WASM lane instantiates;
-the WASM lane contributes the lock and channel probes plus the rows the native
-lane does not instantiate, so the union is 100%. The automatic-event, load,
-callback and savepoint tests run on the native lane.
+native misses: three lines and two branches that only the WASM lane instantiates;
+the WASM lane adds the lock, channel and browser read-only probes plus the rows
+the native lane does not instantiate, so the union is 100%. The read-only open,
+its extended-code journal mapping, the encrypted-dictionary gate, the sketch
+add, add_many, merge and clear refusals, a shaped 2.5 archive, and an archive
+built by the released 2.5 wheel run on the native lane. The 2.5 sketch payload
+is read through its archived shape with SHA-1 registers and MD5 probes; a name
+absent from a normal 3.0 file answers `None` instead of querying a missing
+side table. Both read-only constructors are refused in the browser lane. The
+automatic-event, load and lifecycle tests run on the native lane.
+module count: taken from the lane manifest source digests (33 files), not from
+prose; the earlier count of 32 omitted legacy_hash.rs.
 audit: the gate TSVs are recomputed from the two lane LCOV files and from
 check/native.json plus check/wasm-probe.json; both unions match, and the
 negative controls (pin, lane set, source digest) fail as expected.
 toolchain: rustc 1.96.0 (ac68faa20 2026-05-25), LLVM 22.1.2-rust-1.96.0-stable,
-wasm-bindgen 0.2.130, Node 22, clang 18.1.3, wasm32-unknown-unknown; installed
+wasm-bindgen 0.2.130, Node 22, clang 21.1.6, wasm32-unknown-unknown; installed
 reference Beaver 2.5.0 in an isolated venv.
 result: PASS on the combined sources (full union, no combined misses).

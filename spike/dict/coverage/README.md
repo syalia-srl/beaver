@@ -1,12 +1,12 @@
 # Shared core coverage
 
-`whole_core.py` accounts for exactly thirty-two shared Rust modules: `blob`,
+`whole_core.py` accounts for exactly thirty-three shared Rust modules: `blob`,
 `blob_schema`, `channel`, `channel_schema`, `dictionary`, `docs`, `docs_schema`,
 `events`, `field_index`, `format`, `fracdex`, `json`, `lib`, `list`,
 `list_schema`, `log`, `log_schema`, `graph`, `graph_schema`, `lock`,
 `lock_schema`, `operation`, `queue`, `queue_schema`, `security`, `sketch`,
-`sketch_db`, `sketch_format`, `sketch_schema`, `vector_graph`, `vectors` and
-`vectors_schema`. The Python, Python runtime and web binding
+`sketch_db`, `sketch_format`, `sketch_schema`, `legacy_hash`, `vector_graph`, `vectors`
+and `vectors_schema`. The Python, Python runtime and web binding
 modules and the test-only source modules are out of scope. `queue_core.sh`
 builds the native and Node worker lanes and enforces the exact queue-slice
 counters. The five-lane integration adds the two installed Python extensions
@@ -47,16 +47,25 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The union gate pins 9,469/9,469 executable lines and 1,412/1,412 branch
+The union gate pins 9,923/9,923 executable lines and 1,496/1,496 branch
 outcomes across all shared modules, the vector graph and its schema, the sketch
 value, manager and schema, the lock manager and schema, the channel manager and
 schema and the events manager included. The pin is the measured union of the
-native and Node WASM lanes on the automatic-event load-parity sources at
-`438db96` on 2026-12-02: native 9,438/9,442 lines and 1,410/1,412 branches,
+native and Node WASM lanes on the read-only clients and coverage sources at
+`4db8c73` on 2026-12-02: native 9,887/9,890 lines and 1,492/1,494 branches,
 the WASM lane's additional executable rows, and its coverage of the native
-misses. The WASM probe creates, excludes and releases a lock and publishes,
-reads, clears and waits on a channel, so both modules are measured on both lanes
-rather than only natively. `channel.rs` is 304/304 lines and 30/30 branches,
+misses. The native lane exercises the read-only open, its extended-code journal
+mapping, the encrypted-dictionary gate, the sketch add, add_many,
+merge and clear refusals, a shaped 2.5 archive, and a real 2.5 archive built by
+the released wheel. That last fixture reads the legacy sketch through SHA-1
+registers and MD5 probes. The WASM probe creates, excludes and releases a lock,
+publishes, reads, clears and waits on a channel, and asserts that both read-only
+constructors refuse in the browser, so those modules are measured on both lanes
+rather than only natively. `lib.rs` is 783/783 lines and 160/160 branches,
+`dictionary.rs` is 428/428 and 44/44, `operation.rs` is 102/102 and 24/24,
+`sketch.rs` is 256/256 and 42/42, `sketch_db.rs` is 445/445 and 68/68,
+`sketch_format.rs` is 240/240 and 82/82, `sketch_schema.rs` is 181/181 and
+26/26, `legacy_hash.rs` is 95/95 and 4/4, `channel.rs` is 304/304 and 30/30,
 `channel_schema.rs` is 59/59 and 12/12, and `events.rs` is 437/437 and 48/48,
 combined across the lanes.
 A WASM build can emit a non-dummy coverage record for an
@@ -87,7 +96,7 @@ unmodified linked WASM object alongside the profile for `llvm-cov`.
 `list_rows.py` unions executable LCOV rows for the list changes since
 `45062e4`. `whole_core.py` reads a lane manifest, re-exports the measured
 objects, verifies every source digest and byte against the audited snapshot,
-and unions all executable rows for the thirty-two shared modules. A row counts when
+and unions all executable rows for the thirty-three shared modules. A row counts when
 any requested lane records a positive hit. Branch reporting uses the same
 source ranges and directions across LLVM instantiations and lanes. Every measured
 production row and outcome in scope enters the count. The TSV records a hit as

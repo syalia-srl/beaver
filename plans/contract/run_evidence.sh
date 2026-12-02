@@ -69,6 +69,11 @@ echo "== operation probes"
 "$PY25" "$ROOT/plans/contract/probe_wal.py" --json "$EVID/probe_wal.json" \
   | tee "$EVID/probe_wal.txt"
 
+echo "== legacy sketch count: installed 2.5 versus the 3.0 wheel (read-only)"
+python3 "$ROOT/plans/contract/probe_legacy_count.py" \
+  --py25 "$PY25" --py30 "$PY30" --db "$NEUTRAL/legacy-count.db" \
+  | tee "$EVID/legacy_count.txt"
+
 echo "== automatic mutation-event oracle"
 "$PY25" "$ROOT/plans/contract/probe_auto_events.py" --impl 25 \
   --json "$EVID/probe_auto_events_25.json" \
@@ -187,13 +192,13 @@ echo "== 3.0 automatic mutation-event suites"
 echo "== Rust library, integration and reference suites"
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" cargo test --release --locked --lib ) \
   2>&1 | sanitize > "$EVID/cargo_lib.txt"
-summarize "$EVID/cargo_lib.txt" "1 suites, 433 passed, 0 failed, 1 ignored"
+summarize "$EVID/cargo_lib.txt" "1 suites, 449 passed, 0 failed, 1 ignored"
 # One test thread keeps child worker summaries from interleaving with the
 # parent suite's summary line.
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" \
     cargo test --release --locked --tests -- --test-threads=1 ) \
   2>&1 | sanitize > "$EVID/cargo_tests.txt"
-summarize "$EVID/cargo_tests.txt" "75 suites, 661 passed, 0 failed, 24 ignored"
+summarize "$EVID/cargo_tests.txt" "76 suites, 690 passed, 0 failed, 26 ignored"
 REFERENCE_VERSION=$(
   "$PY25" -c 'import importlib.metadata as m; print(m.version("beaver-db"))'
 )

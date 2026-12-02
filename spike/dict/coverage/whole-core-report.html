@@ -19,6 +19,9 @@ code { overflow-wrap: anywhere; }
 </head>
 <body><main>
 <h1>Beaver shared Rust core coverage</h1>
+<p><em>Historical nine-module measurement.</em> The current 32-module union pin is
+recorded in <code>coverage/README.md</code> and
+<code>plans/contract/evidence/channel_coverage.txt</code>.</p>
 <p><strong>1,724/1,724 executable lines and 276/276 branch outcomes</strong> across nine shared modules. The measured source is <code>2d21ae2</code> on <code>rust-core-final-coverage</code>, based on integrated commit <code>94f8d62</code>.</p>
 <p>The initial audit at <code>05ec3e8</code> measured 1,724/1,725 lines and 272/278 branch outcomes. Three dictionary column predicates, the trigger predicate, and the first native busy callback with cancellation already set now execute in tests. The only constructor puts the connection guard in the lease. Session close and invalidation take the enclosing lease, and only its destructor takes the guard. The explicit ownership assertion replaces the unreachable empty-guard return, removing one executable line and the two outcomes of that conditional. The destructor still transfers the guard into blocking rollback when a Tokio handle exists and rolls back directly otherwise.</p>
 <h2>Exact counters</h2>
@@ -50,9 +53,9 @@ code { overflow-wrap: anywhere; }
 <p>Changing the recorded CPython 3.12 <code>lib.rs</code> digest made the gate reject that lane.</p>
 <h2>Build provenance and reproduction</h2>
 <p>All five linked profiles were regenerated from the isolated worktree. The build used Rust 1.96.0 with LLVM 22.1.2, clang 18.1.3, wasm-bindgen 0.2.130 and the locked Cargo dependencies. Native and both Rust extensions linked the system SQLite 3.45.1. The CPython 3.14 stdlib used SQLite 3.50.4 for the incompatible-library check. Wasm used its locked bundled SQLite dependencies. CPython versions were 3.12.3 and 3.14.4.</p>
-<p>On <code>/mnt/data/beaver-final-evidence</code>, <code>coverage-run.sh</code> records the exact lane commands and cache locations, <code>release-run.sh</code> records optimized builds and checks, and <code>audit.sh</code> replays the negative coverage check. The manifest records all five linked-object and profile pairs, their source root, and all nine source digests. <code>provenance.txt</code> records the measured revision, toolchain, Cargo.lock and source digests. <code>input-sha256.txt</code> records linked-object and profile digests. The <code>*.log</code> and <code>*.exit</code> files retain runner output and status.</p>
+<p>On <code>$HOME/beaver-evidence</code>, <code>coverage-run.sh</code> records the exact lane commands and cache locations, <code>release-run.sh</code> records optimized builds and checks, and <code>audit.sh</code> replays the negative coverage check. The manifest records all five linked-object and profile pairs, their source root, and all nine source digests. <code>provenance.txt</code> records the measured revision, toolchain, Cargo.lock and source digests. <code>input-sha256.txt</code> records linked-object and profile digests. The <code>*.log</code> and <code>*.exit</code> files retain runner output and status.</p>
 <pre><code># Recheck the retained coverage artifacts from spike/dict
-e=/mnt/data/beaver-final-evidence
+e=$HOME/beaver-evidence
 llvm="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
 python3 coverage/whole_core.py "$e/manifest.json" "$e/recheck" \
   --llvm-cov "$llvm/llvm-cov" --expect-lines 1724 --expect-branches 276

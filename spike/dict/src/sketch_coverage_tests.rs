@@ -4,7 +4,8 @@
 
 use crate::sketch::{Sketch, SketchOptions, rank_of};
 use crate::sketch_format::{
-    ENCODING_JSON, HEADER_BYTES, bloom_params, bloom_rate, decode, hll_precision,
+    ENCODING_JSON, ENCODING_RAW, FLAG_FILTER, FLAG_REGISTERS, HASH_LEGACY_SHA1_MD5,
+    HEADER_BYTES, Shape, bloom_params, bloom_rate, decode, hll_precision,
 };
 
 fn add_range(sketch: &mut Sketch, prefix: &str, from: usize, to: usize) {
@@ -405,6 +406,61 @@ fn the_sizing_refuses_impossible_budgets() {
         .contains("do not fit"));
     assert_eq!(bloom_rate(0, 7, 100), 0.0);
     assert_eq!(bloom_rate(100, 1, 0), 0.0);
+}
+
+#[test]
+fn the_legacy_shape_rebuilds_the_two_five_columns() {
+    let shape = Shape::legacy(1_000, 0.01).unwrap();
+    let (bits, k) = bloom_params(1_000, 0.01).unwrap();
+    assert_eq!(shape.flags, FLAG_REGISTERS | FLAG_FILTER);
+    assert_eq!(shape.hash, HASH_LEGACY_SHA1_MD5);
+    assert_eq!(shape.encoding, ENCODING_RAW);
+    assert_eq!(shape.m, 1 << hll_precision(0.01).unwrap());
+    assert_eq!(shape.bits, bits);
+    assert_eq!(shape.k, k);
+    assert_eq!(shape.capacity, 1_000);
+    assert_eq!(shape.membership, 0.01);
+    assert_eq!(shape.count, 0.01);
+    assert_eq!(
+        shape.payload_bytes(),
+        shape.m as usize + bits.div_ceil(8) as usize
+    );
+}
+
+#[test]
+fn the_legacy_shape_refuses_columns_two_five_could_not_write() {
+    for error_rate in [0.0f32, -0.1, 1.0, f32::NAN] {
+        let error = Shape::legacy(1_000, error_rate).unwrap_err().to_string();
+        assert!(error.contains("error rate"), "{error}");
+    }
+    let error = Shape::legacy(0, 0.01).unwrap_err().to_string();
+    assert!(error.contains("capacity above zero"), "{error}");
+}
+
+#[test]
+fn a_bare_two_five_payload_uses_sha1_registers_and_md5_probes() {
+    let shape = Shape::legacy(1_000, 0.01).unwrap();
+    let bytes = vec![0u8; shape.payload_bytes()];
+    let mut legacy = Sketch::from_legacy(1_000, 0.01, &bytes).unwrap();
+    assert_eq!(legacy.shape(), shape);
+    assert_eq!(legacy.count().unwrap(), 0);
+
+    legacy.add(b"member");
+    assert!(legacy.contains(b"member").unwrap());
+    assert!(legacy.count().unwrap() >= 1);
+    assert!(legacy.has_filter());
+    assert!(legacy.has_registers());
+}
+
+#[test]
+fn a_bare_two_five_payload_must_match_the_columns() {
+    let shape = Shape::legacy(1_000, 0.01).unwrap();
+    for length in [0, shape.payload_bytes() - 1, shape.payload_bytes() + 1] {
+        let error = Sketch::from_legacy(1_000, 0.01, &vec![0u8; length])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("2.5 sketch payload"), "{error}");
+    }
 }
 
 mod schema {
@@ -920,6 +976,39 @@ mod store {
 
         let reopened = Database::open(path(&file)).await.unwrap();
         assert!(reopened.sketch_value("seen").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_clear_that_cannot_delete_its_revision_reports_the_error() {
+        use crate::Error;
+        use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = Database::open(path(&file)).await.unwrap();
+        let seen = db.sketch("seen", opts()).unwrap();
+        seen.add(b"a").await.unwrap();
+        seen.flush().await.unwrap();
+
+        db.connection
+            .lock()
+            .await
+            .authorizer(Some(
+                |context: AuthContext<'_>| match context.action {
+                    AuthAction::Delete {
+                        table_name: "__beaver_sketch_state__",
+                    } => Authorization::Deny,
+                    _ => Authorization::Allow,
+                },
+            ))
+            .unwrap();
+        let error = seen.clear().await.unwrap_err();
+        assert!(matches!(error, Error::Sql(_)), "{error}");
+        db.connection
+            .lock()
+            .await
+            .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+            .unwrap();
+        assert!(db.sketch_value("seen").await.unwrap().is_some());
     }
 
     #[tokio::test]

@@ -18,6 +18,10 @@ pub const FLAG_FILTER: u8 = 2;
 const KNOWN_FLAGS: u8 = FLAG_REGISTERS | FLAG_FILTER;
 
 pub const HASH_SHA256_128: u8 = 1;
+/// A 2.5 payload read through a re-encoded header: SHA-1 registers and MD5
+/// Bloom probes. Only a legacy archive produces it; a new sketch uses
+/// `HASH_SHA256_128`.
+pub const HASH_LEGACY_SHA1_MD5: u8 = 2;
 
 /// `str` and `bytes` are hashed as they are.
 pub const ENCODING_RAW: u8 = 1;
@@ -77,7 +81,11 @@ impl Shape {
             m,
             bits,
             k,
-            capacity: if flags & FLAG_FILTER != 0 { capacity } else { 0 },
+            capacity: if flags & FLAG_FILTER != 0 {
+                capacity
+            } else {
+                0
+            },
             membership: membership.unwrap_or(0.0),
             count: count.unwrap_or(0.0),
         };
@@ -87,6 +95,34 @@ impl Shape {
 
     pub fn has_filter(&self) -> bool {
         self.flags & FLAG_FILTER != 0
+    }
+
+    /// The shape 2.5 implied from its two columns: capacity and one error rate
+    /// used for both the HLL precision and the Bloom sizing, with a bare
+    /// payload and SHA-1/MD5 hashing.
+    pub fn legacy(capacity: u64, error_rate: f32) -> Result<Self> {
+        if !(0.0 < error_rate && error_rate < 1.0) {
+            return Err(invalid(format_args!("error rate {error_rate}")));
+        }
+        if capacity == 0 {
+            return Err(Error::Invalid(
+                "a filter needs a capacity above zero".into(),
+            ));
+        }
+        let (bits, k) = bloom_params(capacity, error_rate)?;
+        let shape = Self {
+            flags: FLAG_REGISTERS | FLAG_FILTER,
+            hash: HASH_LEGACY_SHA1_MD5,
+            encoding: ENCODING_RAW,
+            m: 1 << hll_precision(error_rate)?,
+            bits,
+            k,
+            capacity,
+            membership: error_rate,
+            count: error_rate,
+        };
+        shape.validate()?;
+        Ok(shape)
     }
 
     pub fn has_registers(&self) -> bool {
@@ -102,7 +138,7 @@ impl Shape {
         if self.flags == 0 || self.flags & !KNOWN_FLAGS != 0 {
             return Err(invalid(format_args!("flags {:#04x}", self.flags)));
         }
-        if self.hash != HASH_SHA256_128 {
+        if self.hash != HASH_SHA256_128 && self.hash != HASH_LEGACY_SHA1_MD5 {
             return Err(invalid(format_args!("hash {}", self.hash)));
         }
         if self.encoding != ENCODING_RAW && self.encoding != ENCODING_JSON {
@@ -114,7 +150,10 @@ impl Shape {
                 return Err(invalid(format_args!("{} registers", self.m)));
             }
         } else if self.m != 0 {
-            return Err(invalid(format_args!("{} registers without the flag", self.m)));
+            return Err(invalid(format_args!(
+                "{} registers without the flag",
+                self.m
+            )));
         }
         if self.has_filter() {
             if self.bits == 0 {
@@ -124,7 +163,10 @@ impl Shape {
                 return Err(invalid(format_args!("k is {}, expected 1 to 32", self.k)));
             }
         } else if self.bits != 0 || self.k != 0 {
-            return Err(invalid(format_args!("{} filter bits without the flag", self.bits)));
+            return Err(invalid(format_args!(
+                "{} filter bits without the flag",
+                self.bits
+            )));
         }
         Ok(())
     }
@@ -185,7 +227,10 @@ pub fn decode(bytes: &[u8]) -> Result<Decoded<'_>> {
         )));
     }
     if bytes[4] != VERSION {
-        return Err(invalid(format_args!("version {}, expected {VERSION}", bytes[4])));
+        return Err(invalid(format_args!(
+            "version {}, expected {VERSION}",
+            bytes[4]
+        )));
     }
     if bytes[5] != KIND_APPROX_SET {
         return Err(invalid(format_args!(

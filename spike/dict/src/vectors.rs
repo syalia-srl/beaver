@@ -232,8 +232,7 @@ const DELETE_ITEM: &str = "DELETE FROM __beaver_vectors__
 const CONTAINS: &str = "SELECT EXISTS(SELECT 1 FROM __beaver_vectors__
      WHERE collection COLLATE BINARY=? AND item_id COLLATE BINARY=?)";
 const CLEAR_VALUES: &str = "DELETE FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?";
-const CLEAR_NODES: &str =
-    "DELETE FROM __beaver_vector_nodes__ WHERE collection COLLATE BINARY=?";
+const CLEAR_NODES: &str = "DELETE FROM __beaver_vector_nodes__ WHERE collection COLLATE BINARY=?";
 const ITEMS: &str = "SELECT item_id, vector FROM __beaver_vectors__
      WHERE collection COLLATE BINARY=? ORDER BY item_id";
 const NODE_ROW: &str = "INSERT OR REPLACE INTO __beaver_vector_nodes__
@@ -249,8 +248,7 @@ const RETIRE_NODE: &str = "UPDATE __beaver_vector_nodes__ SET deleted=1
 const COUNT: &str = "SELECT count(*) FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?";
 const METADATA: &str = "SELECT metadata FROM __beaver_vectors__
      WHERE collection COLLATE BINARY=? AND item_id COLLATE BINARY=?";
-const SCALE_ROWS: &str =
-    "SELECT vector FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?";
+const SCALE_ROWS: &str = "SELECT vector FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?";
 const GROUND_ROWS: &str =
     "SELECT item_id, vector FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?";
 const NODES_COUNT: &str = "SELECT count(*) FROM __beaver_vector_nodes__
@@ -518,16 +516,32 @@ impl Vectors {
 
     /// Measure what the graph actually retrieves at each search width, on
     /// sampled queries whose true neighbours come from one pass over the
-    /// values. The curve is what `near(recall=..)` promises against.
+    /// values. The curve is what `near(recall=..)` promises against. Persisting
+    /// the curve is a write, so a read-only handle refuses before sampling.
     pub async fn calibrate(&self, k: usize, samples: usize) -> Result<Calibration> {
+        if self.owner.database().read_only() {
+            return Err(Error::ReadOnly);
+        }
         let started = now();
         let options = self.options.clone();
         let samples = samples.clamp(2, 512);
         let k = k.max(1);
-        self.operate(false, move |c, name, flag| {
-            calibrate(c, name, &options, k, samples, flag, started)
+        // The sampling pass reads only; the short second pass persists the
+        // curve. A read-only handle refused before either pass, so a caller
+        // never pays for a measurement it cannot keep.
+        let (calibration, count_at) = self
+            .operate(false, move |c, name, flag| {
+                calibrate(c, name, &options, k, samples, flag, started)
+            })
+            .await?;
+        let name = self.name.clone();
+        let points = calibration.points.clone();
+        let measured_k = calibration.k;
+        self.operate(true, move |c, _, _| {
+            save_calibration(c, &name, measured_k, &points, count_at)
         })
-        .await
+        .await?;
+        Ok(calibration)
     }
 
     pub async fn config(&self) -> Result<Config> {
@@ -1149,7 +1163,7 @@ fn calibrate(
     samples: usize,
     flag: &AtomicFlag,
     started: f64,
-) -> Result<Calibration> {
+) -> Result<(Calibration, u64)> {
     let Some(config) = effective_config(c, name, options.metric)? else {
         return Err(Error::Missing(format!("vector collection {name:?}")));
     };
@@ -1210,13 +1224,15 @@ fn calibrate(
             samples: recalls.len(),
         });
     }
-    save_calibration(c, name, k, &points, total)?;
-    Ok(Calibration {
-        k,
-        samples: queries.len(),
-        points,
-        millis: ((now() - started) * 1000.0) as f32,
-    })
+    Ok((
+        Calibration {
+            k,
+            samples: queries.len(),
+            points,
+            millis: ((now() - started) * 1000.0) as f32,
+        },
+        total,
+    ))
 }
 
 fn sample_queries(
