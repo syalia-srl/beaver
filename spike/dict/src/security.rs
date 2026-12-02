@@ -53,31 +53,12 @@ fn decrypt(cipher: &Fernet, data: &[u8]) -> Result<Vec<u8>> {
 
 impl Credential {
     pub(crate) fn open(c: &Connection, name: &str, secret: &str) -> Result<Self> {
+        if let Some(raw) = metadata(c, name)? {
+            return Self::authenticate(raw, secret);
+        }
         if secret.is_empty() {
             return Err(Error::CredentialsRequired);
         }
-        if let Some(raw) = metadata(c, name)? {
-            let parsed: Metadata =
-                serde_json::from_str(&raw).map_err(|_| Error::SecurityMetadata)?;
-            let salt = STANDARD
-                .decode(parsed.salt)
-                .map_err(|_| Error::SecurityMetadata)?;
-            if salt.len() != 16 {
-                return Err(Error::SecurityMetadata);
-            }
-            let verifier = STANDARD
-                .decode(parsed.verifier)
-                .map_err(|_| Error::SecurityMetadata)?;
-            let cipher = derive(secret, &salt)?;
-            if decrypt(&cipher, &verifier).as_deref().ok() != Some(b"beaver-secure") {
-                return Err(Error::IncorrectCredentials);
-            }
-            return Ok(Self {
-                metadata: raw,
-                cipher,
-            });
-        }
-
         let exists: bool = c.query_row(
             "SELECT EXISTS(SELECT 1 FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=?)",
             [name],
@@ -99,6 +80,43 @@ impl Credential {
              VALUES ('__security__',?,?,NULL)",
             params![name, raw],
         )?;
+        Ok(Self {
+            metadata: raw,
+            cipher,
+        })
+    }
+
+    /// Authenticate only security metadata that already exists. Used by a
+    /// read-only open: an absent metadata row is not created, and a missing or
+    /// wrong secret keeps its own typed error.
+    pub(crate) fn open_existing(c: &Connection, name: &str, secret: &str) -> Result<Self> {
+        if secret.is_empty() {
+            return Err(Error::CredentialsRequired);
+        }
+        let Some(raw) = metadata(c, name)? else {
+            return Err(Error::ReadOnly);
+        };
+        Self::authenticate(raw, secret)
+    }
+
+    fn authenticate(raw: String, secret: &str) -> Result<Self> {
+        if secret.is_empty() {
+            return Err(Error::CredentialsRequired);
+        }
+        let parsed: Metadata = serde_json::from_str(&raw).map_err(|_| Error::SecurityMetadata)?;
+        let salt = STANDARD
+            .decode(parsed.salt)
+            .map_err(|_| Error::SecurityMetadata)?;
+        if salt.len() != 16 {
+            return Err(Error::SecurityMetadata);
+        }
+        let verifier = STANDARD
+            .decode(parsed.verifier)
+            .map_err(|_| Error::SecurityMetadata)?;
+        let cipher = derive(secret, &salt)?;
+        if decrypt(&cipher, &verifier).as_deref().ok() != Some(b"beaver-secure") {
+            return Err(Error::IncorrectCredentials);
+        }
         Ok(Self {
             metadata: raw,
             cipher,
