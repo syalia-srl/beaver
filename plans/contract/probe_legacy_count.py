@@ -78,7 +78,9 @@ def main() -> int:
     print(f"beaver 3.0 wheel read-only count={head['count']}")
     print(f"difference={delta:+d} (3.0 rounds the shared estimator, 2.5 truncates it)")
     if abs(delta) > 1:
-        print("the archived count drifted by more than one rounding unit", file=sys.stderr)
+        print(
+            "the archived count drifted by more than one rounding unit", file=sys.stderr
+        )
         return 1
     return 0
 
