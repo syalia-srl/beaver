@@ -50,6 +50,19 @@ functions. The archived-sketch reader truncates a legacy estimate exactly as
 rounding (1,000). Guide:
 [`spike/dict/LEGACY-MIGRATION.html`](spike/dict/LEGACY-MIGRATION.html).
 
+Copied lists are compact. The migration counts each list before it streams the
+rows, so `copy_lists` writes a fixed-width run of plain base-62 fractional keys
+(`base62(2*62^(w-1) + 1 + 2i)`, even values left free) instead of chaining
+`fracdex::between` once per row. No marker, column or `user_version` changes:
+installed 2.5 and the 3.0 wheel order and continue the run unchanged. The shape
+keeps the first digit at or above `2`, never ends a key in `0`, and stays below
+`z`, which are the three cases where the released Python midpoint cannot mint a
+predecessor, a between key or a successor. On release wheels at 30,000 rows the
+copy drops from 3.711 s to 0.116 s, from 75,015,000 to 90,000 key bytes, from a
+5,000-character longest key to 3, and from a 208 MB to a 1.7 MB destination
+(`benchmarks/list_migration_cost.py`, `list-migration-cost` CI lane); the
+ordered values and the untouched source are identical on both sides.
+
 The native-only migrator is measured separately from the shared-core union by
 `coverage/migrate_core.py`, with a line and branch pin: **784/810 executable
 lines and 106/128 branches**. It is not in the native+WASM union because the
