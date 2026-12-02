@@ -35,6 +35,18 @@ fn snapshot(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     files
 }
 
+fn data_snapshot(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    // SQLite may map or create its shared-memory coordination file on an
+    // ordinary read. That is not a user-data write; the database and -wal are.
+    snapshot(dir)
+        .into_iter()
+        .filter(|(name, data)| {
+            !name.ends_with("-shm")
+                && (!(name.ends_with("-wal") || name.ends_with("-journal")) || !data.is_empty())
+        })
+        .collect()
+}
+
 fn digest(path: &Path) -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
@@ -189,7 +201,7 @@ async fn assert_indexed_log_reads(db: &Database) {
     let plan = db
         .indexed_log("events", vec!["n".into()])
         .unwrap()
-        .explain(&[filter])
+        .explain(&[filter.clone()])
         .await
         .unwrap();
     assert_eq!(plan.estimated_rows, 1);
@@ -325,6 +337,7 @@ async fn a_sealed_file_reads_every_modality_in_both_read_only_modes() {
     let text = path.to_string_lossy().into_owned();
     seed(&text).await;
     let before = snapshot(dir.path());
+    let before_data = data_snapshot(dir.path());
 
     #[cfg(unix)]
     seal(dir.path(), &path);
@@ -338,19 +351,23 @@ async fn a_sealed_file_reads_every_modality_in_both_read_only_modes() {
     assert_indexed_log_reads(&locked).await;
     refuse_every_write(&locked).await;
     drop(locked);
-    assert_eq!(snapshot(dir.path()), before);
+    assert_eq!(data_snapshot(dir.path()), before_data);
 
-    // The explicit sealed mode is for media that cannot take a lock.
+    // The explicit sealed mode is for media that cannot take a lock. Compare
+    // its own before/after so a coordination file from the locked read (if the
+    // platform made one) cannot be mistaken for a sealed-mode sidecar.
+    let sealed_before = snapshot(dir.path());
     let sealed = Database::open_sealed_read_only(text).await.unwrap();
     assert_modalities(&sealed).await;
     assert_encrypted_reads(&sealed).await;
     assert_indexed_log_reads(&sealed).await;
     refuse_every_write(&sealed).await;
     drop(sealed);
+    assert_eq!(snapshot(dir.path()), sealed_before);
 
     #[cfg(unix)]
     unseal(dir.path(), &path);
-    assert_eq!(snapshot(dir.path()), before);
+    assert_eq!(data_snapshot(dir.path()), before_data);
 }
 
 #[tokio::test]
@@ -365,7 +382,7 @@ async fn an_expired_ttl_is_absent_without_a_cleanup_write() {
         .unwrap();
     drop(db);
     std::thread::sleep(Duration::from_millis(120));
-    let before = snapshot(dir.path());
+    let before = data_snapshot(dir.path());
 
     let read = Database::open_read_only(text).await.unwrap();
     assert!(matches!(
@@ -380,7 +397,7 @@ async fn an_expired_ttl_is_absent_without_a_cleanup_write() {
         json!("default")
     );
     drop(read);
-    assert_eq!(snapshot(dir.path()), before);
+    assert_eq!(data_snapshot(dir.path()), before);
 }
 
 #[tokio::test]
@@ -487,7 +504,7 @@ async fn an_unusual_path_reads_in_both_modes() {
     let path = odd.join("desk %?#.db");
     let text = path.to_string_lossy().into_owned();
     seed(&text).await;
-    let before = snapshot(&odd);
+    let before = data_snapshot(&odd);
 
     let locked = Database::open_read_only(text.clone()).await.unwrap();
     assert_eq!(locked.dict("sealed").get("first").await.unwrap(), json!(1));
@@ -495,7 +512,7 @@ async fn an_unusual_path_reads_in_both_modes() {
     let sealed = Database::open_sealed_read_only(text).await.unwrap();
     assert_eq!(sealed.dict("sealed").get("first").await.unwrap(), json!(1));
     drop(sealed);
-    assert_eq!(snapshot(&odd), before);
+    assert_eq!(data_snapshot(&odd), before);
 }
 
 #[tokio::test]

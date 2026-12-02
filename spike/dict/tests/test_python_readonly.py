@@ -37,6 +37,19 @@ def fingerprint(path: Path) -> dict[str, str]:
     }
 
 
+def data_fingerprint(path: Path) -> dict[str, str]:
+    """The digest without SQLite's empty coordination files."""
+    return {
+        name: digest
+        for name, digest in fingerprint(path).items()
+        if not name.endswith("-shm")
+        and not (
+            name.endswith(("-wal", "-journal"))
+            and (path.parent / name).stat().st_size == 0
+        )
+    }
+
+
 def run_sql(path: Path, *statements: str) -> None:
     """Run fixture SQL and close, so no connection keeps a sidecar alive."""
     connection = sqlite3.connect(path)
@@ -51,7 +64,9 @@ def run_sql(path: Path, *statements: str) -> None:
 async def build(path: Path) -> None:
     async with AsyncBeaverDB(str(path)) as db:
         await db.dict("sealed").set("first", {"n": 1})
-        await db.encrypted_dict("locked", SECRET).set("credential", {"role": "admin"})
+        await db.dict("locked", secret=SECRET).set(
+            "credential", {"role": "admin"}
+        )
         await db.list("letters").push("a")
         await db.queue("jobs").put({"n": 1}, 0.0)
         events = db.log("events", indexed=["n"])
@@ -153,20 +168,23 @@ async def test_sealed_media_reads_in_both_modes_and_refuses_every_write(tmp_path
     path = tmp_path / "sealed.db"
     await build(path)
     before = fingerprint(path)
+    before_data = data_fingerprint(path)
 
     with sealed(path):
         async with AsyncBeaverDB(str(path), read_only=True) as db:
             await assert_modalities(db)
             await refuse_every_write(db)
-        assert fingerprint(path) == before
+        assert data_fingerprint(path) == before_data
 
+        sealed_before = fingerprint(path)
         async with AsyncBeaverDB(str(path), read_only=True, sealed=True) as db:
             await assert_modalities(db)
             await refuse_every_write(db)
-        assert fingerprint(path) == before
+        assert fingerprint(path) == sealed_before
 
-    assert fingerprint(path) == before
-    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["sealed.db"]
+    assert data_fingerprint(path) == before_data
+    assert "sealed.db" in before
+    assert sorted(name for name in data_fingerprint(path)) == ["sealed.db"]
 
 
 @pytest.mark.asyncio
@@ -175,14 +193,14 @@ async def test_an_expired_ttl_is_absent_without_a_cleanup_write(tmp_path):
     async with AsyncBeaverDB(str(path)) as db:
         await db.dict("ttl").set("short", "lived", ttl_seconds=0.05)
     await asyncio.sleep(0.15)
-    before = fingerprint(path)
+    before = data_fingerprint(path)
 
     async with AsyncBeaverDB(str(path), read_only=True) as db:
         with pytest.raises(KeyError):
             await db.dict("ttl").get("short")
         assert await db.dict("ttl").fetch("short", "default") == "default"
 
-    assert fingerprint(path) == before
+    assert data_fingerprint(path) == before
 
 
 @pytest.mark.asyncio
@@ -259,7 +277,7 @@ async def test_a_25_archive_reads_read_only_without_modification(tmp_path):
     path = tmp_path / "beaver25.db"
     await build_25(path)
     run_sql(path, "PRAGMA wal_checkpoint(TRUNCATE)")
-    before = fingerprint(path)
+    before = data_fingerprint(path)
 
     async with AsyncBeaverDB(str(path), read_only=True) as db:
         assert db.read_only is True
@@ -269,14 +287,14 @@ async def test_a_25_archive_reads_read_only_without_modification(tmp_path):
             "role": "admin"
         }
         with pytest.raises(CredentialError):
-            await db.dict("accounts", secret="wrong")
+            await db.dict("accounts", secret="wrong").get("ben")
         with pytest.raises(CredentialError):
             await db.dict("accounts").get("ben")
         seen = db.sketch("seen")
         assert await seen.count() >= 1
         assert await seen.contains(b'"member"')
 
-    assert fingerprint(path) == before
+    assert data_fingerprint(path) == before
 
 
 @pytest.mark.asyncio
@@ -290,7 +308,7 @@ async def test_a_25_archive_on_sealed_media_reads_without_modification(tmp_path)
         async with AsyncBeaverDB(str(path), read_only=True, sealed=True) as db:
             assert await db.dict("legacy").get("k") == {"n": 1}
             assert await db.sketch("seen").contains(b'"member"')
-        assert fingerprint(path) == before
+        assert data_fingerprint(path) == {k: v for k, v in before.items() if not k.endswith("-shm")}
 
 
 @pytest.mark.asyncio

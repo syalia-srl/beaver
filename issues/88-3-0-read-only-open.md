@@ -53,8 +53,9 @@ stay byte-identical. Archived 2.5 sketches are read through their original
 SHA-1/MD5 payload, including `count()` and `contains()`.
 
 Sealed mode opens `file:<absolute path>?immutable=1`, takes no lock and creates
-no `-shm`. It is never inferred from 0444/0555, sidecar size or a failed locked
-open.
+no `-shm`. The caller must also have checkpointed any `-wal` or `-journal`:
+`immutable=1` ignores pending sidecars by design. The mode is never inferred
+from 0444/0555, sidecar size or a failed locked open.
 
 A failed read snapshot is typed, not retried with immutable: a hot `-journal`
 is `Error::HotJournal`, a permission or wrong-type sidecar is

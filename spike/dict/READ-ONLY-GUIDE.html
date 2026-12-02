@@ -29,7 +29,7 @@ body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,
 <p>A missing path is <code>Error::Io(NotFound)</code> in Rust and <code>FileNotFoundError</code> in Python. <code>:memory:</code> is <code>Error::Invalid</code> / <code>ValueError</code>.</p>
 
 <h2>Sealed mode: the explicit immutable contract</h2>
-<p><code>open_sealed_read_only</code> / <code>sealed=True</code> opens <code>file:&lt;absolute path&gt;?immutable=1</code>. The caller asserts that no writer exists now and none will start while the handle lives. SQLite takes no lock and creates no <code>-shm</code>. Beaver cannot verify that promise from file modes, sidecar sizes or a failed locked open, so it never selects this mode on its own. Use it for a read-only image, not for a file a writer may still touch.</p>
+<p><code>open_sealed_read_only</code> / <code>sealed=True</code> opens <code>file:&lt;absolute path&gt;?immutable=1</code>. The caller asserts that no writer exists now, none will start while the handle lives, and any <code>-wal</code> or <code>-journal</code> has already been checkpointed or is absent. SQLite takes no lock and creates no <code>-shm</code>. Beaver cannot verify that promise from file modes, sidecar sizes or a failed locked open, so it never selects this mode on its own. Use it for a read-only image, not for a file a writer may still touch.</p>
 
 <h2>Failure is typed, never a silent fallback</h2>
 <table>

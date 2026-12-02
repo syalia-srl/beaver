@@ -187,6 +187,7 @@ pub struct Database {
     /// The private consistent snapshot a legacy 2.5 file was upgraded into.
     /// Dropping it removes the copy; the source is never touched.
     #[cfg(not(target_arch = "wasm32"))]
+    #[allow(dead_code)] // Owns the private directory; dropping the handle removes it.
     snapshot: Option<Arc<tempfile::TempDir>>,
     sketches: Arc<sketch_db::ArenaMap>,
     channels: Arc<channel::Hub>,
@@ -816,14 +817,21 @@ fn snapshot_legacy(source: &Connection) -> Result<(Connection, tempfile::TempDir
     source
         .execute("VACUUM INTO ?1", [snapshot.to_string_lossy().as_ref()])
         .map_err(|error| open_failure(error, false))?;
-    let copy = Connection::open(&snapshot)?;
-    copy.busy_timeout(Duration::from_secs(5))?;
-    if !initialize(&copy, true)? {
-        return Err(Error::UnsupportedSchema(
-            "2.5 archive could not be completed in a private snapshot".into(),
-        ));
+    {
+        let copy = Connection::open(&snapshot)?;
+        copy.busy_timeout(Duration::from_secs(5))?;
+        if !initialize(&copy, true)? {
+            return Err(Error::UnsupportedSchema(
+                "2.5 archive could not be completed in a private snapshot".into(),
+            ));
+        }
     }
-    Ok((copy, directory))
+    let read = Connection::open_with_flags(
+        &snapshot,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    read.busy_timeout(Duration::from_secs(5))?;
+    Ok((read, directory))
 }
 
 /// Whether any `-wal` or `-journal` sidecar is present. Used only to name a

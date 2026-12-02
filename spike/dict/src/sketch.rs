@@ -116,7 +116,7 @@ impl Sketch {
     /// Read a bare 2.5 payload through the shape its two columns describe.
     /// The bytes are not reinterpreted under SHA-256: membership uses the MD5
     /// the 2.5 writer used, and the count uses the stored registers.
-    pub fn from_legacy(capacity: u64, error_rate: f32, bytes: &[u8]) -> Result<Self> {
+    pub(crate) fn from_legacy(capacity: u64, error_rate: f32, bytes: &[u8]) -> Result<Self> {
         let shape = Shape::legacy(capacity, error_rate)?;
         if bytes.len() != shape.payload_bytes() {
             return Err(Error::Invalid(format!(
@@ -179,8 +179,13 @@ impl Sketch {
     fn add_filter(&mut self, digest: &[u8; 16], or_one: bool) {
         if self.shape.has_filter() {
             let (h1, h2) = bases(digest, or_one);
+            let legacy = self.shape.hash == HASH_LEGACY_SHA1_MD5;
             for probe in 0..self.shape.k as u64 {
-                let bit = probe_bit(h1, h2, probe, self.shape.bits);
+                let bit = if legacy {
+                    legacy_probe_bit(h1, h2, probe, self.shape.bits)
+                } else {
+                    probe_bit(h1, h2, probe, self.shape.bits)
+                };
                 self.filter[(bit / 8) as usize] |= 1 << (bit % 8);
             }
         }
@@ -198,8 +203,13 @@ impl Sketch {
         } else {
             bases(&digest(item), true)
         };
+        let legacy = self.shape.hash == HASH_LEGACY_SHA1_MD5;
         Ok((0..self.shape.k as u64).all(|probe| {
-            let bit = probe_bit(h1, h2, probe, self.shape.bits);
+            let bit = if legacy {
+                legacy_probe_bit(h1, h2, probe, self.shape.bits)
+            } else {
+                probe_bit(h1, h2, probe, self.shape.bits)
+            };
             self.filter[(bit / 8) as usize] & (1 << (bit % 8)) != 0
         }))
     }
@@ -311,6 +321,13 @@ fn bases(digest: &[u8; 16], or_one: bool) -> (u64, u64) {
 
 fn probe_bit(h1: u64, h2: u64, probe: u64, bits: u64) -> u64 {
     h1.wrapping_add(probe.wrapping_mul(h2)) % bits
+}
+
+/// 2.5's Python computed `(h1 + probe * h2) % bits` with unbounded integers.
+/// A u64 sum can wrap for MD5 halves, which would move the probe. The u128
+/// form keeps the exact value Python reduced.
+fn legacy_probe_bit(h1: u64, h2: u64, probe: u64, bits: u64) -> u64 {
+    ((h1 as u128 + probe as u128 * h2 as u128) % bits as u128) as u64
 }
 
 /// The register an item falls in and its leading-zero rank, capped at what a
