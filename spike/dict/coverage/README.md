@@ -47,21 +47,25 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The union gate pins 9,578/9,578 executable lines and 1,446/1,446 branch
+The union gate pins 9,934/9,934 executable lines and 1,500/1,500 branch
 outcomes across all shared modules, the vector graph and its schema, the sketch
 value, manager and schema, the lock manager and schema, the channel manager and
 schema and the events manager included. The pin is the measured union of the
 native and Node WASM lanes on the read-only clients and coverage sources at
-`095a396` on 2026-12-02: native 9,541/9,545 lines and 1,442/1,444 branches,
+`f300ee5` on 2026-12-02: native 9,898/9,901 lines and 1,496/1,498 branches,
 the WASM lane's additional executable rows, and its coverage of the native
 misses. The native lane exercises the read-only open, its WAL and journal
-sidecar guards, the encrypted-dictionary gate and the sketch add, add_many,
-merge and clear refusals. The WASM probe creates, excludes and releases a lock,
+sidecar guards, the encrypted-dictionary gate, the sketch add, add_many,
+merge and clear refusals, a shaped 2.5 archive, and a real 2.5 archive built by
+the released wheel. That last fixture reads the legacy sketch through SHA-1
+registers and MD5 probes. The WASM probe creates, excludes and releases a lock,
 publishes, reads, clears and waits on a channel, and asserts that both read-only
 constructors refuse in the browser, so those modules are measured on both lanes
-rather than only natively. `lib.rs` is 675/675 lines and 152/152 branches,
-`dictionary.rs` is 437/437 and 44/44, `operation.rs` is 102/102 and 24/24,
-`sketch_db.rs` is 421/421 and 62/62, `channel.rs` is 304/304 and 30/30,
+rather than only natively. `lib.rs` is 794/794 lines and 164/164 branches,
+`dictionary.rs` is 428/428 and 44/44, `operation.rs` is 102/102 and 24/24,
+`sketch.rs` is 256/256 and 42/42, `sketch_db.rs` is 445/445 and 68/68,
+`sketch_format.rs` is 240/240 and 82/82, `sketch_schema.rs` is 181/181 and
+26/26, `legacy_hash.rs` is 95/95 and 4/4, `channel.rs` is 304/304 and 30/30,
 `channel_schema.rs` is 59/59 and 12/12, and `events.rs` is 437/437 and 48/48,
 combined across the lanes.
 A WASM build can emit a non-dummy coverage record for an
