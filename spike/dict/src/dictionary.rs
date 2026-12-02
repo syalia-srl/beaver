@@ -125,6 +125,11 @@ impl Dictionary {
     async fn with_secret(mut self, secret: String) -> Result<Self> {
         let secret = Zeroizing::new(secret);
         validate_namespace(&self.name)?;
+        // Authenticating a namespace may initialize its security metadata,
+        // which is a write on a plaintext dictionary.
+        if self.owner.database().read_only() {
+            return Err(Error::ReadOnly);
+        }
         let name = self.name.clone();
         #[cfg(not(target_arch = "wasm32"))]
         if let Owner::Database(db) = &self.owner {

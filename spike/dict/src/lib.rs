@@ -54,7 +54,7 @@ pub use vectors::{
 
 use async_lock::{Mutex as AsyncMutex, MutexGuardArc};
 use futures_lite::future::race;
-use rusqlite::{Connection, ErrorCode};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
@@ -88,6 +88,18 @@ pub enum Error {
     UnsupportedSchema(String),
     #[error("legacy Beaver table: {0}")]
     LegacySchema(String),
+    #[error("database was opened read-only; writes are not allowed")]
+    ReadOnly,
+    #[error(
+        "read-only open refused: the -wal sidecar holds {0} bytes of pending frames; \
+         checkpoint it with no live writer, or copy a consistent snapshot"
+    )]
+    PendingWal(String),
+    #[error(
+        "read-only open refused: a hot -journal sidecar is present ({0}); \
+         recover it with a writable open, or copy a consistent snapshot"
+    )]
+    HotJournal(String),
     #[error("dictionary credentials are required")]
     CredentialsRequired,
     #[error("incorrect dictionary credentials")]
@@ -154,6 +166,7 @@ async fn work<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
 pub struct Database {
     connection: Arc<AsyncMutex<Connection>>,
     timeout: Option<Duration>,
+    read_only: bool,
     sketches: Arc<sketch_db::ArenaMap>,
     channels: Arc<channel::Hub>,
     events: Arc<events::BusCache>,
@@ -162,13 +175,31 @@ pub struct Database {
 impl Database {
     pub async fn open(path: String) -> Result<Self> {
         #[cfg(not(target_arch = "wasm32"))]
-        return Self::open_inner(path, None, false).await;
+        return Self::open_inner(path, None, false, false).await;
         #[cfg(target_arch = "wasm32")]
         Self::open_with_timeout(path, Duration::from_secs(5)).await
     }
 
     pub async fn open_with_timeout(path: String, timeout: Duration) -> Result<Self> {
-        Self::open_inner(path, Some(timeout), false).await
+        Self::open_inner(path, Some(timeout), false, false).await
+    }
+
+    /// Open an existing file for reading only. The file is opened as
+    /// `file:<absolute path>?immutable=1`: SQLite never takes a write lock,
+    /// changes the journal mode or creates a sidecar, and beaver creates no
+    /// table and stamps no version. A missing, partial, historical or foreign
+    /// schema is refused without a write.
+    ///
+    /// A non-empty `-wal` or `-journal` is refused instead of read: with a live
+    /// writer the immutable URI may omit committed WAL frames or see a schema
+    /// that exists only in the WAL. Checkpoint with no live writer, or copy a
+    /// consistent snapshot, then reopen. The browser has no read-only open.
+    pub async fn open_read_only(path: String) -> Result<Self> {
+        Self::open_inner(path, None, false, true).await
+    }
+
+    pub async fn open_read_only_with_timeout(path: String, timeout: Duration) -> Result<Self> {
+        Self::open_inner(path, Some(timeout), false, true).await
     }
 
     /// `synchronous` selects FULL commits on a disk file. The default is NORMAL,
@@ -180,34 +211,49 @@ impl Database {
         timeout: Option<Duration>,
         synchronous: bool,
     ) -> Result<Self> {
-        Self::open_inner(path, timeout, synchronous).await
+        Self::open_inner(path, timeout, synchronous, false).await
     }
 
     async fn open_inner(
         path: String,
         timeout: Option<Duration>,
         synchronous: bool,
+        read_only: bool,
     ) -> Result<Self> {
         #[cfg(not(target_arch = "wasm32"))]
-        let connection = open_native(path, timeout, synchronous).await?;
+        let connection = open_native(path, timeout, synchronous, read_only).await?;
         #[cfg(target_arch = "wasm32")]
-        let connection = work(move || {
-            let connection = Connection::open(path)?;
-            connection
-                .busy_timeout(timeout.unwrap().min(Duration::from_millis(i32::MAX as u64)))?;
-            initialize(&connection, true)?;
-            set_synchronous(&connection, synchronous, false)?;
-            connection.busy_timeout(Duration::ZERO)?;
-            Ok(connection)
-        })
-        .await?;
+        let connection = {
+            if read_only {
+                return Err(Error::Invalid(
+                    "read_only is not available in the browser".into(),
+                ));
+            }
+            work(move || {
+                let connection = Connection::open(path)?;
+                connection
+                    .busy_timeout(timeout.unwrap().min(Duration::from_millis(i32::MAX as u64)))?;
+                initialize(&connection, true)?;
+                set_synchronous(&connection, synchronous, false)?;
+                connection.busy_timeout(Duration::ZERO)?;
+                Ok(connection)
+            })
+            .await?
+        };
         Ok(Self {
             connection: Arc::new(AsyncMutex::new(connection)),
             timeout,
+            read_only,
             sketches: Arc::new(sketch_db::arena_map()),
             channels: Arc::new(channel::Hub::new()),
             events: Arc::new(Mutex::new(std::collections::HashMap::new())),
         })
+    }
+
+    /// Whether this handle was opened read-only. Only `open_read_only` and
+    /// `open_read_only_with_timeout` set it.
+    pub fn read_only(&self) -> bool {
+        self.read_only
     }
 
     /// The SQLite `synchronous` level in force: 1 for NORMAL, 2 for FULL.
@@ -309,6 +355,12 @@ impl Database {
     where
         F: FnOnce(Lease, &LockWait) -> Result<T> + Send + 'static,
     {
+        // Every write reaches SQLite through a write session or a write
+        // operation. Refuse here, before the connection is borrowed, so no
+        // manager can start a transaction that SQLite would reject later.
+        if write == Some(true) && self.read_only {
+            return Err(Error::ReadOnly);
+        }
         let cancellation = Cancellation::new();
         let wait = LockWait::new(timeout, &cancellation);
         let mut guard = if let Some(guard) = self.connection.try_lock_arc() {
@@ -454,7 +506,11 @@ async fn open_native(
     path: String,
     timeout: Option<Duration>,
     synchronous: bool,
+    read_only: bool,
 ) -> Result<Connection> {
+    if read_only {
+        return open_immutable(path).await;
+    }
     let cancellation = Cancellation::new();
     let wait = LockWait::new(timeout, &cancellation);
     work(move || {
@@ -504,6 +560,94 @@ async fn open_native(
 #[cfg(not(target_arch = "wasm32"))]
 fn sqlite_busy_with_wait(wait: &LockWait, attempt: i32) -> bool {
     wait.run(|| Ok(sqlite_busy(attempt))).unwrap_or(false)
+}
+
+/// Open a sealed file through SQLite's immutable URI. The URI promises SQLite
+/// that no process will change the file, so it takes no write lock, does not
+/// create a `-shm`, and creates no sidecar. That promise is why a non-empty
+/// `-wal` or `-journal` is refused first: an immutable reader with a live
+/// writer can omit committed WAL frames or see a schema that exists only in the
+/// WAL, with no error (contract D20).
+#[cfg(not(target_arch = "wasm32"))]
+async fn open_immutable(path: String) -> Result<Connection> {
+    work(move || {
+        if path == ":memory:" || path.starts_with("file:") {
+            return Err(Error::Invalid(
+                "read_only needs a plain file path; :memory: and file: URIs have no sealed file to open"
+                    .into(),
+            ));
+        }
+        let file = std::fs::canonicalize(&path)?;
+        let wal = sidecar(&file, "-wal")?;
+        if let Some(size) = wal {
+            if size > WAL_HEADER {
+                return Err(Error::PendingWal(format!(
+                    "{}{} ({size} bytes)",
+                    file.display(),
+                    "-wal"
+                )));
+            }
+        }
+        if let Some(size) = sidecar(&file, "-journal")? {
+            if size > 0 {
+                return Err(Error::HotJournal(format!(
+                    "{}{} ({size} bytes)",
+                    file.display(),
+                    "-journal"
+                )));
+            }
+        }
+        let uri = format!("file:{}?immutable=1", uri_path(&file)?);
+        let connection = Connection::open_with_flags(
+            &uri,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_URI
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        if !initialize(&connection, false)? {
+            return Err(Error::UnsupportedSchema(
+                "incomplete 3.0 schema: a table or index this core needs is missing; \
+                 open the file once without read_only to create it, then reopen it read-only"
+                    .into(),
+            ));
+        }
+        Ok(connection)
+    })
+    .await
+}
+
+/// A WAL header is 32 bytes; anything larger has at least one frame.
+#[cfg(not(target_arch = "wasm32"))]
+const WAL_HEADER: u64 = 32;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn sidecar(file: &std::path::Path, suffix: &str) -> Result<Option<u64>> {
+    let mut path = file.as_os_str().to_owned();
+    path.push(suffix);
+    match std::fs::metadata(&path) {
+        Ok(metadata) => Ok(Some(metadata.len())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Escape the three characters that SQLite's URI parser treats as structure.
+/// The canonical path is absolute, so the result is a valid `file:` URI.
+#[cfg(not(target_arch = "wasm32"))]
+fn uri_path(file: &std::path::Path) -> Result<String> {
+    let raw = file
+        .to_str()
+        .ok_or_else(|| Error::Invalid("database path is not valid UTF-8".into()))?;
+    let mut encoded = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '%' => encoded.push_str("%25"),
+            '?' => encoded.push_str("%3F"),
+            '#' => encoded.push_str("%23"),
+            _ => encoded.push(ch),
+        }
+    }
+    Ok(encoded)
 }
 
 /// A committed WAL transaction is already durable at NORMAL; FULL adds a
@@ -930,6 +1074,8 @@ mod web;
 mod durability_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod list_coverage_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod readonly_coverage_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod sketch_coverage_tests;
 mod vector_graph_tests;

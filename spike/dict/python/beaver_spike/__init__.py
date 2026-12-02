@@ -37,6 +37,7 @@ from .queues import AsyncBeaverQueue, QueueItem
 
 from ._native import (
     BeaverIncompatibleSchemaError,
+    BeaverReadOnlyError,
     CredentialError,
     SessionClosedError,
     SnapshotConflictError,
@@ -70,6 +71,7 @@ __all__ = [
     "AsyncLogBatch",
     "AsyncDictBatch",
     "BeaverIncompatibleSchemaError",
+    "BeaverReadOnlyError",
     "BlobItem",
     "CredentialError",
     "Dictionary",
@@ -102,10 +104,12 @@ class AsyncBeaverDB:
         *,
         connection_timeout: float | None = None,
         pragma_synchronous: bool = False,
+        read_only: bool = False,
     ):
         self.path = str(db_path)
         self._timeout = connection_timeout
         self._synchronous = bool(pragma_synchronous)
+        self._read_only = bool(read_only)
         self._db = None
         self._generation = 0
         self._lifecycle = asyncio.Lock()
@@ -118,7 +122,9 @@ class AsyncBeaverDB:
     async def connect(self):
         async with self._lifecycle:
             if self._db is None:
-                self._db = await open_db(self.path, self._timeout, self._synchronous)
+                self._db = await open_db(
+                    self.path, self._timeout, self._synchronous, self._read_only
+                )
                 for name, _model in self._event_buses:
                     self._db.mark_events(name)
         return self
@@ -146,6 +152,11 @@ class AsyncBeaverDB:
 
     def _unregister_channel_subscription(self, subscription):
         self._channel_subscriptions.discard(subscription)
+
+    @property
+    def read_only(self) -> bool:
+        """Whether the file was opened for reading only."""
+        return self._read_only
 
     async def __aenter__(self):
         return await self.connect()

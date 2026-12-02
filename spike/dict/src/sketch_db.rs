@@ -226,8 +226,19 @@ impl SketchStore {
         self.options
     }
 
+    /// A read-only open never folds an addend into the in-memory arena and
+    /// defers the error to a later flush: the caller hears about the write now.
+    fn ensure_writable(&self) -> Result<()> {
+        if self.db.read_only() {
+            Err(Error::ReadOnly)
+        } else {
+            Ok(())
+        }
+    }
+
     /// Hash one item and fold it into both structures.
     pub async fn add(&self, item: &[u8]) -> Result<()> {
+        self.ensure_writable()?;
         let arena = self.shared().await?;
         self.record(&arena);
         let flush_first = arena
@@ -256,6 +267,7 @@ impl SketchStore {
         if items.is_empty() {
             return Ok(());
         }
+        self.ensure_writable()?;
         let arena = self.shared().await?;
         self.record(&arena);
         let flush_first = arena
@@ -338,6 +350,7 @@ impl SketchStore {
     /// Fold another sketch into this one. Both must have the same shape and
     /// encoding; the other one is flushed but otherwise left as it is.
     pub async fn merge(&self, other: &SketchStore) -> Result<()> {
+        self.ensure_writable()?;
         if other.name() == self.name() {
             return Err(Error::Invalid(
                 "a sketch cannot be merged into itself".into(),
@@ -368,6 +381,14 @@ impl SketchStore {
     /// Write the blob and bump the revision in one transaction.
     pub async fn flush(&self) -> Result<()> {
         let arena = self.shared().await?;
+        if self.db.read_only() {
+            // A read-only `bytes()` may flush an unchanged, loaded arena.
+            // There is nothing to write then; any pending addend is a write.
+            if arena.lock().pending == 0 {
+                return Ok(());
+            }
+            return Err(Error::ReadOnly);
+        }
         self.record(&arena);
         let (bytes, pending, capacity, error) = {
             let mut state = arena.lock();
@@ -432,6 +453,7 @@ impl SketchStore {
     /// Delete the sketch from the file and empty the arena. This is the call
     /// 2.5 got wrong: it emptied a copy and never wrote it.
     pub async fn clear(&self) -> Result<()> {
+        self.ensure_writable()?;
         let arena = self.shared().await?;
         self.record(&arena);
         let name = self.name().to_string();
