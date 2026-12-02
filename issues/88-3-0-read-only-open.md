@@ -1,6 +1,6 @@
 ---
 number: 88
-title: "3.0: open a database read-only on the Rust and Python clients (sealed files, hot-WAL refusal)"
+title: "3.0: open a database read-only on the Rust and Python clients"
 state: open
 labels:
 - enhancement
@@ -11,67 +11,89 @@ labels:
 ## 1. Summary
 
 2.5 exposes `read_only=True` on `AsyncBeaverDB` and `BeaverDB` (#55). The 3.0
-public clients do not: `beaver_dict::Database` and
-`beaver_spike.AsyncBeaverDB` always open as writers. A writable open creates
-missing side tables, sets a journal mode and may move 2.5 sketches aside, so a
-sealed file or a file in a read-only directory cannot be opened at all. The
-2.5 `read_only` property and `BeaverReadOnlyError` have no 3.0 counterpart.
+public clients must open a file without changing it, whether a writer is still
+active or the file is sealed media. The important distinction is the promise:
 
-The 3.0 contract records the gap in the "3.0 open mode" row. D20 records why
-`immutable=1` alone is not enough: with a live writer, a committed WAL frame
-can be invisible and a schema that exists only in the WAL reads as empty, with
-no error. The read-only open therefore refuses a pending WAL instead of
-returning a stale view.
+- the **default** mode uses SQLite's own read-only connection, so SQLite takes
+  shared read locks, reads the committed WAL, and gives a read transaction a
+  stable snapshot;
+- **sealed** mode is the caller's explicit assertion that no writer exists now
+  or ever, and is the only mode that opens `immutable=1`.
+
+An implicit `immutable=1` on a mutable file is not a read-only mode. With a live
+writer it can omit committed WAL frames or see a schema that exists only in the
+WAL, with no error (contract D20). The default therefore never selects it and
+never falls back to it when a lock, recovery or permission check fails.
 
 ## 2. Public surface
 
 - `Database::open_read_only(path)` and
   `Database::open_read_only_with_timeout(path, timeout)` in the Rust core,
-  plus `Database::read_only()`. One mode, no extra variants.
-- `read_only: bool = False` on `beaver_spike.AsyncBeaverDB`, the `read_only`
-  property and `BeaverReadOnlyError` in `beaver_spike`.
+  plus `Database::read_only()`.
+- `Database::open_sealed_read_only(path)` and
+  `Database::open_sealed_read_only_with_timeout(path, timeout)` for the
+  explicit immutable contract.
+- `read_only: bool = False` and `sealed: bool = False` on
+  `beaver_spike.AsyncBeaverDB`; `sealed=True` requires `read_only=True`. The
+  `read_only` property and `BeaverReadOnlyError` remain.
 - The browser/JS client is a later slice.
 
 ## 3. Open and enforcement
 
-A file with no pending WAL opens as `file:<absolute path>?immutable=1` with
-`SQLITE_OPEN_READ_ONLY`: no journal change, no `synchronous` pragma, no table
-creation, no `user_version` stamp and no sidecar. `initialize(connection,
-false)` is the only bootstrap. A missing, partial, historical, foreign or 1.x
-schema is refused with the incompatible-schema error before a write. A 2.5
-sketch payload is refused and is not moved.
+The default open is a plain `SQLITE_OPEN_READ_ONLY` connection on the path.
+`initialize(connection, false)` is the only bootstrap: no table creation, no
+`user_version` stamp, no journal-mode change and no `synchronous` pragma. SQLite
+may create or map `-shm`; that is its coordination sidecar, not a user-data
+write. The database and `-wal` are not written.
 
-A non-empty `-wal` (more than the 32-byte header) or `-journal` raises
-`BeaverReadOnlyError` / `Error::PendingWal` or `Error::HotJournal` before
-SQLite opens the file. The supported hand-off is the D20 gate: coordinate the
-writers, checkpoint with zero pending frames
-(`PRAGMA wal_checkpoint(TRUNCATE)`), and prevent writes through the copy, or
-hand over a validated SQLite-aware consistent backup.
+A missing, partial, foreign, historical or 1.x schema is refused before a write.
+A complete 2.5 archive is copied with `VACUUM INTO` into a private temporary
+directory, upgraded there, and read from that copy; the source and its sidecars
+stay byte-identical. Archived 2.5 sketches are read through their original
+SHA-1/MD5 payload, including `count()` and `contains()`.
+
+Sealed mode opens `file:<absolute path>?immutable=1`, takes no lock and creates
+no `-shm`. It is never inferred from 0444/0555, sidecar size or a failed locked
+open.
+
+A failed read snapshot is typed, not retried with immutable: a hot `-journal`
+is `Error::HotJournal`, a permission or wrong-type sidecar is
+`Error::ReadOnlyUnavailable`, and a lock that outlives the timeout is
+`Error::LockTimeout`. In Python they are `BeaverReadOnlyError` or
+`TransactionTimeoutError`.
 
 Every write returns `BeaverReadOnlyError` / `Error::ReadOnly` before SQLite
 runs it: manager operations, direct mutations, read-write transactions and
 write sessions, locks, automatic mutation events, imports and sketch buffers.
 The owner checks the database flag, so a read-only session handed a write by a
 manager reports beaver's error rather than SQLite's deferred
-`attempt to write a readonly database`. Sketch adds and merges are refused
-when they happen, not at a later flush.
+`attempt to write a readonly database`.
+
+Reads that would otherwise write stay reads:
+
+- an expired TTL row is absent from `get`/`fetch` and is not deleted;
+- encrypted metadata is authenticated with the caller's secret and is never
+  initialized; missing and wrong secrets keep their typed errors;
+- indexed logs consult the existing manifest or scan, and never declare fields;
+- `vectors.calibrate` persists a curve, so it is a write and is refused.
 
 ## 4. Acceptance
 
-- Sealed 0444 file in a 0555 directory reads dict, list, queue, log, blob,
-  graph, lock, document, vector, sketch and channel rows; the file and every
-  sidecar stay byte-identical.
-- External Rust fixture (`tests/readonly.rs`) and installed-wheel suite
-  (`tests/test_python_readonly.py`) cover the same modes.
-- Hot WAL from a live writer is refused with no digest change; after
-  `wal_checkpoint(TRUNCATE)` the same open reads the committed row.
+- A sealed 0444 file in a 0555 directory reads dict, list, queue, log, blob,
+  graph, lock, document, vector, sketch and channel rows in both modes; the
+  default may map `-shm`, the sealed mode creates no sidecar.
+- Cross-process Rust tests cover a writer that starts after the open, an
+  already-open writer, a zero/header-only WAL, hot WAL, `FULL` and `TRUNCATE`
+  checkpoints, transaction snapshot versus successive autocommit reads, 0444/0555,
+  unusual paths, a sidecar of the wrong type and a hot `-journal`.
+- The installed wheel covers the same public surface and reads a real 2.5
+  archive, including an encrypted dict and a sketch, without modifying it.
 - Partial, foreign, historical and 1.x schemas are refused without mutation.
-  An existing 2.5 file is refused read-only while partial and unchanged; after
-  one writable 3.0 open it reads read-only.
 - Source and fixture SHA-256 digests are asserted in the tests; the read-only
   guide, validation page and contract rows are updated.
 
 ## 5. Out of scope
 
-The browser read-only open, a direct 1.x → 3.0 read-only path, and any change
-to the writable upgrade of a 2.5 file.
+The browser read-only open and a direct 1.x → 3.0 read-only path. A 2.5 archive
+is read only through the private snapshot; no writable upgrade of the source is
+implied.

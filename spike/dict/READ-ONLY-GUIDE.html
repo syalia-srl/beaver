@@ -7,61 +7,72 @@
 body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}pre{background:#f4f6f7;padding:.75rem 1rem;overflow-x:auto}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.45rem 0}td,th{padding:.25rem .6rem;border-bottom:1px solid #d8dde0;text-align:left}
 </style>
 <h1>Read-only opens</h1>
-<p>A sealed database, a file baked into a container image, or a 0444 file in a 0555 directory opens through one mode on each public 3.0 client. The mode reads a standard SQLite file and writes nothing: no schema, no version stamp, no sidecar.</p>
+<p>A database a writer may still touch and a truly sealed image need different promises. The 3.0 clients expose both: a default mode that uses SQLite's own read-only locking and snapshot semantics, and an explicit <code>sealed</code> mode for media that cannot take a lock. The default never opens <code>immutable=1</code> and never falls back to it.</p>
 
 <h2>Entry points</h2>
 <table>
-<tr><th>Client</th><th>Open</th><th>Property</th><th>Write error</th></tr>
-<tr><td>Rust</td><td><code>Database::open_read_only(path)</code><br><code>Database::open_read_only_with_timeout(path, timeout)</code></td><td><code>Database::read_only()</code></td><td><code>Error::ReadOnly</code></td></tr>
-<tr><td>Python 3.0</td><td><code>AsyncBeaverDB(path, read_only=True)</code></td><td><code>AsyncBeaverDB.read_only</code></td><td><code>BeaverReadOnlyError</code></td></tr>
+<tr><th>Client</th><th>Ordinary read-only</th><th>Sealed source</th><th>Property</th><th>Write error</th></tr>
+<tr><td>Rust</td><td><code>Database::open_read_only(path)</code><br><code>Database::open_read_only_with_timeout(path, timeout)</code></td><td><code>Database::open_sealed_read_only(path)</code><br><code>Database::open_sealed_read_only_with_timeout(path, timeout)</code></td><td><code>Database::read_only()</code></td><td><code>Error::ReadOnly</code></td></tr>
+<tr><td>Python 3.0</td><td><code>AsyncBeaverDB(path, read_only=True)</code></td><td><code>AsyncBeaverDB(path, read_only=True, sealed=True)</code></td><td><code>AsyncBeaverDB.read_only</code></td><td><code>BeaverReadOnlyError</code></td></tr>
 </table>
-<p>The Python constructor keeps <code>connection_timeout</code> and <code>pragma_synchronous</code>; <code>read_only</code> is the only new keyword. The browser has no read-only open in this slice.</p>
+<p><code>sealed=True</code> without <code>read_only=True</code> is a <code>ValueError</code>. The browser has no read-only open in this slice.</p>
 
-<h2>What the open does</h2>
-<pre><code>file:&lt;absolute path&gt;?immutable=1
-</code></pre>
+<h2>Default mode: SQLite's read-only connection</h2>
+<p>The default opens with <code>SQLITE_OPEN_READ_ONLY</code> on the plain path, not a <code>file:</code> URI. SQLite then does what it does for any reader:</p>
 <ul>
-<li>SQLite takes no write lock and creates no <code>-shm</code>; the file is opened <code>SQLITE_OPEN_READ_ONLY</code> over the immutable URI.</li>
-<li>Bootstrap calls <code>initialize(connection, false)</code> only. It validates the dictionary, list, queue, log, blob, graph, lock, document, vector, sketch and channel tables, indexes and triggers. It never calls the writable pass, never stamps <code>user_version</code>, never changes the journal mode and never sets <code>synchronous</code>.</li>
-<li>A missing path raises <code>FileNotFoundError</code> in Python and <code>Error::Io</code> with <code>NotFound</code> in Rust. <code>:memory:</code> raises <code>ValueError</code> in Python and <code>Error::Invalid</code> in Rust, because a memory database has no file to seal.</li>
-<li>The source file and every sidecar stay byte-identical. The tests hash them before and after each open.</li>
+<li>It takes shared read locks and reads the committed WAL state. A writer that was already open is safe, and a writer that starts after the open is visible to later autocommit reads.</li>
+<li>A read transaction (<code>session(Some(false))</code>, <code>transaction(write=False)</code>) holds the snapshot SQLite gave it on its first read; later commits stay invisible until it ends.</li>
+<li>It may create or map the <code>-shm</code> coordination sidecar. That is SQLite's shared-memory index, not a user-data write. The database file and its <code>-wal</code> are never written by the read.</li>
+<li>A hot WAL, a <code>FULL</code> checkpoint and a <code>TRUNCATE</code> checkpoint all read the committed rows. A zero-byte or header-only <code>-wal</code> from a preopened writer is ordinary, not a refusal.</li>
+<li>Bootstrap calls <code>initialize(connection, false)</code> only. It never creates a table, stamps <code>user_version</code>, changes the journal mode or sets <code>synchronous</code>.</li>
 </ul>
+<p>A missing path is <code>Error::Io(NotFound)</code> in Rust and <code>FileNotFoundError</code> in Python. <code>:memory:</code> is <code>Error::Invalid</code> / <code>ValueError</code>.</p>
 
-<h2>Hot WAL and the checkpoint rule (D20)</h2>
-<p><code>immutable=1</code> is a promise to SQLite that no process will change the file. A live writer breaks the promise: on the contract's measured host, a committed WAL frame was invisible and a schema that existed only in the WAL read as <code>user_version</code> 0 with no tables, both with no error. The 3.0 read-only open therefore refuses a non-empty <code>-wal</code> (more than the 32-byte header) or <code>-journal</code> with <code>BeaverReadOnlyError</code> / <code>Error::PendingWal</code> before SQLite opens the file.</p>
-<p>The supported hand-off is the contract gate, not a quiescent file:</p>
-<ol>
-<li>coordinate the writers;</li>
-<li>complete <code>PRAGMA wal_checkpoint(TRUNCATE)</code> so no WAL frame is pending;</li>
-<li>prevent new writes for the copy or the hand-off, or hand over a validated SQLite-aware consistent backup such as <code>VACUUM INTO</code>.</li>
-</ol>
-<p>A merely idle writer is not a snapshot: it can have committed a frame the copy does not contain. A read-only open of the original file after the checkpoint sees the committed rows. A read-only open while the writer is live fails explicitly instead of returning a stale row count.</p>
+<h2>Sealed mode: the explicit immutable contract</h2>
+<p><code>open_sealed_read_only</code> / <code>sealed=True</code> opens <code>file:&lt;absolute path&gt;?immutable=1</code>. The caller asserts that no writer exists now and none will start while the handle lives. SQLite takes no lock and creates no <code>-shm</code>. Beaver cannot verify that promise from file modes, sidecar sizes or a failed locked open, so it never selects this mode on its own. Use it for a read-only image, not for a file a writer may still touch.</p>
+
+<h2>Failure is typed, never a silent fallback</h2>
+<table>
+<tr><th>Situation</th><th>Result</th></tr>
+<tr><td>SQLite cannot take the read snapshot (permission, a sidecar with the wrong type, an unavailable shared-memory file)</td><td><code>Error::ReadOnlyUnavailable</code> / <code>BeaverReadOnlyError</code>, naming the sealed contract and the consistent-snapshot alternative</td></tr>
+<tr><td>A hot <code>-journal</code> needs recovery</td><td><code>Error::HotJournal</code> / <code>BeaverReadOnlyError</code>; recover with a writable open or copy a snapshot</td></tr>
+<tr><td>A writer holds the lock past the timeout</td><td><code>Error::LockTimeout</code> / <code>TransactionTimeoutError</code></td></tr>
+</table>
+<p>None of these retries with <code>immutable=1</code>. A busy, recovering or permission-denied source is reported, not read stale.</p>
 
 <h2>Schema compatibility</h2>
 <table>
 <tr><th>Source</th><th>Read-only result</th><th>Mutation</th></tr>
-<tr><td>Complete 3.0 file</td><td>reads every modality</td><td>none</td></tr>
-<tr><td>Sealed 0444 file in 0555 directory</td><td>reads; no sidecar</td><td>none</td></tr>
+<tr><td>Complete 3.0 file</td><td>reads every modality in either mode</td><td>none to the database or <code>-wal</code>; the default may map <code>-shm</code></td></tr>
+<tr><td>Sealed 0444 file in a 0555 directory</td><td>reads in the default mode; the sealed mode takes no lock</td><td>none</td></tr>
+<tr><td>Complete 2.5 archive</td><td>reads dict, list, queue, log, blob, graph, lock, document, vector, channel and archived sketches</td><td>none; the copy is upgraded in a private <code>VACUUM INTO</code> snapshot</td></tr>
 <tr><td>Partial 3.0 file (a table or index missing)</td><td><code>BeaverIncompatibleSchemaError</code></td><td>none</td></tr>
 <tr><td>Foreign columns, keys or triggers</td><td><code>BeaverIncompatibleSchemaError</code></td><td>none</td></tr>
 <tr><td><code>user_version</code> above 1 or nonzero <code>application_id</code></td><td><code>BeaverIncompatibleSchemaError</code></td><td>none</td></tr>
 <tr><td>1.x <code>beaver_*</code> table</td><td><code>BeaverIncompatibleSchemaError</code></td><td>none</td></tr>
-<tr><td>2.5 sketch payload in <code>__beaver_sketches__</code></td><td><code>BeaverIncompatibleSchemaError</code></td><td>none; no <code>__beaver_sketches_v2__</code></td></tr>
-<tr><td>Existing 2.5 file (partial relative to 3.0)</td><td><code>BeaverIncompatibleSchemaError</code></td><td>none</td></tr>
-<tr><td>2.5 file after one writable 3.0 open</td><td>reads</td><td>the earlier writable open added 3.0 side tables</td></tr>
 </table>
-<p>The schema refusal is deliberate. The read-only pass cannot create the missing 3.0 table or move a 2.5 sketch, and a partial schema returned as a plausible subset would hide data. Open the file once without <code>read_only</code> to upgrade it, then seal it and reopen read-only.</p>
+<p>A 2.5 archive missing any core 2.5 table is a partial file, not an archive, and is refused. A file that already contains a 3.0-only table is not upgraded behind the caller's back. The private snapshot means the source, its sidecars and its 2.5 sketch payloads stay byte-identical; the upgraded copy is deleted when the handle closes.</p>
+
+<h2>Archived 2.5 sketches</h2>
+<p>2.5 stored a bare payload whose HyperLogLog registers came from SHA-1 and whose Bloom probes came from MD5, with capacity and error rate in the row. A read-only handle reads that payload through the same two hashes: <code>count()</code> uses the stored registers and <code>contains()</code> uses MD5, so a migrated sketch is not reported as empty or tested under SHA-256. A writable handle keeps the old behavior: the upgrade moved the payload to <code>__beaver_sketches_v2__</code> and does not guess.</p>
+
+<h2>Reads that would have written</h2>
+<ul>
+<li><strong>TTL.</strong> <code>get</code> and <code>fetch</code> treat an expired row as absent without deleting it on a read-only handle. The file stays unchanged; a later writable open still performs its normal cleanup.</li>
+<li><strong>Encrypted dictionaries.</strong> The open authenticates existing metadata with the caller's secret and never initializes or rewrites it. A missing secret is <code>CredentialsRequired</code>; a wrong one is <code>IncorrectCredentials</code>; a plaintext namespace that would need initialization is <code>ReadOnly</code>.</li>
+<li><strong>Indexed logs.</strong> <code>range</code>, <code>explain</code>, <code>indexes</code>, <code>dump</code> and <code>live</code> consult the existing manifest and scan when it is absent or not provably fresh. They never declare fields.</li>
+<li><strong>Vector calibration.</strong> <code>calibrate</code> persists a curve, so it is a write and is refused before sampling.</li>
+</ul>
 
 <h2>Writes are refused before SQLite</h2>
-<p>The refusal is at the database boundary and at the operation owner, so it covers manager factories, direct mutations, read-write transactions, write sessions, locks, automatic mutation events, imports and sketch buffers. A read-only session can still be handed a write by a manager; the owner checks the database flag and returns the beaver error instead of SQLite's deferred <code>attempt to write a readonly database</code>. Sketch adds and merges are refused when they happen, not deferred to a flush.</p>
+<p>The refusal is at the database boundary and at the operation owner, so it covers manager factories, direct mutations, read-write transactions, write sessions, locks, automatic mutation events, imports and sketch buffers. A read-only session handed a write by a manager gets beaver's error, not SQLite's deferred <code>attempt to write a readonly database</code>. Sketch adds and merges are refused when they happen, not at a later flush.</p>
 <pre><code>async with AsyncBeaverDB(path, read_only=True) as db:
     await db.dict("prefs").get("theme")       # reads
     await db.dict("prefs").set("theme", "x")  # BeaverReadOnlyError
-    async with db.transaction():              # BeaverReadOnlyError
-        pass
+    async with db.transaction(write=False):   # a stable read snapshot
+        await db.dict("prefs").get("theme")
 </code></pre>
-<p>Reads that would expire a dictionary row do not delete it on a read-only open. The row is returned or treated as absent according to the released TTL rules, and the file stays unchanged.</p>
 
 <h2>Verification</h2>
-<p>The wheel suite is <code>tests/test_python_readonly.py</code>; the external Rust fixture is <code>tests/readonly.rs</code>; the unit checks are <code>src/readonly_coverage_tests.rs</code>. See <a href="READ-ONLY-VALIDATION.html">read-only validation</a> for the cases, the fixture digests and the commands.</p>
+<p>The wheel suite is <code>tests/test_python_readonly.py</code>; the external Rust fixture is <code>tests/readonly.rs</code>; the unit checks are <code>src/readonly_coverage_tests.rs</code>. The cross-process cases re-exec the Rust test binary as a real second writer. See <a href="READ-ONLY-VALIDATION.html">read-only validation</a> for the cases, the digests and the commands.</p>
 </html>

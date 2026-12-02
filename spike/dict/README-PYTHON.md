@@ -176,18 +176,23 @@ slice.
 ### Read-only opens
 
 `AsyncBeaverDB(path, read_only=True)` opens an existing file through SQLite's
-`file:<path>?immutable=1` URI. It creates no table, writes no `user_version`
-and creates no `-wal`, `-shm` or `-journal`, so a 0444 file in a 0555 directory
-opens. `db.read_only` is `True` and every write raises `BeaverReadOnlyError`
-before SQLite is touched. A missing file raises `FileNotFoundError`, and
-`:memory:` raises `ValueError`.
+ordinary read-only connection: shared locks, the committed WAL, and a stable
+snapshot inside `transaction(write=False)`. A writer that was already open, or
+one that starts after the open, reads correctly; a hot WAL, a `FULL`/`TRUNCATE`
+checkpoint and a zero/header-only WAL all read. SQLite may create or map `-shm`;
+the database and `-wal` are not written, no table is created and no
+`user_version` is stamped, so a 0444 file in a 0555 directory opens.
+`db.read_only` is `True` and every write raises `BeaverReadOnlyError` before
+SQLite is touched. A missing file raises `FileNotFoundError`, and `:memory:`
+raises `ValueError`.
 
-A non-empty `-wal` or `-journal` is refused with `BeaverReadOnlyError` instead
-of read. Contract D20: with a live writer, `immutable=1` can omit committed WAL
-frames or read a schema that exists only in the WAL, with no error. Checkpoint
-with no live writer (`PRAGMA wal_checkpoint(TRUNCATE)`) or copy a consistent
-snapshot, then reopen. A partial, historical, foreign or 1.x schema raises
-`BeaverIncompatibleSchemaError` and is left byte-identical; a 2.5 file becomes
-readable after one writable 3.0 open adds the 3.0 side tables. See the
-[read-only guide](READ-ONLY-GUIDE.html) and
+`AsyncBeaverDB(..., read_only=True, sealed=True)` is the explicit immutable
+contract for a source with no writer now or ever. The default never falls back
+to it on a busy, recovering or permission-denied file.
+
+A partial, historical, foreign or 1.x schema raises
+`BeaverIncompatibleSchemaError` and is left byte-identical. A complete 2.5
+archive is read from a private `VACUUM INTO` snapshot upgraded in a temporary
+directory, including an encrypted dict and an archived sketch; the source is not
+modified. See the [read-only guide](READ-ONLY-GUIDE.html) and
 [validation](READ-ONLY-VALIDATION.html).
