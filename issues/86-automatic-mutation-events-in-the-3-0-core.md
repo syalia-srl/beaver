@@ -70,6 +70,18 @@ table omitted:
 | channel | `clear` | `clear` | `{}` |
 | the five data batch scopes | `batched()` flush | none | — |
 
+The six `load()` imports compose the decorated methods per item. Measured on
+both sides, with a bus open:
+
+| manager | `load` overwrite | `load` append |
+|---|---|---|
+| dict | `clear`, `set`, `set` | `set`, `set` |
+| list | `clear`, `push`, `push` | `push`, `push` |
+| queue | `put`, `put` (its `clear` has no event) | `put`, `put` |
+| log | `clear`, `log`, `log` | `log`, `log` |
+| blob | `clear`, `put`, `put` | `put`, `put` |
+| docs | `index`, `index` (its `clear` has no event) | `index`, `index` |
+
 Three facts the old table did not state:
 
 - `blob.set` publishes `put` first and `set` second. It composes the decorated
@@ -84,7 +96,9 @@ Failed calls publish nothing because the decorator emits after the method
 returns. The five data batch scopes (dict, list, blob, log, docs) bypass the decorated
 methods and publish nothing even though the same `set`/`push`/`put`/`log`/
 `index` would; sketch has no mutation event in 2.5. A mutation with no bus
-writes no row; a bus opened without any callback does write rows.
+writes no row; a bus opened without any callback does write rows. A `load()`
+that fails publishes none: 3.0 parses and writes inside one transaction, so an
+overwrite's `clear` and every earlier item roll back with the rejected record.
 
 ## 3. What ships
 
@@ -101,18 +115,29 @@ writes no row; a bus opened without any callback does write rows.
   `put`/`get`; log `log`/`clear`; blob `put`/`set`/`delete`/`clear`; docs
   `index`/`drop`; vectors `set`/`delete`; graph `link`/`unlink`; channel
   `publish`/`clear`.
+- The six atomic `load()` paths (`Dictionary::import`, `List::load`,
+  `Queue::load_raw`, `Log::load_raw`, `Blob::load_raw`, `Docs::load_raw`)
+  append the same ordered notices inside the import transaction. Blob's
+  `.batched()` scope moved to a silent `write_batch_raw`, so it does not inherit
+  the import events.
+- `vectors.delete` now matches 2.5: an absent id is a successful no-op that
+  still publishes `delete {"id": ...}`. The earlier port raised `Error::Missing`
+  only because its coverage tests pinned that incidental behavior; the vectors
+  design never required it.
 - The Python bus creation path marks the topic in the native hub, including a
   bus created before `connect()`. The docs adapter passes the 2.5 `target` text
   for a dropped `Document`.
-- The Rust integration suite: the full matrix, duplicates, no-ops, batch
-  silence, transaction commit/rollback, listener delivery, storm bound, and
-  installed-2.5 mixed clients in both directions plus the cold-writer baseline.
+- The Rust integration suite: the full matrix, the six load paths,
+  duplicates, no-ops, batch silence, transaction commit/rollback, listener
+  delivery, storm bound, and installed-2.5 mixed clients in both directions,
+  including the six-type load exchange, plus the cold-writer baseline.
 - The wheel suite: `manager.on`/`off` for all nine managers, duplicates,
-  failures, batch silence, commit/rollback, two handles, and mixed 2.5 clients
+  failures, batch silence, commit/rollback, two handles, load events with a
+  typed manager and a cached callback, malformed loads, and mixed 2.5 clients
   in both directions plus the cold-writer baseline.
-- `plans/contract/probe_auto_events.py`, the executable 60-case oracle, and
+- `plans/contract/probe_auto_events.py`, the executable 72-case oracle, and
   `tests/test_auto_events_differential.py`, which runs it against installed
-  2.5 and the wheel and names every difference.
+  2.5 and the wheel and asserts exact parity.
 
 ## 4. Decisions
 
@@ -144,9 +169,18 @@ writes no row; a bus opened without any callback does write rows.
   would have published another event. 3.0 writes the envelope row directly, so
   a bus listener receives `set`, not an extra `publish`, and a publish
   subscriber is bounded to one level. The storm test asserts the bound.
-- **Batch and import paths stay silent where 2.5's were silent.**
-  `.batched()` scopes are raw SQL in 2.5; they remain raw here. `load()`
-  operations are a separate gap (section 6).
+- **Batch paths stay silent; imports publish the released per-item events.**
+  `.batched()` scopes are raw SQL in 2.5; they remain raw here, including
+  blob's new silent batch path. `load()` is not a batch: 2.5 called the
+  decorated method per item, so 3.0 writes those notices inside the one import
+  transaction. The import stays atomic; a rejected record publishes none.
+- **The automatic payload is independent of the manager value model.** Dict
+  and blob carry the key, list and queue carry `{}`, docs carries `{}`, and log
+  carries the stored JSON value under `data`. A typed manager's import
+  serializes the value for storage but the notice never embeds the model or its
+  repr. This is why a typed-manager import with an untyped bus delivers the
+  plain 2.5 payload; 2.5's typed bus also rejected those payloads against the
+  value model, so that limitation is inherited, not introduced.
 - **Raw non-JSON text stores its row and publishes no event.** 2.5 always had
   a Python value to put in `{"data": value}`. A Rust `append_raw` or
   `publish_raw` that is not JSON has no faithful payload; the row is stored as
@@ -154,25 +188,25 @@ writes no row; a bus opened without any callback does write rows.
 
 ## 5. Measured differences
 
-The 60-case oracle has one difference between installed 2.5.0 and the 3.0
-wheel: `vectors.delete("missing")`. 2.5 runs the `DELETE`, emits
-`{"id": "missing"}` and returns; the 3.0 vectors port raises `Error::Missing`
-(its own tests pin that), so the operation has no event. This is a vectors
-contract difference, not an events regression. The differential test records
-it by name and asserts that every other case's channels, events, payloads,
-id shape, timestamp shape and failure status match.
+The 72-case oracle matches installed 2.5.0 exactly: channels, events, payloads,
+order, duplicates, failure status, and the envelope id and timestamp shapes.
+The former `vectors.delete.missing` difference is resolved in 3.0's favor of
+the 2.5 public behavior, with a Rust test and a wheel test.
 
 Two 2.5 defects are not reproduced: the uncommitted auto-event leak above, and
 the same-connection poller behavior #84 already recorded for manual `emit`.
 
 ## 6. Gaps and limits
 
-- **`load()` per-item events.** 2.5's six `load()` operations call the
-  decorated method per item, so a bus receives one event per imported row (and
-  a `clear` on overwrite). 3.0's loads are atomic and bypass those methods.
-  This slice does not add events to them; the atomic-load contract change is
-  already recorded in the contract page, and adding per-item events there is a
-  separate decision. A successful 3.0 load currently publishes nothing.
+- **`load()` is still atomic, unlike 2.5.** The per-item events now match, but
+  a rejected import rolls back all rows and all events, while 2.5 had already
+  cleared and emitted for the prefix it processed. The atomic import is the
+  agreed 3.0 contract; the oracle does not compare partially applied imports.
+- **Typed manager buses.** A manager created with a value model whose own
+  `events` bus validates payloads against that model cannot deliver the
+  released automatic payloads, in 2.5 or 3.0. Loading through a typed manager
+  with an untyped bus is covered; changing the bus model is a separate contract
+  decision.
 - **Cross-process cold writer.** As in 2.5, no bus in the writer means no row
   for a listener in another process. Activation is not persisted.
 - **Delivery latency.** Cross-process delivery still has the channel's 100 ms
@@ -186,16 +220,20 @@ the same-connection poller behavior #84 already recorded for manual `emit`.
 
 ## 7. Acceptance
 
-- The 60-case oracle matches installed 2.5.0 except `vectors.delete.missing`,
-  asserted by name; every event has the 2.5 envelope shape.
+- The 72-case oracle matches installed 2.5.0 exactly; every event has the 2.5
+  envelope shape. The six `load()` paths match on names, order and payload.
 - `cargo test --locked --test events` passes the new automatic-event and
-  mixed-client cases; the three installed-2.5 cases run with
+  mixed-client cases; the seven installed-2.5 cases run with
   `REFERENCE_PYTHON` pointed at 2.5.0.
 - The wheel suite passes `tests/test_auto_events.py` and
   `tests/test_auto_events_differential.py`.
 - A rollback leaves neither the mutation nor its event; a commit publishes
   both; a listener inside an outer transaction sees nothing until commit.
 - A cold writer writes no event row; an opened bus with no callback does.
+- A rejected `load()` writes neither rows nor events; a committed load writes
+  both; a rolled-back load writes neither.
+- Deleting an absent vector succeeds and publishes `delete {"id": ...}`, as in
+  2.5.
 - The storm test shows one automatic event per mutation and at most one
   `publish` event for a user emit, with no recursive growth.
 - No schema change; a 2.5 process reads the 3.0 envelope and a 3.0 process

@@ -296,9 +296,13 @@ including `blob.set`'s `put` then `set` and `list.insert`'s `prepend`/`push`
 plus `insert`. Emission is gated on the manager's bus having been opened in
 the writing process, as 2.5's `_event_manager is not None` was: no bus means
 no row, and another process's listener sees the row only when the writer
-opened its bus. The full 60-case matrix and the one measured difference
-(`vectors.delete` of a missing id raises in 3.0) are recorded in
-[issue 86](issues/86-automatic-mutation-events-in-the-3-0-core.md).
+opened its bus. The six atomic `load()` imports publish the 2.5 per-item
+events in the same transaction: `clear` then the item events for dict, list,
+log and blob, item events only for queue and docs, and nothing for a rejected
+import or a rollback. `vectors.delete` of a missing id succeeds and publishes
+`delete {"id": ...}`, as 2.5 did. The full 72-case matrix matches installed
+2.5.0 exactly; [issue 86](issues/86-automatic-mutation-events-in-the-3-0-core.md)
+records the matrix, decisions and limits.
 
 ### Vectors — ✅ on `main`
 

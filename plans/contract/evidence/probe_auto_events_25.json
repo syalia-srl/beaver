@@ -1024,6 +1024,318 @@
       "error": null,
       "events": [
         {
+          "channel": "__events_dict:x__",
+          "event": "clear",
+          "id_hex": true,
+          "payload": {},
+          "timestamp_float": true
+        },
+        {
+          "channel": "__events_dict:x__",
+          "event": "set",
+          "id_hex": true,
+          "payload": {
+            "key": "a"
+          },
+          "timestamp_float": true
+        },
+        {
+          "channel": "__events_dict:x__",
+          "event": "set",
+          "id_hex": true,
+          "payload": {
+            "key": "b"
+          },
+          "timestamp_float": true
+        }
+      ],
+      "failed": false,
+      "name": "load.dict.overwrite"
+    },
+    {
+      "error": null,
+      "events": [
+        {
+          "channel": "__events_dict:x__",
+          "event": "set",
+          "id_hex": true,
+          "payload": {
+            "key": "a"
+          },
+          "timestamp_float": true
+        },
+        {
+          "channel": "__events_dict:x__",
+          "event": "set",
+          "id_hex": true,
+          "payload": {
+            "key": "b"
+          },
+          "timestamp_float": true
+        }
+      ],
+      "failed": false,
+      "name": "load.dict.append"
+    },
+    {
+      "error": null,
+      "events": [
+        {
+          "channel": "__events_list:x__",
+          "event": "clear",
+          "id_hex": true,
+          "payload": {},
+          "timestamp_float": true
+        },
+        {
+          "channel": "__events_list:x__",
+          "event": "push",
+          "id_hex": true,
+          "payload": {},
+          "timestamp_float": true
+        },
+        {
+          "channel": "__events_list:x__",
+          "event": "push",
+          "id_hex": true,
+          "payload": {},
+          "timestamp_float": true
+        }
+      ],
+      "failed": false,
+      "name": "load.list.overwrite"
+    },
+    {
+      "error": null,
+      "events": [
+        {
+          "channel": "__events_list:x__",
+          "event": "push",
+          "id_hex": true,
+          "payload": {},
+          "timestamp_float": true
+        },
+        {
+          "channel": "__events_list:x__",
+          "event": "push",
+          "id_hex": true,
+          "payload": {},
+          "timestamp_float": true
+        }
+      ],
+      "failed": false,
+      "name": "load.list.append"
+    },
+    {
+      "error": null,
+      "events": [
+        {
+          "channel": "__events_queue:x__",
+          "event": "put",
+          "id_hex": true,
+          "payload": {},
+          "timestamp_float": true
+        },
+        {
+          "channel": "__events_queue:x__",
+          "event": "put",
+          "id_hex": true,
+          "payload": {},
+          "timestamp_float": true
+        }
+      ],
+      "failed": false,
+      "name": "load.queue.overwrite"
+    },
+    {
+      "error": null,
+      "events": [
+        {
+          "channel": "__events_queue:x__",
+          "event": "put",
+          "id_hex": true,
+          "payload": {},
+          "timestamp_float": true
+        },
+        {
+          "channel": "__events_queue:x__",
+          "event": "put",
+          "id_hex": true,
+          "payload": {},
+          "timestamp_float": true
+        }
+      ],
+      "failed": false,
+      "name": "load.queue.append"
+    },
+    {
+      "error": null,
+      "events": [
+        {
+          "channel": "__events_log:x__",
+          "event": "clear",
+          "id_hex": true,
+          "payload": {},
+          "timestamp_float": true
+        },
+        {
+          "channel": "__events_log:x__",
+          "event": "log",
+          "id_hex": true,
+          "payload": {
+            "data": {
+              "a": 1
+            }
+          },
+          "timestamp_float": true
+        },
+        {
+          "channel": "__events_log:x__",
+          "event": "log",
+          "id_hex": true,
+          "payload": {
+            "data": {
+              "b": 2
+            }
+          },
+          "timestamp_float": true
+        }
+      ],
+      "failed": false,
+      "name": "load.log.overwrite"
+    },
+    {
+      "error": null,
+      "events": [
+        {
+          "channel": "__events_log:x__",
+          "event": "log",
+          "id_hex": true,
+          "payload": {
+            "data": {
+              "a": 1
+            }
+          },
+          "timestamp_float": true
+        },
+        {
+          "channel": "__events_log:x__",
+          "event": "log",
+          "id_hex": true,
+          "payload": {
+            "data": {
+              "b": 2
+            }
+          },
+          "timestamp_float": true
+        }
+      ],
+      "failed": false,
+      "name": "load.log.append"
+    },
+    {
+      "error": null,
+      "events": [
+        {
+          "channel": "__events_blob:x__",
+          "event": "clear",
+          "id_hex": true,
+          "payload": {},
+          "timestamp_float": true
+        },
+        {
+          "channel": "__events_blob:x__",
+          "event": "put",
+          "id_hex": true,
+          "payload": {
+            "key": "a"
+          },
+          "timestamp_float": true
+        },
+        {
+          "channel": "__events_blob:x__",
+          "event": "put",
+          "id_hex": true,
+          "payload": {
+            "key": "b"
+          },
+          "timestamp_float": true
+        }
+      ],
+      "failed": false,
+      "name": "load.blob.overwrite"
+    },
+    {
+      "error": null,
+      "events": [
+        {
+          "channel": "__events_blob:x__",
+          "event": "put",
+          "id_hex": true,
+          "payload": {
+            "key": "a"
+          },
+          "timestamp_float": true
+        },
+        {
+          "channel": "__events_blob:x__",
+          "event": "put",
+          "id_hex": true,
+          "payload": {
+            "key": "b"
+          },
+          "timestamp_float": true
+        }
+      ],
+      "failed": false,
+      "name": "load.blob.append"
+    },
+    {
+      "error": null,
+      "events": [
+        {
+          "channel": "__events_documents:x__",
+          "event": "index",
+          "id_hex": true,
+          "payload": {},
+          "timestamp_float": true
+        },
+        {
+          "channel": "__events_documents:x__",
+          "event": "index",
+          "id_hex": true,
+          "payload": {},
+          "timestamp_float": true
+        }
+      ],
+      "failed": false,
+      "name": "load.docs.overwrite"
+    },
+    {
+      "error": null,
+      "events": [
+        {
+          "channel": "__events_documents:x__",
+          "event": "index",
+          "id_hex": true,
+          "payload": {},
+          "timestamp_float": true
+        },
+        {
+          "channel": "__events_documents:x__",
+          "event": "index",
+          "id_hex": true,
+          "payload": {},
+          "timestamp_float": true
+        }
+      ],
+      "failed": false,
+      "name": "load.docs.append"
+    },
+    {
+      "error": null,
+      "events": [
+        {
           "channel": "__events_dict:d__",
           "event": "set",
           "id_hex": true,
