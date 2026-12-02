@@ -69,15 +69,15 @@ EXCLUDED = {
     "vector_graph_tests.rs",
     "sketch_coverage_tests.rs",
     "migrate_coverage_tests.rs",
+    "sql_coverage_tests.rs",
     "durability_tests.rs",
     "readonly_coverage_tests.rs",
 }
 
-# `migrate.rs` is compiled only for non-WASM targets (`#[cfg(not(wasm32))]`).
-# It is not excluded from measurement: `coverage/migrate_core.py` measures it
-# from the native lane with its own pin. The shared native+WASM union cannot
-# require rows the WASM lane cannot compile.
-NATIVE_ONLY_SOURCES = {"migrate.rs"}
+# These modules are compiled only for non-WASM targets. They are measured from
+# the native lane with their own pins (`migrate_core.py`, `sql_core.py`); the
+# shared native+WASM union cannot require rows the WASM lane cannot compile.
+NATIVE_ONLY_SOURCES = {"migrate.rs", "sql.rs"}
 
 
 def production_sources(root, names=None):

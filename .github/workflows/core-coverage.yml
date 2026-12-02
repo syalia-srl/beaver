@@ -930,6 +930,7 @@ jobs:
             ${{ runner.temp }}/gate.log
             ${{ runner.temp }}/coverage/manifest.json
             ${{ runner.temp }}/coverage/migrate.json
+            ${{ runner.temp }}/coverage/sql.json
             ${{ runner.temp }}/coverage/channel_coverage.txt
             ${{ runner.temp }}/coverage/check
             ${{ runner.temp }}/coverage/native-lane/*.lcov

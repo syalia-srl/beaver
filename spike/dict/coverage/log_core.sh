@@ -24,6 +24,9 @@ python3 coverage/migrate_core.py "$output/native-lane" \
     --llvm-cov "$llvm/llvm-cov" \
     --expect-lines 833 --expect-branches 114 \
     --json "$output/migrate.json"
+python3 coverage/sql_core.py "$output/native-lane" \
+    --llvm-cov "$llvm/llvm-cov" \
+    --json "$output/sql.json"
 python3 coverage/write_channel_coverage.py "$output" \
     --out "$output/channel_coverage.txt" \
     --head "$(git rev-parse HEAD)" \

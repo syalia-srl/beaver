@@ -28,6 +28,7 @@ mod queue;
 mod queue_schema;
 mod security;
 mod sketch;
+#[cfg(not(target_arch = "wasm32"))]
 mod sql;
 mod sketch_db;
 mod sketch_format;
@@ -57,6 +58,7 @@ pub use migrate::{
 pub use queue::{Queue, QueueItem};
 pub use sketch::{Sketch, SketchOptions};
 pub use sketch_db::{SketchStats, SketchStore};
+#[cfg(not(target_arch = "wasm32"))]
 pub use sql::{SqlArguments, SqlParam, SqlRows};
 pub use vectors::{
     Hit, Metric, Near, Search, SearchStats, Stats, VectorItem, VectorOptions, Vectors,
@@ -489,59 +491,7 @@ impl Database {
         self.session(Some(true)).await
     }
 
-    /// Run one local SQL statement on this database's connection.
-    ///
-    /// This is the bounded raw-SQL entry point: it takes the same connection
-    /// lease as every manager, so one statement is serialized with the rest of
-    /// the database, and it never opens a second handle. Outside a session the
-    /// statement keeps SQLite's autocommit behaviour. See `sql` for the denied
-    /// surface (transaction control, `ATTACH`, pragma writes and writes to
-    /// `__beaver_*` tables).
-    pub async fn sql_execute(&self, sql: &str, arguments: SqlArguments) -> Result<SqlRows> {
-        let sql = sql.to_owned();
-        self.acquire(None, self.timeout, move |mut lease, wait| {
-            wait.run(|| {
-                let connection = lease.connection();
-                check_cancel(&wait.cancelled)?;
-                crate::sql::execute(connection, &sql, &arguments)
-            })
-        })
-        .await
-    }
 
-    /// Run one local SQL statement once per argument set.
-    pub async fn sql_executemany(
-        &self,
-        sql: &str,
-        arguments: Vec<SqlArguments>,
-    ) -> Result<SqlRows> {
-        let sql = sql.to_owned();
-        self.acquire(None, self.timeout, move |mut lease, wait| {
-            wait.run(|| {
-                let connection = lease.connection();
-                check_cancel(&wait.cancelled)?;
-                crate::sql::execute_many(connection, &sql, &arguments)
-            })
-        })
-        .await
-    }
-
-    /// Run a local SQL script on this database's connection.
-    ///
-    /// The script runs in place. It does not issue an implicit commit before
-    /// its first statement, and inside a managed transaction every statement
-    /// stays in that transaction.
-    pub async fn sql_executescript(&self, script: &str) -> Result<SqlRows> {
-        let script = script.to_owned();
-        self.acquire(None, self.timeout, move |mut lease, wait| {
-            wait.run(|| {
-                let connection = lease.connection();
-                check_cancel(&wait.cancelled)?;
-                crate::sql::execute_script(connection, &script)
-            })
-        })
-        .await
-    }
 }
 
 #[derive(Clone)]
@@ -600,13 +550,6 @@ impl LockWait {
             check_cancel(&self.cancelled)?;
         }
         result
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-impl LockWait {
-    fn run<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
-        operation()
     }
 }
 
@@ -1246,44 +1189,6 @@ impl Session {
             }
             Scope::Nested(..) => Err(Error::SessionClosed),
         }
-    }
-
-    /// Run one local SQL statement in this session's transaction.
-    ///
-    /// A root transaction and a nested scope both use the same SQLite
-    /// transaction. A failed or cancelled statement leaves the owning context
-    /// manager to roll the transaction back; it does not commit.
-    pub async fn sql_execute(&self, sql: &str, arguments: SqlArguments) -> Result<SqlRows> {
-        let sql = sql.to_owned();
-        self.run(move |connection, cancelled| {
-            check_cancel(cancelled)?;
-            crate::sql::execute(connection, &sql, &arguments)
-        })
-        .await
-    }
-
-    /// Run one local SQL statement once per argument set in this session.
-    pub async fn sql_executemany(
-        &self,
-        sql: &str,
-        arguments: Vec<SqlArguments>,
-    ) -> Result<SqlRows> {
-        let sql = sql.to_owned();
-        self.run(move |connection, cancelled| {
-            check_cancel(cancelled)?;
-            crate::sql::execute_many(connection, &sql, &arguments)
-        })
-        .await
-    }
-
-    /// Run a local SQL script in this session's transaction.
-    pub async fn sql_executescript(&self, script: &str) -> Result<SqlRows> {
-        let script = script.to_owned();
-        self.run(move |connection, cancelled| {
-            check_cancel(cancelled)?;
-            crate::sql::execute_script(connection, &script)
-        })
-        .await
     }
 
     pub async fn finish(&self, commit: bool) -> Result<()> {
