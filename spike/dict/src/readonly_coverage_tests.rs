@@ -169,7 +169,11 @@ async fn an_encrypted_dictionary_with_metadata_refuses_an_empty_secret() {
         .set("k", serde_json::json!(1), None)
         .await
         .unwrap();
-    let error = db.encrypted_dict("vault", String::new()).await.unwrap_err();
+    let error = db
+        .encrypted_dict("vault", String::new())
+        .await
+        .err()
+        .unwrap();
     assert!(matches!(error, Error::CredentialsRequired), "{error}");
 }
 
@@ -284,7 +288,7 @@ fn a_read_only_sql_failure_is_typed_the_same_way() {
 
 #[test]
 fn a_denied_schema_count_is_an_error() {
-    let connection = Connection::open_in_memory().unwrap();
+    let mut connection = Connection::open_in_memory().unwrap();
     connection
         .authorizer(Some(|context: AuthContext<'_>| match context.action {
             AuthAction::Read { table_name, .. }
