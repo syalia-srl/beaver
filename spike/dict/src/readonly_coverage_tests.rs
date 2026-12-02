@@ -1,12 +1,15 @@
 use super::{
-    Database, Error, open_failure, open_snapshot, read_only_failure, schema_table_count, sidecar,
-    uri_path,
+    Database, Error, open_failure, open_snapshot, read_only_failure, sidecar, uri_path,
 };
 use crate::sketch_format::{HEADER_BYTES, Shape};
 use crate::{Sketch, SketchOptions};
 use rusqlite::Connection;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use std::path::Path;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 #[test]
 fn the_sealed_uri_escapes_only_uri_structure() {
@@ -92,6 +95,12 @@ fn two_five_archive(path: &Path, capacity: u64, error_rate: f32) -> Vec<u8> {
         )
         .unwrap();
     }
+    raw.execute(
+        "INSERT INTO __beaver_sketches__(name,type,capacity,error_rate,data)
+         VALUES ('broken','approx_set',?1,?2,?3)",
+        rusqlite::params![capacity as i64, error_rate as f64, &payload[..payload.len() - 1]],
+    )
+    .unwrap();
     drop(raw);
     payload
 }
@@ -130,6 +139,8 @@ async fn a_two_five_archive_reads_its_legacy_sketches_read_only() {
     assert!(value.contains(b"member").unwrap());
     assert!(value.count().unwrap() >= 1);
     assert!(read.sketch_value("absent").await.unwrap().is_none());
+    let error = read.sketch_value("broken").await.err().unwrap();
+    assert!(error.to_string().contains("2.5 sketch payload"), "{error}");
 
     let matching = read.sketch("legacy", matching_options(1_000)).unwrap();
     assert!(matching.contains(b"member", false).await.unwrap());
@@ -276,13 +287,20 @@ fn a_read_only_sql_failure_is_typed_the_same_way() {
     let other = Error::Sql(sqlite_failure(ErrorCode::InternalMalfunction, 2, None));
     assert!(matches!(read_only_failure(other, false), Error::Sql(_)));
     assert!(matches!(
+        read_only_failure(
+            Error::Sql(rusqlite::Error::InvalidQuery),
+            false
+        ),
+        Error::Sql(rusqlite::Error::InvalidQuery)
+    ));
+    assert!(matches!(
         read_only_failure(Error::Invalid("plain".into()), false),
         Error::Invalid(detail) if detail == "plain"
     ));
 }
 
 #[test]
-fn a_denied_schema_count_is_an_error() {
+fn a_denied_legacy_table_count_is_an_error() {
     let mut connection = Connection::open_in_memory().unwrap();
     connection
         .authorizer(Some(|context: AuthContext<'_>| match context.action {
@@ -294,7 +312,29 @@ fn a_denied_schema_count_is_an_error() {
             _ => Authorization::Allow,
         }))
         .unwrap();
-    assert!(schema_table_count(&connection, "'__beaver_dicts__'").is_err());
+    assert!(super::is_legacy_25(&connection).is_err());
+}
+
+#[test]
+fn a_denied_upgraded_table_count_is_an_error() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    let selects = Arc::new(AtomicUsize::new(0));
+    let seen = selects.clone();
+    connection
+        .authorizer(Some(move |context: AuthContext<'_>| match context.action {
+            // Let the legacy-table count run, then refuse the upgraded-table
+            // count that follows it.
+            AuthAction::Select => {
+                if seen.fetch_add(1, Ordering::Relaxed) == 0 {
+                    Authorization::Allow
+                } else {
+                    Authorization::Deny
+                }
+            }
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    assert!(super::is_legacy_25(&connection).is_err());
 }
 
 #[test]
