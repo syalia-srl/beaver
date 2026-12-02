@@ -519,14 +519,29 @@ impl Vectors {
     /// values. The curve is what `near(recall=..)` promises against. Persisting
     /// the curve is a write, so a read-only handle refuses before sampling.
     pub async fn calibrate(&self, k: usize, samples: usize) -> Result<Calibration> {
+        if self.owner.database().read_only() {
+            return Err(Error::ReadOnly);
+        }
         let started = now();
         let options = self.options.clone();
         let samples = samples.clamp(2, 512);
         let k = k.max(1);
-        self.operate(true, move |c, name, flag| {
-            calibrate(c, name, &options, k, samples, flag, started)
+        // The sampling pass reads only; the short second pass persists the
+        // curve. A read-only handle refused before either pass, so a caller
+        // never pays for a measurement it cannot keep.
+        let (calibration, count_at) = self
+            .operate(false, move |c, name, flag| {
+                calibrate(c, name, &options, k, samples, flag, started)
+            })
+            .await?;
+        let name = self.name.clone();
+        let points = calibration.points.clone();
+        let measured_k = calibration.k;
+        self.operate(true, move |c, _, _| {
+            save_calibration(c, &name, measured_k, &points, count_at)
         })
-        .await
+        .await?;
+        Ok(calibration)
     }
 
     pub async fn config(&self) -> Result<Config> {
@@ -1148,7 +1163,7 @@ fn calibrate(
     samples: usize,
     flag: &AtomicFlag,
     started: f64,
-) -> Result<Calibration> {
+) -> Result<(Calibration, u64)> {
     let Some(config) = effective_config(c, name, options.metric)? else {
         return Err(Error::Missing(format!("vector collection {name:?}")));
     };
@@ -1209,13 +1224,15 @@ fn calibrate(
             samples: recalls.len(),
         });
     }
-    save_calibration(c, name, k, &points, total)?;
-    Ok(Calibration {
-        k,
-        samples: queries.len(),
-        points,
-        millis: ((now() - started) * 1000.0) as f32,
-    })
+    Ok((
+        Calibration {
+            k,
+            samples: queries.len(),
+            points,
+            millis: ((now() - started) * 1000.0) as f32,
+        },
+        total,
+    ))
 }
 
 fn sample_queries(

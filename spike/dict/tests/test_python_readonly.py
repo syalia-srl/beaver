@@ -171,19 +171,27 @@ async def test_sealed_media_reads_in_both_modes_and_refuses_every_write(tmp_path
     before_data = data_fingerprint(path)
 
     with sealed(path):
-        async with AsyncBeaverDB(str(path), read_only=True) as db:
-            await assert_modalities(db)
-            await refuse_every_write(db)
-        assert data_fingerprint(path) == before_data
-
-        sealed_before = fingerprint(path)
         async with AsyncBeaverDB(str(path), read_only=True, sealed=True) as db:
             await assert_modalities(db)
             await refuse_every_write(db)
-        assert fingerprint(path) == sealed_before
+        assert fingerprint(path) == before
 
+        # A 0555 directory cannot accept the `-shm`/zero-length `-wal` that
+        # SQLite's ordinary read-only connection maps. The default reports the
+        # typed refusal and does not fall back to immutable.
+        with pytest.raises(BeaverReadOnlyError):
+            await AsyncBeaverDB(str(path), read_only=True).connect()
+
+    # A 0444 database in a writable directory is still mutable media: SQLite
+    # can map its coordination sidecar, so the default mode reads.
+    os.chmod(path, 0o444)
+    try:
+        async with AsyncBeaverDB(str(path), read_only=True) as db:
+            await assert_modalities(db)
+            await refuse_every_write(db)
+    finally:
+        os.chmod(path, 0o644)
     assert data_fingerprint(path) == before_data
-    assert "sealed.db" in before
     assert sorted(name for name in data_fingerprint(path)) == ["sealed.db"]
 
 
@@ -302,13 +310,13 @@ async def test_a_25_archive_on_sealed_media_reads_without_modification(tmp_path)
     path = tmp_path / "beaver25-sealed.db"
     await build_25(path)
     run_sql(path, "PRAGMA wal_checkpoint(TRUNCATE)")
-    before = fingerprint(path)
+    before = data_fingerprint(path)
 
     with sealed(path):
         async with AsyncBeaverDB(str(path), read_only=True, sealed=True) as db:
             assert await db.dict("legacy").get("k") == {"n": 1}
             assert await db.sketch("seen").contains(b'"member"')
-        assert data_fingerprint(path) == {k: v for k, v in before.items() if not k.endswith("-shm")}
+        assert data_fingerprint(path) == before
 
 
 @pytest.mark.asyncio
@@ -327,27 +335,27 @@ async def test_partial_foreign_historical_and_legacy_schemas_are_refused(tmp_pat
     async def refused(path: Path, digest: dict[str, str]) -> None:
         with pytest.raises((BeaverIncompatibleSchemaError, BeaverReadOnlyError)):
             await AsyncBeaverDB(str(path), read_only=True).connect()
-        assert fingerprint(path) == digest
+        assert data_fingerprint(path) == digest
 
     path = tmp_path / "partial.db"
     await build(path)
     run_sql(path, "DROP TABLE __beaver_edges__")
-    await refused(path, fingerprint(path))
+    await refused(path, data_fingerprint(path))
 
     path = tmp_path / "foreign.db"
     await build(path)
     run_sql(path, "ALTER TABLE __beaver_dicts__ ADD COLUMN extra TEXT")
-    await refused(path, fingerprint(path))
+    await refused(path, data_fingerprint(path))
 
     path = tmp_path / "version.db"
     await build(path)
     run_sql(path, "PRAGMA user_version=2")
-    await refused(path, fingerprint(path))
+    await refused(path, data_fingerprint(path))
 
     path = tmp_path / "legacy.db"
     await build(path)
     run_sql(path, "CREATE TABLE beaver_dicts (dict_name TEXT, key TEXT)")
-    await refused(path, fingerprint(path))
+    await refused(path, data_fingerprint(path))
 
 
 @pytest.mark.asyncio
@@ -355,7 +363,7 @@ async def test_a_hot_journal_is_refused_without_mutation(tmp_path):
     path = tmp_path / "hot-journal.db"
     await build(path)
     Path(f"{path}-journal").write_bytes(b"hot")
-    before = fingerprint(path)
+    before = data_fingerprint(path)
     with pytest.raises(BeaverReadOnlyError):
         await AsyncBeaverDB(str(path), read_only=True).connect()
-    assert fingerprint(path) == before
+    assert data_fingerprint(path) == before

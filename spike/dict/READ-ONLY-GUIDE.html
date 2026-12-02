@@ -22,7 +22,7 @@ body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,
 <ul>
 <li>It takes shared read locks and reads the committed WAL state. A writer that was already open is safe, and a writer that starts after the open is visible to later autocommit reads.</li>
 <li>A read transaction (<code>session(Some(false))</code>, <code>transaction(write=False)</code>) holds the snapshot SQLite gave it on its first read; later commits stay invisible until it ends.</li>
-<li>It may create or map the <code>-shm</code> coordination sidecar. That is SQLite's shared-memory index, not a user-data write. The database file and its <code>-wal</code> are never written by the read.</li>
+<li>It may create or map the <code>-shm</code> coordination sidecar and a zero-length <code>-wal</code>. That is SQLite's shared-memory index, not a user-data write. The database file and a nonempty <code>-wal</code> are never written by the read. A directory that forbids those files is sealed media, not mutable media.</li>
 <li>A hot WAL, a <code>FULL</code> checkpoint and a <code>TRUNCATE</code> checkpoint all read the committed rows. A zero-byte or header-only <code>-wal</code> from a preopened writer is ordinary, not a refusal.</li>
 <li>Bootstrap calls <code>initialize(connection, false)</code> only. It never creates a table, stamps <code>user_version</code>, changes the journal mode or sets <code>synchronous</code>.</li>
 </ul>
@@ -44,7 +44,7 @@ body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,
 <table>
 <tr><th>Source</th><th>Read-only result</th><th>Mutation</th></tr>
 <tr><td>Complete 3.0 file</td><td>reads every modality in either mode</td><td>none to the database or <code>-wal</code>; the default may map <code>-shm</code></td></tr>
-<tr><td>Sealed 0444 file in a 0555 directory</td><td>reads in the default mode; the sealed mode takes no lock</td><td>none</td></tr>
+<tr><td>Sealed 0444 file in a 0555 directory</td><td>reads in <code>sealed</code> mode; the default mode may report <code>ReadOnlyUnavailable</code> because SQLite cannot create or map <code>-shm</code> there</td><td>none</td></tr>
 <tr><td>Complete 2.5 archive</td><td>reads dict, list, queue, log, blob, graph, lock, document, vector, channel and archived sketches</td><td>none; the copy is upgraded in a private <code>VACUUM INTO</code> snapshot</td></tr>
 <tr><td>Partial 3.0 file (a table or index missing)</td><td><code>BeaverIncompatibleSchemaError</code></td><td>none</td></tr>
 <tr><td>Foreign columns, keys or triggers</td><td><code>BeaverIncompatibleSchemaError</code></td><td>none</td></tr>

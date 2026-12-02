@@ -25,8 +25,9 @@ VIRTUAL_ENV=/tmp/ro-wheel uv pip install --no-cache /tmp/dist/*.whl \
 <h2>Cases</h2>
 <table>
 <tr><th>ID</th><th>Case</th><th>Expected observation</th></tr>
-<tr><td>RO-01</td><td>Sealed 0444 file in a 0555 directory, default mode</td><td>dict, list, queue, log, blob, graph, document, vector, sketch and channel reads match; SQLite's read-only connection needs no immutable promise; directory digest unchanged</td></tr>
-<tr><td>RO-02</td><td>Same file, <code>sealed=True</code> / <code>open_sealed_read_only</code></td><td>same reads; no <code>-wal</code>, <code>-shm</code> or <code>-journal</code>; digest unchanged</td></tr>
+<tr><td>RO-01</td><td>Sealed 0444 file in a 0555 directory, <code>sealed=True</code> / <code>open_sealed_read_only</code></td><td>every modality reads; no <code>-wal</code>, <code>-shm</code> or <code>-journal</code>; digest unchanged</td></tr>
+<tr><td>RO-02</td><td>Same file, default mode</td><td>typed <code>ReadOnlyUnavailable</code> because the directory cannot accept <code>-shm</code>; no fallback to immutable</td></tr>
+<tr><td>RO-02b</td><td>0444 database in a writable directory, default mode</td><td>every modality reads; SQLite may map <code>-shm</code> and a zero-length <code>-wal</code>; database and nonempty WAL unchanged</td></tr>
 <tr><td>RO-03</td><td>Every write on a read-only handle</td><td><code>BeaverReadOnlyError</code> / <code>Error::ReadOnly</code> for set, push, put, log, blob, link, index, vector set, vector calibrate, sketch add, publish, lock acquire, transaction, write session and log reindex</td></tr>
 <tr><td>RO-04</td><td>An expired TTL row through <code>get</code> and <code>fetch</code></td><td><code>Missing</code> / <code>KeyError</code> and the default value; no cleanup delete; digest unchanged</td></tr>
 <tr><td>RO-05</td><td>Missing path</td><td><code>FileNotFoundError</code> / <code>Error::Io(NotFound)</code>; no file created</td></tr>

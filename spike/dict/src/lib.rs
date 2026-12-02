@@ -725,6 +725,9 @@ fn open_failure(error: rusqlite::Error, hot_journal: bool) -> Error {
                 return Error::ReadOnlyUnavailable(detail);
             }
             ErrorCode::CannotOpen => return Error::ReadOnlyUnavailable(detail),
+            ErrorCode::NotADatabase => {
+                return Error::UnsupportedSchema("file is not a SQLite database".into());
+            }
             _ => {}
         }
     }
@@ -747,6 +750,9 @@ fn read_only_failure(error: Error, hot_journal: bool) -> Error {
                     return Error::ReadOnlyUnavailable(detail);
                 }
                 ErrorCode::CannotOpen => return Error::ReadOnlyUnavailable(detail),
+                ErrorCode::NotADatabase => {
+                    return Error::UnsupportedSchema("file is not a SQLite database".into());
+                }
                 _ => {}
             }
         }

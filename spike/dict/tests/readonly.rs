@@ -342,10 +342,32 @@ async fn a_sealed_file_reads_every_modality_in_both_read_only_modes() {
     #[cfg(unix)]
     seal(dir.path(), &path);
 
-    // SQLite's ordinary read-only connection needs no immutable promise, and
-    // creates no sidecar on a cleanly closed WAL file.
-    let locked = Database::open_read_only(text.clone()).await.unwrap();
-    assert!(locked.read_only());
+    // A 0555 directory cannot accept SQLite's `-shm`/zero-length `-wal`
+    // coordination files. The sealed mode is the supported open there, and it
+    // creates nothing.
+    let sealed = Database::open_sealed_read_only(text.clone()).await.unwrap();
+    assert!(sealed.read_only());
+    assert_modalities(&sealed).await;
+    assert_encrypted_reads(&sealed).await;
+    assert_indexed_log_reads(&sealed).await;
+    refuse_every_write(&sealed).await;
+    drop(sealed);
+    assert_eq!(snapshot(dir.path()), before);
+
+    // The default mode reports that it cannot take the shared snapshot; it
+    // does not fall back to immutable.
+    let error = Database::open_read_only(text.clone()).await.err().unwrap();
+    assert!(matches!(error, Error::ReadOnlyUnavailable(_)), "{error}");
+
+    // On media with a writable directory but a 0444 database, the ordinary
+    // read-only connection can map its coordination sidecar and reads normally.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    }
+    let locked = Database::open_read_only(text).await.unwrap();
     assert_modalities(&locked).await;
     assert_encrypted_reads(&locked).await;
     assert_indexed_log_reads(&locked).await;
@@ -353,21 +375,8 @@ async fn a_sealed_file_reads_every_modality_in_both_read_only_modes() {
     drop(locked);
     assert_eq!(data_snapshot(dir.path()), before_data);
 
-    // The explicit sealed mode is for media that cannot take a lock. Compare
-    // its own before/after so a coordination file from the locked read (if the
-    // platform made one) cannot be mistaken for a sealed-mode sidecar.
-    let sealed_before = snapshot(dir.path());
-    let sealed = Database::open_sealed_read_only(text).await.unwrap();
-    assert_modalities(&sealed).await;
-    assert_encrypted_reads(&sealed).await;
-    assert_indexed_log_reads(&sealed).await;
-    refuse_every_write(&sealed).await;
-    drop(sealed);
-    assert_eq!(snapshot(dir.path()), sealed_before);
-
     #[cfg(unix)]
     unseal(dir.path(), &path);
-    assert_eq!(data_snapshot(dir.path()), before_data);
 }
 
 #[tokio::test]
@@ -426,7 +435,7 @@ async fn a_missing_file_is_not_found_and_memory_is_refused() {
 #[tokio::test]
 async fn partial_foreign_historical_and_1x_schemas_are_refused_without_a_write() {
     async fn refused(path: &Path, expect_legacy: bool) {
-        let before = snapshot(path.parent().unwrap());
+        let before = data_snapshot(path.parent().unwrap());
         let error = Database::open_read_only(path.to_string_lossy().into_owned())
             .await
             .err()
@@ -436,7 +445,7 @@ async fn partial_foreign_historical_and_1x_schemas_are_refused_without_a_write()
         } else {
             assert!(matches!(error, Error::UnsupportedSchema(_)), "{error}");
         }
-        assert_eq!(snapshot(path.parent().unwrap()), before);
+        assert_eq!(data_snapshot(path.parent().unwrap()), before);
     }
 
     let dir = tempfile::tempdir().unwrap();
@@ -487,13 +496,13 @@ async fn a_hot_journal_is_typed_and_the_file_is_unchanged() {
     let text = path.to_string_lossy().into_owned();
     seed(&text).await;
     std::fs::write(format!("{}-journal", path.display()), b"hot").unwrap();
-    let before = snapshot(dir.path());
+    let before = data_snapshot(dir.path());
     let error = Database::open_read_only(path.to_string_lossy().into_owned())
         .await
         .err()
         .unwrap();
     assert!(matches!(error, Error::HotJournal(_)), "{error}");
-    assert_eq!(snapshot(dir.path()), before);
+    assert_eq!(data_snapshot(dir.path()), before);
 }
 
 #[tokio::test]

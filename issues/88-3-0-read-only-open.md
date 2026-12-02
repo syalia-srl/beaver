@@ -81,8 +81,11 @@ Reads that would otherwise write stay reads:
 ## 4. Acceptance
 
 - A sealed 0444 file in a 0555 directory reads dict, list, queue, log, blob,
-  graph, lock, document, vector, sketch and channel rows in both modes; the
-  default may map `-shm`, the sealed mode creates no sidecar.
+  graph, lock, document, vector, sketch and channel rows through the explicit
+  sealed mode and creates no sidecar. The default mode reports a typed
+  `ReadOnlyUnavailable` there because SQLite cannot map `-shm`; a 0444 database
+  in a writable directory reads through the default mode, which may map
+  `-shm` and a zero-length `-wal`.
 - Cross-process Rust tests cover a writer that starts after the open, an
   already-open writer, a zero/header-only WAL, hot WAL, `FULL` and `TRUNCATE`
   checkpoints, transaction snapshot versus successive autocommit reads, 0444/0555,
