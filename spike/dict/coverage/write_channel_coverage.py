@@ -130,6 +130,10 @@ def main(argv: list[str] | None = None) -> int:
         row["file"] + ":" + row["line"] for row in lines if row["combined"] != "1"
     ]
     out.append("combined misses: " + (", ".join(misses) if misses else "none"))
+    out.append(
+        "measurement_scope: the counters belong to head; a later commit that "
+        "changes only docs or evidence is not a new measured source."
+    )
     out.append(f"source digests: {len(sources)} files")
     out.extend(
         f"source-sha256: {name} {digest}" for name, digest in sorted(sources.items())

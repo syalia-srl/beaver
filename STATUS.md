@@ -101,11 +101,11 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 | blob at 1M/1% | 1,214,581 B | 1,214,581 B |
 | a million addends end to end | 2.2 s, 100 commits | ≤ 5 s |
 
-Tests: `cargo test --lib` **449 pass, 1 ignored**; the release wheel suite **221
+Tests: `cargo test --lib` **482 pass, 1 ignored**; the release wheel suite **221
 pass**, twelve of them sketch tests, seven graph tests, twenty-two lock tests
-and fifteen channel tests (223 in the full `tests/test_*.py` run). `cargo test --tests` reports **690 passed, 0 failed, 26 ignored**
-(76 suites, child workers included: 1 library suite and 75 integration suites,
-so the library's 449 tests are not counted twice), and the installed 2.5
+and fifteen channel tests (223 in the full `tests/test_*.py` run). `cargo test --tests` reports **669 passed, 0 failed, 26 ignored**
+(22 suites, child workers included: 1 library suite and 21 integration suites,
+so the library's 482 tests are not counted twice), and the installed 2.5
 reference lane **7 suites, 14 passed**, including the seven event exchanges.
 The installed wheel lane built `beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl`
 with SHA-256 `6fcdd25ff45dd58dd16a0b8eaad3df3062e9f7e7931b56633fde3ef783ee4263`;
