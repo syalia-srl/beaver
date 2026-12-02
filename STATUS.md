@@ -70,11 +70,11 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 | blob at 1M/1% | 1,214,581 B | 1,214,581 B |
 | a million addends end to end | 2.2 s, 100 commits | ≤ 5 s |
 
-Tests: `cargo test --lib` **403 pass, 1 ignored**; the wheel suite **144
+Tests: `cargo test --lib` **433 pass, 1 ignored**; the wheel suite **196
 pass**, twelve of them sketch tests, seven graph tests, twenty-two lock tests
-and fifteen channel tests. `cargo test --tests` reports **585 passed, 0 failed, 16 ignored**
-(72 result groups, child workers included), and the installed 2.5 reference
-suites **7 suites, 9 passed**. The shared-core coverage
+and fifteen channel tests. `cargo test --tests` reports **661 passed, 0 failed, 24 ignored**
+(75 suites, child workers included), and the installed 2.5 reference lane
+**7 suites, 14 passed**, including the seven event exchanges. The shared-core coverage
 gate includes the four sketch modules, the two graph modules, the two lock
 modules, the two channel modules and `events.rs`. Native covers `graph.rs`
 **202/202 lines and 20/20 branches**

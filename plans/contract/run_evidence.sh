@@ -189,11 +189,18 @@ summarize "$EVID/cargo_lib.txt" "1 suites, 433 passed, 0 failed, 1 ignored"
     cargo test --release --locked --tests -- --test-threads=1 ) \
   2>&1 | sanitize > "$EVID/cargo_tests.txt"
 summarize "$EVID/cargo_tests.txt" "75 suites, 661 passed, 0 failed, 24 ignored"
+REFERENCE_VERSION=$(
+  "$PY25" -c 'import importlib.metadata as m; print(m.version("beaver-db"))'
+)
+if [ "$REFERENCE_VERSION" != "2.5.0" ]; then
+  echo "PY25 reports beaver-db $REFERENCE_VERSION, not the released 2.5.0" >&2
+  exit 1
+fi
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" \
     BEAVER_REFERENCE_PYTHON="$PY25" REFERENCE_PYTHON="$PY25" \
     cargo test --release --locked --test engine --test list --test queue --test log --test graph --test lock --test events -- --ignored ) \
   2>&1 | sanitize > "$EVID/cargo_reference.txt"
-summarize "$EVID/cargo_reference.txt" "7 suites, 9 passed, 0 failed, 0 ignored"
+summarize "$EVID/cargo_reference.txt" "7 suites, 14 passed, 0 failed, 0 ignored"
 
 echo "== browser probes"
 ( cd "$ROOT/spike/dict" && for probe in browser list_browser queue_client_browser \

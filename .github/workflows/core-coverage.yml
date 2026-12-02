@@ -20,7 +20,7 @@ on:
       lanes:
         description: Which shared-core lane to run
         type: choice
-        options: [wheel, all, rust, coverage]
+        options: [wheel, rust, reference, evidence, coverage, all]
         default: wheel
       benchmark:
         description: Run the 256 KiB cold-path parent/head benchmark
@@ -118,6 +118,9 @@ jobs:
             echo "sha256=$sha"
             echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } | tee "$RUNNER_TEMP/wheel_provenance.txt"
+          # One hash file per build, named by the wheel it hashes. The
+          # benchmark lane downloads this file with the tested wheel.
+          sha256sum "$RUNNER_TEMP"/dist/*.whl > "$RUNNER_TEMP/wheel.sha256"
           {
             echo "### Installed wheel provenance"
             echo '```'
@@ -142,11 +145,29 @@ jobs:
         env:
           REFERENCE_PYTHON: ${{ runner.temp }}/wheel/bin/python
         run: |
+          set -o pipefail
           "$RUNNER_TEMP/wheel/bin/python" -m pytest -q \
             tests/test_python_*.py tests/test_native_runtime.py \
             tests/test_events_differential.py \
             tests/test_auto_events.py tests/test_auto_events_typed.py \
-            tests/test_auto_events_differential.py
+            tests/test_auto_events_differential.py \
+            | tee "$RUNNER_TEMP/pytest30.txt"
+      - name: Full wheel suite
+        env:
+          REFERENCE_PYTHON: ${{ runner.temp }}/wheel/bin/python
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/wheel/bin/python" -m pytest -q tests/test_*.py \
+            | tee "$RUNNER_TEMP/pytest30_full.txt"
+      - name: Automatic-event wheel evidence
+        env:
+          REFERENCE_PYTHON: ${{ runner.temp }}/wheel/bin/python
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/wheel/bin/python" -m pytest -q -o asyncio_mode=auto \
+            tests/test_auto_events.py tests/test_auto_events_typed.py \
+            tests/test_auto_events_differential.py \
+            | tee "$RUNNER_TEMP/pytest30_auto_events.txt"
       - name: Automatic-event oracle (installed 2.5 vs wheel)
         working-directory: ${{ github.workspace }}
         run: |
@@ -169,6 +190,16 @@ jobs:
             ${{ runner.temp }}/probe_auto_events_25.json
             ${{ runner.temp }}/probe_auto_events_30.json
             ${{ runner.temp }}/auto_events.txt
+      - name: Upload the wheel suite evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheel-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/pytest30.txt
+            ${{ runner.temp }}/pytest30_full.txt
+            ${{ runner.temp }}/pytest30_auto_events.txt
       - name: Upload the tested wheel
         if: always()
         uses: actions/upload-artifact@v4
@@ -185,6 +216,161 @@ jobs:
           name: wheel-provenance-${{ github.event.pull_request.head.sha || github.sha }}
           if-no-files-found: warn
           path: ${{ runner.temp }}/wheel_provenance.txt
+
+  reference:
+    name: Installed 2.5 reference lane
+    if: >-
+      (github.event_name == 'workflow_dispatch' &&
+        (inputs.lanes == 'all' || inputs.lanes == 'reference')) ||
+      (github.event_name != 'workflow_dispatch' &&
+        contains(toJSON(github.event.pull_request.labels), 'shared-core-coverage'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: spike/dict
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - name: Install SQLite headers
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.REFERENCE_PYTHON_VERSION }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: Install the 2.5 reference interpreter
+        run: |
+          set -euo pipefail
+          uv venv "$RUNNER_TEMP/beaver25" \
+            --python "${{ env.REFERENCE_PYTHON_VERSION }}"
+          VIRTUAL_ENV="$RUNNER_TEMP/beaver25" uv pip install --no-cache \
+            "${{ env.REFERENCE_BEAVER }}"
+          "$RUNNER_TEMP/beaver25/bin/python" - <<'PY'
+          import importlib.metadata as metadata
+          version = metadata.version("beaver-db")
+          assert version == "2.5.0", f"reference interpreter has beaver-db {version}"
+          print("reference beaver-db", version)
+          PY
+      - name: Installed 2.5 reference exchanges
+        env:
+          REFERENCE_PYTHON: ${{ runner.temp }}/beaver25/bin/python
+          BEAVER_REFERENCE_PYTHON: ${{ runner.temp }}/beaver25/bin/python
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/cargo_reference.txt"
+          cargo test --release --locked \
+            --test engine --test list --test queue --test log \
+            --test graph --test lock --test events -- --ignored 2>&1 \
+            | sed -E \
+                -e "s#${RUNNER_TEMP}/beaver25/bin/python#<PY25>#g" \
+                -e "s#${GITHUB_WORKSPACE}#<worktree>#g" \
+                -e "s#${CARGO_TARGET_DIR}#<target>#g" \
+                -e "s#${RUNNER_TEMP}#<temp>#g" \
+            | tee "$out"
+          awk '/^test result: ok\./ {p+=$4; f+=$6; i+=$8; n++} END {printf "%d suites, %d passed, %d failed, %d ignored\n", n,p,f,i}' \
+            "$out" >> "$out"
+          cat "$out"
+          test "$(tail -1 "$out")" = "7 suites, 14 passed, 0 failed, 0 ignored"
+          test "$(grep -c '^test .* \.\.\. ok$' "$out")" -eq 14
+      - name: Upload the reference evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-reference-${{ github.event.pull_request.head.sha || github.sha }}
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/cargo_reference.txt
+
+  evidence:
+    name: Full contract evidence script
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.lanes == 'all' || inputs.lanes == 'evidence')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: wasm32-unknown-unknown
+      - name: Install SQLite headers and clang
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev clang
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.REFERENCE_PYTHON_VERSION }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: Install wasm-bindgen-cli
+        run: cargo install wasm-bindgen-cli --version "${{ env.WASM_BINDGEN_VERSION }}" --locked
+      - name: Create the 2.5 interpreter and the locked FastAPI overlay
+        run: |
+          set -euo pipefail
+          uv venv "$RUNNER_TEMP/beaver25" \
+            --python "${{ env.REFERENCE_PYTHON_VERSION }}"
+          VIRTUAL_ENV="$RUNNER_TEMP/beaver25" uv pip install --no-cache \
+            "${{ env.REFERENCE_BEAVER }}" \
+            "pytest>=8.4.2" "pytest-asyncio>=1.2.0" "pytest-timeout>=2.4.0" \
+            "pytest-cov>=7.0.0" "httpx>=0.27.0" numpy typer playwright
+          uv pip install --no-cache --target "$RUNNER_TEMP/overlay" --no-deps \
+            "fastapi==0.120.4" "starlette==0.49.3"
+          "$RUNNER_TEMP/beaver25/bin/python" -m playwright install --with-deps chromium
+      - name: Build the 3.0 wheel and its interpreter
+        run: |
+          set -euo pipefail
+          ( cd spike/dict && uv build --wheel --out-dir "$RUNNER_TEMP/dist" )
+          uv venv "$RUNNER_TEMP/beaver30" \
+            --python "${{ env.REFERENCE_PYTHON_VERSION }}"
+          VIRTUAL_ENV="$RUNNER_TEMP/beaver30" uv pip install --no-cache \
+            "${{ env.REFERENCE_BEAVER }}" \
+            "pytest>=8.4.2" "pytest-asyncio>=1.2.0" "pytest-timeout>=2.4.0" \
+            "pytest-cov>=7.0.0" pydantic
+          VIRTUAL_ENV="$RUNNER_TEMP/beaver30" uv pip install --no-cache \
+            "$RUNNER_TEMP"/dist/*.whl
+      - name: Build the browser package
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+        run: |
+          set -euo pipefail
+          cd spike/dict
+          cargo build --release --locked --target wasm32-unknown-unknown --lib
+          wasm-bindgen --target web --out-name beaver_dict --out-dir web/pkg \
+            "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/beaver_dict.wasm"
+      - name: Run the full evidence script
+        env:
+          PY25: ${{ runner.temp }}/beaver25/bin/python
+          PY30: ${{ runner.temp }}/beaver30/bin/python
+          PY25_OVERLAY: ${{ runner.temp }}/overlay
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+        run: |
+          set -euo pipefail
+          chrome=$(find "$HOME/.cache/ms-playwright" -type f -name chrome | head -1)
+          test -n "$chrome"
+          echo "CHROMIUM=$chrome" >> "$GITHUB_ENV"
+          wheel=$(find "$RUNNER_TEMP/dist" -name '*.whl' -print -quit)
+          test -n "$wheel"
+          echo "PY30_WHEEL=$wheel" >> "$GITHUB_ENV"
+          set -o pipefail
+          bash plans/contract/run_evidence.sh 2>&1 | tee "$RUNNER_TEMP/run_evidence.log"
+          tail -1 "$RUNNER_TEMP/run_evidence.log"
+      - name: Upload the regenerated evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: contract-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/run_evidence.log
+            plans/contract/evidence
 
   benchmark:
     name: Events benchmark on integrated sources

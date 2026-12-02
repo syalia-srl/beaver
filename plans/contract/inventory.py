@@ -1494,6 +1494,12 @@ def check_html(data: dict, page: str) -> list[str]:
     missing = sorted(set(expected) - {row.get("op") for row in found})
     extra = sorted({row.get("op") for row in found} - set(expected))
     problems = []
+    displayed_ids = re.findall(r'<td data-label="ID">([^<]+)</td>', page)
+    repeated_ids = sorted(
+        {value for value in displayed_ids if displayed_ids.count(value) > 1}
+    )
+    if repeated_ids:
+        problems.append(f"duplicate displayed evidence IDs: {repeated_ids}")
     if duplicates:
         problems.append(f"duplicate rows: {duplicates[:10]}")
     if missing:

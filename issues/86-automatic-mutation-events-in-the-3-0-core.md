@@ -32,7 +32,7 @@ No schema change. The bus, the channel name and the envelope are #84's.
 
 ## 2. Reference behaviour, measured on installed 2.5.0
 
-`plans/contract/probe_auto_events.py` runs 60 cases against installed 2.5.0
+`plans/contract/probe_auto_events.py` runs 72 cases against installed 2.5.0
 and against the 3.0 wheel on fresh files, opens the manager's bus, performs the
 public operation and reads the event rows in order. Envelope ids and wall
 clocks are checked for shape (32 lowercase hex, float seconds), not compared.
@@ -163,7 +163,12 @@ overwrite's `clear` and every earlier item roll back with the rejected record.
   (`DiskFull`, `SystemIoFailure`, `DatabaseCorrupt`, `LockTimeout`, a
   `RAISE(ROLLBACK)` trigger) is returned; the savepoint rollback or the
   transaction commit cannot be reported as success. An explicit `emit` is not
-  best effort: its error reaches the caller.
+  best effort: its error reaches the caller. Best effort is per notification,
+  not per batch: a recoverable failure drops exactly the offending row and the
+  later notifications of the same mutation still run. There is no whole-event
+  batch suppression, and a failed notification never rewrites the mutation's
+  own result. A database-wide abort is the opposite case: it rolls back the
+  whole mutation and every event it wrote, and the error reaches the caller.
 - **Timestamp collisions are a primary-key retry, nothing else.** The released
   table's primary key is the wall-clock float, and `insert` nudges it only for
   `SQLITE_CONSTRAINT_PRIMARYKEY`/`UNIQUE`. A trigger's `RAISE(ABORT)` is
@@ -271,9 +276,10 @@ the same-connection poller behavior #84 already recorded for manual `emit`.
 - Deleting an absent vector succeeds and publishes `delete {"id": ...}`, as in
   2.5.
 - An event-only insert failure (fault-injected at the public SQLite boundary)
-  commits the mutation without that event; a partial `blob.set` keeps `put`;
-  an explicit `emit` failure raises; a `RAISE(ROLLBACK)` failure is never
-  reported as a successful set.
+  commits the mutation without exactly that event and later notifications
+  still run; a partial `blob.set` keeps `put`; an explicit `emit` failure
+  raises; a `RAISE(ROLLBACK)` failure rolls back the mutation and its events
+  and is never reported as a successful set.
 - A typed manager receives raw mutation metadata on its untyped bus; an
   explicit `db.events(name, model=User)` bus still validates.
 - A cold writer writes no event row and does not parse or serialize a large
