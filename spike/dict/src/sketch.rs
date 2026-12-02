@@ -234,7 +234,13 @@ impl Sketch {
         if zeros > 0 && estimate <= 2.5 * m {
             estimate = m * (m / zeros as f64).ln();
         }
-        Ok(estimate.round() as u64)
+        Ok(if self.shape.hash == HASH_LEGACY_SHA1_MD5 {
+            // 2.5 wrote `int(E)`; a legacy archive must read back exactly the
+            // count 2.5 reported, not the rounded one a new sketch uses.
+            estimate as u64
+        } else {
+            estimate.round() as u64
+        })
     }
 
     /// The share of filter bits set, which is what the next false positive

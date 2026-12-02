@@ -428,6 +428,27 @@ fn the_legacy_shape_rebuilds_the_two_five_columns() {
 }
 
 #[test]
+fn a_legacy_payload_truncates_while_a_native_sketch_rounds() {
+    let shape = Shape::legacy(1_000, 0.01).unwrap();
+    let payload = vec![0u8; shape.payload_bytes() as usize];
+    let mut legacy = Sketch::from_legacy(1_000, 0.01, &payload).unwrap();
+    let mut native = Sketch::new(SketchOptions {
+        capacity: 1_000,
+        membership: Some(0.01),
+        count: Some(0.01),
+        ..Default::default()
+    })
+    .unwrap();
+    for index in 0..1_000 {
+        let item = format!("member-{index}");
+        legacy.add(item.as_bytes());
+        native.add(item.as_bytes());
+    }
+    assert_eq!(legacy.count().unwrap(), 999);
+    assert_eq!(native.count().unwrap(), 1000);
+}
+
+#[test]
 fn the_legacy_shape_refuses_columns_two_five_could_not_write() {
     for error_rate in [0.0f32, -0.1, 1.0, f32::NAN] {
         let error = Shape::legacy(1_000, error_rate).unwrap_err().to_string();
