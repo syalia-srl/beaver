@@ -331,6 +331,33 @@ async def test_missing_file_is_not_found_and_memory_is_refused(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_an_unusual_path_reads_and_a_wrong_sidecar_is_typed(tmp_path):
+    odd = tmp_path / "odd % ? # space"
+    odd.mkdir()
+    path = odd / "desk %?#.db"
+    await build(path)
+    os.chmod(path, 0o444)
+    try:
+        async with AsyncBeaverDB(str(path), read_only=True) as db:
+            assert await db.dict("sealed").get("first") == {"n": 1}
+        async with AsyncBeaverDB(str(path), read_only=True, sealed=True) as db:
+            assert await db.list("letters").get(0) == "a"
+    finally:
+        os.chmod(path, 0o644)
+
+    bad = tmp_path / "wrong-sidecar.db"
+    await build(bad)
+    wal = tmp_path / "wrong-sidecar.db-wal"
+    shm = tmp_path / "wrong-sidecar.db-shm"
+    for sidecar in (wal, shm):
+        if sidecar.exists():
+            sidecar.unlink()
+    wal.mkdir()
+    with pytest.raises(BeaverReadOnlyError):
+        await AsyncBeaverDB(str(bad), read_only=True).connect()
+
+
+@pytest.mark.asyncio
 async def test_partial_foreign_historical_and_legacy_schemas_are_refused(tmp_path):
     async def refused(path: Path, digest: dict[str, str]) -> None:
         with pytest.raises((BeaverIncompatibleSchemaError, BeaverReadOnlyError)):
