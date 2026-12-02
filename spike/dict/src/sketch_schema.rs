@@ -70,6 +70,30 @@ pub(crate) fn load(c: &Connection, name: &str) -> Result<Option<Sketch>> {
     }
 }
 
+/// One sketch a 3.0 upgrade moved aside, read through the capacity and error
+/// rate 2.5 stored beside the bare payload. Only a read-only handle asks: a
+/// writable handle keeps the existing "moved aside" behavior and never writes
+/// this view back into the live table.
+pub(crate) fn load_legacy(c: &Connection, name: &str) -> Result<Option<Sketch>> {
+    let row: Option<(i64, f64, Vec<u8>)> = c
+        .query_row(
+            &format!(
+                "SELECT capacity, error_rate, data FROM {ASIDE} WHERE name = ?1 COLLATE BINARY"
+            ),
+            [name],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    match row {
+        Some((capacity, error_rate, bytes)) => Ok(Some(Sketch::from_legacy(
+            capacity.max(0) as u64,
+            error_rate as f32,
+            &bytes,
+        )?)),
+        None => Ok(None),
+    }
+}
+
 fn has_legacy(c: &Connection) -> Result<bool> {
     Ok(c.query_row(
         &format!(

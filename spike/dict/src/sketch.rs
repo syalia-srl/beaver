@@ -5,8 +5,9 @@
 //! Identity is the bytes the caller hands in. The header records whether those
 //! bytes were raw or canonical JSON, and a merge across encodings is refused.
 
+use crate::legacy_hash;
 use crate::sketch_format::{
-    Decoded, ENCODING_JSON, ENCODING_RAW, Shape, bloom_rate, decode,
+    Decoded, ENCODING_JSON, ENCODING_RAW, HASH_LEGACY_SHA1_MD5, Shape, bloom_rate, decode,
 };
 use crate::{Error, Result};
 use sha2::{Digest, Sha256};
@@ -112,6 +113,26 @@ impl Sketch {
         })
     }
 
+    /// Read a bare 2.5 payload through the shape its two columns describe.
+    /// The bytes are not reinterpreted under SHA-256: membership uses the MD5
+    /// the 2.5 writer used, and the count uses the stored registers.
+    pub fn from_legacy(capacity: u64, error_rate: f32, bytes: &[u8]) -> Result<Self> {
+        let shape = Shape::legacy(capacity, error_rate)?;
+        if bytes.len() != shape.payload_bytes() {
+            return Err(Error::Invalid(format!(
+                "2.5 sketch payload is {} bytes; capacity {capacity} and error rate {error_rate} call for {}",
+                bytes.len(),
+                shape.payload_bytes()
+            )));
+        }
+        let split = shape.m as usize;
+        Ok(Self {
+            shape,
+            registers: bytes[..split].to_vec(),
+            filter: bytes[split..].to_vec(),
+        })
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
         self.shape
             .encode(&self.registers, &self.filter)
@@ -130,13 +151,22 @@ impl Sketch {
         self.shape.has_registers()
     }
 
-    /// Hash the item once and fold it into both structures.
+    /// Fold the item into both structures under the hash this payload uses.
     pub fn add(&mut self, item: &[u8]) {
+        if self.shape.hash == HASH_LEGACY_SHA1_MD5 {
+            let sha = legacy_hash::sha1(item);
+            let mut digest = [0u8; 16];
+            digest.copy_from_slice(&sha[..16]);
+            self.add_registers(&digest);
+            self.add_filter(&legacy_hash::md5(item), false);
+            return;
+        }
         let digest = digest(item);
-        self.add_digest(&digest);
+        self.add_registers(&digest);
+        self.add_filter(&digest, true);
     }
 
-    fn add_digest(&mut self, digest: &[u8; 16]) {
+    fn add_registers(&mut self, digest: &[u8; 16]) {
         if self.shape.has_registers() {
             let (register, rank) = rank_of(digest, self.shape.precision());
             let slot = &mut self.registers[register];
@@ -144,8 +174,11 @@ impl Sketch {
                 *slot = rank;
             }
         }
+    }
+
+    fn add_filter(&mut self, digest: &[u8; 16], or_one: bool) {
         if self.shape.has_filter() {
-            let (h1, h2) = bases(digest);
+            let (h1, h2) = bases(digest, or_one);
             for probe in 0..self.shape.k as u64 {
                 let bit = probe_bit(h1, h2, probe, self.shape.bits);
                 self.filter[(bit / 8) as usize] |= 1 << (bit % 8);
@@ -160,7 +193,11 @@ impl Sketch {
         if !self.shape.has_filter() {
             return Err(no_part("membership"));
         }
-        let (h1, h2) = bases(&digest(item));
+        let (h1, h2) = if self.shape.hash == HASH_LEGACY_SHA1_MD5 {
+            bases(&legacy_hash::md5(item), false)
+        } else {
+            bases(&digest(item), true)
+        };
         Ok((0..self.shape.k as u64).all(|probe| {
             let bit = probe_bit(h1, h2, probe, self.shape.bits);
             self.filter[(bit / 8) as usize] & (1 << (bit % 8)) != 0
@@ -196,7 +233,11 @@ impl Sketch {
         if self.shape.bits == 0 {
             return 0.0;
         }
-        let set: u64 = self.filter.iter().map(|byte| byte.count_ones() as u64).sum();
+        let set: u64 = self
+            .filter
+            .iter()
+            .map(|byte| byte.count_ones() as u64)
+            .sum();
         set as f64 / self.shape.bits as f64
     }
 
@@ -256,12 +297,16 @@ fn digest(item: &[u8]) -> [u8; 16] {
     out
 }
 
-fn bases(digest: &[u8; 16]) -> (u64, u64) {
+fn bases(digest: &[u8; 16], or_one: bool) -> (u64, u64) {
     let mut low = [0u8; 8];
     let mut high = [0u8; 8];
     low.copy_from_slice(&digest[..8]);
     high.copy_from_slice(&digest[8..]);
-    (u64::from_le_bytes(low), u64::from_le_bytes(high) | 1)
+    let second = u64::from_le_bytes(high);
+    (
+        u64::from_le_bytes(low),
+        if or_one { second | 1 } else { second },
+    )
 }
 
 fn probe_bit(h1: u64, h2: u64, probe: u64, bits: u64) -> u64 {
