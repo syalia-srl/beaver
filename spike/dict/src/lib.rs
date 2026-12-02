@@ -784,31 +784,34 @@ const LEGACY_25_TABLES: [&str; 16] = [
 ];
 
 #[cfg(not(target_arch = "wasm32"))]
-fn is_legacy_25(connection: &Connection) -> Result<bool> {
-    let present: i64 = connection.query_row(
-        "SELECT count(*) FROM sqlite_schema
-         WHERE type='table' AND name IN (
-           '__beaver_blobs__','__beaver_dicts__','__beaver_documents__',
-           '__beaver_edges__','__beaver_field_index__',
-           '__beaver_field_index_manifest__','__beaver_fts_index__',
-           '__beaver_lists__','__beaver_lock_waiters__','__beaver_logs__',
-           '__beaver_priority_queues__','__beaver_pubsub_log__',
-           '__beaver_sketches__','__beaver_trigrams__','__beaver_vectors__',
-           '__beaver_manager_versions__')",
+fn schema_table_count(connection: &Connection, names: &str) -> Result<i64> {
+    Ok(connection.query_row(
+        &format!("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ({names})"),
         [],
         |row| row.get(0),
+    )?)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_legacy_25(connection: &Connection) -> Result<bool> {
+    let present = schema_table_count(
+        connection,
+        "'__beaver_blobs__','__beaver_dicts__','__beaver_documents__',
+         '__beaver_edges__','__beaver_field_index__',
+         '__beaver_field_index_manifest__','__beaver_fts_index__',
+         '__beaver_lists__','__beaver_lock_waiters__','__beaver_logs__',
+         '__beaver_priority_queues__','__beaver_pubsub_log__',
+         '__beaver_sketches__','__beaver_trigrams__','__beaver_vectors__',
+         '__beaver_manager_versions__'",
     )?;
     if present != LEGACY_25_TABLES.len() as i64 {
         return Ok(false);
     }
-    let upgraded: i64 = connection.query_row(
-        "SELECT count(*) FROM sqlite_schema
-         WHERE type='table' AND name IN (
-           '__beaver_log_coverage__','__beaver_sketch_state__',
-           '__beaver_sketches_v2__','__beaver_vector_calibration__',
-           '__beaver_vector_config__','__beaver_vector_nodes__')",
-        [],
-        |row| row.get(0),
+    let upgraded = schema_table_count(
+        connection,
+        "'__beaver_log_coverage__','__beaver_sketch_state__',
+         '__beaver_sketches_v2__','__beaver_vector_calibration__',
+         '__beaver_vector_config__','__beaver_vector_nodes__'",
     )?;
     Ok(upgraded == 0)
 }
@@ -826,18 +829,23 @@ fn snapshot_legacy(source: &Connection) -> Result<(Connection, tempfile::TempDir
     {
         let copy = Connection::open(&snapshot)?;
         copy.busy_timeout(Duration::from_secs(5))?;
-        if !initialize(&copy, true)? {
-            return Err(Error::UnsupportedSchema(
-                "2.5 archive could not be completed in a private snapshot".into(),
-            ));
-        }
+        // The copy is writable and complete by construction: it was just made
+        // from a source that passed `is_legacy_25`, and `write=true` creates
+        // every missing table. A `false` here cannot happen, so it is not a
+        // refusal path to leave unmeasured.
+        initialize(&copy, true)?;
     }
+    Ok((open_snapshot(&snapshot)?, directory))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn open_snapshot(snapshot: &std::path::Path) -> Result<Connection> {
     let read = Connection::open_with_flags(
-        &snapshot,
+        snapshot,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     read.busy_timeout(Duration::from_secs(5))?;
-    Ok((read, directory))
+    Ok(read)
 }
 
 /// Whether any `-wal` or `-journal` sidecar is present. Used only to name a

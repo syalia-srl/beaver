@@ -144,6 +144,16 @@ async fn assert_modalities(db: &Database) {
             .unwrap()
     );
     assert!(db.sketch_value("s").await.unwrap().is_some());
+    assert!(db.sketch_value("absent").await.unwrap().is_none());
+    let absent = db.sketch("absent", SketchOptions::default()).unwrap();
+    assert_eq!(absent.count().await.unwrap(), 0);
+    assert!(!absent.contains(b"other", false).await.unwrap());
+    absent.flush().await.unwrap();
+    db.sketch("s", SketchOptions::default())
+        .unwrap()
+        .flush()
+        .await
+        .unwrap();
     let history = db.channel("c").unwrap().history(10).await.unwrap();
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].payload, "\"hello\"");
@@ -398,8 +408,19 @@ async fn a_sealed_file_reads_every_modality_in_both_read_only_modes() {
     refuse_every_write(&locked).await;
     drop(locked);
 
-    // The timeout variant takes the same shared snapshot and reads the same
-    // rows; it is not a second path that can fall back to immutable.
+    // Both timeout constructors take the same path and read the same rows;
+    // neither is a second implementation that can fall back to immutable.
+    let sealed_timed =
+        Database::open_sealed_read_only_with_timeout(text.clone(), Duration::from_secs(1))
+            .await
+            .unwrap();
+    assert!(sealed_timed.read_only());
+    assert_eq!(
+        sealed_timed.dict("sealed").get("first").await.unwrap(),
+        json!(1)
+    );
+    drop(sealed_timed);
+
     let timed = Database::open_read_only_with_timeout(text, Duration::from_secs(1))
         .await
         .unwrap();
@@ -452,6 +473,12 @@ async fn a_missing_file_is_not_found_and_memory_is_refused() {
         .unwrap();
     assert!(matches!(error, Error::Io(ref io) if io.kind() == std::io::ErrorKind::NotFound));
     assert!(!missing.exists());
+
+    let error = Database::open_read_only(String::new()).await.err().unwrap();
+    assert!(
+        matches!(error, Error::Invalid(ref detail) if detail.contains("nonempty")),
+        "{error}"
+    );
 
     let error = Database::open_read_only(":memory:".into())
         .await
@@ -664,6 +691,67 @@ async fn a_2_5_shaped_archive_is_read_from_a_private_snapshot() {
         )
         .unwrap();
     assert!(!state);
+}
+
+/// The archive is produced by the released 2.5 wheel, not by shaping a 3.0
+/// file: the sketch row is a bare 2.5 payload and the schema is the one 2.5
+/// writes. The coverage lane runs this test with its reference interpreter.
+#[tokio::test]
+#[ignore = "requires REFERENCE_PYTHON with beaver-db==2.5.0"]
+async fn a_real_2_5_archive_reads_its_sketch_read_only() {
+    let python = std::env::var_os("REFERENCE_PYTHON").expect("set REFERENCE_PYTHON");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("beaver25.db");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/readonly_25_fixture.py");
+    let status = Command::new(python)
+        .arg(fixture)
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "the 2.5 fixture failed");
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+        .unwrap();
+    let before = data_snapshot(dir.path());
+    let text = path.to_string_lossy().into_owned();
+
+    let read = Database::open_read_only(text.clone()).await.unwrap();
+    assert!(read.read_only());
+    assert_eq!(read.dict("legacy").get("k").await.unwrap(), json!({"n": 1}));
+    let seen = read
+        .sketch_value("seen")
+        .await
+        .unwrap()
+        .expect("the 2.5 sketch");
+    assert!(seen.contains(b"\"member\"").unwrap());
+    assert!(read
+        .sketch("seen", SketchOptions::default())
+        .unwrap()
+        .contains(b"\"member\"", false)
+        .await
+        .unwrap());
+    assert!(read.sketch_value("absent").await.unwrap().is_none());
+    assert_eq!(
+        read.sketch("absent", SketchOptions::default())
+            .unwrap()
+            .count()
+            .await
+            .unwrap(),
+        0
+    );
+    drop(read);
+
+    assert_eq!(data_snapshot(dir.path()), before);
+    let raw = Connection::open(&path).unwrap();
+    let state: bool = raw
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='__beaver_sketch_state__')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!state, "the read-only open wrote a 3.0 table");
 }
 
 // ---------------------------------------------------------------------------

@@ -17,6 +17,7 @@ cargo test --locked --no-run --message-format=json > "$output/native-artifacts.j
 cargo test --locked
 cargo test --locked --test list installed_beaver_25_lists_exchange_both_directions -- --ignored
 cargo test --locked --test queue installed_25_queue_files_both_directions -- --ignored
+cargo test --locked --test readonly a_real_2_5_archive_reads_its_sketch_read_only -- --ignored
 cargo test --locked --test log -- --ignored
 cargo test --locked --test engine released_25_encryption_and_dump_exchange -- --ignored
 cargo test --locked --test graph -- --ignored

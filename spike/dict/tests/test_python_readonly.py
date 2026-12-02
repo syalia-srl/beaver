@@ -91,6 +91,8 @@ async def assert_modalities(db: AsyncBeaverDB) -> None:
     assert (await db.docs("d").get("doc")).body == {"title": "hello"}
     assert await db.vectors("v").get("v1") == [1.0, 2.0]
     assert await db.sketch("s").contains(b"member")
+    assert await db.sketch("absent").count() == 0
+    assert not await db.sketch("absent").contains(b"other")
     assert await db.channel("c").count() == 1
 
     assert await db.dict("locked", secret=SECRET).get("credential") == {"role": "admin"}

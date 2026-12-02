@@ -36,15 +36,21 @@ pub(crate) fn initialize(c: &Connection, write: bool) -> Result<bool> {
     Ok(true)
 }
 
-/// The sketches a 2.5 file left behind, moved aside by the upgrade: the name
-/// and the payload size. Empty when there was nothing to move.
-pub(crate) fn legacy(c: &Connection) -> Result<Vec<(String, i64)>> {
-    let exists: bool = c.query_row(
+/// Whether the one-time move created its side table. A 3.0 file that never
+/// held a 2.5 payload has no such table, and asking it for a legacy sketch is
+/// an empty answer, not an error.
+fn aside_exists(c: &Connection) -> Result<bool> {
+    Ok(c.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1 COLLATE NOCASE)",
         [ASIDE],
         |row| row.get(0),
-    )?;
-    if !exists {
+    )?)
+}
+
+/// The sketches a 2.5 file left behind, moved aside by the upgrade: the name
+/// and the payload size. Empty when there was nothing to move.
+pub(crate) fn legacy(c: &Connection) -> Result<Vec<(String, i64)>> {
+    if !aside_exists(c)? {
         return Ok(Vec::new());
     }
     let mut statement = c.prepare(&format!(
@@ -75,6 +81,9 @@ pub(crate) fn load(c: &Connection, name: &str) -> Result<Option<Sketch>> {
 /// writable handle keeps the existing "moved aside" behavior and never writes
 /// this view back into the live table.
 pub(crate) fn load_legacy(c: &Connection, name: &str) -> Result<Option<Sketch>> {
+    if !aside_exists(c)? {
+        return Ok(None);
+    }
     let row: Option<(i64, f64, Vec<u8>)> = c
         .query_row(
             &format!(
