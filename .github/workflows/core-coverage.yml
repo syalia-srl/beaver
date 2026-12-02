@@ -277,7 +277,7 @@ jobs:
                 -e "s#${CARGO_TARGET_DIR}#<target>#g" \
                 -e "s#${RUNNER_TEMP}#<temp>#g" \
                 -e $'s/\x1b\\[[0-9;]*[A-Za-z]//g' \
-                -e '/^ *\(Updating\|Downloading\|Downloaded\) /d' \
+                -e '/^ *(Updating|Downloading|Downloaded) /d' \
             | tee "$out"
           awk '/^test result: ok\./ {p+=$4; f+=$6; i+=$8; n++} END {printf "%d suites, %d passed, %d failed, %d ignored\n", n,p,f,i}' \
             "$out" >> "$out"
@@ -361,10 +361,9 @@ jobs:
           set -euo pipefail
           chrome=$(find "$HOME/.cache/ms-playwright" -type f -name chrome | head -1)
           test -n "$chrome"
-          echo "CHROMIUM=$chrome" >> "$GITHUB_ENV"
           wheel=$(find "$RUNNER_TEMP/dist" -name '*.whl' -print -quit)
           test -n "$wheel"
-          echo "PY30_WHEEL=$wheel" >> "$GITHUB_ENV"
+          export CHROMIUM="$chrome" PY30_WHEEL="$wheel"
           set -o pipefail
           bash plans/contract/run_evidence.sh 2>&1 | tee "$RUNNER_TEMP/run_evidence.log"
           tail -1 "$RUNNER_TEMP/run_evidence.log"

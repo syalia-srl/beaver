@@ -30,7 +30,7 @@ sanitize() {
       -e "s#${TARGET}#<target>#g" \
       -e "s#/tmp/beaver-[A-Za-z0-9._-]+#<temp>#g" \
       -e $'s/\x1b\\[[0-9;]*[A-Za-z]//g' \
-      -e '/^ *\(Updating\|Downloading\|Downloaded\) /d'
+      -e '/^ *(Updating|Downloading|Downloaded) /d'
 }
 
 # Append and verify a cargo summary line. The page quotes these numbers, so a
@@ -176,7 +176,8 @@ echo "== 3.0 Python adapter suite and coverage"
     --cov=beaver_spike --cov-report=term ) 2>&1 | sanitize | tee "$EVID/pytest30.txt"
 
 echo "== 3.0 automatic mutation-event suites"
-( cd "$ROOT/spike/dict" && "$PY30" -m pytest -q -o asyncio_mode=auto \
+( cd "$ROOT/spike/dict" && REFERENCE_PYTHON="$PY30" "$PY30" -m pytest -q \
+    -o asyncio_mode=auto \
     tests/test_auto_events.py tests/test_auto_events_typed.py \
     tests/test_auto_events_differential.py ) \
   2>&1 | sanitize | tee "$EVID/pytest30_auto_events.txt"
