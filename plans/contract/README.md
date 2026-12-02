@@ -27,6 +27,7 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 | `probe_auto_events.py` | The 72-case automatic mutation-event oracle. Runs each public mutation and each of the six `load()` imports against installed 2.5 or the 3.0 wheel on a fresh file, opens the manager's bus, and records the event rows in order with the envelope id and timestamp checked for shape. `spike/dict/tests/test_auto_events_differential.py` runs both and asserts exact parity. |
 | `spike/dict/tests/test_auto_events.py` | Wheel-boundary fault injection: an event-only trigger failure commits the mutation without the row, a partial multi-event sequence keeps the events that wrote, an explicit emit error propagates, a `RAISE(ROLLBACK)` fault is not reported as success, and an explicit transaction commits or rolls back the pair. |
 | `spike/dict/tests/test_auto_events_typed.py` | The #85 handoff: a typed manager's automatic event carries raw metadata on the untyped manager bus, while `db.events(name, model=...)` keeps typed validation. |
+| `spike/dict/tests/test_python_migrate_faults.py` | The installed-wheel migration fault lane: a forced directory-sync failure asserts `PublishedNotDurable` and its complete destination; cancellation at every batch boundary and repeated cancellation capture the event-loop exception handler and fail on any unobserved Future exception, proving no destination before publish and the completed report after it. |
 | `spike/dict/benchmarks/auto_events_cold_compare.py` | Alternates parent and head wheels over three cold-path 256 KiB runs, hashes both wheels, the fixed payload and every JSONL output, and records per-case medians. |
 | `spike/dict/benchmarks/list_migration_cost.py` | Builds one synthetic 1.x archive per size and runs the parent and head release wheels in separate interpreters. Records wall time, peak RSS, destination bytes, copied key bytes and longest key, the ordered-value digest and the unchanged source hash. |
 | `mutation_test.py` | Copies the tree, proves the clean page check passes, then deletes `AsyncBeaverBase.on`, adds a base method, changes a signature and shifts every `dicts.py` line by one. Each must fail. The working tree is never edited. |
@@ -36,7 +37,7 @@ The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` includes the graph, lock, channel and events modules.
 The current native plus Node WASM union pin is **9,925/9,925 lines and
 1,498/1,498 branches over 33 modules**, measured on the read-only clients,
-their extended-code journal mapping, legacy sketch reads and automatic-event sources at `106a8f11e7ca155d4133f28d4c4a7e9c8181787e`
+their extended-code journal mapping, legacy sketch reads and automatic-event sources at `ee094b27d37a4e6b23b3186c0fde522d94506709`
 and recorded in `evidence/channel_coverage.txt`. The
 earlier owner-policy measurement at `6a17a4a` recorded 8,312/1,292 in
 `evidence/lock_coverage.txt`; that file is historical and must not be quoted

@@ -58,6 +58,7 @@ test-all: format-check
 .PHONY: contract-check contract-mutation
 contract-check:
 	python3 plans/contract/cargo_summary.py --self-test
+	python3 plans/contract/check_provenance.py --self-test
 	python3 plans/contract/inventory.py --check-html plans/2026-11-30-beaver-3.0-contract-inventory.html
 	python3 plans/contract/build_page.py --check plans/2026-11-30-beaver-3.0-contract-inventory.html
 	python3 plans/contract/mutation_test.py
