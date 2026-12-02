@@ -46,6 +46,16 @@ VIRTUAL_ENV=/tmp/ro-wheel uv pip install --no-cache /tmp/dist/*.whl \
 <h2>Digest rule</h2>
 <p>A passing case compares the whole fixture directory, not only the <code>.db</code>. The Python helper hashes every file name and its bytes with SHA-256; the Rust helper stores every file in a <code>BTreeMap&lt;String, Vec&lt;u8&gt;&gt;</code> and compares it. A new sidecar, a changed page count or a changed WAL frame fails the comparison even when the logical rows are unchanged.</p>
 
+<h2>Recorded runs</h2>
+<table>
+<tr><th>Lane</th><th>Run</th><th>Head</th><th>Result</th></tr>
+<tr><td>Rust release suites</td><td><code>46808602879</code></td><td><code>2864446</code></td><td>library suite contains 4 read-only unit cases; <code>tests/readonly.rs</code> 4/4 passed; the rest of the library and integration suites passed</td></tr>
+<tr><td>Installed wheel</td><td><code>46809132296</code></td><td><code>2864446</code></td><td><code>beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl</code>, SHA-256 <code>f2df2e81ebeaee1108535e1f4f20874c448140d21d1d9c03a64f712cea72483c</code>; Python wheel suite 201 passed, full wheel suite 203 passed</td></tr>
+<tr><td>Installed 2.5 reference</td><td><code>46809136629</code></td><td><code>2864446</code></td><td>7 suites, 14 passed, 0 failed, 0 ignored</td></tr>
+<tr><td>PR CI / Run Tests</td><td><code>46808596504</code> / <code>46808596419</code></td><td><code>2864446</code></td><td>both green</td></tr>
+</table>
+<p>The wheel lane installs <code>beaver-db==2.5.0</code> beside the wheel, so <code>tests/test_python_readonly.py</code> exercises the existing-2.5-file case against the released package. The test file matches the wheel lane's <code>tests/test_python_*.py</code> and <code>tests/test_*.py</code> globs; the full wheel count above includes its five cases. The Rust lane runs the library unit module and the external <code>tests/readonly.rs</code> crate.</p>
+
 <h2>Limitations</h2>
 <ul>
 <li>The browser/JS client has no read-only open in this slice.</li>
