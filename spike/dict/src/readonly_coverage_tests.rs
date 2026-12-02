@@ -1,5 +1,6 @@
 use super::{
-    Database, Error, open_failure, open_snapshot, read_only_failure, sidecar, uri_path,
+    Database, Error, LEGACY_25_TABLES, open_failure, open_snapshot, read_only_failure, sidecar,
+    uri_path,
 };
 use crate::sketch_format::{HEADER_BYTES, Shape};
 use crate::{Sketch, SketchOptions};
@@ -318,6 +319,11 @@ fn a_denied_legacy_table_count_is_an_error() {
 #[test]
 fn a_denied_upgraded_table_count_is_an_error() {
     let mut connection = Connection::open_in_memory().unwrap();
+    for table in LEGACY_25_TABLES {
+        connection
+            .execute_batch(&format!("CREATE TABLE {table}(x)"))
+            .unwrap();
+    }
     let selects = Arc::new(AtomicUsize::new(0));
     let seen = selects.clone();
     connection
