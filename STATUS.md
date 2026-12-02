@@ -42,10 +42,14 @@ still refuses a hot journal or non-empty WAL. The destination is written to a
 staging file in the destination directory, fsynced, chmodded to the caller's
 umask, linked into place with no-clobber, and the parent directory is fsynced.
 A cooperative cancellation token is checked at each batch and immediately
-before the link; the GIL is released for the whole native call. The report, dry
-run, refusals and table mapping match `beaver.migrate`, including the exact
-`format_report` text; `beaver_spike.migrate` exposes the 2.5 names over the Rust
-functions. The archived-sketch reader truncates a legacy estimate exactly as
+before the link; the GIL is released for the whole native call. The async
+binding claims its worker Future atomically, observes the executor Future and
+drains repeated cancellation to exactly one outcome, so no Future exception or
+`InvalidStateError` is left unobserved. A published file whose directory sync
+fails raises `PublishedNotDurable`, an `OSError` subclass naming the complete
+destination and the recovery rule. The report, dry run, refusals and table
+mapping match `beaver.migrate`, including the exact `format_report` text;
+`beaver_spike.migrate` exposes the 2.5 names over the Rust functions. The archived-sketch reader truncates a legacy estimate exactly as
 2.5 did (999 for the 1,000-member fixture) while a native 3.0 sketch keeps
 rounding (1,000). Guide:
 [`spike/dict/LEGACY-MIGRATION.html`](spike/dict/LEGACY-MIGRATION.html).
