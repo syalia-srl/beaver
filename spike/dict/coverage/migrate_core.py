@@ -43,7 +43,6 @@ def main() -> int:
         args.llvm_cov,
         "export",
         "-num-threads=1",
-        "-format=json",
         "-skip-functions",
         first,
         f"-instr-profile={profile}",
