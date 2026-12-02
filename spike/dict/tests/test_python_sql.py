@@ -1,0 +1,342 @@
+"""Bounded raw SQL through the installed 3.0 wheel (issue #98)."""
+
+import asyncio
+import contextlib
+import hashlib
+import os
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from beaver_spike import (
+    AsyncBeaverConnection,
+    AsyncBeaverCursor,
+    AsyncBeaverDB,
+    BeaverReadOnlyError,
+    Row,
+    SessionClosedError,
+)
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@contextlib.contextmanager
+def sealed(path: Path):
+    os.chmod(path, 0o444)
+    os.chmod(path.parent, 0o555)
+    try:
+        yield
+    finally:
+        os.chmod(path.parent, 0o755)
+        os.chmod(path, 0o644)
+
+
+@pytest.mark.asyncio
+async def test_connection_round_trips_values_and_cursor_lifecycle(tmp_path):
+    async with AsyncBeaverDB(str(tmp_path / "app.db")) as db:
+        connection = db.connection
+        assert isinstance(connection, AsyncBeaverConnection)
+        assert connection is db.connection
+        assert db.dict("managed").connection is connection
+
+        await connection.executescript(
+            """
+            CREATE TABLE app(
+                id INTEGER PRIMARY KEY,
+                label TEXT,
+                amount REAL,
+                note TEXT,
+                data BLOB
+            );
+            """
+        )
+        cursor = await connection.execute(
+            "INSERT INTO app(label, amount, note, data) VALUES (?, ?, ?, ?)",
+            ("one", 1.5, None, b"\x00\x01\xff"),
+        )
+        assert isinstance(cursor, AsyncBeaverCursor)
+        assert cursor.rowcount == 1
+        assert cursor.lastrowid == 1
+        assert cursor.description is None
+
+        cursor = await connection.execute(
+            "SELECT id, label, amount, note, data FROM app"
+        )
+        async with cursor:
+            row = await cursor.fetchone()
+            assert isinstance(row, Row)
+            assert row[0] == 1
+            assert row["label"] == "one"
+            assert row[2] == 1.5
+            assert row[3] is None
+            assert row["data"] == b"\x00\x01\xff"
+            assert cursor.description[0][0] == "id"
+            assert await cursor.fetchone() is None
+        with pytest.raises(sqlite3.ProgrammingError):
+            await cursor.fetchone()
+
+        # A callable row factory gets the cursor and the tuple.
+        connection.row_factory = lambda current, values: {
+            column[0]: value for column, value in zip(current.description, values)
+        }
+        cursor = await connection.execute("SELECT id, label, data FROM app")
+        async with cursor:
+            assert await cursor.fetchone() == {
+                "id": 1,
+                "label": "one",
+                "data": b"\x00\x01\xff",
+            }
+
+        connection.row_factory = None
+        cursor = await connection.execute("SELECT id, label, data FROM app")
+        assert await cursor.fetchone() == (1, "one", b"\x00\x01\xff")
+
+        connection.row_factory = sqlite3.Row
+        await connection.executemany(
+            "INSERT INTO app(label, amount, note, data) VALUES (:label, :amount, :note, :data)",
+            [
+                {"label": "two", "amount": 2, "note": "n", "data": b""},
+                {"label": "three", "amount": 3, "note": None, "data": b"x"},
+            ],
+        )
+        cursor = await connection.execute("SELECT label, amount FROM app ORDER BY id")
+        assert await cursor.fetchmany(1) == [Row(("label", "amount"), ("one", 1.5))]
+        assert [row["label"] for row in await cursor.fetchall()] == ["two", "three"]
+
+        rows = [
+            row
+            async for row in await connection.execute(
+                "SELECT label FROM app ORDER BY id"
+            )
+        ]
+        assert [row["label"] for row in rows] == ["one", "two", "three"]
+
+        await connection.execute(
+            "INSERT INTO app(label, amount, note, data) VALUES (?, ?, ?, ?)",
+            ("four", 4.0, "z", None),
+        )
+        assert (await connection.execute("SELECT count(*) FROM app")).rowcount == -1
+        count = await connection.execute("SELECT count(*) FROM app")
+        assert await count.fetchone() == (4,)
+
+        with pytest.raises(ValueError):
+            await connection.execute("SELECT 1; SELECT 2")
+
+        await connection.commit()
+        await connection.rollback()
+
+        view = db.connection
+        await view.close()
+        with pytest.raises(SessionClosedError):
+            await view.execute("SELECT 1")
+        assert db.connection is not view
+        assert (await db.connection.execute("SELECT count(*) FROM app")).rowcount == -1
+
+
+@pytest.mark.asyncio
+async def test_managed_transaction_nesting_rollback_and_script_commit_avoidance(
+    tmp_path,
+):
+    async with AsyncBeaverDB(str(tmp_path / "app.db")) as db:
+        connection = db.connection
+        await connection.executescript("CREATE TABLE app(value TEXT)")
+
+        with pytest.raises(RuntimeError):
+            async with db.transaction():
+                await connection.execute("INSERT INTO app(value) VALUES (?)", ("one",))
+                await connection.commit()
+        assert (
+            await (await connection.execute("SELECT count(*) FROM app")).fetchone()
+        )[0] == 0
+
+        with pytest.raises(RuntimeError):
+            async with db.transaction():
+                await connection.executescript(
+                    "INSERT INTO app(value) VALUES ('a');"
+                    "INSERT INTO app(value) VALUES ('b');"
+                )
+                raise RuntimeError("rollback both statements")
+        assert (
+            await (await connection.execute("SELECT count(*) FROM app")).fetchone()
+        )[0] == 0
+
+        async with db.transaction():
+            await connection.execute("INSERT INTO app(value) VALUES ('kept')")
+            await db.dict("managed").set("key", {"value": 1})
+        assert (
+            await (await connection.execute("SELECT count(*) FROM app")).fetchone()
+        )[0] == 1
+        assert await db.dict("managed").get("key") == {"value": 1}
+
+        with pytest.raises(RuntimeError):
+            async with db.transaction():
+                await connection.execute("INSERT INTO app(value) VALUES ('outer')")
+                async with db.transaction():
+                    await connection.execute("INSERT INTO app(value) VALUES ('inner')")
+                raise RuntimeError("root rollback")
+        assert (
+            await (await connection.execute("SELECT count(*) FROM app")).fetchone()
+        )[0] == 1
+
+        with pytest.raises(PermissionError):
+            async with db.transaction():
+                await connection.executescript(
+                    "COMMIT; INSERT INTO app(value) VALUES ('x')"
+                )
+
+        with pytest.raises(PermissionError):
+            await connection.execute("BEGIN")
+        with pytest.raises(PermissionError):
+            await connection.execute("ATTACH ':memory:' AS other")
+        with pytest.raises(PermissionError):
+            await connection.execute("PRAGMA journal_mode = DELETE")
+        with pytest.raises(PermissionError):
+            await connection.execute("DELETE FROM __beaver_dicts__")
+        assert (
+            len(await (await connection.execute("PRAGMA table_info(app)")).fetchall())
+            == 1
+        )
+
+
+@pytest.mark.asyncio
+async def test_cancelled_transaction_rolls_back_raw_writes(tmp_path):
+    async with AsyncBeaverDB(str(tmp_path / "app.db")) as db:
+        connection = db.connection
+        await connection.executescript("CREATE TABLE app(value TEXT)")
+        started = asyncio.Event()
+
+        async def run():
+            async with db.transaction():
+                await connection.execute("INSERT INTO app(value) VALUES ('cancel')")
+                started.set()
+                await asyncio.sleep(60)
+
+        task = asyncio.create_task(run())
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        count = await connection.execute("SELECT count(*) FROM app")
+        assert await count.fetchone() == (0,)
+
+
+@pytest.mark.asyncio
+async def test_raw_sql_serializes_with_a_live_transaction(tmp_path):
+    async with AsyncBeaverDB(str(tmp_path / "app.db")) as db:
+        connection = db.connection
+        await connection.executescript("CREATE TABLE app(value TEXT)")
+        async with db.transaction():
+            await connection.execute("INSERT INTO app(value) VALUES ('inside')")
+            other = asyncio.create_task(
+                db.connection.execute("INSERT INTO app(value) VALUES ('after')")
+            )
+            await asyncio.sleep(0.05)
+            assert not other.done()
+        await other
+        count = await connection.execute("SELECT count(*) FROM app")
+        assert await count.fetchone() == (2,)
+
+
+@pytest.mark.asyncio
+async def test_live_writer_read_only_and_sealed_application_tables(tmp_path):
+    path = tmp_path / "app.db"
+    writer = AsyncBeaverDB(str(path))
+    await writer.connect()
+    connection = writer.connection
+    await connection.executescript(
+        "CREATE TABLE app(id INTEGER PRIMARY KEY, value BLOB, note TEXT)"
+    )
+    await connection.execute(
+        "INSERT INTO app(value, note) VALUES (?, ?)", (b"\x01\x02", None)
+    )
+
+    reader = AsyncBeaverDB(str(path), read_only=True)
+    await reader.connect()
+    cursor = await reader.connection.execute("SELECT value, note FROM app")
+    assert await cursor.fetchone() == (b"\x01\x02", None)
+    await connection.execute(
+        "INSERT INTO app(value, note) VALUES (?, ?)", (b"\x03", "later")
+    )
+    cursor = await reader.connection.execute("SELECT count(*) FROM app")
+    assert await cursor.fetchone() == (2,)
+    with pytest.raises(BeaverReadOnlyError):
+        await reader.connection.execute(
+            "INSERT INTO app(value, note) VALUES (?, ?)", (b"\x04", None)
+        )
+    with pytest.raises(BeaverReadOnlyError):
+        await reader.connection.executescript(
+            "INSERT INTO app(value, note) VALUES (NULL, 'script');"
+        )
+    await reader.close()
+
+    # A separate SQLite writer is visible to the raw view, and a raw write is
+    # visible to a separate SQLite reader after autocommit.
+    external = sqlite3.connect(path)
+    external.execute(
+        "INSERT INTO app(value, note) VALUES (?, ?)", (b"\x05", "external")
+    )
+    external.commit()
+    cursor = await connection.execute("SELECT count(*) FROM app")
+    assert await cursor.fetchone() == (3,)
+    await connection.execute(
+        "INSERT INTO app(value, note) VALUES (?, ?)", (b"\x06", "raw")
+    )
+    assert external.execute("SELECT count(*) FROM app").fetchone() == (4,)
+    external.close()
+    await writer.close()
+
+    before = digest(path)
+    with sealed(path):
+        proxy = AsyncBeaverDB(str(path), read_only=True, sealed=True)
+        await proxy.connect()
+        cursor = await proxy.connection.execute("SELECT count(*) FROM app")
+        assert await cursor.fetchone() == (4,)
+        with pytest.raises(BeaverReadOnlyError):
+            await proxy.connection.execute(
+                "INSERT INTO app(value, note) VALUES (?, ?)", (b"\x07", None)
+            )
+        await proxy.close()
+    assert digest(path) == before
+
+
+@pytest.mark.asyncio
+async def test_closing_the_database_closes_old_views_and_cursors(tmp_path):
+    db = AsyncBeaverDB(str(tmp_path / "app.db"))
+    await db.connect()
+    connection = db.connection
+    await connection.executescript("CREATE TABLE app(value INTEGER)")
+    cursor = await connection.execute("SELECT 1")
+    await db.close()
+    with pytest.raises(SessionClosedError):
+        await connection.execute("SELECT 1")
+    with pytest.raises(SessionClosedError):
+        await cursor.fetchone()
+
+    await db.connect()
+    assert (await db.connection.execute("SELECT 1")).rowcount == -1
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_parameter_errors_are_typed(tmp_path):
+    async with AsyncBeaverDB(str(tmp_path / "app.db")) as db:
+        connection = db.connection
+        await connection.executescript("CREATE TABLE app(value TEXT)")
+        with pytest.raises(TypeError):
+            await connection.execute("SELECT ?", object())
+        with pytest.raises(TypeError):
+            await connection.execute("SELECT ?", "not a sequence")
+        with pytest.raises(ValueError):
+            await connection.execute("SELECT ?1, ?2", (1,))
+        with pytest.raises(ValueError):
+            await connection.execute("SELECT :name", {"other": 1})
+        with pytest.raises(TypeError):
+            connection.row_factory = object()
+        cursor = await connection.execute("SELECT 1")
+        assert cursor.arraysize == 1
+        cursor.arraysize = 2
+        assert len(await cursor.fetchmany()) == 1
+        assert await cursor.fetchmany() == []

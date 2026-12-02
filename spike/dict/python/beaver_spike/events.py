@@ -269,6 +269,11 @@ class _EventsMixin:
         return type(self).__name__.replace("AsyncBeaver", "").lower()
 
     @property
+    def connection(self):
+        """The database's bounded raw-SQL view, as 2.5's manager exposed."""
+        return self._db.connection
+
+    @property
     def events(self) -> AsyncBeaverEvents:
         # Lock is the one ported manager whose name is `_lock_name`.
         name = getattr(self, "_name", None)

@@ -24,13 +24,17 @@ use locks::PyLock;
 use logs::PyLog;
 use pyo3::{
     create_exception,
+    conversion::IntoPyObjectExt,
     exceptions::{
         PyFileExistsError, PyFileNotFoundError, PyIndexError, PyKeyError, PyOSError,
-        PyPermissionError,
-        PyRuntimeError, PyTimeoutError, PyValueError,
+        PyOverflowError, PyPermissionError, PyRuntimeError, PyTimeoutError, PyTypeError,
+        PyValueError,
     },
     prelude::*,
-    types::PyBytes,
+    types::{
+        PyBool, PyByteArray, PyBytes, PyFloat, PyInt, PyList as PyListObject, PyMapping,
+        PyMemoryView, PyString, PyTuple,
+    },
 };
 use queues::PyQueue;
 use serde_json::Value;
@@ -55,6 +59,8 @@ fn error(e: Error) -> PyErr {
         Error::Invalid(_) | Error::InvalidTtl | Error::ReservedNamespace(_) | Error::Json(_) => {
             PyValueError::new_err(message)
         }
+        Error::SqlDenied(_) => PyPermissionError::new_err(message),
+        Error::Sql(rusqlite::Error::MultipleStatement) => PyValueError::new_err(message),
         Error::CredentialsRequired
         | Error::IncorrectCredentials
         | Error::SecurityMetadata
@@ -103,6 +109,129 @@ fn data_format(format: &str) -> PyResult<Format> {
     }
 }
 
+
+fn sql_param_to_py<'py>(py: Python<'py>, value: SqlParam) -> PyResult<Bound<'py, PyAny>> {
+    match value {
+        SqlParam::Null => Ok(py.None().into_bound(py)),
+        SqlParam::Integer(value) => value.into_bound_py_any(py),
+        SqlParam::Real(value) => value.into_bound_py_any(py),
+        SqlParam::Text(value) => value.into_bound_py_any(py),
+        SqlParam::Blob(value) => Ok(PyBytes::new(py, &value).into_any()),
+    }
+}
+
+impl<'py> IntoPyObject<'py> for SqlRows {
+    type Target = PyTuple;
+    type Output = Bound<'py, PyTuple>;
+    type Error = PyErr;
+
+    fn into_pyobject(
+        self,
+        py: Python<'py>,
+    ) -> std::result::Result<Self::Output, Self::Error> {
+        let columns = PyListObject::new(py, self.columns)?;
+        let rows = PyListObject::empty(py);
+        for row in self.rows {
+            let values = PyListObject::empty(py);
+            for value in row {
+                values.append(sql_param_to_py(py, value)?)?;
+            }
+            rows.append(values)?;
+        }
+        PyTuple::new(
+            py,
+            [
+                columns.into_any(),
+                rows.into_any(),
+                self.changes.into_bound_py_any(py)?,
+                self.last_insert_rowid.into_bound_py_any(py)?,
+            ],
+        )
+    }
+}
+
+fn sql_param(value: &Bound<'_, PyAny>) -> PyResult<SqlParam> {
+    if value.is_none() {
+        return Ok(SqlParam::Null);
+    }
+    if let Ok(boolean) = value.downcast::<PyBool>() {
+        return Ok(SqlParam::Integer(boolean.is_true() as i64));
+    }
+    if let Ok(integer) = value.downcast::<PyInt>() {
+        return integer
+            .extract::<i64>()
+            .map(SqlParam::Integer)
+            .map_err(|_| PyOverflowError::new_err("SQL integer parameter is out of range"));
+    }
+    if let Ok(real) = value.downcast::<PyFloat>() {
+        return Ok(SqlParam::Real(real.value()));
+    }
+    if let Ok(text) = value.downcast::<PyString>() {
+        return Ok(SqlParam::Text(text.to_str()?.to_owned()));
+    }
+    if let Ok(bytes) = value.downcast::<PyBytes>() {
+        return Ok(SqlParam::Blob(bytes.as_bytes().to_vec()));
+    }
+    if let Ok(bytes) = value.downcast::<PyByteArray>() {
+        return Ok(SqlParam::Blob(bytes.to_vec()));
+    }
+    if value.is_instance_of::<PyMemoryView>() {
+        return value
+            .extract::<Vec<u8>>()
+            .map(SqlParam::Blob)
+            .map_err(|_| PyTypeError::new_err("SQL memoryview parameter is not byte-shaped"));
+    }
+    Err(PyTypeError::new_err(
+        "SQL parameter must be None, bool, int, float, str, bytes, bytearray or memoryview",
+    ))
+}
+
+fn sql_arguments(value: &Bound<'_, PyAny>) -> PyResult<SqlArguments> {
+    if value.is_none() {
+        return Ok(SqlArguments::default());
+    }
+    if let Ok(mapping) = value.downcast::<PyMapping>() {
+        let items = mapping.items()?;
+        let mut named = Vec::with_capacity(items.len());
+        for index in 0..items.len() {
+            let pair = items.get_item(index)?;
+            let key: String = pair.get_item(0)?.extract()?;
+            named.push((key, sql_param(&pair.get_item(1)?)?));
+        }
+        return Ok(SqlArguments {
+            positional: Vec::new(),
+            named,
+        });
+    }
+    if value.is_instance_of::<PyString>()
+        || value.is_instance_of::<PyBytes>()
+        || value.is_instance_of::<PyByteArray>()
+    {
+        return Err(PyTypeError::new_err(
+            "SQL parameters must be a sequence or a mapping",
+        ));
+    }
+    let mut positional = Vec::new();
+    for value in value.try_iter()? {
+        positional.push(sql_param(&value?)?);
+    }
+    Ok(SqlArguments {
+        positional,
+        named: Vec::new(),
+    })
+}
+
+fn sql_many_arguments(value: &Bound<'_, PyAny>) -> PyResult<Vec<SqlArguments>> {
+    if value.is_none() {
+        return Ok(Vec::new());
+    }
+    let mut arguments = Vec::new();
+    for value in value.try_iter()? {
+        arguments.push(sql_arguments(&value?)?);
+    }
+    Ok(arguments)
+}
+
 #[pyclass]
 struct Db(Database);
 
@@ -148,6 +277,65 @@ impl Db {
     /// Whether this handle was opened read-only.
     fn read_only(&self) -> bool {
         self.0.read_only()
+    }
+
+    #[pyo3(signature = (sql, parameters=None))]
+    fn sql_execute<'py>(
+        &self,
+        py: Python<'py>,
+        sql: String,
+        parameters: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let arguments = match parameters {
+            Some(parameters) => sql_arguments(parameters)?,
+            None => SqlArguments::default(),
+        };
+        let database = self.0.clone();
+        future_into_py(
+            py,
+            async move {
+                database
+                    .sql_execute(&sql, arguments)
+                    .await
+                    .map_err(error)
+            },
+        )
+    }
+
+    fn sql_executemany<'py>(
+        &self,
+        py: Python<'py>,
+        sql: String,
+        parameters: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let arguments = sql_many_arguments(parameters)?;
+        let database = self.0.clone();
+        future_into_py(
+            py,
+            async move {
+                database
+                    .sql_executemany(&sql, arguments)
+                    .await
+                    .map_err(error)
+            },
+        )
+    }
+
+    fn sql_executescript<'py>(
+        &self,
+        py: Python<'py>,
+        script: String,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let database = self.0.clone();
+        future_into_py(
+            py,
+            async move {
+                database
+                    .sql_executescript(&script)
+                    .await
+                    .map_err(error)
+            },
+        )
     }
 
     /// The SQLite synchronous level: 1 for NORMAL, 2 for FULL.
@@ -312,6 +500,50 @@ impl Tx {
     /// accessing `manager.events` did in 2.5. Idempotent and cheap.
     fn mark_events(&self, topic: &str) -> PyResult<()> {
         self.0.events(topic).map(|_| ()).map_err(error)
+    }
+
+    #[pyo3(signature = (sql, parameters=None))]
+    fn sql_execute<'py>(
+        &self,
+        py: Python<'py>,
+        sql: String,
+        parameters: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let arguments = match parameters {
+            Some(parameters) => sql_arguments(parameters)?,
+            None => SqlArguments::default(),
+        };
+        let tx = self.0.clone();
+        future_into_py(
+            py,
+            async move { tx.sql_execute(&sql, arguments).await.map_err(error) },
+        )
+    }
+
+    fn sql_executemany<'py>(
+        &self,
+        py: Python<'py>,
+        sql: String,
+        parameters: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let arguments = sql_many_arguments(parameters)?;
+        let tx = self.0.clone();
+        future_into_py(
+            py,
+            async move { tx.sql_executemany(&sql, arguments).await.map_err(error) },
+        )
+    }
+
+    fn sql_executescript<'py>(
+        &self,
+        py: Python<'py>,
+        script: String,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let tx = self.0.clone();
+        future_into_py(
+            py,
+            async move { tx.sql_executescript(&script).await.map_err(error) },
+        )
     }
 
     fn graph(&self, name: &str) -> PyResult<PyGraph> {

@@ -34,6 +34,7 @@ from .lists import AsyncBeaverList, AsyncListBatch
 from .logs import AsyncBeaverLog, AsyncLogBatch, FieldIndex, LogEntry, QueryPlan
 from .queries import Filter, Query, q
 from .queues import AsyncBeaverQueue, QueueItem
+from .sql import AsyncBeaverConnection, AsyncBeaverCursor, Row
 
 from ._native import (
     BeaverIncompatibleSchemaError,
@@ -47,6 +48,8 @@ from ._native import (
 
 __all__ = [
     "AsyncBeaverDB",
+    "AsyncBeaverConnection",
+    "AsyncBeaverCursor",
     "AsyncBeaverDict",
     "AsyncBeaverList",
     "AsyncBeaverLog",
@@ -81,6 +84,7 @@ __all__ = [
     "Query",
     "QueryPlan",
     "QueueItem",
+    "Row",
     "SessionClosedError",
     "SnapshotConflictError",
     "TransactionTimeoutError",
@@ -122,6 +126,7 @@ class AsyncBeaverDB:
         self._channel_subscriptions = set()
         self._event_buses: dict[tuple[str, object], AsyncBeaverEvents] = {}
         self._orphan_rollbacks = set()
+        self._connection_view: AsyncBeaverConnection | None = None
 
     async def connect(self):
         async with self._lifecycle:
@@ -148,6 +153,9 @@ class AsyncBeaverDB:
                 subscription.close()
             self._channel_subscriptions.clear()
             self._handles.clear()
+            if self._connection_view is not None:
+                self._connection_view._closed = True
+                self._connection_view = None
             self._db = None
             self._generation += 1
             if self._orphan_rollbacks:
@@ -165,6 +173,21 @@ class AsyncBeaverDB:
     def read_only(self) -> bool:
         """Whether the file was opened for reading only."""
         return self._read_only
+
+    @property
+    def connection(self) -> AsyncBeaverConnection:
+        """A bounded raw-SQL view on this database's one connection.
+
+        It is not a second handle: statements wait on the same connection lease
+        as every manager, and inside ``async with db.transaction()`` they join
+        that session. Closing the view does not close the database.
+        """
+        self._connected()
+        view = self._connection_view
+        if view is None or view._closed or view._generation != self._generation:
+            view = AsyncBeaverConnection(self)
+            self._connection_view = view
+        return view
 
     async def __aenter__(self):
         return await self.connect()
