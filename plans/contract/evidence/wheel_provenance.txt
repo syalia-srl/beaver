@@ -1,10 +1,6 @@
-channel benchmark wheel provenance
-verified source: <worktree> at 5145a77 (git rev-parse HEAD matched origin/feat/3.0-channels-core)
-benchmark wheel: <wheel-final>/beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
-benchmark wheel sha256: bc1e24fbc2d708c3549979fc3a9c37b450e94e76961c486f15f011a00dc20934
-fresh build wheel: <wheel-verify>/beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
-fresh build wheel sha256: 00883f3ced2d18175d4d152a9d341f86631bd639c2a5a5315589d327eb68fd51
-payload members compared (all but RECORD and SBOM): 16
-payload members byte-identical: 16/16
-native extension sha256: 29f825caa1d5c0278d7b7fc45e15e04ab5e00d4e50a910dd38833a41789b3de6
-limitation: the whole-wheel sha256 is not reproducible because RECORD and the SBOM differ; every executable and Python payload member is byte-identical.
+head=106a8f11e7ca155d4133f28d4c4a7e9c8181787e
+wheel=beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
+sha256=2239337bafece808c024ea034509d7853096005cb6bdbf08cd0c8010192a2af2
+run=46927428667
+job=wheel
+built_at=2026-12-02T16:41:29Z

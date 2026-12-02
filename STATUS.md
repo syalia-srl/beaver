@@ -29,6 +29,37 @@ Python and in the browser. Of the 2.5 consumer surface (#36), dict, list,
 queue, log and sketch are exposed; blob, docs, vectors and graph are the next four.
 `dump`/`load` stay out of scope for vectors and sketches, as they were in 2.5.
 
+### 1.x archives — native copy migration
+
+`spike/dict/src/migrate.rs` writes a genuine 2.5 copy of a 1.x archive without
+the 2.5 Python engine. The source is resolved to one canonical path and read
+through one SQLite read-only transaction for both the plan and the copy, so a
+live WAL is a coherent snapshot and no `VACUUM INTO` image is written to a
+system temporary directory. Sealed media is never inferred from permissions,
+symlink location or sidecar sizes: the generic call refuses with recovery
+instructions, and `immutable=True` is an explicit writer-free contract that
+still refuses a hot journal or non-empty WAL. The destination is written to a
+staging file in the destination directory, fsynced, chmodded to the caller's
+umask, linked into place with no-clobber, and the parent directory is fsynced.
+A cooperative cancellation token is checked at each batch and immediately
+before the link; the GIL is released for the whole native call. The report, dry
+run, refusals and table mapping match `beaver.migrate`, including the exact
+`format_report` text; `beaver_spike.migrate` exposes the 2.5 names over the Rust
+functions. The archived-sketch reader truncates a legacy estimate exactly as
+2.5 did (999 for the 1,000-member fixture) while a native 3.0 sketch keeps
+rounding (1,000). Guide:
+[`spike/dict/LEGACY-MIGRATION.html`](spike/dict/LEGACY-MIGRATION.html).
+
+The native-only migrator is measured separately from the shared-core union by
+`coverage/migrate_core.py`, with a line and branch pin: **784/810 executable
+lines and 106/128 branches**. It is not in the native+WASM union because the
+module is compiled only for non-WASM targets. The coverage lane also proves the
+migration pin can fail, alongside the shared pin, lane-set and source-digest
+negative controls. The opt-in fault/provenance lane runs the installed wheel
+through a crashed writer's hot journal, a symlinked live WAL, a descriptor held
+across `chmod`, a constrained `TMPDIR`, cancellation on both sides of the
+publish boundary, SIGKILL, destination aliases and source digests.
+
 ### Sketches — ✅ six slices, on `main`
 
 One 64-byte header and one fixed-size blob per sketch in the same SQLite
@@ -70,21 +101,36 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 | blob at 1M/1% | 1,214,581 B | 1,214,581 B |
 | a million addends end to end | 2.2 s, 100 commits | ≤ 5 s |
 
-Tests: `cargo test --lib` **449 pass, 1 ignored**; the release wheel suite **207
+Tests: `cargo test --lib` **482 pass, 1 ignored**; the release wheel suite **221
 pass**, twelve of them sketch tests, seven graph tests, twenty-two lock tests
-and fifteen channel tests. `cargo test --tests` reports **690 passed, 0 failed, 26 ignored**
-(76 suites, child workers included), and the installed 2.5 reference lane
-**7 suites, 14 passed**, including the seven event exchanges. The shared-core coverage
+and fifteen channel tests (223 in the full `tests/test_*.py` run). `cargo test --tests` reports **669 passed, 0 failed, 26 ignored**
+(22 suites, child workers included: 1 library suite and 21 integration suites,
+so the library's 482 tests are not counted twice), and the installed 2.5
+reference lane **7 suites, 14 passed**, including the seven event exchanges.
+The installed wheel lane built `beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl`
+with SHA-256 `2239337bafece808c024ea034509d7853096005cb6bdbf08cd0c8010192a2af2`;
+the fault lane built a separate wheel with SHA-256
+`b3b12e670243665dda8218e9290a8f936f548b2b6b63814c6148fb8118783174`. The
+whole-wheel hashes differ because RECORD and the SBOM vary per build; all 18 code
+payload members are byte-identical, recorded in
+`plans/contract/evidence/wheel_payload_comparison.txt`. At `e783810` the same
+pair was `6fcdd25ff45dd58dd16a0b8eaad3df3062e9f7e7931b56633fde3ef783ee4263`
+(installed) and
+`b83bd416ae50e68b87c7ecfc10c6a8cc8efac52220fec8efa5b19b532b56606f` (fault);
+both runs compare 18/18 payload members and neither calls the whole-wheel
+hashes equal. The shared-core coverage
 gate includes the four sketch modules, the two graph modules, the two lock
 modules, the two channel modules and `events.rs`. Native covers `graph.rs`
 **202/202 lines and 20/20 branches**
 and `graph_schema.rs` **53/53 lines and 12/12 branches**. The lock slice adds
 `lock.rs` **303/303 lines and 40/40 branches** and `lock_schema.rs` **54/54
 lines and 12/12 branches**, on both lanes: the WASM probe creates, excludes and
-releases a lock. The native plus Node WASM union pin is **9,923/9,923 lines and
-1,496/1,496 branches** in `coverage/log_core.sh` and `coverage/README.md`,
+releases a lock. The native plus Node WASM union pin is **9,925/9,925 lines and
+1,498/1,498 branches** in `coverage/log_core.sh` and `coverage/README.md`,
 measured on the read-only clients, their extended-code journal mapping, legacy sketch
-reads and automatic-event, load, vector and lifecycle sources at `4db8c73` on 2026-12-02.
+reads and automatic-event, load, vector and lifecycle sources at `106a8f11e7ca155d4133f28d4c4a7e9c8181787e` on
+2026-12-02 (coverage run 46927428667, job coverage; the generated
+`evidence/channel_coverage.txt` carries the run, job and source digests).
 The channel slice adds
 `channel.rs` **304/304 lines and 30/30 branches** and `channel_schema.rs`
 **59/59 lines and 12/12 branches**, on both lanes: the WASM probe publishes,

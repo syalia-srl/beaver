@@ -428,6 +428,26 @@ fn the_legacy_shape_rebuilds_the_two_five_columns() {
 }
 
 #[test]
+fn a_legacy_payload_truncates_while_a_native_sketch_rounds() {
+    // The same register state under both headers: 970 non-empty registers
+    // leave 15,414 zeros, which puts linear counting at about 999.6.
+    let mut registers = vec![0u8; 1 << 14];
+    for slot in registers.iter_mut().take(970) {
+        *slot = 1;
+    }
+    let native_shape = Shape::new(0, None, Some(0.01), ENCODING_RAW).unwrap();
+    let native =
+        Sketch::from_bytes(&native_shape.encode(&registers, &[]).unwrap()).unwrap();
+    assert_eq!(native.count().unwrap(), 1000);
+
+    let legacy_shape = Shape::legacy(1_000, 0.01).unwrap();
+    let mut legacy_payload = vec![0u8; legacy_shape.payload_bytes() as usize];
+    legacy_payload[..registers.len()].copy_from_slice(&registers);
+    let legacy = Sketch::from_legacy(1_000, 0.01, &legacy_payload).unwrap();
+    assert_eq!(legacy.count().unwrap(), 999);
+}
+
+#[test]
 fn the_legacy_shape_refuses_columns_two_five_could_not_write() {
     for error_rate in [0.0f32, -0.1, 1.0, f32::NAN] {
         let error = Shape::legacy(1_000, error_rate).unwrap_err().to_string();

@@ -17,12 +17,15 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import html
 import json
 import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import cargo_summary
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = Path(__file__).resolve().parent
@@ -98,9 +101,9 @@ EXPECTED_PLANNED = 257
 # The page's current status claims are read from the committed evidence, then
 # asserted here, so a stale number in prose cannot pass as a measured result.
 EVIDENCE = CONTRACT / "evidence"
-EXPECTED_CARGO_LIB = {"suites": 1, "passed": 449, "failed": 0, "ignored": 1}
-EXPECTED_CARGO_TESTS = {"suites": 76, "passed": 690, "failed": 0, "ignored": 26}
-EXPECTED_SHARED = {"lines": 9923, "branches": 1496, "modules": 33}
+EXPECTED_CARGO_LIB = {"suites": 1, "passed": 482, "failed": 0, "ignored": 1}
+EXPECTED_CARGO_TESTS = {"suites": 22, "passed": 669, "failed": 0, "ignored": 26}
+EXPECTED_SHARED = {"lines": 9925, "branches": 1498, "modules": 33}
 
 # Decisions C14 and C2 partition the 52 undecorated 2.5 operations. The page
 # prints these totals in prose, so they are derived and checked here too.
@@ -1418,17 +1421,122 @@ def _published_mismatches(published: dict, want: dict) -> list[str]:
     ][:10]
 
 
-def _cargo_summary(name: str) -> dict[str, int]:
+def _totals(values: dict[str, int]) -> cargo_summary.Totals:
+    return cargo_summary.Totals(
+        values["suites"], values["passed"], values["failed"], values["ignored"]
+    )
+
+
+def _cargo_summary(
+    name: str, expected: dict[str, int], *, tests_scope: bool = False
+) -> dict[str, int]:
+    """Validate a lane against its result lines, not only its final summary."""
     path = EVIDENCE / name
-    line = path.read_text().strip().splitlines()[-1]
-    match = re.fullmatch(
-        r"(\d+) suites, (\d+) passed, (\d+) failed, (\d+) ignored", line
-    )
-    if not match:
-        raise SystemExit(f"{path} has no cargo summary line: {line!r}")
-    return dict(
-        zip(("suites", "passed", "failed", "ignored"), map(int, match.groups()))
-    )
+    library = None
+    if tests_scope:
+        library = _totals(EXPECTED_CARGO_LIB)
+    try:
+        cargo_summary.validate(
+            path.read_text(),
+            _totals(expected),
+            tests_scope=tests_scope,
+            library=library,
+        )
+    except cargo_summary.EvidenceError as error:
+        raise SystemExit(f"{path}: {error}") from error
+    return dict(expected)
+
+
+def _shared_evidence(text: str) -> dict:
+    """Validate the coverage evidence against the measured sources and sums."""
+    fields: dict[str, str] = {}
+    sources: dict[str, str] = {}
+    modules: dict[str, tuple[int, int, int, int]] = {}
+    for line in text.splitlines():
+        if line.startswith("source-sha256: "):
+            _, name, digest = line.split()
+            sources[name] = digest
+            continue
+        match = re.match(
+            r"^([A-Za-z0-9_.]+\.rs): combined (\d+)/(\d+) lines, "
+            r"(\d+)/(\d+) branches$",
+            line,
+        )
+        if match:
+            modules[match.group(1)] = tuple(
+                int(match.group(index)) for index in range(2, 6)
+            )
+            continue
+        if ": " in line:
+            key, value = line.split(": ", 1)
+            fields.setdefault(key, value)
+    required = ("head", "run", "job", "run_url", "modules", "pin")
+    missing = [key for key in required if key not in fields]
+    if missing:
+        raise SystemExit(f"channel_coverage.txt is missing {missing}")
+    if not re.fullmatch(r"[0-9a-f]{40}", fields["head"]):
+        raise SystemExit("channel_coverage.txt head is not a 40-hex commit")
+    if not fields["run"].isdigit():
+        raise SystemExit("channel_coverage.txt run is not a numeric id")
+    if not fields["job"].strip():
+        raise SystemExit("channel_coverage.txt has no job name")
+    run_url = f"/actions/runs/{fields['run']}"
+    if run_url not in fields["run_url"]:
+        raise SystemExit("channel_coverage.txt run URL disagrees with the id")
+    if "job_url" in fields and run_url not in fields["job_url"]:
+        raise SystemExit("channel_coverage.txt job URL disagrees with the run")
+    pin = re.search(r"^pin: (\d+)/(\d+) lines, (\d+)/(\d+) branches$", text, re.M)
+    if not pin:
+        raise SystemExit("channel_coverage.txt has no pin")
+    line_hit, line_total, branch_hit, branch_total = map(int, pin.groups())
+    if line_hit != line_total or branch_hit != branch_total:
+        raise SystemExit("channel_coverage.txt pin is not 100%")
+    if int(fields["modules"]) != len(sources):
+        raise SystemExit(
+            "channel_coverage.txt module count and source digest count disagree"
+        )
+    if set(modules) != set(sources):
+        raise SystemExit("channel_coverage.txt modules and source digests disagree")
+    summed_lines = sum(item[1] for item in modules.values())
+    summed_hits = sum(item[0] for item in modules.values())
+    summed_branch_total = sum(item[3] for item in modules.values())
+    summed_branch_hits = sum(item[2] for item in modules.values())
+    if (summed_hits, summed_lines) != (line_hit, line_total):
+        raise SystemExit("channel_coverage.txt per-module lines do not sum to the pin")
+    if (summed_branch_hits, summed_branch_total) != (branch_hit, branch_total):
+        raise SystemExit(
+            "channel_coverage.txt per-module branches do not sum to the pin"
+        )
+    if "result: PASS" not in text or "combined misses: none" not in text:
+        raise SystemExit("channel_coverage.txt does not report a clean union")
+    crate = ROOT / "spike/dict/src"
+    coverage_module = ROOT / "spike/dict/coverage/whole_core.py"
+    if crate.is_dir() and coverage_module.is_file():
+        sys.path.insert(0, str(coverage_module.parent))
+        import whole_core  # noqa: PLC0415
+
+        if set(sources) != set(whole_core.ALL_SOURCES):
+            raise SystemExit(
+                "channel_coverage.txt source set is not the shared-core set"
+            )
+        for name, digest in sources.items():
+            path = crate / name
+            if not path.is_file():
+                raise SystemExit(f"channel_coverage.txt names a missing source {name}")
+            actual = hashlib.sha256(path.read_bytes()).hexdigest()
+            if actual != digest:
+                raise SystemExit(
+                    f"channel_coverage.txt digest for {name} does not match the tree"
+                )
+    return {
+        "lines": line_hit,
+        "branches": branch_hit,
+        "modules": int(fields["modules"]),
+        "head": fields["head"],
+        "run": fields["run"],
+        "job": fields["job"],
+        "run_url": fields["run_url"],
+    }
 
 
 def measured_evidence() -> dict:
@@ -1438,28 +1546,23 @@ def measured_evidence() -> dict:
     page and the check both use this function, so prose cannot drift from the
     files under ``plans/contract/evidence``.
     """
-    lib = _cargo_summary("cargo_lib.txt")
-    tests = _cargo_summary("cargo_tests.txt")
+    lib = _cargo_summary("cargo_lib.txt", EXPECTED_CARGO_LIB)
+    tests = _cargo_summary("cargo_tests.txt", EXPECTED_CARGO_TESTS, tests_scope=True)
+    tests["library_suites"] = lib["suites"]
+    tests["integration_suites"] = tests["suites"] - lib["suites"]
     if lib != EXPECTED_CARGO_LIB:
         raise SystemExit(f"cargo_lib.txt is {lib}, expected {EXPECTED_CARGO_LIB}")
-    if tests != EXPECTED_CARGO_TESTS:
-        raise SystemExit(f"cargo_tests.txt is {tests}, expected {EXPECTED_CARGO_TESTS}")
-    coverage = (EVIDENCE / "channel_coverage.txt").read_text()
-    pin = re.search(r"^pin: (\d+)/(\d+) lines, (\d+)/(\d+) branches$", coverage, re.M)
-    modules = re.search(r"^modules: (\d+)$", coverage, re.M)
-    if not pin or not modules:
-        raise SystemExit("channel_coverage.txt has no pin or module count")
-    shared = {
-        "lines": int(pin.group(1)),
-        "branches": int(pin.group(3)),
-        "modules": int(modules.group(1)),
+    measured_tests = {
+        key: tests[key] for key in ("suites", "passed", "failed", "ignored")
     }
-    if shared != EXPECTED_SHARED:
+    if measured_tests != EXPECTED_CARGO_TESTS:
         raise SystemExit(
-            f"channel_coverage.txt is {shared}, expected {EXPECTED_SHARED}"
+            f"cargo_tests.txt is {measured_tests}, expected {EXPECTED_CARGO_TESTS}"
         )
-    if int(pin.group(1)) != int(pin.group(2)) or int(pin.group(3)) != int(pin.group(4)):
-        raise SystemExit("channel_coverage.txt pin is not 100%")
+    shared = _shared_evidence((EVIDENCE / "channel_coverage.txt").read_text())
+    pin = {key: shared[key] for key in ("lines", "branches", "modules")}
+    if pin != EXPECTED_SHARED:
+        raise SystemExit(f"channel_coverage.txt is {pin}, expected {EXPECTED_SHARED}")
     return {"cargo_lib": lib, "cargo_tests": tests, "shared": shared}
 
 
@@ -1622,7 +1725,8 @@ def check_html(data: dict, page: str) -> list[str]:
     shared = evidence["shared"]
     lib_text = f"{lib['passed']} passed, {lib['ignored']} ignored"
     tests_text = (
-        f"{tests['suites']} suites, {tests['passed']} passed, "
+        f"{tests['suites']} suites ({tests['library_suites']} library + "
+        f"{tests['integration_suites']} integration), {tests['passed']} passed, "
         f"{tests['ignored']} ignored"
     )
     for evidence_id, expected_text in (

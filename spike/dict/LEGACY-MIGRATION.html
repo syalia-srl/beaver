@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beaver 1.x copy migration</title>
+<style>
+  :root { --bg:#111310; --surface:#181b17; --raised:#20241e; --rule:#33382f;
+          --ink:#d8dccf; --strong:#f3f5ec; --muted:#9da394; --accent:#b7c48a;
+          --ok:#9db07e; --err:#d08a7a; --mono:ui-monospace,SFMono-Regular,Menlo,monospace; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 system-ui,sans-serif }
+  main { max-width:920px; margin:0 auto; padding:40px 20px 72px }
+  h1,h2,h3 { color:var(--strong); line-height:1.2; margin:2em 0 .5em }
+  h1 { font-size:2rem; margin-top:0 }
+  h2 { font-size:1.3rem; border-bottom:1px solid var(--rule); padding-bottom:.25em }
+  p,li { max-width:76ch }
+  a { color:var(--accent) }
+  code,pre { font-family:var(--mono) }
+  code { background:var(--raised); border:1px solid var(--rule); border-radius:4px; padding:0 4px; font-size:.9em }
+  pre { background:var(--surface); border:1px solid var(--rule); border-radius:8px; padding:14px; overflow:auto }
+  pre code { background:none; border:0; padding:0 }
+  table { border-collapse:collapse; width:100%; background:var(--surface); border:1px solid var(--rule); border-radius:8px }
+  th,td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--rule); vertical-align:top }
+  th { color:var(--strong); font-size:.85rem; text-transform:uppercase; letter-spacing:.04em }
+  .note { border-left:3px solid var(--accent); background:var(--surface); padding:10px 14px; margin:18px 0 }
+  .warn { border-left-color:var(--err) }
+  .tag { font-family:var(--mono); font-size:.75rem; border:1px solid var(--rule); border-radius:999px; padding:1px 7px; color:var(--muted) }
+</style>
+</head>
+<body>
+<main>
+<h1>Beaver 1.x copy migration</h1>
+<p class="tag">native Rust · 2.5-compatible output · read-only source</p>
+
+<p><code>beaver_dict::migrate_database</code> copies a beaver 1.x archive into a
+new database with the released 2.5 schema. It is the native counterpart of
+<code>beaver.migrate.migrate_database</code>: the same table mapping, the same
+refusals, and the same report. The source is never written.</p>
+
+<h2>Use it</h2>
+<pre><code>use beaver_dict::{migrate_database, plan_migration};
+
+let plan = plan_migration("old.db")?;              // dry run, writes nothing
+println!("{} rows would move", plan.total_rows());
+
+let report = migrate_database("old.db", "old.2.5.db")?;
+println!("{} rows moved", report.total_rows());</code></pre>
+
+<p>Python callers get the 2.5 names over the same Rust functions:</p>
+<pre><code>from beaver_spike.migrate import format_report, migrate_database, plan_migration
+
+print(format_report(plan_migration("old.db")))
+await migrate_database("old.db", "old.2.5.db")</code></pre>
+
+<h2>What is guaranteed</h2>
+<ul>
+<li><strong>One canonical source, one read transaction.</strong> The path is
+resolved to one canonical file and every database and sidecar operation uses
+that path. Planning and the copy both read inside one SQLite read-only
+transaction, so the report and the rows describe the same committed snapshot.
+Committed frames in a live WAL are read through SQLite's own locks; no
+<code>VACUUM INTO</code> image is materialized in a system temporary
+directory.</li>
+<li><strong>A sealed source is an explicit contract, never an inference.</strong>
+Permission bits, a symlink's location and sidecar sizes are not immutability.
+The generic call always tries SQLite's normal locked read first; if the media
+cannot take it, the migration refuses with recovery instructions. Pass
+<code>immutable=True</code> only when you can guarantee that no writer exists
+now or ever. Even then a non-empty <code>-wal</code> or any <code>-journal</code>
+is refused, because it contradicts the assertion.</li>
+<li><strong>Durable publication.</strong> The 2.5 file is written to a private
+staging file in the destination directory, committed, fsynced, chmodded to the
+caller's umask, then linked into place with a no-clobber operation; the parent
+directory is fsynced afterwards. The ordering is: commit, set the final mode,
+staging fsync, cancellation check, atomic link, directory fsync. If the
+directory fsync fails
+after the link, the call returns a typed <code>PublishedNotDurable</code> error
+that says the destination is complete and visible and must not be deleted or
+overwritten blindly. Before the link, any failure leaves no destination.</li>
+<li><strong>Cancellation at the publish boundary.</strong> The native copy
+releases the GIL and yields between batches, so an event loop keeps running.
+A cooperative token is checked at each batch and again immediately before the
+link. A cancellation that arrives before that check aborts and no destination
+can appear later; if the link wins, the coroutine returns the completed report,
+never a timeout with an ambiguous late file.</li>
+<li><strong>No partial destination.</strong> A failed run leaves no destination;
+a retry starts from the untouched source. An existing destination is refused,
+never overwritten, including a dangling symlink, a hardlink, a directory or the
+source itself. A SIGKILL can leave a private
+<code>.beaver-migrate-*.db</code> staging file; it is not the destination and
+can be deleted.</li>
+<li><strong>The output is a genuine 2.5 file.</strong> It carries the 2.5 tables,
+indices, <code>user_version = 1</code> and <code>application_id = 0</code>.
+2.5 reads it directly; 3.0 opens it through its ordinary 2.5-archive path.
+This is contract C8: 1.x goes through 2.5.</li>
+<li><strong>Opaque values stay opaque.</strong> Dict values, blob bytes, vector
+buffers and sketch payloads are copied as bytes. Encrypted dicts keep their
+ciphertext and the <code>__security__</code> metadata, so the same secret opens
+them afterwards and a wrong secret still fails.</li>
+</ul>
+
+<h2>What is refused</h2>
+<ul>
+<li>A file with no 1.x tables, and a partial archive missing the
+<code>beaver_dicts</code> or <code>beaver_lists</code> anchor. Both are typed
+<code>BeaverLegacySchemaError</code> in Python.</li>
+<li>A split-brain file: 1.x tables beside <code>__beaver_*__</code> tables. A
+dry run still reports both sides so an operator can decide which dataset
+matters; the real run never merges them.</li>
+<li>A 1.x table with unexpected columns. The shape is checked before any row is
+read.</li>
+<li>A source with a hot <code>-journal</code> that needs recovery, a live WAL on
+media that cannot take the shared lock, or an unreadable WAL. These are typed
+<code>BeaverReadOnlyError</code> in Python; the message names the recovery or
+relocation step.</li>
+<li>A source on sealed media without <code>immutable=True</code>, and any
+<code>immutable=True</code> source that still has a hot journal or a non-empty
+WAL.</li>
+<li>An existing destination, including a symlink (even dangling), a hardlink, a
+directory or the source itself.</li>
+</ul>
+
+<h2>What is copied</h2>
+<table>
+<tr><th>1.x</th><th>2.5</th><th>Rule</th></tr>
+<tr><td><code>beaver_dicts</code></td><td><code>__beaver_dicts__</code></td><td>verbatim, except the <code>__metadata__</code> version row</td></tr>
+<tr><td><code>beaver_lists</code></td><td><code>__beaver_lists__</code></td><td>relative order kept; REAL midpoints regenerated as TEXT fractional keys</td></tr>
+<tr><td><code>beaver_blobs</code>, <code>beaver_logs</code>, <code>beaver_priority_queues</code>, <code>beaver_sketches</code>, <code>beaver_edges</code></td><td>their dunder tables</td><td>verbatim columns and bytes</td></tr>
+<tr><td><code>beaver_collections</code></td><td><code>__beaver_documents__</code> + <code>__beaver_vectors__</code></td><td><code>metadata</code> to documents, <code>item_vector</code> to vectors</td></tr>
+<tr><td><code>beaver_fts_index</code>, <code>beaver_trigrams</code></td><td>same names under 2.5</td><td>rebuilt from the migrated documents; the 1.x trigram shape is not carried over</td></tr>
+</table>
+
+<h2>Not migrated</h2>
+<p><code>beaver_collection_versions</code>, <code>beaver_manager_versions</code>,
+<code>beaver_vector_change_log</code>, <code>beaver_lock_waiters</code> and
+<code>beaver_pubsub_log</code> are cache bookkeeping or runtime state from a
+process that is gone. The report names each one and its row count.</p>
+
+<h2>Archived sketches</h2>
+<p>2.5 wrote a bare HyperLogLog plus Bloom payload, and computed its estimate
+with <code>int(E)</code>. 3.0 writes a header and rounds a native estimate. A
+legacy payload now truncates exactly as 2.5 did: the 1,000-member fixture reads
+<strong>999</strong> through a 2.5 or read-only 3.0 handle. A native 3.0 sketch
+still rounds to <strong>1000</strong>. The contract probe in
+<code>plans/contract/probe_legacy_count.py</code> asserts the legacy equality
+rather than tolerating a one-unit drift.</p>
+
+<h2>Evidence</h2>
+<p>The Rust unit and integration tests cover every supported modality, a
+multi-chunk archive past every batch boundary, a live WAL, a symlinked source
+whose canonical target has a live WAL, a writer that keeps its descriptor
+across <code>chmod 0555</code>, a hot rollback journal left by a crashed
+writer, a partial archive, unreadable sidecars, destination aliases, the
+umask mode, cancellation before and after the publish boundary, a concurrent
+publish race, source bytes and a constrained <code>TMPDIR</code>. The
+native-only module is measured and pinned at <strong>784/810 executable lines
+and 106/128 branches</strong>; the coverage lane fails if the pin, the lane set
+or the source digest changes, and a negative control proves the migration pin
+can fail.</p>
+<p>A differential lane runs installed <code>beaver-db==2.5.0</code>
+<code>migrate_database</code> and this migrator on the same synthetic 1.x
+fixture, compares the table contents and the rendered report byte-for-byte,
+and reads both copies through installed 2.5 and the 3.0 wheel. An opt-in
+fault/provenance lane runs the installed wheel through the hot-journal,
+symlink, writer-descriptor, constrained-<code>TMPDIR</code>, cancellation,
+SIGKILL and digest cases and records the head and wheel SHA-256.</p>
+
+<div class="note"><strong>Boundary.</strong> The migrator creates the 2.5
+intermediate shape. It does not rewrite the source in place, and it does not
+write a 3.0 file directly. 3.0 opens the copy and applies its own additive
+upgrade, including moving 2.5 sketches aside.</div>
+</main>
+</body>
+</html>

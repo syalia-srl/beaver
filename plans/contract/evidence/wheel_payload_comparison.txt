@@ -1,0 +1,10 @@
+wheel payload comparison
+left wheel: beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
+left sha256: 2239337bafece808c024ea034509d7853096005cb6bdbf08cd0c8010192a2af2
+left payload tree sha256: 646800564c4b411f4cafd14690c0367db668b0b3e2e32fffe91955bc587e10b6
+right wheel: beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
+right sha256: b3b12e670243665dda8218e9290a8f936f548b2b6b63814c6148fb8118783174
+right payload tree sha256: 646800564c4b411f4cafd14690c0367db668b0b3e2e32fffe91955bc587e10b6
+payload members compared (all but RECORD and SBOM): 18
+payload members byte-identical: 18/18
+whole-wheel hashes are not expected to match: RECORD and the SBOM change per build; the code payload above is the comparison.

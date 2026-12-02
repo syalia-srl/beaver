@@ -8,6 +8,7 @@ mod graphs;
 mod lists;
 mod locks;
 mod logs;
+mod migrate;
 mod queues;
 mod sketches;
 mod sqlite;
@@ -24,7 +25,8 @@ use logs::PyLog;
 use pyo3::{
     create_exception,
     exceptions::{
-        PyFileNotFoundError, PyIndexError, PyKeyError, PyOSError, PyPermissionError,
+        PyFileExistsError, PyFileNotFoundError, PyIndexError, PyKeyError, PyOSError,
+        PyPermissionError,
         PyRuntimeError, PyTimeoutError, PyValueError,
     },
     prelude::*,
@@ -61,6 +63,8 @@ fn error(e: Error) -> PyErr {
         Error::UnsupportedSchema(_) | Error::LegacySchema(_) => {
             BeaverIncompatibleSchemaError::new_err(message)
         }
+        Error::DestinationExists(_) => PyFileExistsError::new_err(message),
+        Error::PublishedNotDurable(_) => PyOSError::new_err(message),
         Error::ReadOnly | Error::ReadOnlyUnavailable(_) | Error::HotJournal(_) => {
             BeaverReadOnlyError::new_err(message)
         }
@@ -583,6 +587,13 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         .import("atexit")?
         .call_method1("register", (wrap_pyfunction!(shutdown, m)?,))?;
     m.add_function(wrap_pyfunction!(open_db, m)?)?;
+    m.add_class::<migrate::MigrationCancel>()?;
+    m.add(
+        "MigrationCancelled",
+        m.py().get_type::<migrate::MigrationCancelled>(),
+    )?;
+    m.add_function(wrap_pyfunction!(migrate::plan_legacy_migration, m)?)?;
+    m.add_function(wrap_pyfunction!(migrate::migrate_legacy_database, m)?)?;
     m.add_function(wrap_pyfunction!(validate_list_json, m)?)?;
     let py = m.py();
     for (name, exception) in [

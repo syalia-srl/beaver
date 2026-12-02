@@ -2,9 +2,9 @@
 The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
 
   warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
-........................................................................ [ 41%]
-........................................................................ [ 83%]
-............................                                             [100%]
+........................................................................ [ 38%]
+....................................ssss................................ [ 77%]
+..........................................                               [100%]
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.16-final-0 _______________
 
@@ -20,10 +20,11 @@ Name                                                                            
 <SITE>/lib/python/site-packages/beaver_spike/lists.py        147      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/locks.py         76      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/logs.py         148      0   100%
+<SITE>/lib/python/site-packages/beaver_spike/migrate.py      135     67    50%
 <SITE>/lib/python/site-packages/beaver_spike/queries.py       38      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/queues.py       117      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/sketches.py      90      4    96%
 <SITE>/lib/python/site-packages/beaver_spike/vectors.py       72      3    96%
 ------------------------------------------------------------------------------------------------------------
-TOTAL                                                                                     1693     66    96%
-172 passed in 10.38s
+TOTAL                                                                                     1828    133    93%
+182 passed, 4 skipped in 11.49s

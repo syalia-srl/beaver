@@ -47,12 +47,12 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The union gate pins 9,923/9,923 executable lines and 1,496/1,496 branch
+The union gate pins 9,925/9,925 executable lines and 1,498/1,498 branch
 outcomes across all shared modules, the vector graph and its schema, the sketch
 value, manager and schema, the lock manager and schema, the channel manager and
 schema and the events manager included. The pin is the measured union of the
 native and Node WASM lanes on the read-only clients and coverage sources at
-`4db8c73` on 2026-12-02: native 9,887/9,890 lines and 1,492/1,494 branches,
+`106a8f11e7ca155d4133f28d4c4a7e9c8181787e` on 2026-12-02: native 9,889/9,892 lines and 1,494/1,496 branches,
 the WASM lane's additional executable rows, and its coverage of the native
 misses. The native lane exercises the read-only open, its extended-code journal
 mapping, the encrypted-dictionary gate, the sketch add, add_many,
@@ -63,7 +63,7 @@ publishes, reads, clears and waits on a channel, and asserts that both read-only
 constructors refuse in the browser, so those modules are measured on both lanes
 rather than only natively. `lib.rs` is 783/783 lines and 160/160 branches,
 `dictionary.rs` is 428/428 and 44/44, `operation.rs` is 102/102 and 24/24,
-`sketch.rs` is 256/256 and 42/42, `sketch_db.rs` is 445/445 and 68/68,
+`sketch.rs` is 258/258 and 44/44, `sketch_db.rs` is 445/445 and 68/68,
 `sketch_format.rs` is 240/240 and 82/82, `sketch_schema.rs` is 181/181 and
 26/26, `legacy_hash.rs` is 95/95 and 4/4, `channel.rs` is 304/304 and 30/30,
 `channel_schema.rs` is 59/59 and 12/12, and `events.rs` is 437/437 and 48/48,
@@ -76,8 +76,12 @@ channel build at `b3a2c27` emitted 3,528 coverage records and had none to drop; 
 earlier graph tree at `229b268` had 13 (all in `log.rs`). `wasm_profile.py prune` drops
 only records that name neither a counter array nor a profile name before
 export, leaves every counted record in place, and the exact union total fails
-if a row disappears. The current automatic-event load-parity measurement is recorded in
-`plans/contract/evidence/channel_coverage.txt`; the older owner-policy run is
+if a row disappears. `coverage/write_channel_coverage.py` writes
+`plans/contract/evidence/channel_coverage.txt` from the manifest, both gate
+TSVs and the migration pin, and records the measured commit plus the public run
+and job. A later docs-only commit is not the measured source; the source
+digests in the file still identify the measured tree. The current
+automatic-event load-parity measurement is recorded there; the older owner-policy run is
 kept in `plans/contract/evidence/lock_coverage.txt`. Re-roll the pin with
 `coverage/log_core.sh` after a slice changes any shared source.
 also accepts `--python312 PROFILE OBJECT`, `--python314 PROFILE OBJECT` and

@@ -295,11 +295,11 @@ def main() -> int:
 
         # A stale suite summary must fail even though every structural row is
         # intact; the check reads the numbers from the committed evidence.
-        replace_once(
-            page,
-            "449 passed, 1 ignored",
-            "389 passed, 1 ignored",
-            "Rust library summary",
+        page_text = page.read_text()
+        if page_text.count("482 passed, 1 ignored") < 2:
+            raise SystemExit("cannot find the Rust library summary in the page")
+        page.write_text(
+            page_text.replace("482 passed, 1 ignored", "389 passed, 1 ignored", 1)
         )
         stale = run_check(work, page)
         print(f"stale Rust library summary: exit {stale.returncode}")
@@ -322,7 +322,7 @@ def main() -> int:
             print("expected a rebuild failure after a C14 drift", file=sys.stderr)
             return 1
 
-        page.write_text(original_page.replace("9,923/9,923", "8,355/8,355"))
+        page.write_text(original_page.replace("9,925/9,925", "8,355/8,355"))
         stale_pin = run_check(work, page)
         print(f"stale shared-core line pin: exit {stale_pin.returncode}")
         print((stale_pin.stdout or stale_pin.stderr).strip().splitlines()[-3:])

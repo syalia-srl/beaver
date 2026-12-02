@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Measure the archived-sketch count through installed 2.5 and the 3.0 wheel.
 
-2.5 truncates the shared estimator (`int(E)`); the 3.0 core rounds it
-(`estimate.round()`). The difference is at most one unit and only shows when
-the estimate falls between two integers. This probe stores a fixed member set
-in a 2.5 sketch, reads the count through both packages, and fails when the two
-differ by more than that rounding floor. Its output is committed as evidence
-and the difference stays a tracked compatibility item, not a behavior change.
+2.5 truncated the shared estimator (`int(E)`); a native 3.0 sketch rounds it
+(`estimate.round()`). A legacy payload keeps the 2.5 truncation so an archived
+count reads back exactly as 2.5 reported it, while a native 3.0 sketch keeps
+the rounding. This probe stores a fixed member set in a 2.5 sketch and asserts
+that both packages report the same count for it.
 
 Usage: probe_legacy_count.py --py25 PY25 --py30 PY30 --db PATH
 """
@@ -75,12 +74,10 @@ def main() -> int:
     head = child(args.py30, "30")
     delta = head["count"] - reference["count"]
     print(f"beaver 2.5 members={reference['members']} count={reference['count']}")
-    print(f"beaver 3.0 wheel read-only count={head['count']}")
-    print(f"difference={delta:+d} (3.0 rounds the shared estimator, 2.5 truncates it)")
-    if abs(delta) > 1:
-        print(
-            "the archived count drifted by more than one rounding unit", file=sys.stderr
-        )
+    print(f"beaver 3.0 wheel read-only legacy count={head['count']}")
+    print(f"difference={delta:+d} (a legacy payload truncates like 2.5)")
+    if delta != 0:
+        print("the archived legacy count no longer matches 2.5", file=sys.stderr)
         return 1
     return 0
 

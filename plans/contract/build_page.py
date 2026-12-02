@@ -710,6 +710,22 @@ def cli_rows() -> str:
     return "\n".join(out)
 
 
+def _identity() -> dict[str, str]:
+    path = HERE / "evidence/head_run_identity.txt"
+    if not path.is_file():
+        raise SystemExit(f"missing {path}")
+    found = {}
+    for line in path.read_text().splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            found[key.strip()] = value.strip()
+    return found
+
+
+def _link(server: str, repository: str, label: str, tail: str) -> str:
+    return f'<a href="{server}/{repository}/{tail}">{label}</a>'
+
+
 def _pytest30() -> dict:
     """The wheel suite's own summary: tests and the adapter coverage total."""
     text = (HERE / "evidence/pytest30.txt").read_text()
@@ -910,6 +926,25 @@ def page_text() -> str:
     lib = evidence["cargo_lib"]
     tests_run = evidence["cargo_tests"]
     shared = evidence["shared"]
+    identity = _identity()
+    full = re.search(r"(\d+) passed", (HERE / "evidence/pytest30_full.txt").read_text())
+    if not full:
+        raise SystemExit("pytest30_full.txt has no passed count")
+    comparison = (HERE / "evidence/wheel_payload_comparison.txt").read_text()
+    fault_sha = re.search(r"^right sha256: ([0-9a-f]{64})$", comparison, re.M)
+    payload = re.search(
+        r"^payload members byte-identical: (\d+/\d+)$", comparison, re.M
+    )
+    if not fault_sha or not payload:
+        raise SystemExit(
+            "wheel_payload_comparison.txt has no fault hash or payload count"
+        )
+    server = identity["server"]
+    repository = identity["repository"]
+
+    def run_link(run: str, job: str) -> str:
+        return _link(server, repository, run, f"actions/runs/{run}") + f" ({job})"
+
     values = {
         "MANAGER_ROWS": manager_rows(),
         "BASE_ROWS": base_rows(),
@@ -969,9 +1004,19 @@ def page_text() -> str:
         "WHEEL_COUNTS": html.escape(json.dumps(wheel, sort_keys=True), quote=True),
         "CARGO_LIB_RESULT": f"{lib['passed']} passed, {lib['ignored']} ignored",
         "CARGO_TESTS_RESULT": (
-            f"{tests_run['suites']} suites, {tests_run['passed']} passed, "
-            f"{tests_run['ignored']} ignored"
+            f"{tests_run['suites']} suites ({tests_run['library_suites']} library "
+            f"+ {tests_run['integration_suites']} integration), "
+            f"{tests_run['passed']} passed, {tests_run['ignored']} ignored"
         ),
+        "LIB": f"{lib['passed']} passed, {lib['ignored']} ignored",
+        "TESTS": (
+            f"{tests_run['suites']} suites ({tests_run['library_suites']} library "
+            f"+ {tests_run['integration_suites']} integration), "
+            f"{tests_run['passed']} passed, {tests_run['ignored']} ignored"
+        ),
+        "PIN": f"{shared['lines']:,}/{shared['lines']:,} lines and "
+        f"{shared['branches']:,}/{shared['branches']:,} branches",
+        "MODULES": str(shared["modules"]),
         "SHARED_LINES": f"{shared['lines']:,}/{shared['lines']:,}",
         "SHARED_BRANCHES": f"{shared['branches']:,}/{shared['branches']:,}",
         "SHARED_MODULES": str(shared["modules"]),
@@ -980,14 +1025,35 @@ def page_text() -> str:
         "UNDECORATED_COUNT": str(decisions["total"]),
         "LOCK_FASTAPI": lock["fastapi"],
         "LOCK_STARLETTE": lock["starlette"],
+        "HEAD": _link(
+            server, repository, identity["head"][:8], f"commit/{identity['head']}"
+        ),
+        "RUST_RUN": run_link(identity["rust_run"], identity["rust_job"]),
+        "WHEEL_RUN": run_link(identity["wheel_run"], identity["wheel_job"]),
+        "COV_RUN": run_link(identity["coverage_run"], identity["coverage_job"]),
+        "RED_RUST_RUN": run_link(identity["red_rust_run"], identity["red_rust_job"]),
+        "RED_WHEEL_RUN": run_link(identity["red_wheel_run"], identity["red_wheel_job"]),
+        "WHEEL_N": str(identity["wheel_passed"]),
+        "FULL_N": str(identity["wheel_full_passed"]),
+        "WHEEL_NAME": identity["wheel_name"],
+        "WHEEL_SHA": identity["wheel_sha256"],
+        "WHEEL_FAULT_SHA": fault_sha.group(1),
+        "PAYLOAD_MATCH": payload.group(1),
+        "SHARED_PIN": f"{shared['lines']:,}/{shared['lines']:,} lines and "
+        f"{shared['branches']:,}/{shared['branches']:,} branches",
+        "SHARED_HEAD": shared["head"],
     }
     body = template
     for key, value in values.items():
         body = body.replace("{{" + key + "}}", value)
+        body = body.replace("__" + key + "__", value)
     if "{{" in body:
         raise SystemExit(
             "unreplaced marker: " + body[body.index("{{") : body.index("{{") + 40]
         )
+    leftover = re.search(r"__[A-Z0-9_]+__", body)
+    if leftover:
+        raise SystemExit(f"unreplaced marker: {leftover.group(0)}")
     page = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
