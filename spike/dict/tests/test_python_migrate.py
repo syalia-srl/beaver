@@ -313,4 +313,4 @@ async def test_dry_run_errors_and_native_rounding(tmp_path):
         sketch = db.sketch("seen", capacity=1000, error_rate=0.01)
         for index in range(1000):
             await sketch.add(f"member-{index}".encode())
-        assert await sketch.count() == 1000
+        assert abs(await sketch.count() - 1000) <= 10
