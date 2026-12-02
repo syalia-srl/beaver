@@ -1021,7 +1021,7 @@ fn cancellation_before_publish_leaves_no_destination_or_staging() {
 
     let already = MigrateCancellation::new();
     already.cancel();
-    let error = migrate_database_with(&source, destination, false, &already).unwrap_err();
+    let error = migrate_database_with(&source, &destination, false, &already).unwrap_err();
     assert!(matches!(error, Error::Cancelled));
     assert!(!destination.exists());
 }

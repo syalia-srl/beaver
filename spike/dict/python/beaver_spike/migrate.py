@@ -115,6 +115,13 @@ def _legacy(error: BeaverIncompatibleSchemaError) -> BeaverLegacySchemaError | N
     return None
 
 
+def _raise_legacy(error: BeaverIncompatibleSchemaError) -> None:
+    legacy = _legacy(error)
+    if legacy is not None:
+        raise legacy from error
+    raise error
+
+
 def plan_migration(source: str, *, immutable: bool = False) -> MigrationReport:
     """Inspect a 1.x database read-only and report what a migration would do.
 
@@ -125,10 +132,7 @@ def plan_migration(source: str, *, immutable: bool = False) -> MigrationReport:
     try:
         return _report(plan_legacy_migration(str(source), bool(immutable)))
     except BeaverIncompatibleSchemaError as error:
-        legacy = _legacy(error)
-        if legacy is not None:
-            raise legacy from error
-        raise
+        _raise_legacy(error)
 
 
 async def _finish(future: concurrent.futures.Future) -> str:
@@ -184,9 +188,13 @@ async def migrate_database(
             raw = await _finish(done)
         except MigrationCancelled as error:
             raise asyncio.CancelledError() from error
+        except BeaverIncompatibleSchemaError as error:
+            _raise_legacy(error)
         return _report(raw)
     except MigrationCancelled as error:
         raise asyncio.CancelledError() from error
+    except BeaverIncompatibleSchemaError as error:
+        _raise_legacy(error)
     return _report(raw)
 
 

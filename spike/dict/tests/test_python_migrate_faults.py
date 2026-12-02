@@ -99,7 +99,6 @@ def make_fixture(path: Path, bulk: int = 0) -> None:
         "('chunks', 'item-1', x'0000803f00000040', '{\"content\":\"Habana\"}')"
     )
     if bulk:
-        connection.execute("BEGIN")
         connection.executemany(
             "INSERT INTO beaver_dicts VALUES ('bulk', ?, ?, NULL)",
             [(f"k{index:06}", f'"v{index}"') for index in range(bulk)],
@@ -108,7 +107,6 @@ def make_fixture(path: Path, bulk: int = 0) -> None:
             "INSERT INTO beaver_lists VALUES ('bulk-list', ?, ?)",
             [(index + 1.0, f'"item-{index:06}"') for index in range(bulk // 10)],
         )
-        connection.execute("COMMIT")
     connection.commit()
     connection.close()
 
@@ -128,6 +126,7 @@ def leave_hot_journal(path: Path) -> None:
     script = textwrap.dedent(
         """
         import os
+        import signal
         import sqlite3
         import sys
 
@@ -140,7 +139,7 @@ def leave_hot_journal(path: Path) -> None:
                 "INSERT INTO beaver_dicts VALUES ('crash', ?, '\"uncommitted\"', NULL)",
                 (f"k{index}",),
             )
-        os.abort()
+        os.kill(os.getpid(), signal.SIGKILL)
         """
     )
     result = subprocess.run(
@@ -148,7 +147,10 @@ def leave_hot_journal(path: Path) -> None:
     )
     assert result.returncode != 0, result.stderr
     journal = Path(str(path) + "-journal")
-    assert journal.is_file() and journal.stat().st_size > 0
+    assert journal.is_file() and journal.stat().st_size > 0, (
+        result.stderr,
+        sorted(p.name for p in path.parent.iterdir()),
+    )
 
 
 def test_hot_rollback_journal_in_a_read_only_directory_is_refused(tmp_path):
@@ -193,9 +195,9 @@ def test_a_symlinked_source_reads_its_canonical_live_wal(tmp_path):
 
     sealed = tmp_path / "sealed"
     sealed.mkdir()
-    sealed.chmod(0o555)
     link = sealed / "link.db"
     link.symlink_to(source)
+    sealed.chmod(0o555)
     destination = tmp_path / "copy.db"
     try:
         plan = plan_migration(str(link))
