@@ -31,7 +31,13 @@ CHANNEL_SOURCES = {"channel.rs", "channel_schema.rs"}
 LOCK_SOURCES = {"lock.rs", "lock_schema.rs"}
 EVENT_SOURCES = {"events.rs"}
 VECTOR_SOURCES = {"vectors.rs", "vectors_schema.rs", "vector_graph.rs"}
-SKETCH_SOURCES = {"sketch.rs", "sketch_db.rs", "sketch_format.rs", "sketch_schema.rs"}
+SKETCH_SOURCES = {
+    "sketch.rs",
+    "sketch_db.rs",
+    "sketch_format.rs",
+    "sketch_schema.rs",
+    "legacy_hash.rs",
+}
 ALL_SOURCES = (
     QUEUE_SOURCES
     | LOG_SOURCES
@@ -79,9 +85,9 @@ def production_sources(root, names=None):
         if name not in names:
             continue
         lines = path.read_text().splitlines()
-        # Only fracdex.rs and blob.rs close with an inline test module.
+        # Only these modules close with an inline test module.
         if "#[cfg(test)]" in lines:
-            if name not in ("fracdex.rs", "blob.rs"):
+            if name not in ("fracdex.rs", "blob.rs", "legacy_hash.rs"):
                 raise ValueError(f"review inline test scope in {path}")
             lines = lines[: lines.index("#[cfg(test)]")]
         # The final declaration in lib.rs includes the external test-only module.
