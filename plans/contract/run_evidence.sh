@@ -15,9 +15,13 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 EVID="$ROOT/plans/contract/evidence"
 mkdir -p "$EVID"
+# A skipped page/mutation check must not leave the previous commit's verdicts
+# in the uploaded artifact as if this run produced them.
+rm -f "$EVID/contract_check.txt" "$EVID/mutation.txt"
 : "${PY25:?set PY25 to a Python with beaver 2.5 installed}"
 : "${PY30:?set PY30 to a Python with the 3.0 wheel installed}"
 TARGET=${CARGO_TARGET_DIR:-$ROOT/.cargo-target}
+CARGO_SUMMARY="$ROOT/plans/contract/cargo_summary.py"
 PY25_OVERLAY=${PY25_OVERLAY:-}
 NEUTRAL=$(mktemp -d)
 trap 'rm -rf "$NEUTRAL"' EXIT
@@ -33,31 +37,35 @@ sanitize() {
       -e '/^ *(Updating|Downloading|Downloaded) /d'
 }
 
-# Append and verify a cargo summary line. The page quotes these numbers, so a
-# changed suite count fails the lane instead of leaving the page unbacked.
-summarize() {
-  local file=$1 expected=$2
-  awk '/^test result: ok\./ {p+=$4; f+=$6; i+=$8; n++} END {printf "%d suites, %d passed, %d failed, %d ignored\n", n,p,f,i}' \
-    "$file" >> "$file"
-  local actual
-  actual=$(tail -1 "$file")
-  if [ "$actual" != "$expected" ]; then
-    echo "cargo summary mismatch in $file: '$actual', expected '$expected'" >&2
-    exit 1
-  fi
-  echo "$actual"
+# Append the summary derived from the individual `test result:` lines. The
+# checker refuses a log that already carries a summary, edits the totals or
+# drops a suite, so the page cannot quote a hand-written number.
+summarize_lib() {
+  local file=$1
+  python3 "$CARGO_SUMMARY" --append "$file" \
+    --expect-suites 1 --expect-passed 449 --expect-ignored 1
+}
+
+summarize_tests() {
+  local file=$1
+  python3 "$CARGO_SUMMARY" --append "$file" --tests \
+    --expect-suites 76 --expect-passed 690 --expect-ignored 26 \
+    --library-suites 1 --library-passed 449 --library-ignored 1
+}
+
+summarize_reference() {
+  local file=$1
+  python3 "$CARGO_SUMMARY" --append "$file" \
+    --expect-suites 7 --expect-passed 14 --expect-ignored 0
 }
 
 echo "== export gate self-test"
 python3 "$ROOT/plans/contract/check_exports.py" --self-test \
   | tee "$EVID/export_gate_self_test.txt"
 
-echo "== manifest, page check and drift self-test"
+echo "== manifest counts"
 python3 "$ROOT/plans/contract/inventory.py" | tee "$EVID/counts.txt"
-python3 "$ROOT/plans/contract/inventory.py" \
-  --check-html "$ROOT/plans/2026-11-30-beaver-3.0-contract-inventory.html" \
-  | tee "$EVID/contract_check.txt"
-python3 "$ROOT/plans/contract/mutation_test.py" | tee "$EVID/mutation.txt"
+python3 "$CARGO_SUMMARY" --self-test | tee "$EVID/cargo_summary_self_test.txt"
 
 echo "== operation probes"
 "$PY25" "$ROOT/plans/contract/probe_25.py" --json "$EVID/probe_25.json" \
@@ -170,17 +178,37 @@ fi
 echo "== head-wheel provenance"
 {
   echo "head=$(git -C "$ROOT" rev-parse HEAD)"
+  echo "run=${GITHUB_RUN_ID:-local}"
+  echo "job=${GITHUB_JOB:-local}"
   "$PY30" -c 'import importlib.metadata as m; d=m.distribution("beaver_dict_spike"); print("package=" + d.metadata["Name"]); print("version=" + d.version)'
   if [ -n "${PY30_WHEEL:-}" ]; then
     echo "wheel=$(basename "$PY30_WHEEL")"
     echo "sha256=$(sha256sum "$PY30_WHEEL" | cut -d' ' -f1)"
+    python3 "$ROOT/plans/contract/wheel_payload.py" "$PY30_WHEEL" \
+      --out "$EVID/wheel_payload.txt"
   fi
 } | sanitize | tee "$EVID/head_wheel_provenance.txt"
+if [ -n "${PY30_WHEEL:-}" ]; then
+  cp "$EVID/wheel_payload.txt" "$EVID/wheel_provenance_payload.txt"
+fi
 
 echo "== 3.0 Python adapter suite and coverage"
 ( cd "$ROOT/spike/dict" && "$PY30" -m pytest -q -o asyncio_mode=auto \
     tests/test_python_*.py tests/test_native_runtime.py \
     --cov=beaver_spike --cov-report=term ) 2>&1 | sanitize | tee "$EVID/pytest30.txt"
+echo "== 3.0 full wheel suite"
+( cd "$ROOT/spike/dict" && REFERENCE_PYTHON="$PY30" \
+    "$PY30" -m pytest -q tests/test_*.py ) 2>&1 | sanitize | tee "$EVID/pytest30_full.txt"
+
+echo "== evidence source identity"
+{
+  echo "head=$(git -C "$ROOT" rev-parse HEAD)"
+  echo "run=${GITHUB_RUN_ID:-local}"
+  echo "job=${GITHUB_JOB:-local}"
+  echo "server=${GITHUB_SERVER_URL:-https://github.com}"
+  echo "repository=${GITHUB_REPOSITORY:-syalia-srl/beaver}"
+  echo "measured_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+} | tee "$EVID/run_identity.txt"
 
 echo "== 3.0 automatic mutation-event suites"
 ( cd "$ROOT/spike/dict" && REFERENCE_PYTHON="$PY30" "$PY30" -m pytest -q \
@@ -192,13 +220,13 @@ echo "== 3.0 automatic mutation-event suites"
 echo "== Rust library, integration and reference suites"
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" cargo test --release --locked --lib ) \
   2>&1 | sanitize > "$EVID/cargo_lib.txt"
-summarize "$EVID/cargo_lib.txt" "1 suites, 449 passed, 0 failed, 1 ignored"
+summarize_lib "$EVID/cargo_lib.txt"
 # One test thread keeps child worker summaries from interleaving with the
 # parent suite's summary line.
 ( cd "$ROOT/spike/dict" && CARGO_TARGET_DIR="$TARGET" \
     cargo test --release --locked --tests -- --test-threads=1 ) \
   2>&1 | sanitize > "$EVID/cargo_tests.txt"
-summarize "$EVID/cargo_tests.txt" "76 suites, 690 passed, 0 failed, 26 ignored"
+summarize_tests "$EVID/cargo_tests.txt"
 REFERENCE_VERSION=$(
   "$PY25" -c 'import importlib.metadata as m; print(m.version("beaver-db"))'
 )
@@ -210,7 +238,7 @@ fi
     BEAVER_REFERENCE_PYTHON="$PY25" REFERENCE_PYTHON="$PY25" \
     cargo test --release --locked --test engine --test list --test queue --test log --test graph --test lock --test events -- --ignored ) \
   2>&1 | sanitize > "$EVID/cargo_reference.txt"
-summarize "$EVID/cargo_reference.txt" "7 suites, 14 passed, 0 failed, 0 ignored"
+summarize_reference "$EVID/cargo_reference.txt"
 
 echo "== browser probes"
 ( cd "$ROOT/spike/dict" && for probe in browser list_browser queue_client_browser \
@@ -219,6 +247,15 @@ echo "== browser probes"
     CHROMIUM="$CHROMIUM" "$PY25" "tests/$probe.py" 2>&1 | grep -vE '^127\.0\.0\.1 '
   done ) | sanitize | tee "$EVID/browser.txt"
 
+if [ "${SKIP_EVIDENCE_PAGE_CHECK:-0}" != "1" ]; then
+  echo "== page check against the regenerated evidence"
+  python3 "$ROOT/plans/contract/inventory.py" \
+    --check-html "$ROOT/plans/2026-11-30-beaver-3.0-contract-inventory.html" \
+    | tee "$EVID/contract_check.txt"
+  python3 "$ROOT/plans/contract/mutation_test.py" | tee "$EVID/mutation.txt"
+else
+  echo "== page check skipped (regeneration lane)"
+fi
 if [ "$export_rc" -eq 1 ]; then
   echo "evidence written under plans/contract/evidence (export lane red: C12 open)"
 else

@@ -1,0 +1,5 @@
+head=e783810681dc8ca50bc9048d26bd74f0c0cb4b55
+wheel=beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
+sha256=b83bd416ae50e68b87c7ecfc10c6a8cc8efac52220fec8efa5b19b532b56606f
+lane=faults
+built_at=2026-12-02T13:18:12Z

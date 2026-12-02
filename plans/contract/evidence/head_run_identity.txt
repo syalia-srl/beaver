@@ -1,0 +1,17 @@
+head=e783810681dc8ca50bc9048d26bd74f0c0cb4b55
+repository=syalia-srl/beaver
+server=https://github.com
+rust_run=46889580291
+rust_job=143489700452
+wheel_run=46889580291
+wheel_job=143489699582
+coverage_run=46889580291
+coverage_job=143489700377
+wheel_name=beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
+wheel_sha256=6fcdd25ff45dd58dd16a0b8eaad3df3062e9f7e7931b56633fde3ef783ee4263
+wheel_passed=221
+wheel_full_passed=223
+red_rust_run=46842829275
+red_rust_job=143327515413
+red_wheel_run=46842841962
+red_wheel_job=143327548689

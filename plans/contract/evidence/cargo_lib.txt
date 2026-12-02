@@ -555,4 +555,4 @@ test vectors::coverage_tests::recall_meets_the_default_width ... ok
 
 test result: ok. 449 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.92s
 
-1 suites, 463 passed, 0 failed, 1 ignored
+1 suite, 449 passed, 0 failed, 1 ignored

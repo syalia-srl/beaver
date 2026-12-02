@@ -24,3 +24,13 @@ python3 coverage/migrate_core.py "$output/native-lane" \
     --llvm-cov "$llvm/llvm-cov" \
     --expect-lines 784 --expect-branches 106 \
     --json "$output/migrate.json"
+python3 coverage/write_channel_coverage.py "$output" \
+    --out "$output/channel_coverage.txt" \
+    --head "$(git rev-parse HEAD)" \
+    --run "${GITHUB_RUN_ID:-local}" \
+    --job "${GITHUB_JOB:-local}" \
+    --server "${GITHUB_SERVER_URL:-https://github.com}" \
+    --repository "${GITHUB_REPOSITORY:-syalia-srl/beaver}" \
+    --measured-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --migrate "$output/migrate.json" \
+    --rust-version "$(rustc --version), $("$llvm/llvm-cov" --version | head -1)"

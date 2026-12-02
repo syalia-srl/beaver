@@ -9,6 +9,10 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 |---|---|
 | `inventory.py` | AST manifest of the public 2.5 Python surface. Asserts 103 manager operations, 9 inherited base operations, 6 batch scopes, 18 magic idioms and the row counts; emits `data-op`, `data-path` as `path:line`, `data-test` and `data-status` for every row. It reads the locked FastAPI/Starlette pair from `uv.lock`, parses the router prefixes from `beaver/server.py`, and parses the browser methods and Rust functions by scope, so the headline counts are not hand-written. |
 | `build_page.py` | Renders the page; inserts every generated table, the locked pair and the checked `<div id="surface-counts">`. |
+| `build_page.py` | Renders the page; inserts every generated table, the locked pair, the checked `<div id="surface-counts">`, and the run/job links from `evidence/head_run_identity.txt`. It refuses an unreplaced `{{...}}` or `__...__` marker. |
+| `cargo_summary.py` | Derives each cargo lane's suite/passed/failed/ignored totals from the individual `test result:` lines, appends that summary, and refuses an edited, appended, duplicated or absent summary. `--tests` names the library target separately because it selects the library suite too. |
+| `wheel_payload.py` | Hashes every wheel member except RECORD and the SBOM. It compares the installed-wheel and fault-lane payloads so two different whole-wheel hashes are never called equal. |
+| `collect_run_identity.py` | Reads the uploaded cargo, wheel and coverage artifacts and writes `evidence/head_run_identity.txt`, the run/job ids the page cites. |
 | `page_body.html` | Prose and section structure, with `{{...}}` row and count markers. |
 | `page.css` | The inline aegis-ink stylesheet, including the fonts. |
 | `probe_25.py` | Runs every 2.5 manager operation on a temporary synthetic file. |
@@ -25,13 +29,13 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 | `spike/dict/tests/test_auto_events_typed.py` | The #85 handoff: a typed manager's automatic event carries raw metadata on the untyped manager bus, while `db.events(name, model=...)` keeps typed validation. |
 | `spike/dict/benchmarks/auto_events_cold_compare.py` | Alternates parent and head wheels over three cold-path 256 KiB runs, hashes both wheels, the fixed payload and every JSONL output, and records per-case medians. |
 | `mutation_test.py` | Copies the tree, proves the clean page check passes, then deletes `AsyncBeaverBase.on`, adds a base method, changes a signature and shifts every `dicts.py` line by one. Each must fail. The working tree is never edited. |
-| `run_evidence.sh` | Re-runs every lane and writes sanitized files to `evidence/`. `set -euo pipefail`; measures the loaded FastAPI/Starlette pair against `uv.lock`, validates the export JSON and its exit code, and pins the cargo suite summaries. |
+| `run_evidence.sh` | Re-runs every lane and writes sanitized files to `evidence/`. `set -euo pipefail`; measures the loaded FastAPI/Starlette pair against `uv.lock`, validates the export JSON and its exit code, and appends each cargo summary through `cargo_summary.py`. The evidence lane sets `SKIP_EVIDENCE_PAGE_CHECK=1` because it regenerates the evidence before the docs commit that quotes it. |
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` includes the graph, lock, channel and events modules.
 The current native plus Node WASM union pin is **9,925/9,925 lines and
 1,498/1,498 branches over 33 modules**, measured on the read-only clients,
-their extended-code journal mapping, legacy sketch reads and automatic-event sources at `7135803`
+their extended-code journal mapping, legacy sketch reads and automatic-event sources at `e783810`
 and recorded in `evidence/channel_coverage.txt`. The
 earlier owner-policy measurement at `6a17a4a` recorded 8,312/1,292 in
 `evidence/lock_coverage.txt`; that file is historical and must not be quoted
@@ -40,6 +44,30 @@ keep an uncounted, unnamed coverage record for an unused inline function, which
 made `llvm-cov` 22.1.2 reject the whole object as `malformed instrumentation
 profile data: function name is empty`; the collector prunes exactly those
 records before export and the exact union total guards the rows.
+
+## Cargo summaries
+
+`cargo test --release --locked --lib` runs one library harness. `cargo test
+--release --locked --tests -- --test-threads=1` selects every target whose
+manifest sets `test = true`, and that includes the library target: its result
+line comes first and its 449 tests are part of the 690 total. The committed
+summary therefore reads `76 suites (1 library + 75 integration), 690 passed, 0
+failed, 26 ignored`; the 1 suite is the library harness, not an integration
+suite. `cargo_summary.py --self-test` proves the checker rejects a hand-edited
+final total, a second appended summary, a missing summary and a removed suite
+result line. `make contract-check` runs that self-test before the page check.
+
+`coverage/write_channel_coverage.py` writes
+`evidence/channel_coverage.txt` from the measured manifest and gate TSVs. It
+records the measured commit, the public run and job, the per-module combined
+totals, and one SHA-256 per shared source. The checker recomputes every source
+digest from the tree and requires the per-module rows to sum to the pin, so a
+copied pin with stale digests or run identity cannot pass.
+
+The page and `evidence/head_run_identity.txt` cite the run and job that
+produced each number. When the measured commit is followed by a docs-only
+commit, the evidence keeps the measured SHA and the page says so; the source
+digests still identify the measured tree.
 
 ## Reproduce
 
@@ -54,7 +82,10 @@ PY25=... PY30=... PY25_OVERLAY=... CHROMIUM=... bash plans/contract/run_evidence
 
 The installed-wheel job (`.github/workflows/core-coverage.yml`) runs the
 automatic-event, typed-manager and differential suites and records
-`wheel_provenance.txt` (head commit, wheel name, SHA-256) as an artifact. To
+`wheel_provenance.txt` (head commit, wheel name, SHA-256, run and job) plus
+`wheel_payload.txt`. The evidence job downloads that tested wheel instead of
+building a third one, and the provenance job compares its payload with the
+fault-lane wheel in `wheel_payload_comparison.txt`. To
 test one branch without widening the pull-request trigger:
 
 ```bash
@@ -62,7 +93,9 @@ gh workflow run core-coverage.yml --ref <branch> \
   -f lanes=wheel -f benchmark=true
 ```
 
-`lanes=wheel` skips the Rust, reference, evidence and coverage jobs;
+`lanes=wheel` skips the Rust, reference, evidence and coverage jobs; the
+`evidence` lane therefore also runs the wheel job so it can install the tested
+wheel;
 `lanes=reference` runs only the installed-2.5 exchange suites and fails unless
 the interpreter reports `beaver-db==2.5.0` and the pinned
 `7 suites, 14 passed` summary appears; `lanes=evidence` builds the wheel and
@@ -72,10 +105,10 @@ end. `benchmark=true` adds the alternating 256 KiB parent/head lane. The
 benchmark parent defaults to `a2ecd14` and can be overridden with
 `parent_sha`.
 
-`make contract-check` runs the row/count check (including the visible Rust
-suite summaries, the shared-core pin, the C14/C2 totals and unique displayed
-evidence IDs), an exact page rebuild check, the mutation self-test and the
-export-gate self-test. It does not run the Rust suites, the wheel suite,
+`make contract-check` runs the cargo-summary self-test, the row/count check
+(including the visible Rust suite summaries, the shared-core pin and source
+digests, the C14/C2 totals and unique displayed evidence IDs), an exact page
+rebuild check, the mutation self-test and the export-gate self-test. It does not run the Rust suites, the wheel suite,
 coverage or the browser probes; those lanes write the evidence first. The
 `evidence` lane in the public workflow executes that whole script and uploads
 its regenerated `plans/contract/evidence` directory. The evidence files are

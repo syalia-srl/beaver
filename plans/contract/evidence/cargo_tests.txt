@@ -1265,4 +1265,4 @@ test readonly_helper_writer ... ignored
 
 test result: ok. 13 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.74s
 
-77 suites, 691 passed, 0 failed, 26 ignored
+76 suites (1 library + 75 integration), 690 passed, 0 failed, 26 ignored

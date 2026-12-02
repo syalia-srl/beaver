@@ -101,11 +101,19 @@ runs in `benchmarks/results/sketches-2026-11-30.jsonl`):
 | blob at 1M/1% | 1,214,581 B | 1,214,581 B |
 | a million addends end to end | 2.2 s, 100 commits | ≤ 5 s |
 
-Tests: `cargo test --lib` **449 pass, 1 ignored**; the release wheel suite **207
+Tests: `cargo test --lib` **449 pass, 1 ignored**; the release wheel suite **221
 pass**, twelve of them sketch tests, seven graph tests, twenty-two lock tests
-and fifteen channel tests. `cargo test --tests` reports **690 passed, 0 failed, 26 ignored**
-(76 suites, child workers included), and the installed 2.5 reference lane
-**7 suites, 14 passed**, including the seven event exchanges. The shared-core coverage
+and fifteen channel tests (223 in the full `tests/test_*.py` run). `cargo test --tests` reports **690 passed, 0 failed, 26 ignored**
+(76 suites, child workers included: 1 library suite and 75 integration suites,
+so the library's 449 tests are not counted twice), and the installed 2.5
+reference lane **7 suites, 14 passed**, including the seven event exchanges.
+The installed wheel lane built `beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl`
+with SHA-256 `6fcdd25ff45dd58dd16a0b8eaad3df3062e9f7e7931b56633fde3ef783ee4263`;
+the fault lane built a separate wheel with SHA-256
+`b83bd416ae50e68b87c7ecfc10c6a8cc8efac52220fec8efa5b19b532b56606f`. The
+whole-wheel hashes differ because RECORD and the SBOM vary per build; all 18 code
+payload members are byte-identical, recorded in
+`plans/contract/evidence/wheel_payload_comparison.txt`. The shared-core coverage
 gate includes the four sketch modules, the two graph modules, the two lock
 modules, the two channel modules and `events.rs`. Native covers `graph.rs`
 **202/202 lines and 20/20 branches**
@@ -115,7 +123,9 @@ lines and 12/12 branches**, on both lanes: the WASM probe creates, excludes and
 releases a lock. The native plus Node WASM union pin is **9,925/9,925 lines and
 1,498/1,498 branches** in `coverage/log_core.sh` and `coverage/README.md`,
 measured on the read-only clients, their extended-code journal mapping, legacy sketch
-reads and automatic-event, load, vector and lifecycle sources at `7135803` on 2026-12-02.
+reads and automatic-event, load, vector and lifecycle sources at `e783810` on
+2026-12-02 (coverage run 46889580291, job 143489700377; the generated
+`evidence/channel_coverage.txt` carries the run, job and source digests).
 The channel slice adds
 `channel.rs` **304/304 lines and 30/30 branches** and `channel_schema.rs`
 **59/59 lines and 12/12 branches**, on both lanes: the WASM probe publishes,
