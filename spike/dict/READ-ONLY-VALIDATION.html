@@ -79,9 +79,7 @@ VIRTUAL_ENV=/tmp/ro-wheel uv pip install --no-cache /tmp/dist/*.whl \
 
 <h2>Archived 2.5 sketch counts</h2>
 <p>2.5 truncates the shared estimator (<code>int(E)</code>); the 3.0 core rounds it (<code>estimate.round()</code>). On an archived payload whose estimate lands between two integers, 3.0 reads one higher. <code>plans/contract/probe_legacy_count.py</code> stores 1,000 members in a 2.5 sketch and reads both packages; the committed output is <code>plans/contract/evidence/legacy_count.txt</code>:</p>
-<pre><code>beaver 2.5 members=1000 len=1000 count=1000
-beaver 3.0 wheel read-only count=1001
-difference=+1 (3.0 rounds the shared estimator, 2.5 truncates it)</code></pre>
+<pre><code><!--COUNT_LINE--></code></pre>
 <p>The count is documented as approximate and the delta is one unit, so this slice does not change the rounding rule. Exact parity for the archived shape, if wanted, applies the truncation to the legacy payload only and belongs to the 2.5 compatibility pass; it is recorded in <code>issues/88</code> §6.</p>
 
 <h2>Limitations</h2>

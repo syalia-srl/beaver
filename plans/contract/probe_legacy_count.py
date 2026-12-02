@@ -29,11 +29,11 @@ async def run_25(path: str) -> dict[str, int]:
         sketch = db.sketch("seen", capacity=MEMBERS, error_rate=0.01)
         for index in range(MEMBERS):
             await sketch.add(f"member-{index}")
-        size = len(sketch)
+        # count() is len(self._sketch) in 2.5, which truncates the estimate.
         counted = await sketch.count()
     finally:
         await db.close()
-    return {"members": MEMBERS, "len": int(size), "count": int(counted)}
+    return {"members": MEMBERS, "count": int(counted)}
 
 
 async def run_30(path: str) -> dict[str, int]:
@@ -73,8 +73,8 @@ def main() -> int:
 
     reference = child(args.py25, "25")
     head = child(args.py30, "30")
-    delta = head["count"] - reference["len"]
-    print(f"beaver 2.5 members={reference['members']} len={reference['len']} count={reference['count']}")
+    delta = head["count"] - reference["count"]
+    print(f"beaver 2.5 members={reference['members']} count={reference['count']}")
     print(f"beaver 3.0 wheel read-only count={head['count']}")
     print(f"difference={delta:+d} (3.0 rounds the shared estimator, 2.5 truncates it)")
     if abs(delta) > 1:
