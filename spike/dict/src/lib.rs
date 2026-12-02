@@ -14,6 +14,7 @@ mod fracdex;
 mod graph;
 mod graph_schema;
 mod json;
+mod legacy_hash;
 mod list;
 mod list_schema;
 mod lock;
@@ -91,12 +92,13 @@ pub enum Error {
     #[error("database was opened read-only; writes are not allowed")]
     ReadOnly,
     #[error(
-        "read-only open refused: the -wal sidecar holds {0} bytes of pending frames; \
-         checkpoint it with no live writer, or copy a consistent snapshot"
+        "read-only open could not use SQLite's shared read snapshot: {0}; \
+         use open_sealed_read_only only when the source is sealed, or copy a \
+         consistent snapshot with SQLite's backup API or VACUUM INTO"
     )]
-    PendingWal(String),
+    ReadOnlyUnavailable(String),
     #[error(
-        "read-only open refused: a hot -journal sidecar is present ({0}); \
+        "read-only open refused: a hot -journal sidecar needs recovery ({0}); \
          recover it with a writable open, or copy a consistent snapshot"
     )]
     HotJournal(String),
@@ -162,11 +164,31 @@ async fn work<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
     f()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadOnlyMode {
+    /// SQLite's ordinary read-only connection: it takes shared read locks and
+    /// reads the committed WAL state, so a live writer is safe and a writer
+    /// that starts after open remains visible to later reads. SQLite may
+    /// create or map the `-shm` coordination sidecar; it never writes the
+    /// database or its `-wal`.
+    Locked,
+    /// The caller asserts the source is sealed: no writer now or ever. SQLite
+    /// opens it through `immutable=1` and takes no locks. This is the explicit
+    /// contract for read-only media; it is never inferred from permissions,
+    /// sidecar sizes, or a failed locked open.
+    Sealed,
+}
+
 #[derive(Clone)]
 pub struct Database {
     connection: Arc<AsyncMutex<Connection>>,
     timeout: Option<Duration>,
     read_only: bool,
+    /// The private consistent snapshot a legacy 2.5 file was upgraded into.
+    /// Dropping it removes the copy; the source is never touched.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(dead_code)] // Owns the private directory; dropping the handle removes it.
+    snapshot: Option<Arc<tempfile::TempDir>>,
     sketches: Arc<sketch_db::ArenaMap>,
     channels: Arc<channel::Hub>,
     events: Arc<events::BusCache>,
@@ -175,31 +197,56 @@ pub struct Database {
 impl Database {
     pub async fn open(path: String) -> Result<Self> {
         #[cfg(not(target_arch = "wasm32"))]
-        return Self::open_inner(path, None, false, false).await;
+        return Self::open_inner(path, None, false, None).await;
         #[cfg(target_arch = "wasm32")]
         Self::open_with_timeout(path, Duration::from_secs(5)).await
     }
 
     pub async fn open_with_timeout(path: String, timeout: Duration) -> Result<Self> {
-        Self::open_inner(path, Some(timeout), false, false).await
+        Self::open_inner(path, Some(timeout), false, None).await
     }
 
-    /// Open an existing file for reading only. The file is opened as
-    /// `file:<absolute path>?immutable=1`: SQLite never takes a write lock,
-    /// changes the journal mode or creates a sidecar, and beaver creates no
-    /// table and stamps no version. A missing, partial, historical or foreign
-    /// schema is refused without a write.
+    /// Open an existing file for reading only through SQLite's ordinary
+    /// read-only connection. SQLite takes shared read locks, reads the
+    /// committed WAL, and keeps a stable snapshot for the duration of a read
+    /// transaction. A writer that was already open, or one that starts after
+    /// this open, is safe: later reads see its committed rows, and a read
+    /// transaction does not. SQLite may create or map the `-shm` coordination
+    /// sidecar; the database and its `-wal` are never written.
     ///
-    /// A non-empty `-wal` or `-journal` is refused instead of read: with a live
-    /// writer the immutable URI may omit committed WAL frames or see a schema
-    /// that exists only in the WAL. Checkpoint with no live writer, or copy a
-    /// consistent snapshot, then reopen. The browser has no read-only open.
+    /// Beaver creates no table, stamps no version, and changes no journal
+    /// pragma. A missing, partial, foreign, historical or 1.x schema is refused
+    /// without a write. A complete 2.5 archive is read from a private,
+    /// consistent `VACUUM INTO` snapshot upgraded in a temporary directory, so
+    /// the original is never modified.
+    ///
+    /// When SQLite cannot take the read snapshot (a hot journal needs recovery,
+    /// the source or its directory denies the required lock, or a sidecar has
+    /// an unusable type), the open fails with `ReadOnlyUnavailable` or
+    /// `HotJournal`. It never falls back to `immutable=1`.
     pub async fn open_read_only(path: String) -> Result<Self> {
-        Self::open_inner(path, None, false, true).await
+        Self::open_inner(path, None, false, Some(ReadOnlyMode::Locked)).await
     }
 
     pub async fn open_read_only_with_timeout(path: String, timeout: Duration) -> Result<Self> {
-        Self::open_inner(path, Some(timeout), false, true).await
+        Self::open_inner(path, Some(timeout), false, Some(ReadOnlyMode::Locked)).await
+    }
+
+    /// Open a source that the caller asserts is sealed: no writer exists now,
+    /// and none will start while this handle lives. The file is opened as
+    /// `file:<absolute path>?immutable=1`, so SQLite takes no lock and creates
+    /// no `-shm`. This promise is the caller's; beaver cannot verify it from
+    /// file modes or sidecar sizes, and never selects this mode on its own.
+    /// Use it for read-only media, not for a file a writer may still touch.
+    pub async fn open_sealed_read_only(path: String) -> Result<Self> {
+        Self::open_inner(path, None, false, Some(ReadOnlyMode::Sealed)).await
+    }
+
+    pub async fn open_sealed_read_only_with_timeout(
+        path: String,
+        timeout: Duration,
+    ) -> Result<Self> {
+        Self::open_inner(path, Some(timeout), false, Some(ReadOnlyMode::Sealed)).await
     }
 
     /// `synchronous` selects FULL commits on a disk file. The default is NORMAL,
@@ -211,20 +258,20 @@ impl Database {
         timeout: Option<Duration>,
         synchronous: bool,
     ) -> Result<Self> {
-        Self::open_inner(path, timeout, synchronous, false).await
+        Self::open_inner(path, timeout, synchronous, None).await
     }
 
     async fn open_inner(
         path: String,
         timeout: Option<Duration>,
         synchronous: bool,
-        read_only: bool,
+        read_only: Option<ReadOnlyMode>,
     ) -> Result<Self> {
         #[cfg(not(target_arch = "wasm32"))]
-        let connection = open_native(path, timeout, synchronous, read_only).await?;
+        let (connection, snapshot) = open_native(path, timeout, synchronous, read_only).await?;
         #[cfg(target_arch = "wasm32")]
         let connection = {
-            if read_only {
+            if read_only.is_some() {
                 return Err(Error::Invalid(
                     "read_only is not available in the browser".into(),
                 ));
@@ -243,15 +290,17 @@ impl Database {
         Ok(Self {
             connection: Arc::new(AsyncMutex::new(connection)),
             timeout,
-            read_only,
+            read_only: read_only.is_some(),
+            #[cfg(not(target_arch = "wasm32"))]
+            snapshot,
             sketches: Arc::new(sketch_db::arena_map()),
             channels: Arc::new(channel::Hub::new()),
             events: Arc::new(Mutex::new(std::collections::HashMap::new())),
         })
     }
 
-    /// Whether this handle was opened read-only. Only `open_read_only` and
-    /// `open_read_only_with_timeout` set it.
+    /// Whether this handle was opened read-only. Both read-only constructors
+    /// set it.
     pub fn read_only(&self) -> bool {
         self.read_only
     }
@@ -274,11 +323,16 @@ impl Database {
     }
 
     /// One stored sketch, parsed from its blob; `None` when the name has no
-    /// row. A 2.5 payload is refused here, naming the upgrade, rather than
-    /// read as if it had a header.
+    /// row. A 2.5 payload is read through its archived shape on a read-only
+    /// handle and refused on a writable one, naming the upgrade, rather than
+    /// read as if it had a 3.0 header.
     pub async fn sketch_value(&self, name: &str) -> Result<Option<Sketch>> {
         let connection = self.connection.lock().await;
-        sketch_schema::load(&connection, name)
+        match sketch_schema::load(&connection, name)? {
+            Some(value) => Ok(Some(value)),
+            None if self.read_only => sketch_schema::load_legacy(&connection, name),
+            None => Ok(None),
+        }
     }
 
     /// The sketches a 2.5 file left behind, moved aside by the upgrade: the
@@ -506,14 +560,14 @@ async fn open_native(
     path: String,
     timeout: Option<Duration>,
     synchronous: bool,
-    read_only: bool,
-) -> Result<Connection> {
-    if read_only {
-        return open_immutable(path).await;
+    read_only: Option<ReadOnlyMode>,
+) -> Result<(Connection, Option<Arc<tempfile::TempDir>>)> {
+    if let Some(mode) = read_only {
+        return open_read_only_native(path, timeout, mode).await;
     }
     let cancellation = Cancellation::new();
     let wait = LockWait::new(timeout, &cancellation);
-    work(move || {
+    let connection = work(move || {
         wait.check_acquisition()?;
         let mut connection = Connection::open(path)?;
         connection.busy_handler(Some(sqlite_busy))?;
@@ -554,7 +608,8 @@ async fn open_native(
             }
         }
     })
-    .await
+    .await?;
+    Ok((connection, None))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -562,64 +617,232 @@ fn sqlite_busy_with_wait(wait: &LockWait, attempt: i32) -> bool {
     wait.run(|| Ok(sqlite_busy(attempt))).unwrap_or(false)
 }
 
-/// Open a sealed file through SQLite's immutable URI. The URI promises SQLite
-/// that no process will change the file, so it takes no write lock, does not
-/// create a `-shm`, and creates no sidecar. That promise is why a non-empty
-/// `-wal` or `-journal` is refused first: an immutable reader with a live
-/// writer can omit committed WAL frames or see a schema that exists only in the
-/// WAL, with no error (contract D20).
+/// Open an existing file for reading without ever writing it. The default mode
+/// is SQLite's own read-only connection, which takes shared locks and reads the
+/// committed WAL; `Sealed` is the caller's explicit immutable contract. A 2.5
+/// archive is copied through `VACUUM INTO` and upgraded in a temporary
+/// directory, so the source and its sidecars stay byte-identical.
 #[cfg(not(target_arch = "wasm32"))]
-async fn open_immutable(path: String) -> Result<Connection> {
+async fn open_read_only_native(
+    path: String,
+    timeout: Option<Duration>,
+    mode: ReadOnlyMode,
+) -> Result<(Connection, Option<Arc<tempfile::TempDir>>)> {
     work(move || {
         if path == ":memory:" || path.starts_with("file:") {
             return Err(Error::Invalid(
-                "read_only needs a plain file path; :memory: and file: URIs have no sealed file to open"
+                "read_only needs a plain file path; :memory: and file: URIs have no file to open"
                     .into(),
             ));
         }
-        let file = std::fs::canonicalize(&path)?;
-        let wal = sidecar(&file, "-wal")?;
-        if let Some(size) = wal {
-            if size > WAL_HEADER {
-                return Err(Error::PendingWal(format!(
-                    "{}{} ({size} bytes)",
-                    file.display(),
-                    "-wal"
-                )));
-            }
+        let file = readable_file(&path)?;
+        let hot_journal = sidecar(&file, "-journal")?.is_some();
+        let timeout = timeout
+            .unwrap_or(Duration::from_secs(5))
+            .min(Duration::from_millis(i32::MAX as u64));
+        let connection = match mode {
+            ReadOnlyMode::Locked => open_locked(&file, timeout, hot_journal)?,
+            ReadOnlyMode::Sealed => open_sealed(&file, timeout)?,
+        };
+        let complete = initialize(&connection, false)
+            .map_err(|error| read_only_failure(error, hot_journal))?;
+        if complete {
+            return Ok((connection, None));
         }
-        if let Some(size) = sidecar(&file, "-journal")? {
-            if size > 0 {
-                return Err(Error::HotJournal(format!(
-                    "{}{} ({size} bytes)",
-                    file.display(),
-                    "-journal"
-                )));
-            }
-        }
-        let uri = format!("file:{}?immutable=1", uri_path(&file)?);
-        let connection = Connection::open_with_flags(
-            &uri,
-            OpenFlags::SQLITE_OPEN_READ_ONLY
-                | OpenFlags::SQLITE_OPEN_URI
-                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        if !initialize(&connection, false)? {
+        if !is_legacy_25(&connection)? {
             return Err(Error::UnsupportedSchema(
                 "incomplete 3.0 schema: a table or index this core needs is missing; \
-                 open the file once without read_only to create it, then reopen it read-only"
+                 a 2.5 archive is the only incomplete file this open upgrades, and it \
+                 does so in a private snapshot"
                     .into(),
             ));
         }
-        Ok(connection)
+        let snapshot = snapshot_legacy(&connection)?;
+        Ok((snapshot.0, Some(Arc::new(snapshot.1))))
     })
     .await
 }
 
-/// A WAL header is 32 bytes; anything larger has at least one frame.
+/// Resolve a plain path that must already be a regular file. Read-only never
+/// creates a file, so a missing path keeps `NotFound` instead of SQLite's
+/// generic `cannot open`.
 #[cfg(not(target_arch = "wasm32"))]
-const WAL_HEADER: u64 = 32;
+fn readable_file(path: &str) -> Result<std::path::PathBuf> {
+    let candidate = std::path::PathBuf::from(path);
+    if candidate.as_os_str().is_empty() {
+        return Err(Error::Invalid(
+            "read_only needs a nonempty file path".into(),
+        ));
+    }
+    let metadata = std::fs::metadata(&candidate)?;
+    if !metadata.is_file() {
+        return Err(Error::Invalid(format!(
+            "read_only needs a regular file, not {}",
+            candidate.display()
+        )));
+    }
+    Ok(std::fs::canonicalize(&candidate)?)
+}
 
+#[cfg(not(target_arch = "wasm32"))]
+fn open_locked(file: &std::path::Path, timeout: Duration, hot_journal: bool) -> Result<Connection> {
+    let connection = Connection::open_with_flags(
+        file,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| open_failure(error, hot_journal))?;
+    connection.busy_timeout(timeout)?;
+    Ok(connection)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn open_sealed(file: &std::path::Path, timeout: Duration) -> Result<Connection> {
+    let uri = format!("file:{}?immutable=1", uri_path(file)?);
+    let connection = Connection::open_with_flags(
+        &uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| open_failure(error, false))?;
+    connection.busy_timeout(timeout)?;
+    Ok(connection)
+}
+
+/// Turn SQLite's read-only failures into beaver's typed errors. A read-only
+/// open never retries with `immutable=1`: a busy lock, a journal that needs
+/// recovery, a permission denial or a sidecar with the wrong type is reported.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_failure(error: rusqlite::Error, hot_journal: bool) -> Error {
+    if let rusqlite::Error::SqliteFailure(code, message) = &error {
+        let detail = message.clone().unwrap_or_else(|| format!("{code:?}"));
+        match code.code {
+            ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => return Error::LockTimeout,
+            ErrorCode::ReadOnly => {
+                if hot_journal {
+                    return Error::HotJournal(detail);
+                }
+                return Error::ReadOnlyUnavailable(detail);
+            }
+            ErrorCode::CannotOpen => return Error::ReadOnlyUnavailable(detail),
+            ErrorCode::NotADatabase => {
+                return Error::UnsupportedSchema("file is not a SQLite database".into());
+            }
+            _ => {}
+        }
+    }
+    Error::Sql(error)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_only_failure(error: Error, hot_journal: bool) -> Error {
+    if let Error::Sql(sql) = &error {
+        if let rusqlite::Error::SqliteFailure(code, message) = sql {
+            let detail = message.clone().unwrap_or_else(|| format!("{code:?}"));
+            match code.code {
+                ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => {
+                    return Error::LockTimeout;
+                }
+                ErrorCode::ReadOnly => {
+                    if hot_journal {
+                        return Error::HotJournal(detail);
+                    }
+                    return Error::ReadOnlyUnavailable(detail);
+                }
+                ErrorCode::CannotOpen => return Error::ReadOnlyUnavailable(detail),
+                ErrorCode::NotADatabase => {
+                    return Error::UnsupportedSchema("file is not a SQLite database".into());
+                }
+                _ => {}
+            }
+        }
+    }
+    error
+}
+
+/// The tables 2.5 wrote on every file. A file missing any of them is a partial
+/// 3.0 file, not an archive, and is refused rather than completed by an
+/// upgrade.
+#[cfg(not(target_arch = "wasm32"))]
+const LEGACY_25_TABLES: [&str; 16] = [
+    "__beaver_blobs__",
+    "__beaver_dicts__",
+    "__beaver_documents__",
+    "__beaver_edges__",
+    "__beaver_field_index__",
+    "__beaver_field_index_manifest__",
+    "__beaver_fts_index__",
+    "__beaver_lists__",
+    "__beaver_lock_waiters__",
+    "__beaver_logs__",
+    "__beaver_priority_queues__",
+    "__beaver_pubsub_log__",
+    "__beaver_sketches__",
+    "__beaver_trigrams__",
+    "__beaver_vectors__",
+    "__beaver_manager_versions__",
+];
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_legacy_25(connection: &Connection) -> Result<bool> {
+    let present: i64 = connection.query_row(
+        "SELECT count(*) FROM sqlite_schema
+         WHERE type='table' AND name IN (
+           '__beaver_blobs__','__beaver_dicts__','__beaver_documents__',
+           '__beaver_edges__','__beaver_field_index__',
+           '__beaver_field_index_manifest__','__beaver_fts_index__',
+           '__beaver_lists__','__beaver_lock_waiters__','__beaver_logs__',
+           '__beaver_priority_queues__','__beaver_pubsub_log__',
+           '__beaver_sketches__','__beaver_trigrams__','__beaver_vectors__',
+           '__beaver_manager_versions__')",
+        [],
+        |row| row.get(0),
+    )?;
+    if present != LEGACY_25_TABLES.len() as i64 {
+        return Ok(false);
+    }
+    let upgraded: i64 = connection.query_row(
+        "SELECT count(*) FROM sqlite_schema
+         WHERE type='table' AND name IN (
+           '__beaver_log_coverage__','__beaver_sketch_state__',
+           '__beaver_sketches_v2__','__beaver_vector_calibration__',
+           '__beaver_vector_config__','__beaver_vector_nodes__')",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(upgraded == 0)
+}
+
+/// Copy a 2.5 archive through SQLite's own consistent backup (`VACUUM INTO`),
+/// then upgrade only the copy. The source connection stays read-only, so a
+/// live writer and its WAL are included exactly as a reader sees them.
+#[cfg(not(target_arch = "wasm32"))]
+fn snapshot_legacy(source: &Connection) -> Result<(Connection, tempfile::TempDir)> {
+    let directory = tempfile::tempdir()?;
+    let snapshot = directory.path().join("snapshot.db");
+    source
+        .execute("VACUUM INTO ?1", [snapshot.to_string_lossy().as_ref()])
+        .map_err(|error| open_failure(error, false))?;
+    {
+        let copy = Connection::open(&snapshot)?;
+        copy.busy_timeout(Duration::from_secs(5))?;
+        if !initialize(&copy, true)? {
+            return Err(Error::UnsupportedSchema(
+                "2.5 archive could not be completed in a private snapshot".into(),
+            ));
+        }
+    }
+    let read = Connection::open_with_flags(
+        &snapshot,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    read.busy_timeout(Duration::from_secs(5))?;
+    Ok((read, directory))
+}
+
+/// Whether any `-wal` or `-journal` sidecar is present. Used only to name a
+/// failure after SQLite already refused the read; its size or mode never
+/// decides whether an open is allowed.
 #[cfg(not(target_arch = "wasm32"))]
 fn sidecar(file: &std::path::Path, suffix: &str) -> Result<Option<u64>> {
     let mut path = file.as_os_str().to_owned();
@@ -892,10 +1115,7 @@ impl Session {
         })
         .await?;
         Ok(Self {
-            scope: Scope::Nested(
-                Arc::downgrade(&lease),
-                Arc::new(AtomicBool::new(false)),
-            ),
+            scope: Scope::Nested(Arc::downgrade(&lease), Arc::new(AtomicBool::new(false))),
             db: self.db.clone(),
             journal: self.journal.clone(),
         })

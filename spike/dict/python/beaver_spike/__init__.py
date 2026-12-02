@@ -105,11 +105,15 @@ class AsyncBeaverDB:
         connection_timeout: float | None = None,
         pragma_synchronous: bool = False,
         read_only: bool = False,
+        sealed: bool = False,
     ):
         self.path = str(db_path)
         self._timeout = connection_timeout
         self._synchronous = bool(pragma_synchronous)
         self._read_only = bool(read_only)
+        self._sealed = bool(sealed)
+        if self._sealed and not self._read_only:
+            raise ValueError("sealed=True is a read-only contract; pass read_only=True")
         self._db = None
         self._generation = 0
         self._lifecycle = asyncio.Lock()
@@ -123,7 +127,11 @@ class AsyncBeaverDB:
         async with self._lifecycle:
             if self._db is None:
                 self._db = await open_db(
-                    self.path, self._timeout, self._synchronous, self._read_only
+                    self.path,
+                    self._timeout,
+                    self._synchronous,
+                    self._read_only,
+                    self._sealed,
                 )
                 for name, _model in self._event_buses:
                     self._db.mark_events(name)

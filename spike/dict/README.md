@@ -50,23 +50,32 @@ async with AsyncBeaverDB(path, read_only=True) as db:
     assert await db.dict("prefs").get("theme") == "dark"
 ```
 
-`open_read_only` (Rust) and `read_only=True` (Python) open an existing file as
-`file:<absolute path>?immutable=1`. No table is created, no `user_version` is
-stamped, and no `-wal`, `-shm` or `-journal` appears, so a 0444 file in a 0555
-directory opens. The property is `Database::read_only()` and
-`AsyncBeaverDB.read_only`. Every write raises `Error::ReadOnly` in Rust and
-`BeaverReadOnlyError` in Python before SQLite runs it, including transactions,
-locks, events written by a mutation, sketch buffers and imports.
+`open_read_only` (Rust) and `read_only=True` (Python) open an existing file
+through SQLite's ordinary read-only connection: shared read locks, the
+committed WAL and a stable snapshot inside a read transaction. A writer that is
+already open, or one that starts after the open, is safe; a hot WAL, a
+`FULL`/`TRUNCATE` checkpoint and a zero/header-only WAL all read normally.
+SQLite may create or map `-shm` (its coordination sidecar); the database and
+`-wal` are never written. No table is created and no `user_version` is stamped,
+so a 0444 file in a 0555 directory opens through the explicit sealed mode. The
+property is `Database::read_only()` and `AsyncBeaverDB.read_only`. Every write raises
+`Error::ReadOnly` in Rust and `BeaverReadOnlyError` in Python before SQLite runs
+it, including transactions, locks, events written by a mutation, sketch buffers
+and imports.
 
-A non-empty `-wal` or `-journal` is refused, not read. Contract D20: with a live
-writer, `immutable=1` can omit committed WAL frames or read a schema that exists
-only in the WAL, with no error. Checkpoint with no live writer
-(`PRAGMA wal_checkpoint(TRUNCATE)`) or copy a consistent snapshot, then reopen.
+`open_sealed_read_only` / `sealed=True` is the explicit contract for a source
+with no writer now or ever; only that mode opens `immutable=1`. The default
+never infers it from permissions, sidecar size, or a failed lock, and a busy,
+recovering or permission-denied source fails with `ReadOnlyUnavailable` or
+`HotJournal`.
+
 A partial, historical, foreign or 1.x schema raises the incompatible-schema
-error and is left byte-identical; a 2.5 file becomes readable after one writable
-3.0 open adds the 3.0 side tables. See the [read-only guide](READ-ONLY-GUIDE.html)
-and [validation](READ-ONLY-VALIDATION.html). The browser has no read-only open
-in this slice.
+error and is left byte-identical. A complete 2.5 archive is copied with
+`VACUUM INTO` into a private snapshot, upgraded there, and read without
+modifying the source, including archived sketches. See the
+[read-only guide](READ-ONLY-GUIDE.html) and
+[validation](READ-ONLY-VALIDATION.html). The browser has no read-only open in
+this slice.
 
 ## JavaScript
 

@@ -214,6 +214,13 @@ impl Log {
         if self.indexed.is_empty() || self.declared.load(Ordering::Acquire) {
             return Ok(());
         }
+        // A read-only handle never declares: declaration inserts manifest
+        // rows. Reads already consult the existing manifest and fall back to a
+        // full scan when the index is absent or not proven fresh.
+        if self.owner.database().read_only() {
+            self.declared.store(true, Ordering::Release);
+            return Ok(());
+        }
         let fields = self.indexed.clone();
         self.operate(true, move |c, name, _| {
             field_index::declare(c, KIND, name, &fields)
@@ -375,7 +382,11 @@ impl Log {
     }
 
     pub async fn clear(&self) -> Result<()> {
-        let notices = self.topic().event("clear", || Some(json!({}))).into_iter().collect();
+        let notices = self
+            .topic()
+            .event("clear", || Some(json!({})))
+            .into_iter()
+            .collect();
         self.operate_notify(notices, |c, name, _| clear_rows(c, name))
             .await
     }
@@ -849,12 +860,7 @@ fn insert_exact(
 /// Decide what a duplicate insert means. A row that now holds our timestamp
 /// means a writer slipped in after the free-slot probe, so the append steps
 /// over it; any other unique violation is a real error and stays as it is.
-fn retry_after_duplicate(
-    c: &Connection,
-    name: &str,
-    timestamp: f64,
-    error: Error,
-) -> Result<f64> {
+fn retry_after_duplicate(c: &Connection, name: &str, timestamp: f64, error: Error) -> Result<f64> {
     if !occupied(c, name, timestamp)? {
         return Err(error);
     }
