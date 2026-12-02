@@ -163,12 +163,31 @@ callback must return before shutdown can finish.
 
 This wheel uses the `beaver_spike` namespace. It preserves the released
 dictionary operation signatures and the transaction context signature.
-`AsyncBeaverDB` supports the database path, `connection_timeout` and
-`pragma_synchronous` from the released constructor. A disk database commits at
-WAL's NORMAL level unless `pragma_synchronous=True` asks for FULL. Pydantic
-dictionaries validate and normalize values on
+`AsyncBeaverDB` supports the database path, `connection_timeout`,
+`pragma_synchronous` and `read_only` from the released constructor. A disk
+database commits at WAL's NORMAL level unless `pragma_synchronous=True` asks
+for FULL. Pydantic dictionaries validate and normalize values on
 writes and imports as well as reads. Invalid imports roll back atomically.
 Reserved namespaces, enabling encryption on populated plaintext dictionaries,
 and incompatible schemas are rejected. Events, the synchronous facade, remote
-APIs, read-only opens, other SQLite constructor tunables, and other modalities
-are outside this slice.
+APIs, other SQLite constructor tunables, and other modalities are outside this
+slice.
+
+### Read-only opens
+
+`AsyncBeaverDB(path, read_only=True)` opens an existing file through SQLite's
+`file:<path>?immutable=1` URI. It creates no table, writes no `user_version`
+and creates no `-wal`, `-shm` or `-journal`, so a 0444 file in a 0555 directory
+opens. `db.read_only` is `True` and every write raises `BeaverReadOnlyError`
+before SQLite is touched. A missing file raises `FileNotFoundError`, and
+`:memory:` raises `ValueError`.
+
+A non-empty `-wal` or `-journal` is refused with `BeaverReadOnlyError` instead
+of read. Contract D20: with a live writer, `immutable=1` can omit committed WAL
+frames or read a schema that exists only in the WAL, with no error. Checkpoint
+with no live writer (`PRAGMA wal_checkpoint(TRUNCATE)`) or copy a consistent
+snapshot, then reopen. A partial, historical, foreign or 1.x schema raises
+`BeaverIncompatibleSchemaError` and is left byte-identical; a 2.5 file becomes
+readable after one writable 3.0 open adds the 3.0 side tables. See the
+[read-only guide](READ-ONLY-GUIDE.html) and
+[validation](READ-ONLY-VALIDATION.html).

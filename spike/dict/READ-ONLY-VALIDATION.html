@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Read-only validation</title>
+<style>
+body{max-width:54rem;margin:2rem auto;padding:0 1.25rem;font:1rem/1.6 system-ui,sans-serif;color:#202528}pre{background:#f4f6f7;padding:.75rem 1rem;overflow-x:auto}code{overflow-wrap:anywhere}h1,h2{line-height:1.2}li{margin:.45rem 0}td,th{padding:.25rem .6rem;border-bottom:1px solid #d8dde0;text-align:left}
+</style>
+<h1>Read-only validation</h1>
+<p>Every command runs from <code>spike/dict</code>. The Python suite runs against the built wheel, not the source tree; the Rust suite is an external integration test that links <code>beaver_dict</code>. The file and sidecar digests are SHA-256 over every file in the fixture directory, taken before and after each open.</p>
+
+<h2>Commands</h2>
+<pre><code># Rust: library unit checks and the external fixture
+cargo test --release --locked --lib readonly
+cargo test --release --locked --test readonly
+
+# Installed wheel
+uv build --wheel --out-dir /tmp/dist .
+uv venv /tmp/ro-wheel --python 3.12
+VIRTUAL_ENV=/tmp/ro-wheel uv pip install --no-cache /tmp/dist/*.whl \
+  pydantic pytest pytest-asyncio pytest-timeout
+/tmp/ro-wheel/bin/python -m pytest -q tests/test_python_readonly.py
+</code></pre>
+<p>The core-coverage wheel lane installs <code>beaver-db==2.5.0</code> beside the wheel, so the 2.5-file case runs there. The Rust lane runs the external fixture in <code>cargo test --release --locked --tests</code>.</p>
+
+<h2>Cases</h2>
+<table>
+<tr><th>ID</th><th>Case</th><th>Expected observation</th></tr>
+<tr><td>RO-01</td><td>Sealed 0444 file in a 0555 directory</td><td>dict, list, queue, log, blob, graph, lock, document, vector, sketch and channel reads match; no <code>-wal</code>, <code>-shm</code> or <code>-journal</code>; digest unchanged</td></tr>
+<tr><td>RO-02</td><td>Every write on a read-only handle</td><td><code>BeaverReadOnlyError</code> / <code>Error::ReadOnly</code> for set, push, put, log, blob, link, index, vector set, sketch add, publish, lock acquire, transaction and write session</td></tr>
+<tr><td>RO-03</td><td>Read-only read of a loaded sketch</td><td><code>contains</code>, <code>count</code>, <code>stats</code> and <code>bytes</code> work; an unmodified flush writes nothing</td></tr>
+<tr><td>RO-04</td><td>Missing path</td><td><code>FileNotFoundError</code> / <code>Error::Io(NotFound)</code>; no file created</td></tr>
+<tr><td>RO-05</td><td><code>:memory:</code></td><td><code>ValueError</code> / <code>Error::Invalid</code></td></tr>
+<tr><td>RO-06</td><td>Hot WAL from a live writer</td><td><code>BeaverReadOnlyError</code> / <code>Error::PendingWal</code>; database, <code>-wal</code> and <code>-shm</code> digests unchanged; no stale row count</td></tr>
+<tr><td>RO-07</td><td>Same file after <code>wal_checkpoint(TRUNCATE)</code> and writer close</td><td>the read-only open sees both committed rows</td></tr>
+<tr><td>RO-08</td><td>Hot <code>-journal</code></td><td><code>BeaverReadOnlyError</code> / <code>Error::HotJournal</code>; digest unchanged</td></tr>
+<tr><td>RO-09</td><td>Partial schema (a 3.0 table or index missing)</td><td><code>BeaverIncompatibleSchemaError</code>; digest unchanged</td></tr>
+<tr><td>RO-10</td><td>Foreign columns, keys or triggers</td><td><code>BeaverIncompatibleSchemaError</code>; digest unchanged</td></tr>
+<tr><td>RO-11</td><td><code>user_version</code> above 1, nonzero <code>application_id</code></td><td><code>BeaverIncompatibleSchemaError</code>; digest unchanged</td></tr>
+<tr><td>RO-12</td><td>1.x <code>beaver_*</code> table</td><td><code>Error::LegacySchema</code> / <code>BeaverIncompatibleSchemaError</code>; digest unchanged</td></tr>
+<tr><td>RO-13</td><td>2.5 sketch payload</td><td><code>BeaverIncompatibleSchemaError</code>; no <code>__beaver_sketches_v2__</code>; digest unchanged</td></tr>
+<tr><td>RO-14</td><td>Existing 2.5 file read-only</td><td><code>BeaverIncompatibleSchemaError</code>; digest unchanged</td></tr>
+<tr><td>RO-15</td><td>Existing 2.5 file after one writable 3.0 open</td><td>read-only open reads the 2.5 row; the earlier writable open is the only writer</td></tr>
+</table>
+
+<h2>Digest rule</h2>
+<p>A passing case compares the whole fixture directory, not only the <code>.db</code>. The Python helper hashes every file name and its bytes with SHA-256; the Rust helper stores every file in a <code>BTreeMap&lt;String, Vec&lt;u8&gt;&gt;</code> and compares it. A new sidecar, a changed page count or a changed WAL frame fails the comparison even when the logical rows are unchanged.</p>
+
+<h2>Limitations</h2>
+<ul>
+<li>The browser/JS client has no read-only open in this slice.</li>
+<li>The read-only open refuses a partial 3.0 schema, which includes an un-upgraded 2.5 file. Upgrading it requires one writable 3.0 open; the 2.5 file itself stays unchanged until that deliberate step.</li>
+<li>The hot-WAL refusal is conservative: a WAL with frames that are already checkpointed but not truncated is still refused. Truncating the WAL is the documented hand-off.</li>
+<li>The check is a file-metadata read before the SQLite open. A writer that starts after that check and before the immutable open breaks the immutable promise; the contract gate still requires writers to be stopped through the hand-off.</li>
+<li>The shared-core coverage union pin is regenerated by the opt-in coverage lane, not by this fixture. The Rust tests exercise the new lines, but this page does not claim a new instrumented union count.</li>
+</ul>
+</html>

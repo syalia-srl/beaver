@@ -36,6 +36,38 @@ Dropping the last unfinished transaction handle rolls it back. Operations on
 the database wait for an active transaction to finish. Use the transaction
 handle for calls inside its scope.
 
+## Read-only opens
+
+```rust
+let db = beaver_dict::Database::open_read_only(path).await?;
+assert_eq!(db.dict("prefs").get("theme").await?, serde_json::json!("dark"));
+assert!(db.dict("prefs").set("theme", serde_json::json!("light"), None).await.is_err());
+```
+
+```python
+async with AsyncBeaverDB(path, read_only=True) as db:
+    assert db.read_only
+    assert await db.dict("prefs").get("theme") == "dark"
+```
+
+`open_read_only` (Rust) and `read_only=True` (Python) open an existing file as
+`file:<absolute path>?immutable=1`. No table is created, no `user_version` is
+stamped, and no `-wal`, `-shm` or `-journal` appears, so a 0444 file in a 0555
+directory opens. The property is `Database::read_only()` and
+`AsyncBeaverDB.read_only`. Every write raises `Error::ReadOnly` in Rust and
+`BeaverReadOnlyError` in Python before SQLite runs it, including transactions,
+locks, events written by a mutation, sketch buffers and imports.
+
+A non-empty `-wal` or `-journal` is refused, not read. Contract D20: with a live
+writer, `immutable=1` can omit committed WAL frames or read a schema that exists
+only in the WAL, with no error. Checkpoint with no live writer
+(`PRAGMA wal_checkpoint(TRUNCATE)`) or copy a consistent snapshot, then reopen.
+A partial, historical, foreign or 1.x schema raises the incompatible-schema
+error and is left byte-identical; a 2.5 file becomes readable after one writable
+3.0 open adds the 3.0 side tables. See the [read-only guide](READ-ONLY-GUIDE.html)
+and [validation](READ-ONLY-VALIDATION.html). The browser has no read-only open
+in this slice.
+
 ## JavaScript
 
 ```javascript
