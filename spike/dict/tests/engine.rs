@@ -344,6 +344,8 @@ async fn schema_refusals_and_namespace_protection() {
     }
     let db = Database::open(":memory:".into()).await.unwrap();
     for name in ["__metadata__", "__security__", "__beaver_event_registry__"] {
+        assert!(beaver_dict::is_system_name(name));
+        assert!(db.dict(name).is_system());
         assert!(matches!(
             db.dict(name).clear().await,
             Err(Error::ReservedNamespace(_))
@@ -353,6 +355,8 @@ async fn schema_refusals_and_namespace_protection() {
             Err(Error::ReservedNamespace(_))
         ));
     }
+    assert!(!beaver_dict::is_system_name("plain"));
+    assert!(!db.dict("plain").is_system());
 }
 
 #[tokio::test]
