@@ -227,7 +227,8 @@ async fn delete_count_and_clear() {
     v.set("a", vec![1.0, 0.0]).await.unwrap();
     v.set("b", vec![0.0, 1.0]).await.unwrap();
     v.delete("a").await.unwrap();
-    assert!(matches!(v.delete("a").await, Err(Error::Missing(_))));
+    // 2.5's DELETE was unconditional, so a second delete is a successful no-op.
+    v.delete("a").await.unwrap();
     assert_eq!(v.count().await.unwrap(), 1);
     v.clear().await.unwrap();
     assert_eq!(v.count().await.unwrap(), 0);
@@ -1048,7 +1049,8 @@ async fn delete_empties_a_legacy_collection_one_row_at_a_time() {
     // The last row goes with no configuration left to infer from.
     v.delete("b").await.unwrap();
     assert_eq!(v.count().await.unwrap(), 0);
-    assert!(matches!(v.delete("b").await, Err(Error::Missing(_))));
+    v.delete("b").await.unwrap();
+    assert_eq!(v.count().await.unwrap(), 0);
 }
 
 #[tokio::test]

@@ -449,9 +449,9 @@ impl Vectors {
             .into_iter()
             .collect();
         self.operate_notify(notices, move |c, name, _| {
-            if c.execute(DELETE_ITEM, params![name, wanted])? == 0 {
-                return Err(Error::Missing(wanted));
-            }
+            // 2.5 ran both DELETEs unconditionally and returned; deleting an
+            // absent id was a successful no-op that still published `delete`.
+            c.execute(DELETE_ITEM, params![name, wanted])?;
             if let Some(config) = effective_config(c, name, fallback)? {
                 retire_item(c, name, &config, &wanted)?;
             }
