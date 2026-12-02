@@ -100,7 +100,7 @@ impl Queue {
 
     /// Store pre-serialized host JSON verbatim. The host owns validation.
     pub async fn put_raw(&self, data: String, priority: f64) -> Result<()> {
-        let notices = self.topic().event("put", json!({})).into_iter().collect();
+        let notices = self.topic().event("put", || Some(json!({}))).into_iter().collect();
         self.operate_notify(notices, move |c, name, _| insert(c, name, priority, &data))
             .await
     }
@@ -242,7 +242,7 @@ impl Queue {
         deadline: Option<(Instant, Duration)>,
     ) -> Result<Option<T>> {
         let topic = self.topic();
-        let notice = topic.event("get", json!({}));
+        let notice = topic.event("get", || Some(json!({})));
         let active = notice.is_some();
         let result = self
             .operate(true, move |c, name, flag| {
@@ -392,7 +392,7 @@ impl Queue {
         let topic = self.topic();
         let notices = if topic.active() {
             (0..items.len())
-                .filter_map(|_| topic.event("put", json!({})))
+                .filter_map(|_| topic.event("put", || Some(json!({}))))
                 .collect()
         } else {
             Vec::new()

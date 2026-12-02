@@ -48,6 +48,23 @@ async fn history(db: &Database, topic: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Fault-inject one event channel from outside the library. The channel schema
+/// refuses triggers at open time, so this runs after the database is live; the
+/// trigger is the same public SQLite boundary a hostile or damaged writer can
+/// present.
+fn inject_event_failure(path: &Path, topic: &str, event: &str, action: &str) {
+    let connection = rusqlite::Connection::open(path).unwrap();
+    connection
+        .execute_batch(&format!(
+            "CREATE TRIGGER inject_event_failure
+             BEFORE INSERT ON __beaver_pubsub_log__
+             WHEN NEW.channel_name = '__events_{topic}__'
+              AND instr(NEW.message_payload, '\"event\":\"{event}\"') > 0
+             BEGIN SELECT RAISE({action}, 'injected event failure'); END;"
+        ))
+        .unwrap();
+}
+
 fn reference(python: &Path, path: &Path, action: &str) -> String {
     let output = Command::new(python)
         .arg(concat!(
@@ -745,6 +762,98 @@ async fn automatic_events_join_the_mutation_transaction() {
     let rows = history(&db, "dict:d").await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["event"], "set");
+}
+
+#[tokio::test]
+async fn an_event_only_failure_commits_the_mutation_without_the_event() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("auto-event-failure.db");
+    let db = open(&path).await;
+    db.events("dict:d").unwrap();
+    inject_event_failure(&path, "dict:d", "set", "ABORT");
+
+    // 2.5 wrapped the emit in try/except: the mutation stands, the
+    // notification is best effort.
+    db.dict("d").set("a", json!(1), None).await.unwrap();
+    assert_eq!(db.dict("d").get("a").await.unwrap(), json!(1));
+    assert!(history(&db, "dict:d").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_partial_multi_event_sequence_keeps_the_events_that_wrote() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("auto-partial.db");
+    let db = open(&path).await;
+    db.events("blob:b").unwrap();
+    // blob.set composes put and then set. Fail only the second event: the
+    // released per-emit swallow keeps `put` and commits the blob.
+    inject_event_failure(&path, "blob:b", "set", "ABORT");
+
+    let blob = db.blob("b").unwrap();
+    blob.set_raw("k".into(), vec![1, 2, 3]).await.unwrap();
+    assert_eq!(blob.get("k").await.unwrap(), vec![1, 2, 3]);
+    let rows = history(&db, "blob:b").await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["event"], "put");
+    assert_eq!(rows[0]["payload"], json!({"key": "k"}));
+}
+
+#[tokio::test]
+async fn an_explicit_emit_failure_reaches_the_caller() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("explicit-event-failure.db");
+    let db = open(&path).await;
+    let bus = db.events("manual").unwrap();
+    inject_event_failure(&path, "manual", "tick", "ABORT");
+
+    // Unlike an automatic notification, an explicit emit is the operation.
+    assert!(bus.emit(&envelope("tick", json!(1))).await.is_err());
+    assert!(history(&db, "manual").await.is_empty());
+}
+
+#[tokio::test]
+async fn an_event_rollback_failure_is_not_reported_as_success() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("auto-event-rollback.db");
+    let db = open(&path).await;
+    db.events("dict:d").unwrap();
+    // RAISE(ROLLBACK) is database-wide: it discards the mutation too. The
+    // library must report it, never a successful best-effort set.
+    inject_event_failure(&path, "dict:d", "set", "ROLLBACK");
+
+    assert!(db.dict("d").set("a", json!(1), None).await.is_err());
+    assert!(db.dict("d").get("a").await.is_err());
+    assert!(history(&db, "dict:d").await.is_empty());
+}
+
+#[tokio::test]
+async fn an_event_failure_inside_an_explicit_transaction_still_commits_the_mutation() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("auto-event-explicit.db");
+    let db = open(&path).await;
+    db.events("dict:d").unwrap();
+    inject_event_failure(&path, "dict:d", "set", "ABORT");
+
+    let transaction = db.transaction().await.unwrap();
+    transaction
+        .dict("d")
+        .set("a", json!(1), None)
+        .await
+        .unwrap();
+    transaction.finish(true).await.unwrap();
+    assert_eq!(db.dict("d").get("a").await.unwrap(), json!(1));
+    assert!(history(&db, "dict:d").await.is_empty());
+
+    // A rollback still suppresses the mutation and any event that wrote.
+    let transaction = db.transaction().await.unwrap();
+    transaction
+        .dict("d")
+        .set("b", json!(2), None)
+        .await
+        .unwrap();
+    transaction.finish(false).await.unwrap();
+    assert!(db.dict("d").get("b").await.is_err());
+    assert!(history(&db, "dict:d").await.is_empty());
 }
 
 #[tokio::test]

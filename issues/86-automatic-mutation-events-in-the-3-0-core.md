@@ -17,13 +17,16 @@ it in the shared paths, so Rust, the Python wheel and a future browser client
 observe the same automatic events, with the same names, payloads, order and
 duplicates, on the released `__events_<topic>__` channel.
 
-The event row is appended in the mutation's own SQL transaction. A commit
-publishes both; a rollback removes both. No callback runs while SQLite's write
-lock is held. An automatic event never uses `Channel::publish`, so it cannot
-trigger another automatic `publish` event and cannot build a storm. A
-mutation with no open bus writes no row, which is 2.5's `_event_manager is not
-None` gate; opening `manager.events` in any process enables the rows, and that
-is the only cross-process fact 2.5 had.
+The event row is appended in the mutation's own SQL transaction. When the
+event writes, a commit publishes both and a rollback removes both. The event
+write is best effort, as 2.5's `try/except` was: an event-only statement
+failure is rolled back to its own savepoint and the otherwise-valid mutation
+commits, while a database-wide failure still reports. No callback runs while
+SQLite's write lock is held. An automatic event never uses `Channel::publish`,
+so it cannot trigger another automatic `publish` event and cannot build a
+storm. A mutation with no open bus writes no row, which is 2.5's
+`_event_manager is not None` gate; opening `manager.events` in any process
+enables the rows, and that is the only cross-process fact 2.5 had.
 
 No schema change. The bus, the channel name and the envelope are #84's.
 
@@ -141,13 +144,46 @@ overwrite's `clear` and every earlier item roll back with the rejected record.
 
 ## 4. Decisions
 
-- **Committed-only, atomic.** The event row is inserted in the mutation's
-  transaction. 2.5 emitted after the mutation committed and could still leak
-  the row to its same-connection poller when an outer transaction was open:
-  measured, a 2.5 listener saw `{"key": "a"}` before a rollback. 3.0 publishes
-  after commit only and a rollback publishes nothing. This is the same
-  committed-only decision #84 made for `emit`, now applied to the automatic
-  path.
+- **Committed-only, atomic, best-effort on an event-only failure.** The event
+  row is inserted in the mutation's transaction. 2.5 emitted after the mutation
+  committed and could still leak the row to its same-connection poller when an
+  outer transaction was open: measured, a 2.5 listener saw `{"key": "a"}` before
+  a rollback. 3.0 publishes after commit only and a rollback publishes nothing.
+  This is the same committed-only decision #84 made for `emit`, now applied to
+  the automatic path. A successful event keeps that visibility; a failed
+  notification does not fail the mutation.
+- **An event-only failure is a savepoint, not a mutation rollback.** 2.5
+  wrapped the automatic emit in `try/except` (`beaver/manager.py:216-225`), so
+  a closed bus, a failed write or a hostile trigger never failed the user's
+  mutation. 3.0 opens one savepoint per automatic event, writes inside it and
+  rolls back only that savepoint when the failure is statement-local
+  (`ConstraintViolation`, `TooBig`, `TypeMismatch`). A partial multi-event
+  sequence therefore keeps the events that wrote: `blob.set` with a failed
+  `set` row keeps `put` and commits the blob. A database-wide fault
+  (`DiskFull`, `SystemIoFailure`, `DatabaseCorrupt`, `LockTimeout`, a
+  `RAISE(ROLLBACK)` trigger) is returned; the savepoint rollback or the
+  transaction commit cannot be reported as success. An explicit `emit` is not
+  best effort: its error reaches the caller.
+- **Timestamp collisions are a primary-key retry, nothing else.** The released
+  table's primary key is the wall-clock float, and `insert` nudges it only for
+  `SQLITE_CONSTRAINT_PRIMARYKEY`/`UNIQUE`. A trigger's `RAISE(ABORT)` is
+  `SQLITE_CONSTRAINT_TRIGGER`; treating it as a collision would hide a real
+  event failure behind 32 retries. The event savepoint sits inside the
+  mutation's writer transaction, so the collision retry is single-writer and
+  cannot livelock against another publisher.
+- **Payload metadata is lazy.** A manager builds its automatic-event payload
+  only after the per-writer activation lookup succeeds. A cold `log()` or
+  `channel.publish()` no longer parses a 256 KiB raw value for a bus nobody
+  opened, and the cold path does not build a `json!` object or a UUID that it
+  will discard. The 256 KiB parent/head benchmark records the result.
+- **The manager bus is untyped; the explicit bus is typed.** The #85 handoff
+  (section 8.1) is explicit: `_EventsMixin.events` returns
+  `db.events("<kind>:<name>")` with no model. Automatic mutation payloads are
+  metadata (`{"key": ...}`, `{"index": ...}`), not the manager's value model;
+  validating them against `_model` kills a typed manager's listener, as it did
+  on 2.5. A caller who wants a typed payload uses
+  `db.events(name, model=User)`, which keeps its validation. The wheel test
+  covers both sides.
 - **Activation is the bus, not a live callback.** 2.5 wrote an event when the
   manager's bus had been created (`beaver/manager.py:216-225`), even with no
   callback attached. `Topic` reproduces that boundary with one set lookup.
@@ -225,8 +261,8 @@ the same-connection poller behavior #84 already recorded for manual `emit`.
 - `cargo test --locked --test events` passes the new automatic-event and
   mixed-client cases; the seven installed-2.5 cases run with
   `REFERENCE_PYTHON` pointed at 2.5.0.
-- The wheel suite passes `tests/test_auto_events.py` and
-  `tests/test_auto_events_differential.py`.
+- The wheel suite passes `tests/test_auto_events.py`,
+  `tests/test_auto_events_typed.py` and `tests/test_auto_events_differential.py`.
 - A rollback leaves neither the mutation nor its event; a commit publishes
   both; a listener inside an outer transaction sees nothing until commit.
 - A cold writer writes no event row; an opened bus with no callback does.
@@ -234,7 +270,70 @@ the same-connection poller behavior #84 already recorded for manual `emit`.
   both; a rolled-back load writes neither.
 - Deleting an absent vector succeeds and publishes `delete {"id": ...}`, as in
   2.5.
+- An event-only insert failure (fault-injected at the public SQLite boundary)
+  commits the mutation without that event; a partial `blob.set` keeps `put`;
+  an explicit `emit` failure raises; a `RAISE(ROLLBACK)` failure is never
+  reported as a successful set.
+- A typed manager receives raw mutation metadata on its untyped bus; an
+  explicit `db.events(name, model=User)` bus still validates.
+- A cold writer writes no event row and does not parse or serialize a large
+  payload for a bus nobody opened; the alternating 256 KiB parent/head
+  benchmark records both wheel hashes and the medians.
+- The installed-wheel workflow runs those suites and records the head-wheel
+  provenance; `gh workflow run core-coverage.yml --ref <branch> -f lanes=wheel`
+  is the explicit, non-trigger-widening dispatch.
 - The storm test shows one automatic event per mutation and at most one
   `publish` event for a user emit, with no recursive growth.
 - No schema change; a 2.5 process reads the 3.0 envelope and a 3.0 process
   reads the 2.5 envelope in the mixed-client tests.
+
+## 8. Review follow-up (F1-F5)
+
+- **F2, best-effort notifications.** `events::write` wraps each automatic row
+  in its own SQL savepoint. An event-only statement failure
+  (`ConstraintViolation`, `TooBig`, `TypeMismatch`) rolls back that savepoint
+  and the mutation commits; a successful event still shares the mutation's
+  transaction, so a rollback suppresses both. A database-wide fault propagates
+  through the savepoint rollback or the commit. Explicit `emit` keeps its
+  error. The timestamp retry now matches only
+  `SQLITE_CONSTRAINT_PRIMARYKEY`/`UNIQUE`, so a trigger fault is not retried as
+  a collision. `tests/events.rs` and `tests/test_auto_events.py` inject the
+  failure through a post-connect trigger at the public SQLite boundary and
+  cover `dict.set`, a partial `blob.set`, explicit `emit`, `RAISE(ROLLBACK)`,
+  and an explicit transaction commit/rollback.
+- **F3, lazy cold path.** `Topic::event` takes a closure and builds the payload
+  only after the activation lookup. `log.append_raw` and `channel.publish_raw`
+  parse their raw value inside that closure, so the cold path does not parse a
+  large payload twice or build a discarded envelope. The alternating
+  256 KiB parent/head benchmark is
+  `spike/dict/benchmarks/auto_events_cold_compare.py`; it hashes both wheels,
+  the fixed payload and every run.
+- **F5, typed metadata.** The manager bus is untyped, per the #85 handoff;
+  `tests/test_auto_events_typed.py` proves a typed manager receives raw
+  mutation metadata while an explicit `db.events(name, model=User)` bus keeps
+  validation.
+- **F1/F4, wheel evidence.** The installed-wheel job runs
+  `test_auto_events.py`, `test_auto_events_typed.py` and
+  `test_auto_events_differential.py`, records `wheel_provenance.txt` (head
+  commit, wheel name, SHA-256) and uploads it. `run_evidence.sh` writes the
+  same suites and `evidence/head_wheel_provenance.txt`. A manual dispatch can
+  select `lanes=wheel` without widening the pull-request trigger.
+
+### Integration overlap
+
+The concurrent #87 loads/vector work touches the same manager files
+(`blob.rs`, `dictionary.rs`, `docs.rs`, `list.rs`, `log.rs`, `queue.rs`,
+`vectors.rs`) and the same wheel/Rust event test files. Resolve those conflicts
+by keeping both sets of hunks: the load/vector logic is independent, while
+every automatic-event call site must use the new
+`topic.event(name, || Some(json!(...)))` signature. `src/events.rs`,
+`src/channel.rs`, `src/operation.rs`, `python/beaver_spike/events.py`, the
+workflow and the evidence runner are otherwise untouched by that work.
+
+The lifecycle branch (`feat/3.0-events-lifecycle`, `e3bae42`) is not on this
+base. It already makes `_EventsMixin.events` untyped, so at integration keep
+its wheel override and this slice's `tests/test_auto_events_typed.py`. It also
+restructures `src/events.rs` and removes `src/operation.rs`; reapply the F2
+savepoint in its new event writer and the lazy `Topic::event` signature at its
+call sites rather than restoring the old files. The final integrated wheel
+must re-run this workflow and the 256 KiB comparison.

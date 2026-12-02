@@ -96,7 +96,7 @@ impl Blob {
     ) -> Result<()> {
         let notices = self
             .topic()
-            .event("put", json!({"key": &key}))
+            .event("put", || Some(json!({"key": &key})))
             .into_iter()
             .collect();
         self.operate_notify(notices, move |c, name, _| {
@@ -132,7 +132,7 @@ impl Blob {
         let topic = self.topic();
         let notices = [("put", &key), ("set", &key)]
             .into_iter()
-            .filter_map(|(event, key)| topic.event(event, json!({"key": key})))
+            .filter_map(|(event, key)| topic.event(event, || Some(json!({"key": key}))))
             .collect();
         self.operate_notify(notices, move |c, name, _| {
             insert(c, name, &key, &data, None)
@@ -144,7 +144,7 @@ impl Blob {
         let wanted = key.to_owned();
         let notices = self
             .topic()
-            .event("del", json!({"key": key}))
+            .event("del", || Some(json!({"key": key})))
             .into_iter()
             .collect();
         self.operate_notify(notices, move |c, name, _| {
@@ -179,7 +179,7 @@ impl Blob {
     }
 
     pub async fn clear(&self) -> Result<()> {
-        let notices = self.topic().event("clear", json!({})).into_iter().collect();
+        let notices = self.topic().event("clear", || Some(json!({}))).into_iter().collect();
         self.operate_notify(notices, |c, name, _| clear(c, name))
             .await
     }
@@ -310,10 +310,10 @@ impl Blob {
         let mut notices = Vec::new();
         if topic.active() {
             if strategy == LoadStrategy::Overwrite {
-                notices.extend(topic.event("clear", json!({})));
+                notices.extend(topic.event("clear", || Some(json!({}))));
             }
             for (key, _, _) in &items {
-                notices.extend(topic.event("put", json!({"key": key})));
+                notices.extend(topic.event("put", || Some(json!({"key": key}))));
             }
         }
         self.operate_notify(notices, move |c, name, flag| {

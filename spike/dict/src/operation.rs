@@ -94,6 +94,8 @@ impl Owner {
     }
 
     /// Run one write and append its automatic events in the same transaction.
+    /// Each event is best effort (an event-only savepoint); the mutation is
+    /// not rolled back because a notification could not be written.
     pub(crate) async fn operate_notify<T: Send + 'static>(
         &self,
         notices: Vec<crate::events::AutoEvent>,

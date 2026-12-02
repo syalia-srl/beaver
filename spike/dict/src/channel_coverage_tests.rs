@@ -186,6 +186,24 @@ fn insert_nudges_timestamp_collisions_and_then_reports_them() {
 }
 
 #[test]
+fn insert_does_not_retry_a_trigger_failure_as_a_collision() {
+    let connection = schema();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON __beaver_pubsub_log__
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        )
+        .unwrap();
+    match insert(&connection, 1.0, "c", "1") {
+        Err(Error::Sql(rusqlite::Error::SqliteFailure(code, _))) => {
+            assert_eq!(code.extended_code, rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER)
+        }
+        other => panic!("expected the trigger error, got {other:?}"),
+    }
+    assert_eq!(table_rows(&connection), 0);
+}
+
+#[test]
 fn insert_reports_a_missing_table() {
     let connection = Connection::open_in_memory().unwrap();
     assert!(matches!(

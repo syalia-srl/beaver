@@ -125,12 +125,12 @@ impl Dictionary {
         self.operate_with_topic(move |c, name, credential, flag, topic| {
             if strategy == LoadStrategy::Overwrite {
                 dictionary::clear(c, name)?;
-                events::write(c, topic.event("clear", json!({})).as_ref())?;
+                events::write(c, topic.event("clear", || Some(json!({}))).as_ref())?;
             }
             let mut apply = |item: Item| {
                 check_cancel(flag)?;
                 dictionary::set(c, name, credential, &item.key, &item.value, None)?;
-                events::write(c, topic.event("set", json!({"key": &item.key})).as_ref())
+                events::write(c, topic.event("set", || Some(json!({"key": &item.key}))).as_ref())
             };
             read_items(format, input, flag, &mut apply)
         })

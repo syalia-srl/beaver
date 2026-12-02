@@ -24,7 +24,13 @@
 //!
 //! * `emit` appends one envelope through the [`Owner`] path: a database
 //!   handle commits it, a transaction handle joins the caller's transaction.
-//!   A rollback removes the row and nothing is delivered.
+//!   A rollback removes the row and nothing is delivered. An explicit `emit`
+//!   error reaches the caller.
+//! * An automatic mutation event also joins its mutation's transaction, so a
+//!   successful write keeps the released commit/rollback visibility. Its write
+//!   is best effort, as 2.5's `try/except` was: an event-only statement failure
+//!   is rolled back to its own savepoint and the mutation commits. A
+//!   database-wide failure is not swallowed.
 //! * `attach` registers the callback and awaits the channel subscription
 //!   before it returns, so an `emit` after `await attach(...)` is preserved
 //!   even when the [`Events::dispatch`] driver starts later. Events published

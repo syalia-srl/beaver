@@ -254,10 +254,13 @@ impl Log {
         let topic = self.topic();
         // 2.5 always had a Python value to put in the envelope. A raw append
         // that is not JSON has no faithful event payload, so it stores the row
-        // and writes no event rather than inventing a different value.
-        let notice = crate::parse_json(&data)
-            .ok()
-            .and_then(|value| topic.event("log", json!({"data": value})));
+        // and writes no event rather than inventing a different value. The
+        // parse only runs when the bus is active, so a cold writer does not
+        // parse a large payload twice.
+        let notice = topic.event("log", || {
+            let value = crate::parse_json(&data).ok()?;
+            Some(json!({"data": value}))
+        });
         self.operate_notify(notice.into_iter().collect(), move |c, name, flag| {
             let fields = field_index::declared_fields(c, KIND, name)?;
             append_one(c, &name, &data, timestamp, &fields, flag)
@@ -372,7 +375,7 @@ impl Log {
     }
 
     pub async fn clear(&self) -> Result<()> {
-        let notices = self.topic().event("clear", json!({})).into_iter().collect();
+        let notices = self.topic().event("clear", || Some(json!({}))).into_iter().collect();
         self.operate_notify(notices, |c, name, _| clear_rows(c, name))
             .await
     }
@@ -599,13 +602,13 @@ impl Log {
         let mut notices = Vec::new();
         if topic.active() {
             if strategy == LoadStrategy::Overwrite {
-                notices.extend(topic.event("clear", json!({})));
+                notices.extend(topic.event("clear", || Some(json!({}))));
             }
             for (_, data) in &entries {
                 // A raw entry that is not JSON has no faithful payload, as in
                 // `append_raw`; the row is still stored.
                 if let Ok(value) = crate::parse_json(data) {
-                    notices.extend(topic.event("log", json!({"data": value})));
+                    notices.extend(topic.event("log", || Some(json!({"data": value}))));
                 }
             }
         }

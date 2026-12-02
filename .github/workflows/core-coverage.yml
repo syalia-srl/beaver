@@ -16,6 +16,20 @@ on:
       - "spike/dict/**"
       - ".github/workflows/core-coverage.yml"
   workflow_dispatch:
+    inputs:
+      lanes:
+        description: Which shared-core lane to run
+        type: choice
+        options: [wheel, all, rust, coverage]
+        default: wheel
+      benchmark:
+        description: Run the 256 KiB cold-path parent/head benchmark
+        type: boolean
+        default: false
+      parent_sha:
+        description: Parent commit for the cold-path benchmark
+        type: string
+        default: a2ecd141087451bf16b76a5bde30d971efde3b13
 
 permissions:
   contents: read
@@ -35,8 +49,10 @@ jobs:
   rust:
     name: Rust release suites
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      contains(toJSON(github.event.pull_request.labels), 'shared-core-coverage')
+      (github.event_name == 'workflow_dispatch' &&
+        (inputs.lanes == 'all' || inputs.lanes == 'rust')) ||
+      (github.event_name != 'workflow_dispatch' &&
+        contains(toJSON(github.event.pull_request.labels), 'shared-core-coverage'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -59,8 +75,10 @@ jobs:
   wheel:
     name: Installed wheel
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      contains(toJSON(github.event.pull_request.labels), 'shared-core-coverage')
+      (github.event_name == 'workflow_dispatch' &&
+        (inputs.lanes == 'all' || inputs.lanes == 'wheel')) ||
+      (github.event_name != 'workflow_dispatch' &&
+        contains(toJSON(github.event.pull_request.labels), 'shared-core-coverage'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -91,12 +109,19 @@ jobs:
         run: uv build --wheel --out-dir "$RUNNER_TEMP/dist" .
       - name: Record the wheel provenance
         run: |
-          ls -l "$RUNNER_TEMP/dist"
-          sha256sum "$RUNNER_TEMP/dist"/*.whl | tee "$RUNNER_TEMP/wheel.sha256"
+          head=$(git rev-parse HEAD)
+          wheel=$(basename "$RUNNER_TEMP"/dist/*.whl)
+          sha=$(sha256sum "$RUNNER_TEMP"/dist/*.whl | cut -d' ' -f1)
           {
-            echo "### Installed wheel"
+            echo "head=$head"
+            echo "wheel=$wheel"
+            echo "sha256=$sha"
+            echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } | tee "$RUNNER_TEMP/wheel_provenance.txt"
+          {
+            echo "### Installed wheel provenance"
             echo '```'
-            cat "$RUNNER_TEMP/wheel.sha256"
+            cat "$RUNNER_TEMP/wheel_provenance.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Install the wheel
@@ -114,10 +139,14 @@ jobs:
           assert "spike/dict/python" not in str(location), location
           PY
       - name: Python wheel suite
+        env:
+          REFERENCE_PYTHON: ${{ runner.temp }}/wheel/bin/python
         run: |
           "$RUNNER_TEMP/wheel/bin/python" -m pytest -q \
             tests/test_python_*.py tests/test_native_runtime.py \
-            tests/test_events_differential.py
+            tests/test_events_differential.py \
+            tests/test_auto_events.py tests/test_auto_events_typed.py \
+            tests/test_auto_events_differential.py
       - name: Upload the tested wheel
         if: always()
         uses: actions/upload-artifact@v4
@@ -127,6 +156,13 @@ jobs:
           path: |
             ${{ runner.temp }}/dist/*.whl
             ${{ runner.temp }}/wheel.sha256
+      - name: Upload the head-wheel provenance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheel-provenance-${{ github.event.pull_request.head.sha || github.sha }}
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/wheel_provenance.txt
 
   benchmark:
     name: Events benchmark on integrated sources
@@ -199,11 +235,77 @@ jobs:
             ${{ runner.temp }}/events.jsonl
             ${{ runner.temp }}/dist/wheel.sha256
 
+  cold-path:
+    name: Cold-path 256 KiB parent/head benchmark
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.benchmark == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - name: Install SQLite headers
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.REFERENCE_PYTHON_VERSION }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: Build the head wheel
+        working-directory: spike/dict
+        run: uv build --wheel --out-dir "$RUNNER_TEMP/head-dist" .
+      - name: Check out the parent
+        run: git worktree add "$RUNNER_TEMP/parent" "${{ inputs.parent_sha }}"
+      - name: Build the parent wheel
+        working-directory: ${{ runner.temp }}/parent/spike/dict
+        run: uv build --wheel --out-dir "$RUNNER_TEMP/parent-dist" .
+      - name: Create the two environments
+        run: |
+          for side in head parent; do
+            uv venv "$RUNNER_TEMP/$side-env" --python "${{ env.REFERENCE_PYTHON_VERSION }}"
+            VIRTUAL_ENV="$RUNNER_TEMP/$side-env" uv pip install --no-cache \
+              pydantic "$RUNNER_TEMP/$side-dist"/*.whl
+          done
+      - name: Run the alternating cold-path benchmark
+        run: |
+          python benchmarks/auto_events_cold_compare.py \
+            --head-python "$RUNNER_TEMP/head-env/bin/python" \
+            --head-wheel "$RUNNER_TEMP"/head-dist/*.whl \
+            --parent-python "$RUNNER_TEMP/parent-env/bin/python" \
+            --parent-wheel "$RUNNER_TEMP"/parent-dist/*.whl \
+            --head-commit "${{ github.sha }}" \
+            --parent-commit "${{ inputs.parent_sha }}" \
+            --script "$GITHUB_WORKSPACE/spike/dict/benchmarks/auto_events_cold.py" \
+            --rounds 3 --iterations 100 --bytes 262144 \
+            --out "$RUNNER_TEMP/auto_events_cold.json"
+          {
+            echo "### Cold-path 256 KiB benchmark"
+            echo '```'
+            cat "$RUNNER_TEMP/auto_events_cold.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+        working-directory: spike/dict
+      - name: Upload the cold-path evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cold-path-${{ github.sha }}
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/auto_events_cold.json
+
   coverage:
     name: Native and Node WASM coverage
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      contains(toJSON(github.event.pull_request.labels), 'shared-core-coverage')
+      (github.event_name == 'workflow_dispatch' &&
+        (inputs.lanes == 'all' || inputs.lanes == 'coverage')) ||
+      (github.event_name != 'workflow_dispatch' &&
+        contains(toJSON(github.event.pull_request.labels), 'shared-core-coverage'))
     runs-on: ubuntu-latest
     timeout-minutes: 90
     defaults:

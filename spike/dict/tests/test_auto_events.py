@@ -137,6 +137,25 @@ def pubsub(path):
         ]
 
 
+def inject_event_failure(path, topic, event, action="ABORT"):
+    """Fault-inject an event-only insert from outside the library.
+
+    The channel schema refuses triggers at connect time (a released file has
+    none), so the test adds one after the database is live. This is the public
+    SQLite boundary: the manager sees only the statement failure.
+    """
+    topic = topic.replace("'", "''")
+    event = event.replace("'", "''")
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            f"""CREATE TRIGGER inject_event_failure
+                BEFORE INSERT ON __beaver_pubsub_log__
+                WHEN NEW.channel_name = '__events_{topic}__'
+                 AND instr(NEW.message_payload, '\"event\":\"{event}\"') > 0
+                BEGIN SELECT RAISE({action}, 'injected event failure'); END"""
+        )
+
+
 async def wait_until(predicate, timeout=5.0, interval=0.005):
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
@@ -494,6 +513,19 @@ async def test_a_malformed_load_publishes_nothing_for_every_manager(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_event_only_failure_commits_the_mutation(tmp_path):
+    path = tmp_path / "event-failure.db"
+    async with AsyncBeaverDB(path) as db:
+        manager = db.dict("d")
+        _ = manager.events
+        inject_event_failure(path, "dict:d", "set")
+        # 2.5 swallowed a failed automatic emit; the mutation still committed.
+        await manager.set("a", {"n": 1})
+        assert await manager.get("a") == {"n": 1}
+    assert pubsub(path) == []
+
+
+@pytest.mark.asyncio
 async def test_deleting_an_absent_vector_emits_the_released_event(tmp_path):
     path = tmp_path / "load-vector.db"
     async with AsyncBeaverDB(path) as db:
@@ -544,3 +576,67 @@ async def test_wheel_receives_installed_25_load_events(tmp_path):
         assert seen == LOAD_EXPECTED
     stdout, stderr = await asyncio.wait_for(child.communicate(), 30)
     assert child.returncode == 0, stderr.decode()
+
+
+@pytest.mark.asyncio
+async def test_partial_multi_event_sequence_keeps_the_written_event(tmp_path):
+    path = tmp_path / "partial-events.db"
+    async with AsyncBeaverDB(path) as db:
+        blob = db.blob("b")
+        _ = blob.events
+        # blob.set composes put then set; fail only the second event.
+        inject_event_failure(path, "blob:b", "set")
+        await blob.set("k", b"one")
+        assert await blob.get("k") == b"one"
+    rows = pubsub(path)
+    assert [event["event"] for _, event in rows] == ["put"]
+    assert rows[0][1]["payload"] == {"key": "k"}
+
+
+@pytest.mark.asyncio
+async def test_explicit_emit_failure_reaches_the_caller(tmp_path):
+    path = tmp_path / "explicit-failure.db"
+    async with AsyncBeaverDB(path) as db:
+        bus = db.events("manual")
+        inject_event_failure(path, "manual", "tick")
+        with pytest.raises(RuntimeError, match="injected event failure"):
+            await bus.emit("tick", {"n": 1})
+    assert pubsub(path) == []
+
+
+@pytest.mark.asyncio
+async def test_database_wide_event_failure_is_not_reported_as_success(tmp_path):
+    path = tmp_path / "event-rollback.db"
+    async with AsyncBeaverDB(path) as db:
+        manager = db.dict("d")
+        _ = manager.events
+        # RAISE(ROLLBACK) discards the mutation as well. The best-effort path
+        # must not turn that into a successful set.
+        inject_event_failure(path, "dict:d", "set", "ROLLBACK")
+        with pytest.raises(RuntimeError):
+            await manager.set("a", 1)
+        with pytest.raises(KeyError):
+            await manager.get("a")
+    assert pubsub(path) == []
+
+
+@pytest.mark.asyncio
+async def test_event_failure_inside_an_explicit_transaction(tmp_path):
+    path = tmp_path / "event-explicit.db"
+    async with AsyncBeaverDB(path) as db:
+        manager = db.dict("d")
+        _ = manager.events
+        inject_event_failure(path, "dict:d", "set")
+
+        async with db.transaction():
+            await manager.set("a", 1)
+        assert await manager.get("a") == 1
+        assert pubsub(path) == []
+
+        with pytest.raises(RuntimeError):
+            async with db.transaction():
+                await manager.set("b", 2)
+                raise RuntimeError("rollback")
+        assert pubsub(path) == []
+        with pytest.raises(KeyError):
+            await manager.get("b")

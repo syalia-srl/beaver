@@ -1,3 +1,4 @@
+beaver shared core: native + Node WASM union gate
 head: 290d33e (automatic-event load-parity sources)
 run: coverage/log_core.sh on fresh lanes, Core coverage workflow, 2026-12-02
 modules: 32
