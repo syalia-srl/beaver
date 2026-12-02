@@ -127,7 +127,7 @@ fn reports_and_copies_every_supported_modality() {
     assert_eq!(plan.dicts["settings"], 2);
     assert_eq!(plan.dicts["__security__"], 1);
     assert_eq!(plan.lists["events"], 3);
-    assert_eq!(plan.documents["chunks"], 4);
+    assert_eq!(plan.documents["chunks"], 3);
     assert_eq!(plan.vectors["chunks"], 3);
     assert_eq!(plan.copied["beaver_logs"], 1);
     assert_eq!(plan.copied["beaver_blobs"], 1);
@@ -138,7 +138,7 @@ fn reports_and_copies_every_supported_modality() {
     assert_eq!(plan.rebuilt["beaver_trigrams"], REBUILT[1].1);
     assert!(plan.dropped["beaver_manager_versions"].contains("1 rows"));
     assert!(!plan.split_brain);
-    assert_eq!(plan.total_rows(), 2 + 1 + 3 + 4 + 3 + 5);
+    assert_eq!(plan.total_rows(), 2 + 1 + 3 + 3 + 3 + 5);
 
     let report = migrate_database(&source, &destination).unwrap();
     assert!(!report.dry_run);

@@ -214,9 +214,21 @@ fn open_source(source: &Path) -> Result<Connection> {
         .to_str()
         .ok_or_else(|| Error::Invalid("source path is not valid UTF-8".into()))?;
     let file = crate::readable_file(text)?;
+    let wal = wal_bytes(source);
+    if sealed_media(source) {
+        return match wal {
+            Some(bytes) if bytes > 0 => Err(Error::ReadOnlyUnavailable(format!(
+                "the source is on read-only media and has a -wal sidecar of {bytes} \
+                 bytes, and a sealed open would omit committed frames. Checkpoint it \
+                 with a writable open, move the source to a writable directory, or \
+                 copy a consistent snapshot with SQLite's backup API or VACUUM INTO"
+            ))),
+            _ => crate::open_sealed(&file, BUSY_TIMEOUT),
+        };
+    }
     match crate::open_locked(&file, BUSY_TIMEOUT) {
         Ok(connection) => Ok(connection),
-        Err(Error::ReadOnlyUnavailable(detail)) => match wal_bytes(source) {
+        Err(Error::ReadOnlyUnavailable(detail)) => match wal {
             Some(bytes) if bytes > 0 => Err(Error::ReadOnlyUnavailable(format!(
                 "{detail}; the source has a -wal sidecar of {bytes} bytes, and a \
                  sealed open would omit committed frames. Checkpoint it with a \
@@ -227,6 +239,16 @@ fn open_source(source: &Path) -> Result<Connection> {
         },
         Err(error) => Err(error),
     }
+}
+
+/// The directory holding the source has no write bit for anyone. This is the
+/// condition that makes SQLite's `mode=ro` snapshot fail even though the open
+/// itself succeeds; `immutable=1` is safe only when no WAL frame is pending.
+fn sealed_media(source: &Path) -> bool {
+    let directory = source.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::metadata(directory)
+        .map(|metadata| metadata.permissions().readonly())
+        .unwrap_or(false)
 }
 
 fn open_snapshot(path: &Path) -> Result<Connection> {

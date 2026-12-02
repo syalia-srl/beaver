@@ -430,8 +430,13 @@ fn the_legacy_shape_rebuilds_the_two_five_columns() {
 #[test]
 fn a_legacy_payload_truncates_while_a_native_sketch_rounds() {
     let shape = Shape::legacy(1_000, 0.01).unwrap();
-    let payload = vec![0u8; shape.payload_bytes() as usize];
-    let mut legacy = Sketch::from_legacy(1_000, 0.01, &payload).unwrap();
+    let mut payload = vec![0u8; shape.payload_bytes() as usize];
+    // 970 non-empty registers leave 15,414 zeros, which puts linear counting
+    // at about 999.6: 2.5's `int(E)` truncates to 999.
+    for slot in payload.iter_mut().take(970) {
+        *slot = 1;
+    }
+    let legacy = Sketch::from_legacy(1_000, 0.01, &payload).unwrap();
     let mut native = Sketch::new(SketchOptions {
         capacity: 1_000,
         membership: Some(0.01),
@@ -440,9 +445,7 @@ fn a_legacy_payload_truncates_while_a_native_sketch_rounds() {
     })
     .unwrap();
     for index in 0..1_000 {
-        let item = format!("member-{index}");
-        legacy.add(item.as_bytes());
-        native.add(item.as_bytes());
+        native.add(format!("member-{index}").as_bytes());
     }
     assert_eq!(legacy.count().unwrap(), 999);
     assert_eq!(native.count().unwrap(), 1000);
