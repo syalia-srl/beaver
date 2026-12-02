@@ -1129,3 +1129,68 @@ async fn rust_receives_installed_25_load_events() {
     }
     assert!(child.wait().unwrap().success());
 }
+
+#[tokio::test]
+async fn automatic_pop_covers_live_expired_missing_and_cold_paths() {
+    use tokio::time::{Duration, sleep};
+
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("auto-pop.db")).await;
+    db.events("dict:d").unwrap();
+    let dict = db.dict("d");
+
+    dict.set("a", json!(1), None).await.unwrap();
+    assert_eq!(dict.pop("a", json!(null)).await.unwrap(), json!(1));
+    assert_eq!(dict.pop("missing", json!(null)).await.unwrap(), json!(null));
+    dict.set("e", json!(2), Some(0.001)).await.unwrap();
+    sleep(Duration::from_millis(10)).await;
+    assert_eq!(dict.pop("e", json!(null)).await.unwrap(), json!(null));
+
+    let cold = db.dict("cold");
+    cold.set("x", json!(1), None).await.unwrap();
+    assert_eq!(cold.pop("x", json!(null)).await.unwrap(), json!(1));
+}
+
+#[tokio::test]
+async fn automatic_raw_append_covers_blob_and_log_load_branches() {
+    use beaver_dict::LoadStrategy;
+
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("auto-load-append-raw.db")).await;
+
+    db.events("blob:b").unwrap();
+    db.blob("b")
+        .unwrap()
+        .load_raw(LoadStrategy::Append, vec![("a".into(), vec![1], None)])
+        .await
+        .unwrap();
+    let rows = history(&db, "blob:b").await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["event"], "put");
+
+    db.events("log:l").unwrap();
+    db.log("l")
+        .unwrap()
+        .load_raw(LoadStrategy::Append, vec![(Some(1.0), "not-json".into())])
+        .await
+        .unwrap();
+    assert!(history(&db, "log:l").await.is_empty());
+    db.log("l")
+        .unwrap()
+        .load_raw(LoadStrategy::Append, vec![(Some(2.0), r#"{"a":1}"#.into())])
+        .await
+        .unwrap();
+    let rows = history(&db, "log:l").await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["payload"], json!({"data": {"a": 1}}));
+}
+
+#[tokio::test]
+async fn automatic_queue_get_empty_with_a_bus_writes_nothing() {
+    let directory = tempdir().unwrap();
+    let db = open(&directory.path().join("auto-queue-empty.db")).await;
+    db.events("queue:q").unwrap();
+    let queue = db.queue("q").unwrap();
+    assert!(queue.get(false, None).await.is_err());
+    assert!(history(&db, "queue:q").await.is_empty());
+}
