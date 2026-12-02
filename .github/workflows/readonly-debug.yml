@@ -1,7 +1,8 @@
 name: Read-only debug
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [fix/89-readonly-review]
 
 permissions:
   contents: read
