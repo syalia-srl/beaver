@@ -216,11 +216,11 @@ async fn a_missing_file_is_not_found_and_memory_is_refused() {
     let missing = dir.path().join("missing.db");
     let error = Database::open_read_only(missing.to_string_lossy().into_owned())
         .await
-        .unwrap_err();
+        .err().unwrap();
     assert!(matches!(error, Error::Io(ref io) if io.kind() == std::io::ErrorKind::NotFound));
     assert!(!missing.exists());
 
-    let error = Database::open_read_only(":memory:".into()).await.unwrap_err();
+    let error = Database::open_read_only(":memory:".into()).await.err().unwrap();
     assert!(matches!(error, Error::Invalid(_)));
 }
 
@@ -230,7 +230,7 @@ async fn a_partial_foreign_or_historical_schema_is_refused_without_a_write() {
         let before = snapshot(path.parent().unwrap());
         let error = Database::open_read_only(path.to_string_lossy().into_owned())
             .await
-            .unwrap_err();
+            .err().unwrap();
         if expect_legacy {
             assert!(matches!(error, Error::LegacySchema(_)), "{error}");
         } else {
@@ -305,7 +305,7 @@ async fn a_partial_foreign_or_historical_schema_is_refused_without_a_write() {
     let before = snapshot(dir.path());
     let error = Database::open_read_only(path.to_string_lossy().into_owned())
         .await
-        .unwrap_err();
+        .err().unwrap();
     assert!(matches!(error, Error::HotJournal(_)), "{error}");
     assert_eq!(snapshot(dir.path()), before);
 }
@@ -331,7 +331,7 @@ async fn a_hot_wal_from_a_live_writer_is_refused_and_a_checkpointed_one_reads() 
     assert!(PathBuf::from(format!("{}-wal", path.display())).exists());
 
     let before = snapshot(dir.path());
-    let error = Database::open_read_only(text.clone()).await.unwrap_err();
+    let error = Database::open_read_only(text.clone()).await.err().unwrap();
     assert!(matches!(error, Error::PendingWal(_)), "{error}");
     assert_eq!(snapshot(dir.path()), before);
 

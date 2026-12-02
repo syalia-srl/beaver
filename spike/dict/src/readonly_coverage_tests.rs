@@ -23,7 +23,7 @@ fn sidecars_are_missing_when_the_file_is_plain() {
 async fn a_read_only_memory_open_is_refused_before_sqlite() {
     let error = Database::open_read_only(":memory:".into())
         .await
-        .unwrap_err();
+        .err().unwrap();
     assert!(matches!(error, Error::Invalid(_)));
 }
 
