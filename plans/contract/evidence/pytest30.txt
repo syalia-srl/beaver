@@ -2,17 +2,19 @@
 The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
 
   warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
-........................................................................ [ 25%]
-........................................................................ [ 50%]
-........................................................................ [ 76%]
-...................................................................      [100%]
+........................................................................ [ 23%]
+........................................................................ [ 46%]
+........................................................................ [ 70%]
+........................................................................ [ 93%]
+...................                                                      [100%]
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.16-final-0 _______________
 
 Name                                                                                      Stmts   Miss  Cover
 -------------------------------------------------------------------------------------------------------------
-<SITE>/lib/python/site-packages/beaver_spike/__init__.py      490     40    92%
+<SITE>/lib/python/site-packages/beaver_spike/__init__.py      501     40    92%
 <SITE>/lib/python/site-packages/beaver_spike/_streams.py       11      4    64%
+<SITE>/lib/python/site-packages/beaver_spike/backup.py         24      1    96%
 <SITE>/lib/python/site-packages/beaver_spike/blobs.py         124      1    99%
 <SITE>/lib/python/site-packages/beaver_spike/cache.py          37      2    95%
 <SITE>/lib/python/site-packages/beaver_spike/channels.py      157     10    94%
@@ -24,7 +26,7 @@ Name                                                                            
 <SITE>/lib/python/site-packages/beaver_spike/lists.py         155      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/locks.py          76      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/logs.py          153      0   100%
-<SITE>/lib/python/site-packages/beaver_spike/migrate.py       149     29    81%
+<SITE>/lib/python/site-packages/beaver_spike/migrate.py       172     33    81%
 <SITE>/lib/python/site-packages/beaver_spike/queries.py        38      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/queues.py        118      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/security.py       69      9    87%
@@ -32,5 +34,5 @@ Name                                                                            
 <SITE>/lib/python/site-packages/beaver_spike/sql.py           306     26    92%
 <SITE>/lib/python/site-packages/beaver_spike/vectors.py        77      3    96%
 -------------------------------------------------------------------------------------------------------------
-TOTAL                                                                                      2528    159    94%
-283 passed in 59.39s
+TOTAL                                                                                      2586    164    94%
+307 passed in 58.76s

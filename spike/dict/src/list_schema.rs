@@ -11,33 +11,18 @@ pub(crate) fn initialize(c: &Connection, write: bool) -> Result<bool> {
             |row| row.get(0),
         )
         .optional()?;
-    let mut create = match table_type.as_deref() {
+    let create = match table_type.as_deref() {
         Some("table") => false,
         Some(_) => return Err(incompatible("expected a table")),
         None => true,
     };
-    if !create {
-        let order_type: Option<String> = c
-            .query_row(
-                "SELECT upper(type) FROM pragma_table_xinfo(?) WHERE name='item_order'",
-                [TABLE],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if order_type.as_deref() == Some("REAL") {
-            let has_data: bool =
-                c.query_row("SELECT EXISTS(SELECT 1 FROM __beaver_lists__)", [], |row| {
-                    row.get(0)
-                })?;
-            if has_data {
-                return Err(incompatible("nonempty legacy REAL ordering"));
-            }
-            if !write {
-                return Ok(false);
-            }
-            c.execute("DROP TABLE __beaver_lists__", [])?;
-            create = true;
-        }
+    if !create && has_real_order(c)? {
+        return Err(Error::UnsupportedSchema(format!(
+            "{TABLE}: historical REAL ordering. Copy to a new file with Rust \
+             recover_real_lists or Python beaver_spike.migrate.recover_real_lists. \
+             For a foreign schema, preserve the original and export from a SQLite \
+             backup using the original application before importing into a new database."
+        )));
     }
     if create {
         if !write {
@@ -87,4 +72,14 @@ pub(crate) fn initialize(c: &Connection, write: bool) -> Result<bool> {
 
 fn incompatible(reason: &str) -> Error {
     Error::UnsupportedSchema(format!("{TABLE}: {reason}"))
+}
+
+pub(crate) fn has_real_order(c: &Connection) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name=?1 COLLATE NOCASE AND type='table')
+            AND EXISTS(SELECT 1 FROM pragma_table_xinfo(?1)
+                       WHERE name='item_order' COLLATE NOCASE AND upper(type)='REAL')",
+        [TABLE],
+        |row| row.get(0),
+    )?)
 }

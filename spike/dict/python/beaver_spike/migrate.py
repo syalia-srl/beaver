@@ -5,8 +5,9 @@ the report and formats it the way ``beaver.migrate`` did. The source is resolved
 to one canonical path and read through one SQLite read-only transaction, so a
 plan and the copy see the same committed snapshot. A live WAL is read through
 SQLite's own locks; no ``VACUUM INTO`` image is written to a system temporary
-directory. The destination is a new file that is fsynced, chmodded to the
-caller's umask and published with a no-clobber operation.
+directory. The staged file is flushed and published with a no-clobber
+operation. Unix applies the caller's umask and syncs the destination directory.
+Windows uses a same-volume write-through move.
 
 Use it exactly like the released 2.5 module::
 
@@ -25,7 +26,10 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import json
+import signal
+import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import BeaverIncompatibleSchemaError
 from ._native import (
@@ -33,6 +37,7 @@ from ._native import (
     MigrationCancelled,
     PublishedNotDurable,
     migrate_legacy_database,
+    recover_real_lists as _recover_real_lists,
     plan_legacy_migration,
 )
 
@@ -42,6 +47,7 @@ __all__ = [
     "PublishedNotDurable",
     "format_report",
     "migrate_database",
+    "recover_real_lists",
     "plan_migration",
 ]
 
@@ -164,6 +170,41 @@ async def _finish(
             future.cancel()
             if future.cancelled():
                 raise
+
+
+def recover_real_lists(source: str | Path, destination: str | Path) -> int:
+    """Copy a released 2.0 RC file and return the converted row count.
+
+    On the main thread, SIGINT cancels until publication starts. After that
+    this call reports the completed row count or publication error. SIGKILL
+    can leave private staging or a published file. Inspect the destination
+    before retrying and remove abandoned staging after the process has exited.
+    """
+    source, destination = str(source), str(destination)
+    token = MigrationCancel()
+    if threading.current_thread() is not threading.main_thread():
+        return _recover_real_lists(source, destination, token)
+
+    previous = signal.getsignal(signal.SIGINT)
+    if previous == signal.SIG_IGN:
+        return _recover_real_lists(source, destination, token)
+
+    def cancel(_signum, _frame):
+        token.cancel()
+
+    signal.signal(signal.SIGINT, cancel)
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            worker = executor.submit(_recover_real_lists, source, destination, token)
+            # Bound the wait so Python dispatches SIGINT even on platforms
+            # where a signal does not interrupt the Future's condition wait.
+            while not worker.done():
+                concurrent.futures.wait([worker], timeout=0.05)
+            return worker.result()
+    except MigrationCancelled as error:
+        raise KeyboardInterrupt() from error
+    finally:
+        signal.signal(signal.SIGINT, previous)
 
 
 async def migrate_database(

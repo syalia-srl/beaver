@@ -310,7 +310,7 @@ async fn partial_mixed_schema_and_legacy_detection() {
         ("CREATE TABLE beaver_lists (item_order REAL)", false),
         ("CREATE VIEW __beaver_lists__ AS SELECT 1 AS item_order", false),
         ("CREATE TABLE __beaver_lists__ (item_order REAL); INSERT INTO __beaver_lists__ VALUES (1)", false),
-        ("CREATE TABLE __beaver_lists__ (item_order REAL)", true),
+        ("CREATE TABLE __beaver_lists__ (item_order REAL)", false),
         ("CREATE TABLE __beaver_lists__ (item_order TEXT)", false),
         ("CREATE TABLE __beaver_lists__(list_name TEXT NOT NULL COLLATE NOCASE, item_order TEXT NOT NULL, item_value TEXT NOT NULL, PRIMARY KEY(list_name,item_order))", false),
         ("CREATE TABLE __beaver_lists__(list_name TEXT NOT NULL, item_order TEXT NOT NULL, item_value TEXT NOT NULL, PRIMARY KEY(list_name,item_order)) WITHOUT ROWID", false),
@@ -359,7 +359,17 @@ async fn partial_mixed_schema_and_legacy_detection() {
         let raw = Connection::open(&file).unwrap();
         raw.execute_batch(&format!("CREATE TABLE __beaver_dicts__(dict_name TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, expires_at REAL, PRIMARY KEY(dict_name,key));
             INSERT INTO __beaver_dicts__ VALUES ('a','b','42',NULL); {legacy} PRAGMA user_version=1;")).unwrap();
-        let db = Database::open(file.to_str().unwrap().into()).await.unwrap();
+        let result = Database::open(file.to_str().unwrap().into()).await;
+        if !legacy.is_empty() {
+            assert!(matches!(result, Err(Error::UnsupportedSchema(_))));
+            let sql: String = raw.query_row(
+                "SELECT sql FROM sqlite_schema WHERE name='__beaver_lists__'", [],
+                |row| row.get(0),
+            ).unwrap();
+            assert!(sql.contains("item_order REAL"));
+            continue;
+        }
+        let db = result.unwrap();
         assert_eq!(db.dict("a").get("b").await.unwrap(), 42);
         assert_eq!(db.list("a").count().await.unwrap(), 0);
     }

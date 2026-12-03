@@ -2,7 +2,7 @@
 
 The prose is derived from the gate's own files: the manifest's source digests,
 the two lane totals and the combined pin from ``check/lines.tsv`` and
-``check/branches.tsv``, and the native-only migration pin. It also records the
+``check/branches.tsv``, and the native-only migration and backup pins. It also records the
 source commit and the public run/job that measured it, so a reader can tell a
 docs-only follow-up commit from the source the counters belong to.
 """
@@ -63,6 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--measured-at", required=True)
     parser.add_argument("--final-head", default=None)
     parser.add_argument("--migrate", type=Path, default=None)
+    parser.add_argument("--backup", type=Path, default=None)
     parser.add_argument("--rust-version", default=None)
     args = parser.parse_args(argv)
 
@@ -111,13 +112,18 @@ def main(argv: list[str] | None = None) -> int:
             f"combined: {lane_text['combined']}",
         ]
     )
-    if args.migrate:
-        migrate = json.loads(args.migrate.read_text())
-        out.append(
-            "migration lane: "
-            f"{migrate['lines']['covered']}/{migrate['lines']['count']} lines, "
-            f"{migrate['branches']['covered']}/{migrate['branches']['count']} branches"
-        )
+    for name, result in (("migration", args.migrate), ("backup", args.backup)):
+        if result:
+            counts = json.loads(result.read_text())
+            out.append(
+                f"{name} lane: "
+                f"{counts['lines']['covered']}/{counts['lines']['count']} lines, "
+                f"{counts['branches']['covered']}/{counts['branches']['count']} branches"
+            )
+    for source, result in (("migrate", args.migrate), ("backup", args.backup)):
+        if result:
+            digest = json.loads(result.read_text())["source_sha256"]
+            out.append(f"native-source-sha256: {source}.rs {digest}")
     for name in sorted(sources):
         line_hit, line_total = line_files[name]
         branch_hit, branch_total = branch_files[name]
@@ -140,8 +146,8 @@ def main(argv: list[str] | None = None) -> int:
     out.extend(
         [
             "audit: the gate TSVs are recomputed from the two lane LCOV files and "
-            "from check/native.json plus check/wasm-probe.json; both unions match, "
-            "and the negative controls (pin, lane set, source digest) fail as expected.",
+            "from check/native.json plus check/wasm-probe.json; both unions must match. "
+            "The workflow checks negative controls in a separate step.",
             f"toolchain: {args.rust_version or toolchain()}",
             (
                 "result: PASS on the combined sources (full union, no combined misses)."

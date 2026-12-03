@@ -3,6 +3,19 @@
 The page is `plans/2026-11-30-beaver-3.0-contract-inventory.html`. It is
 generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 
+The [combined measurement](https://github.com/syalia-srl/beaver/actions/runs/47104462338)
+used `ee55da1`. The [C9 run](https://github.com/syalia-srl/beaver/actions/runs/47104473134)
+validated the exact wheel with SHA-256
+`430fd02f916eeb6fd846fcb68d4d240eb4e91497f44341b4eb54f8ab075336e7`.
+The hot WAL case verifies the channel ordering table, both triggers, the channel
+index, the sequence high-water mark after deletion, and live delivery after restore.
+
+The postmerge pubsub probe used the [wheel built from `87b344d`](https://github.com/syalia-srl/beaver/actions/runs/47104449918/artifacts/15716608914)
+with SHA-256 `18320dc8d498512e53a76e2f7d7ffc560229cad0f056f854a17bcf0c33ceca68`
+and an isolated installation of Beaver 2.5.0. It passed the memory registration
+checks and received three externally produced deliveries on each subscription,
+followed by one marker.
+
 ## What each file is
 
 | File | Purpose |
@@ -35,13 +48,15 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` includes the graph, lock, channel and events modules.
-The integrated native plus Node WASM union pin is **10,294/10,294 lines and
-1,558/1,558 branches over 33 modules**, recorded with the source digests in
-`evidence/channel_coverage.txt`. Separate native SQL coverage is recorded in
+The combined native plus Node WASM union pin is **10,343/10,343 lines and
+1,552/1,552 branches over 33 modules**, recorded with the source digests in
+`evidence/channel_coverage.txt`. The C9 lane validates the exact CI-built wheel. The shared coverage workflow
+also collects separate native backup and migration reports. Separate native SQL
+coverage is recorded in
 `evidence/sql_coverage.txt`. The installed-wheel SQL and manager lifecycle
 cases and explicit Chromium results are in `evidence/pytest30_sql_lifecycle.txt`
 and `evidence/sql_chromium.txt`. The installed-wheel registration check used a
-separate Beaver 2.5.0 producer at measured revision `4327270`. Its output is in
+separate Beaver 2.5.0 producer at measured revision `ee55da1`. Its output is in
 `evidence/pubsub_registration.txt`. The
 earlier owner-policy measurement at `6a17a4a` recorded 8,312/1,292 in
 `evidence/lock_coverage.txt`; that file is historical and must not be quoted
@@ -56,8 +71,8 @@ records before export and the exact union total guards the rows.
 `cargo test --release --locked --lib` runs one library harness. `cargo test
 --release --locked --tests -- --test-threads=1` selects every target whose
 manifest sets `test = true`, and that includes the library target: its result
-line comes first and its 514 tests are part of the 704 total. The committed
-summary therefore reads `22 suites (1 library + 21 integration), 704 passed, 0
+line comes first and its 518 tests are part of the 718 total. The committed
+summary therefore reads `24 suites (1 library + 23 integration), 718 passed, 0
 failed, 26 ignored`; the 1 suite is the library harness, not an integration
 suite. `cargo_summary.py --self-test` proves the checker rejects a hand-edited
 final total, a second appended summary, a missing summary and a removed suite
@@ -137,5 +152,6 @@ An earlier independent run on FastAPI 0.165.0 and Starlette 1.10.0 had
 the same routes, now recorded by `probe_routes.py`. The dependency ceiling and
 the route assertions are implementation backlog, not contract evidence. The
 two Python coverage lanes are below 100%: 2.5 covers 3,335 of 3,767 statements
-(88.53%, rounded to 89%) and 3.0 covers 1,896 of 2,009 (94.38%, rounded to 94%). Browser and whole-port coverage were not run. See sections 12 and
-15 of the page.
+(88.53%, rounded to 89%) and 3.0 covers 2,422 of 2,586 (93.66%, rounded to 94%).
+Browser integration probes ran in Chromium. Browser coverage and whole-port
+coverage remain unmeasured. See sections 12 and 15 of the page.

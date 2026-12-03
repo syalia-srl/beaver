@@ -1078,3 +1078,26 @@ async fn full_and_truncate_checkpoints_are_read_with_a_live_writer() {
         release(writer);
     }
 }
+
+
+#[tokio::test]
+async fn backup_and_restore_keep_seeded_modalities_and_indexes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.db");
+    let backup = dir.path().join("backup.db");
+    let restored = dir.path().join("restored.db");
+    seed(source.to_str().unwrap()).await;
+    let db = Database::open_sealed_read_only(source.display().to_string())
+        .await
+        .unwrap();
+    db.backup(backup.clone()).await.unwrap();
+    beaver_dict::restore_database(&backup, &restored).unwrap();
+    for path in [backup, restored] {
+        let copy = Database::open_read_only(path.display().to_string())
+            .await
+            .unwrap();
+        assert_modalities(&copy).await;
+        assert_encrypted_reads(&copy).await;
+        assert_indexed_log_reads(&copy).await;
+    }
+}

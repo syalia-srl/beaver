@@ -1,7 +1,7 @@
-head=4327270c9e2f13b4b69adf03f7c83102deec1ef1
-run=47042217533
-job=144033135764
-job_url=https://github.com/syalia-srl/beaver/actions/runs/47042217533/job/144033135764
+head=080201fa10a3db1d1c3f71013f3f24f78a75b23c
+run=47094064837
+job=144210271306
+job_url=https://github.com/syalia-srl/beaver/actions/runs/47094064837/job/144210271306
 baseline=5859c9de5d5551f6235246d415032651f2bee753
 1 browser SQL worker contract and 1 fresh-worker OPFS recovery passed
 Reviewed revision reproduced the terminal drain failure

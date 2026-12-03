@@ -631,6 +631,7 @@ def test_destination_aliases_are_refused_and_mode_matches_umask(tmp_path):
     for destination in (alias, dangling, hard, folder, source):
         with pytest.raises(FileExistsError):
             asyncio.run(migrate_database(str(source), str(destination)))
+    hard.unlink()
     assert keep.read_bytes() == b"keep"
 
     destination = tmp_path / "copy.db"

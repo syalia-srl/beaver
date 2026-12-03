@@ -47,7 +47,7 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The current union gate pins 10,166/10,166 executable lines and 1,540/1,540
+The current union gate pins 10,343/10,343 executable lines and 1,552/1,552
 branch outcomes across 33 shared modules. The source digests and the native and
 Node WASM counters are recorded in
 [`channel_coverage.txt`](../../../plans/contract/evidence/channel_coverage.txt).
@@ -131,3 +131,16 @@ The counter extraction follows the list browser coverage collector and depends
 on LLVM's CovMap V3 function record and wasm-ld's counter symbol layout. The
 runtime stub only provides the linker symbol on WASM. Profile counts come from
 the worker's linear memory.
+
+The instrumented Linux Rust tests measure backup and migration separately.
+`src/backup.rs` records **247/262 lines and 25/30 branch outcomes**.
+`src/migrate.rs` records **1,044/1,097 lines and 139/176 branch outcomes**.
+Both pins check exact hit counts and totals. The evidence records each source
+digest. The migration denominator grew with destination and SQLite sidecar
+validation, now shared with backup. Windows-specific code is compiled out of
+these Linux measurements.
+
+C9 runs the Windows publication tests on NTFS. They exercise case-insensitive
+sidecar reservation, no-clobber publication, and live WAL and hard-link
+behavior with Windows APIs. C9 also validates the downloaded Linux wheel in
+a fresh Python environment after the Linux and Windows Rust jobs pass.

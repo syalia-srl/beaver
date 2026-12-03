@@ -129,8 +129,10 @@
   "AsyncLogBatch",
   "AsyncDictBatch",
   "BeaverIncompatibleSchemaError",
+  "AmbiguousSourceError",
   "BeaverReadOnlyError",
   "BlobItem",
+  "CheckpointResult",
   "CredentialError",
   "Dictionary",
   "FieldIndex",
@@ -148,7 +150,8 @@
   "SessionClosedError",
   "SnapshotConflictError",
   "TransactionTimeoutError",
-  "q"
+  "q",
+  "restore_database"
  ],
  "file": "<SITE>/lib/python/site-packages/beaver_spike/__init__.py",
  "missing_from_all": [],
@@ -178,6 +181,7 @@
   "AsyncSketchBatch",
   "BlobItem",
   "ChannelMessage",
+  "CheckpointResult",
   "Dictionary",
   "Document",
   "DocumentQuery",
@@ -197,6 +201,7 @@
   "VectorHit"
  ],
  "star": [
+  "AmbiguousSourceError",
   "AsyncBeaverBlob",
   "AsyncBeaverChannel",
   "AsyncBeaverConnection",
@@ -222,6 +227,7 @@
   "BeaverReadOnlyError",
   "BlobItem",
   "ChannelMessage",
+  "CheckpointResult",
   "CredentialError",
   "Dictionary",
   "Document",
@@ -245,7 +251,8 @@
   "SqlSpoolLimitError",
   "TransactionTimeoutError",
   "VectorHit",
-  "q"
+  "q",
+  "restore_database"
  ],
  "star_missing_from_all": [],
  "version": "0.1.0"
