@@ -112,6 +112,36 @@ async def test_search_builder_and_filters():
 
 
 @pytest.mark.asyncio
+async def test_signed_document_pagination():
+    async with AsyncBeaverDB(":memory:") as db:
+        docs = db.docs("notes")
+        for n, title in enumerate(("alpha", "alpha", "beta", "alpha")):
+            await docs.index(id=str(n), body={"title": title, "n": n}, fuzzy=True)
+
+        def query():
+            return docs.query().sort(n="ASC")
+
+        for builder, expected in [
+            (query().limit(-1), ["0", "1", "2", "3"]),
+            (query().limit(-8).offset(1), ["1", "2", "3"]),
+            (query().offset(1), ["0", "1", "2", "3"]),
+            (query().limit(2).offset(-1), ["0", "1"]),
+            (query().limit(0).offset(1), []),
+            (query().limit(1).offset(1), ["1"]),
+            (query().limit(1).limit(-1).offset(10).offset(2), ["2", "3"]),
+            (query().limit(-1).offset(10), []),
+            (query().fts("missing").limit(-1), []),
+            (query().fuzzy("ab").limit(-1), []),
+            (query().fts("alpha").where(q("n") > 0).limit(-1).offset(1), ["3"]),
+        ]:
+            assert [row.document.id for row in await builder.execute()] == expected
+
+        hits = await docs.search("alpha", limit=-1, offset=1)
+        assert len(hits) == 2
+        assert all(hit.document.body["title"] == "alpha" for hit in hits)
+
+
+@pytest.mark.asyncio
 async def test_dump_and_load_both_formats(tmp_path):
     async with AsyncBeaverDB(tmp_path / "dump.db") as db:
         docs = db.docs("notes")

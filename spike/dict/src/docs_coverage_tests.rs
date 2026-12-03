@@ -262,24 +262,20 @@ fn compile_covers_every_builder_branch() {
         .is_none()
     );
 
-    for (limit, offset, message) in [
-        (Some(u64::MAX), None, "limit"),
-        (Some(1), Some(u64::MAX), "offset"),
-    ] {
-        let error = compile(
-            "notes",
-            &DocQuery {
-                limit,
-                offset,
-                ..DocQuery::default()
-            },
-        )
-        .unwrap_err();
-        assert!(
-            matches!(error, Error::Invalid(ref text) if text.contains(message)),
-            "{message}: {error}"
-        );
-    }
+    let (_, params) = compile(
+        "notes",
+        &DocQuery {
+            limit: Some(i64::MIN),
+            offset: Some(i64::MAX),
+            ..DocQuery::default()
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        &params[params.len() - 2..],
+        &[SqlValue::Integer(i64::MIN), SqlValue::Integer(i64::MAX)]
+    );
 }
 
 #[tokio::test]

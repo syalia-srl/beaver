@@ -23,6 +23,20 @@ async function write() {
             sort: {"meta.n": "DESC"},
             limit: 2,
         });
+        const pageIds = async options => (await docs.search({
+            query: "alpha",
+            where: [{path: "meta.n", operator: ">=", value: 21}],
+            sort: {"meta.n": "DESC"},
+            ...options,
+        })).map(hit => hit.document.id);
+        const pages = await Promise.all([
+            pageIds({limit: -1}),
+            pageIds({limit: -8, offset: 1}),
+            pageIds({offset: 1}),
+            pageIds({limit: 1, offset: -1}),
+            pageIds({limit: 0}),
+            pageIds({limit: -1, offset: 10}),
+        ]);
         const missing = await docs.drop("missing").then(() => "DROPPED").catch(error => error.code);
         await docs.drop("b");
         const json = JSON.parse(await docs.dump({format: "json"}));
@@ -38,6 +52,7 @@ async function write() {
             fuzzy: fuzzy.map(hit => hit.document.id).sort(),
             scores: fuzzy.every(hit => hit.score > 0),
             filtered: filtered.map(hit => hit.document.id),
+            pages,
             missing,
             envelope: json.metadata,
             copy: await copy.count(),

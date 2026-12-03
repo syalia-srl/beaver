@@ -323,27 +323,49 @@ async fn filters_sort_and_pages_match_the_released_sql() {
         ["a3", "a2", "a1", "a0"]
     );
 
-    let page = docs
+    for (limit, offset, expected) in [
+        (Some(-1), None, vec!["a0", "a1", "a2", "a3"]),
+        (Some(-8), Some(1), vec!["a1", "a2", "a3"]),
+        (None, Some(2), vec!["a0", "a1", "a2", "a3"]),
+        (Some(2), Some(-1), vec!["a0", "a1"]),
+        (Some(2), Some(1), vec!["a1", "a2"]),
+        (Some(0), Some(1), vec![]),
+        (Some(-1), Some(10), vec![]),
+    ] {
+        let rows = docs
+            .query_raw(DocQuery {
+                limit,
+                offset,
+                ..DocQuery::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            expected,
+            "limit={limit:?}, offset={offset:?}"
+        );
+    }
+
+    let rows = docs
         .query_raw(DocQuery {
-            limit: Some(2),
+            fts: Some("x".into()),
+            filters: vec![beaver_dict::Filter {
+                path: "meta.n".into(),
+                operator: Operator::Ge,
+                value: json!(1),
+            }],
+            sort: vec![("meta.n".into(), beaver_dict::Order::Asc)],
+            limit: Some(-1),
             offset: Some(1),
             ..DocQuery::default()
         })
         .await
         .unwrap();
     assert_eq!(
-        page.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
-        ["a1", "a2"]
+        rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        ["a3"]
     );
-    // An offset without a limit is ignored, as the released builder does.
-    let unbounded = docs
-        .query_raw(DocQuery {
-            offset: Some(2),
-            ..DocQuery::default()
-        })
-        .await
-        .unwrap();
-    assert_eq!(unbounded.len(), 4);
 }
 
 #[tokio::test]

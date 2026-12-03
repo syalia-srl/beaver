@@ -479,7 +479,7 @@ jobs:
           path: ${{ runner.temp }}/cargo_reference.txt
 
   browser:
-    name: Chromium OPFS SQL contract
+    name: Chromium OPFS SQL and document contract
     if: github.event_name == 'workflow_dispatch' && (inputs.lanes == 'browser' || inputs.lanes == 'all')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -510,6 +510,7 @@ jobs:
           wasm-bindgen --target web --out-name beaver_dict --out-dir web/pkg \
             target/wasm32-unknown-unknown/release/beaver_dict.wasm
           python tests/sql_browser.py
+          python tests/docs_browser.py
       - name: Reproduce silent truncation on the reviewed revision
         run: |
           baseline=5859c9de5d5551f6235246d415032651f2bee753

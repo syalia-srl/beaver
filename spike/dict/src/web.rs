@@ -854,8 +854,8 @@ impl WebDocs {
     ) -> WebResult<JsValue> {
         let filters = log_filters(&filters).map_err(error)?;
         let sort = doc_sort(&sort).map_err(error)?;
-        let limit = doc_count(limit).map_err(error)?;
-        let offset = doc_count(offset).map_err(error)?;
+        let limit = doc_page_value(limit).map_err(error)?;
+        let offset = doc_page_value(offset).map_err(error)?;
         let rows = cancellable(cancel, signal, async {
             self.0
                 .query_raw(DocQuery {
@@ -965,17 +965,17 @@ fn scored_records(rows: Vec<ScoredDoc>) -> WebResult<JsValue> {
     Ok(array.into())
 }
 
-fn doc_count(count: Option<f64>) -> Result<Option<u64>> {
+fn doc_page_value(value: Option<f64>) -> Result<Option<i64>> {
     const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
-    let Some(value) = count else {
+    let Some(value) = value else {
         return Ok(None);
     };
-    if !value.is_finite() || value < 0.0 || value.fract() != 0.0 || value > MAX_SAFE {
+    if !value.is_finite() || value.fract() != 0.0 || value.abs() > MAX_SAFE {
         return Err(Error::Invalid(
-            "document limit and offset must be nonnegative safe integers".into(),
+            "document limit and offset must be safe integers".into(),
         ));
     }
-    Ok(Some(value as u64))
+    Ok(Some(value as i64))
 }
 
 fn doc_sort(sort: &str) -> Result<Vec<(String, Order)>> {
