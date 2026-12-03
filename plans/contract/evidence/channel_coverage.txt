@@ -1,14 +1,14 @@
 beaver shared core: native + Node WASM union gate
-head: a34dc71b2d0b9461316d27ce96978c9eb0384a54
-run: 47015931667
+head: 7289058223088dde75433dd10d562ff4d272c6fd
+run: 47022826198
 job: coverage
-run_url: https://github.com/syalia-srl/beaver/actions/runs/47015931667
-measured_at: 2026-12-03T02:03:58Z
-final_head: a34dc71b2d0b9461316d27ce96978c9eb0384a54
+run_url: https://github.com/syalia-srl/beaver/actions/runs/47022826198
+measured_at: 2026-12-03T02:59:07Z
+final_head: 7289058223088dde75433dd10d562ff4d272c6fd
 modules: 33
 pin: 9934/9934 lines, 1502/1502 branches
 native lane: 9898/9901 lines, 1498/1500 branches
-wasm-probe lane: 4722/9512 lines, 518/1428 branches
+wasm-probe lane: 4715/9512 lines, 516/1428 branches
 combined: 9934/9934 lines, 1502/1502 branches
 migration lane: 835/864 lines, 114/136 branches
 blob.rs: combined 385/385 lines, 36/36 branches
@@ -62,7 +62,7 @@ source-sha256: graph.rs b3db4b1c072e960fd86eca26806a0b4d804efc8cc76ff3bb15809e16
 source-sha256: graph_schema.rs 4114c8d0cf7e5f0eccbfcd8c2ba1007392a109bf532ef57708fc2f8b93281fc5
 source-sha256: json.rs e19ac7b8e924706483149297692fef6da115f18455423b2e23f951e98a1f6e2a
 source-sha256: legacy_hash.rs cc7d625917080537273c3b90ee669f57ea961c75bf5a7449debc09a1fa389eb0
-source-sha256: lib.rs 5a35a1ac5ac023a3c3dc832886110289b799e1b19c1c368020de74cf4a0b0541
+source-sha256: lib.rs 72c537b83d05e7219dfeec31d3795df79ffc7acb08d76c2adc773af17d92be6d
 source-sha256: list.rs 929f0a509f6e5c56c65dbc79012371c1429c77e12c082b92152e628df7729afb
 source-sha256: list_schema.rs 20d1d54f75f64c31d183e8cf89bb5eb8d8bb6f3246230734f44a110b3b1cc9f5
 source-sha256: lock.rs 89236d0b92633a68c0be12c2d8741a782dee7f5e342f3f6600c47961d4ded26e
