@@ -1,5 +1,7 @@
 //! Async dictionary, list, priority queue, time-log and blob storage sharing
 //! Beaver 2.5's SQLite format.
+#[cfg(not(target_arch = "wasm32"))]
+mod backup;
 mod blob;
 mod blob_schema;
 mod channel;
@@ -28,14 +30,16 @@ mod queue;
 mod queue_schema;
 mod security;
 mod sketch;
-mod sql;
 mod sketch_db;
 mod sketch_format;
 mod sketch_schema;
+mod sql;
 mod vector_graph;
 mod vectors;
 mod vectors_schema;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use backup::{CheckpointMode, CheckpointResult, restore_database, restore_database_with};
 pub use blob::{Blob, BlobItem};
 pub use channel::{Channel, ChannelMessage, Subscription};
 pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry, is_system_name};
@@ -51,7 +55,7 @@ pub use log::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use migrate::{
-    MigrationReport, MigrateCancellation, migrate_database, migrate_database_with, plan_migration,
+    MigrateCancellation, MigrationReport, migrate_database, migrate_database_with, plan_migration,
     plan_migration_with,
 };
 pub use queue::{Queue, QueueItem};
@@ -64,9 +68,9 @@ pub use vectors::{
 
 use async_lock::{Mutex as AsyncMutex, MutexGuardArc};
 use futures_lite::future::race;
-use rusqlite::{Connection, ErrorCode};
 #[cfg(not(target_arch = "wasm32"))]
 use rusqlite::OpenFlags;
+use rusqlite::{Connection, ErrorCode};
 use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
@@ -130,6 +134,8 @@ pub enum Error {
          recover it with a writable open, or copy a consistent snapshot"
     )]
     HotJournal(String),
+    #[error("cannot establish a unique SQLite sidecar pathname: {0}")]
+    AmbiguousSource(String),
     #[error("dictionary credentials are required")]
     CredentialsRequired,
     #[error("incorrect dictionary credentials")]
@@ -556,8 +562,6 @@ impl Database {
     pub async fn transaction(&self) -> Result<Session> {
         self.session(Some(true)).await
     }
-
-
 }
 
 #[derive(Clone)]
@@ -654,6 +658,7 @@ async fn open_native(
     let wait = LockWait::new(timeout, &cancellation);
     let connection = work(move || {
         wait.check_acquisition()?;
+        backup::check_existing_source(&path)?;
         let mut connection = Connection::open_with_flags(path, sql::open_flags())?;
         connection.busy_handler(Some(sqlite_busy))?;
         // SQLite can bypass its busy handler when switching journal modes.
@@ -741,7 +746,10 @@ async fn open_read_only_native(
             ));
         }
         let snapshot = snapshot_legacy(&connection)?;
-        Ok((sql::configure_read_only(snapshot.0)?, Some(Arc::new(snapshot.1))))
+        Ok((
+            sql::configure_read_only(snapshot.0)?,
+            Some(Arc::new(snapshot.1)),
+        ))
     })
     .await
 }
@@ -757,14 +765,16 @@ pub(crate) fn readable_file(path: &str) -> Result<std::path::PathBuf> {
             "read_only needs a nonempty file path".into(),
         ));
     }
-    let metadata = std::fs::metadata(&candidate)?;
+    let canonical = std::fs::canonicalize(&candidate)?;
+    let metadata = std::fs::metadata(&canonical)?;
     if !metadata.is_file() {
         return Err(Error::Invalid(format!(
             "read_only needs a regular file, not {}",
             candidate.display()
         )));
     }
-    Ok(std::fs::canonicalize(&candidate)?)
+    backup::require_single_link(&canonical)?;
+    Ok(canonical)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -780,6 +790,7 @@ pub(crate) fn open_locked(file: &std::path::Path, timeout: Duration) -> Result<C
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn open_sealed(file: &std::path::Path, timeout: Duration) -> Result<Connection> {
+    migrate::verify_immutable_contract(file)?;
     let uri = format!("file:{}?immutable=1", uri_path(file)?);
     let connection = Connection::open_with_flags(
         &uri,

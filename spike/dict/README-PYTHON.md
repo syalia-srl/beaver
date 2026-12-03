@@ -79,7 +79,7 @@ representation. Invalid inputs raise `TypeError`, `ValueError`, or Pydantic's
 `ValueError` subclass. Lock and lease timeouts raise `TransactionTimeoutError`,
 a `TimeoutError` subclass. Finished scopes and closed connections report
 `SessionClosedError`. A cancelled migration raises `asyncio.CancelledError`
-after the native copy stops; a directory-sync failure after the destination is
+after the native copy stops; on Unix, a directory-sync failure after the destination is
 published raises `PublishedNotDurable`, an `OSError` subclass. Its message names
 the complete destination, the parent directory whose sync failed, and the
 recovery rule: verify it, then fsync that directory with OS tools or migrate
@@ -246,6 +246,53 @@ archive is read from a private `VACUUM INTO` snapshot upgraded in a temporary
 directory, including an encrypted dict and an archived sketch; the source is not
 modified. See the [read-only guide](READ-ONLY-GUIDE.html) and
 [validation](READ-ONLY-VALIDATION.html).
+
+### Backup, checkpoint and restore
+
+```python
+from beaver_spike import AsyncBeaverDB, restore_database
+
+async with AsyncBeaverDB("live.db") as db:
+    await db.backup("backup.db")
+    result = await db.checkpoint("passive")
+    print(result.busy, result.log_frames, result.checkpointed_frames)
+
+await restore_database("backup.db", "restored.db", sealed=True)
+```
+
+Backup copies committed SQLite rows, including application tables and
+encrypted dictionaries with their security metadata. Flush buffered sketch
+adds first when they must be included. Perform handle maintenance outside
+its transaction context. Backup also works on read-only handles. Checkpoint
+requires a writable handle and accepts `passive`, `full`, `restart`, and
+`truncate`.
+
+Both copy methods require a new destination. Task cancellation waits for the
+copy to clean up. If publication has already started, the coroutine reports
+its result. Use `sealed=True` only for a writer-free source with no recovery
+journal or nonempty WAL. The default opens the source with SQLite read locks.
+
+Native opens, restore and migration resolve symlinks and raise
+`AmbiguousSourceError` when an existing source reports multiple hard links.
+Backup also checks the pathname of the open handle before copying. SQLite
+names sidecars by pathname, so a different hard link may hold committed WAL
+data. Use the writer's original pathname with its sidecars and remove extra
+hard links while the database is closed. The check assumes stable paths and
+accurate link counts. See the [native filesystem limits](README.md#durable-sqlite-maintenance-native).
+
+Cancelling a backup queued behind a lease or a blocking worker finishes
+without waiting for the queue to drain. After the worker starts, the caller
+awaits the native outcome. On Unix, if directory sync fails after publication,
+`PublishedNotDurable` names the complete destination. On Windows, backup,
+restore and migration flush the staged file and use a same-volume write-through
+move. The filesystem and storage stack determine crash recovery.
+
+For C9, open a validated copy with Beaver 2.5 using `read_only=True` and use
+only compatible rows. A 3.0 native sketch payload is incompatible with 2.5.
+Path restore preserves the original 2.5 sketch format in its original table.
+A 3.0 read-only handle over an upgraded private 2.5 view retains the old
+payloads in `__beaver_sketches_v2__`; 3.0 can query those archived sketches in
+read-only mode using the legacy format.
 
 ### Raw application SQL
 

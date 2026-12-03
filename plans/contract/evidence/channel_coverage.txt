@@ -1,16 +1,19 @@
 beaver shared core: native + Node WASM union gate
-head: 080201fa10a3db1d1c3f71013f3f24f78a75b23c
-run: 47094064837
+head: ee55da18741c4e996bf4378eb508d8c61a72f0c1
+run: 47104462338
 job: coverage
-run_url: https://github.com/syalia-srl/beaver/actions/runs/47094064837
-measured_at: 2026-12-03T11:21:04Z
-final_head: 080201fa10a3db1d1c3f71013f3f24f78a75b23c
+run_url: https://github.com/syalia-srl/beaver/actions/runs/47104462338
+measured_at: 2026-12-03T12:23:18Z
+final_head: ee55da18741c4e996bf4378eb508d8c61a72f0c1
 modules: 33
-pin: 10296/10296 lines, 1558/1558 branches
-native lane: 10260/10263 lines, 1555/1556 branches
+pin: 10301/10301 lines, 1558/1558 branches
+native lane: 10265/10268 lines, 1555/1556 branches
 wasm-probe lane: 4922/9830 lines, 531/1482 branches
-combined: 10296/10296 lines, 1558/1558 branches
-migration lane: 835/864 lines, 114/136 branches
+combined: 10301/10301 lines, 1558/1558 branches
+migration lane: 902/936 lines, 129/160 branches
+backup lane: 244/259 lines, 25/30 branches
+native-source-sha256: migrate.rs e8d6960975aee9765ef350d862aeaeeb6e9f45aeccab40b529d338fc84ae987e
+native-source-sha256: backup.rs 9858a5cabe06ef3fe2b77f8c0134814cac51f738dac0ce5c3c46d2d283ca571c
 blob.rs: combined 385/385 lines, 36/36 branches
 blob_schema.rs: combined 63/63 lines, 8/8 branches
 channel.rs: combined 334/334 lines, 30/30 branches
@@ -26,7 +29,7 @@ graph.rs: combined 202/202 lines, 20/20 branches
 graph_schema.rs: combined 53/53 lines, 12/12 branches
 json.rs: combined 111/111 lines, 10/10 branches
 legacy_hash.rs: combined 95/95 lines, 4/4 branches
-lib.rs: combined 793/793 lines, 164/164 branches
+lib.rs: combined 798/798 lines, 164/164 branches
 list.rs: combined 384/384 lines, 40/40 branches
 list_schema.rs: combined 81/81 lines, 18/18 branches
 lock.rs: combined 459/459 lines, 72/72 branches
@@ -62,7 +65,7 @@ source-sha256: graph.rs b3db4b1c072e960fd86eca26806a0b4d804efc8cc76ff3bb15809e16
 source-sha256: graph_schema.rs 4114c8d0cf7e5f0eccbfcd8c2ba1007392a109bf532ef57708fc2f8b93281fc5
 source-sha256: json.rs e19ac7b8e924706483149297692fef6da115f18455423b2e23f951e98a1f6e2a
 source-sha256: legacy_hash.rs cc7d625917080537273c3b90ee669f57ea961c75bf5a7449debc09a1fa389eb0
-source-sha256: lib.rs 491faa180d504ed19f8b066a36a4441c1924ee98e7e3aa7eb41497f9081cbec4
+source-sha256: lib.rs b3d40d6d9330024cb0fe63be9adedb3edb319bcf8ac2544e777b73760ca60bb2
 source-sha256: list.rs 1884b38191d5434fb9152cb50804d122abe293cf016688f317409a2d0e32c8fa
 source-sha256: list_schema.rs 20d1d54f75f64c31d183e8cf89bb5eb8d8bb6f3246230734f44a110b3b1cc9f5
 source-sha256: lock.rs 56d9ff73af697e9f90e4ab18cb747ca53a8c69d248b1033c6a332fee53d24bb5
@@ -80,6 +83,6 @@ source-sha256: sketch_schema.rs ee1311ffa20b60ba14f8f1f5d092169e6d7d62fc61d478d7
 source-sha256: vector_graph.rs 7873c3dd01defae96744feda40e200b5dacbce674189f95f61dc793656425b59
 source-sha256: vectors.rs 607461e3fe5152f01df6ade359bf5cf2e276104be050c6303f1bb9e1632ec6df
 source-sha256: vectors_schema.rs 2368e6a5ce9f5daeffe24e9511e616eaa668dae084b79427ee2aa5807c19c2c7
-audit: the gate TSVs are recomputed from the two lane LCOV files and from check/native.json plus check/wasm-probe.json; both unions match, and the negative controls (pin, lane set, source digest) fail as expected.
+audit: the gate TSVs are recomputed from the two lane LCOV files and from check/native.json plus check/wasm-probe.json; both unions must match. The workflow checks negative controls in a separate step.
 toolchain: rustc 1.96.0 (ac68faa20 2026-05-25), LLVM (http://llvm.org/):
 result: PASS on the combined sources (full union, no combined misses).

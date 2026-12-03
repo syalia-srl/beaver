@@ -77,8 +77,10 @@
    "AsyncLogBatch",
    "AsyncDictBatch",
    "BeaverIncompatibleSchemaError",
+   "AmbiguousSourceError",
    "BeaverReadOnlyError",
    "BlobItem",
+   "CheckpointResult",
    "CredentialError",
    "Dictionary",
    "FieldIndex",
@@ -96,7 +98,8 @@
    "SessionClosedError",
    "SnapshotConflictError",
    "TransactionTimeoutError",
-   "q"
+   "q",
+   "restore_database"
   ],
   "missing_from_all": [],
   "not_imported": [],

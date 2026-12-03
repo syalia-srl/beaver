@@ -80,15 +80,15 @@ jobs:
           out="$RUNNER_TEMP/cargo_lib.txt"
           timeout --kill-after=30s 900 cargo test --release --locked --lib 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" \
-            --expect-suites 1 --expect-passed 514 --expect-ignored 1
+            --expect-suites 1 --expect-passed 517 --expect-ignored 1
       - name: Integration suites
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/cargo_tests.txt"
           timeout --kill-after=30s 1200 cargo test --release --locked --tests -- --test-threads=1 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" --tests \
-            --expect-suites 22 --expect-passed 704 --expect-ignored 26 \
-            --library-suites 1 --library-passed 514 --library-ignored 1
+            --expect-suites 23 --expect-passed 713 --expect-ignored 26 \
+            --library-suites 1 --library-passed 517 --library-ignored 1
       - name: Record the Rust lane identity
         run: |
           {
@@ -1010,7 +1010,14 @@ jobs:
             echo "negative control 4 failed: a wrong migration line pin passed" >&2
             exit 1
           fi
-          echo "negative controls passed: shared pin, lane set, source digests and migration pin can fail"
+          # 5. The native backup pin must reject a wrong hit count too.
+          backup_lines=$(jq -r '.lines.covered' "$output/backup.json")
+          if python3 coverage/migrate_core.py "$output/native-lane" --source backup \
+              --llvm-cov "$llvm/llvm-cov" --expect-lines "$((backup_lines + 1))"; then
+            echo "negative control 5 failed: a wrong backup line pin passed" >&2
+            exit 1
+          fi
+          echo "negative controls passed: shared pin, lane set, source digests, migration and backup pins can fail"
       - name: Post measured counters
         if: always()
         run: |
@@ -1035,6 +1042,7 @@ jobs:
             ${{ runner.temp }}/gate.log
             ${{ runner.temp }}/coverage/manifest.json
             ${{ runner.temp }}/coverage/migrate.json
+            ${{ runner.temp }}/coverage/backup.json
             ${{ runner.temp }}/coverage/sql.json
             ${{ runner.temp }}/coverage/channel_coverage.txt
             ${{ runner.temp }}/coverage/check

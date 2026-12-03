@@ -453,3 +453,58 @@ JavaScript Number safe-integer range. Browser import and export stage full
 payloads in memory. Python typed JSON loads and formatted JSON dumps can
 also materialize the whole document. Measure workload capacity separately
 before sizing a deployment. Other modalities and the sync facade follow separate migration decisions.
+
+### Durable SQLite maintenance (native)
+
+`Database::backup(destination).await` copies committed state to a new file.
+`restore_database(source, destination)` does the same from a SQLite path
+without running a Beaver schema upgrade. The native copy reads a pinned
+snapshot and can run while other WAL connections commit. The backed-up
+database uses DELETE journal mode and needs no source sidecars. It includes
+Beaver tables, application tables, indexes, triggers, and security metadata.
+Flush pending sketch additions before backing up if they must be included.
+An in-memory database can be backed up through its open handle.
+
+`Database::checkpoint(mode).await` returns the SQLite busy flag, log frame
+count and checkpointed frame count. Passive mode can leave pending frames
+with a clear busy flag. Full, restart and truncate can report busy. Checkpoint
+wait uses the configured connection timeout and defaults to five seconds.
+A successful truncate checkpoint describes that instant. Keep writers paused
+through any filesystem copy, or use the SQLite snapshot.
+
+The target must be a new path in an existing directory, with no SQLite
+sidecars at the target. Reserved source sidecar names also apply when the
+sidecar is absent. Windows reserves case variants. Backup, restore and migration
+sync the staging file and publish without replacing an existing destination.
+Unix then syncs the parent directory. `PublishedNotDurable` means the complete
+destination is visible and that directory sync failed. Windows uses a
+same-volume `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`. Success reports the
+file flush and Windows write-through move succeeded. Crash recovery depends on
+the filesystem and storage stack. A process killed during staging can leave a
+private scratch directory.
+
+Rust's `backup_with` and `restore_database_with` accept a cancellation token.
+A 2.5 legacy file opened read-only by 3.0 may use an upgraded private
+database. Backup through that handle copies the upgraded view. Use path
+restore to preserve the original 2.5 table and payload layout. Enable sealed
+mode only when the source is guaranteed to remain writer-free. A journal or
+nonempty WAL precludes a sealed copy.
+
+Path-based native opens, restore, and migration planning/copy resolve symlinks
+and require a single link before opening an existing source with SQLite.
+A writable open accepts a plain SQLite `file:` URI when its pathname can
+be checked directly. Use a filesystem path for URIs with percent encoding,
+fragments, an authority, or a VFS override. Handle backup checks the SQLite
+pathname again before starting its snapshot.
+A source with multiple links raises `Error::AmbiguousSource` even when the
+named path has no sidecars. A different hard link could own the live WAL or
+rollback journal. Use the writer's authoritative pathname and remove extra
+links while the database is closed. Keep its database and sidecars together.
+
+The check uses Unix file metadata or the Windows link count. Other native
+platforms refuse existing sources when they cannot establish the count. It
+assumes a filesystem that reports accurate link counts and a stable namespace.
+It cannot detect alternate mount names, a removed alias that left sidecars
+behind, or path/link changes concurrent with an open or backup. Coordinate
+renames, linking and unlinking with all users of the database. Sealed mode
+still requires the caller to guarantee that the source stays writer-free.

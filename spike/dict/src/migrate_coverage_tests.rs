@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 use crate::Error;
 use crate::migrate::*;
 use rusqlite::Connection;
@@ -381,6 +383,61 @@ fn refuses_an_existing_destination_and_a_retry_succeeds() {
     fs::remove_file(&destination).unwrap();
     migrate_database(&source, &destination).unwrap();
     assert!(destination.is_file());
+}
+
+#[test]
+fn reserves_absent_source_sidecars_in_the_canonical_parent() {
+    let (directory, source) = fixture();
+    populate(&source);
+    let original = fs::read(&source).unwrap();
+    let child = directory.path().join("child");
+    fs::create_dir(&child).unwrap();
+    let alias = child.join("..");
+    for (suffix, message) in [
+        ("-journal", "destination is a source SQLite sidecar"),
+        (
+            "-mjABCDEF901",
+            "destination is a source SQLite super-journal",
+        ),
+    ] {
+        let destination = sidecar(&alias.join(source.file_name().unwrap()), suffix);
+        assert!(matches!(
+            migrate_database(&source, &destination),
+            Err(Error::Invalid(reason)) if reason == message
+        ));
+        assert!(!destination.exists());
+    }
+    let near_match = sidecar(&alias.join(source.file_name().unwrap()), "-mjABCDEF801");
+    migrate_database(&source, &near_match).unwrap();
+    assert!(near_match.is_file());
+    assert_eq!(fs::read(&source).unwrap(), original);
+}
+
+#[test]
+fn migration_preserves_a_destination_journal_created_during_copy() {
+    let (directory, source) = fixture();
+    populate(&source);
+    let original = fs::read(&source).unwrap();
+    let destination = directory.path().join("copy.db");
+    let journal = sidecar(&destination, "-journal");
+    let result = migrate_database_hooked(
+        &source,
+        &destination,
+        false,
+        &MigrateCancellation::new(),
+        &mut || fs::write(&journal, b"sentinel").unwrap(),
+    );
+    assert!(matches!(result, Err(Error::DestinationExists(_))));
+    assert_eq!(fs::read(&journal).unwrap(), b"sentinel");
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert!(!destination.exists());
+    assert!(fs::read_dir(directory.path()).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".beaver-migrate-")
+    }));
 }
 
 #[test]
@@ -1099,6 +1156,13 @@ fn refuses_alias_destinations_and_keeps_unrelated_files() {
         migrate_database(&source, &hard).unwrap_err(),
         Error::DestinationExists(_)
     ));
+    for immutable in [false, true] {
+        assert!(matches!(
+            plan_migration_with(&hard, immutable),
+            Err(Error::AmbiguousSource(_))
+        ));
+    }
+    fs::remove_file(hard).unwrap();
 
     let folder = directory.path().join("folder.db");
     fs::create_dir(&folder).unwrap();

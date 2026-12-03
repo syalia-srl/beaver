@@ -3,6 +3,19 @@
 The page is `plans/2026-11-30-beaver-3.0-contract-inventory.html`. It is
 generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 
+The [combined measurement](https://github.com/syalia-srl/beaver/actions/runs/47104462338)
+used `ee55da1`. The [C9 run](https://github.com/syalia-srl/beaver/actions/runs/47104473134)
+validated the exact wheel with SHA-256
+`430fd02f916eeb6fd846fcb68d4d240eb4e91497f44341b4eb54f8ab075336e7`.
+The hot WAL case verifies the channel ordering table, both triggers, the channel
+index, the sequence high-water mark after deletion, and live delivery after restore.
+
+The postmerge pubsub probe used the [wheel built from `87b344d`](https://github.com/syalia-srl/beaver/actions/runs/47104449918/artifacts/15716608914)
+with SHA-256 `18320dc8d498512e53a76e2f7d7ffc560229cad0f056f854a17bcf0c33ceca68`
+and an isolated installation of Beaver 2.5.0. It passed the memory registration
+checks and received three externally produced deliveries on each subscription,
+followed by one marker.
+
 ## What each file is
 
 | File | Purpose |
@@ -35,14 +48,16 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` includes the graph, lock, channel and events modules.
-The integrated native plus Node WASM union pin is **10,296/10,296 lines and
+The combined native plus Node WASM union pin is **10,301/10,301 lines and
 1,558/1,558 branches over 33 modules**, recorded with the source digests in
-`evidence/channel_coverage.txt`. Separate native SQL coverage is recorded in
+`evidence/channel_coverage.txt`. The C9 lane validates the exact CI-built wheel. The shared coverage workflow
+also collects separate native backup and migration reports. Separate native SQL
+coverage is recorded in
 `evidence/sql_coverage.txt`. The installed-wheel SQL and manager lifecycle
 cases and explicit Chromium results are in `evidence/pytest30_sql_lifecycle.txt`
-and `evidence/sql_chromium.txt`. The registration check at `080201f` ran the in-memory comparison against
-installed Beaver 2.5.0 and used a separate 2.5.0 producer for the file-backed
-check. Its output is in `evidence/pubsub_registration.txt`. The
+and `evidence/sql_chromium.txt`. The installed-wheel registration check used a
+separate Beaver 2.5.0 producer at measured revision `ee55da1`. Its output is in
+`evidence/pubsub_registration.txt`. The
 earlier owner-policy measurement at `6a17a4a` recorded 8,312/1,292 in
 `evidence/lock_coverage.txt`; that file is historical and must not be quoted
 as the current pin. A WASM build can
