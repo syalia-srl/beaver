@@ -127,17 +127,12 @@ raises `ValueError`.
 `__beaver_pubsub_log__` table. `publish` appends one message, `history(limit)`
 returns the newest N oldest-first (`0` is empty, a negative limit is all),
 `count` and `clear` act on one channel, and `listen()` is an async iterator.
-A subscription receives messages published after it starts, in timestamp
-order, once per subscriber; older history is not replayed while the wall clock
-is well behaved. The boundary is a wall-clock timestamp, so a clock step can
-break that sentence in either direction. A row committed after registration
-but stamped behind the subscription's registration instant is filtered out and
-missed. A row committed before registration but stamped ahead of that instant
-is replayed. External writers on the same file are judged by their timestamps
-too. Within one clock domain the post-registration boundary is deterministic;
-the writer lock removes the concurrent-commit race, not clock skew. History,
-count and clear always see the committed rows. Breaking the loop,
-closing the generator or cancelling the task unregisters it. The queue is
+A subscription takes a committed SQLite snapshot when it registers. It gets
+one copy of each retained publication after that boundary in insertion order,
+including publications in the same transaction. Earlier rows never replay,
+even when clocks differ or jump. The stored wall clock still orders
+`history`; timestamps can go back or forward in a live stream. Breaking the
+loop, closing the generator or cancelling the task unregisters it. The queue is
 unbounded, so a slow consumer grows memory and never blocks a publisher.
 Delivery is local: another handle or process on the same file must read the
 committed rows itself. A channel created from a transaction joins it for
@@ -145,6 +140,37 @@ publish, history, count and clear, and a rollback discards those rows; calling
 `listen()` inside an open transaction raises `RuntimeError` instead of
 deadlocking on the held connection. A duplicate wall-clock timestamp is nudged
 by one ULP rather than raising the 2.5 integrity error.
+
+The released table and `user_version` stay unchanged. Writable 3.0 open
+adds a sequence table and insert/delete triggers. They track ordinary 2.5 and
+SQLite inserts with numeric timestamps and compatible payloads, and they remove
+sequence entries on delete. Clear or delete removes undelivered rows from
+storage, while a copy already buffered by a subscription is still delivered.
+Reusing a timestamp after delete gives the new publication a new identity.
+The sequence and the row commit or roll back together. The same rules apply to
+explicit and automatic mutation events. 2.5 listeners still poll by timestamp,
+so the ordering fix applies only to 3.0 listeners.
+
+Rows in the file before installation remain available as history. A read-only
+handle to an older 3.0 file needs a writable open on that file before it can
+subscribe. External in-place updates, trigger bypass, and writes to the
+sequence table or SQLite's sequence state are outside the delivery contract.
+
+In the [native comparison](https://github.com/syalia-srl/beaver/actions/runs/47022695660/job/143970153885),
+single-row channel and event writes fell about 45% in throughput. This cost
+was accepted to prevent missed publications and replay across clock changes.
+The independent SQLite probe wrote 13,161 versus 25,774 WAL bytes per row for
+4,000 single-row commits with 80-byte payloads and auto-checkpoint off. See
+[issue #83](../../issues/83-durable-channel-publication-order.md) for latency,
+storage and clear measurements and the installed-wheel check to run once the
+synchronous adapter from #102 is integrated.
+
+Whole-file snapshots must retain the order table, unique index, triggers, and
+its entry in `sqlite_sequence`. See [PR #104](https://github.com/syalia-srl/beaver/pull/104)
+for backup and restore integration.
+
+Use ordinary INSERT and DELETE on the released table. A subscription is live
+and in-memory, with no replay or acknowledgement after closing it.
 
 Native on-disk databases use WAL with FULL synchronous commits. Separate
 processes can read committed snapshots during a write. Writers wait their

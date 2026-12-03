@@ -49,6 +49,7 @@ create_exception!(_native, SessionClosedError, PyRuntimeError);
 create_exception!(_native, BeaverIncompatibleSchemaError, PyRuntimeError);
 create_exception!(_native, BeaverReadOnlyError, PyRuntimeError);
 create_exception!(_native, PublishedNotDurable, PyOSError);
+create_exception!(_native, UnindexableFieldError, PyTypeError);
 
 create_exception!(_native, SqlSpoolLimitError, PyOSError);
 
@@ -67,6 +68,29 @@ fn error(e: Error) -> PyErr {
         Error::Invalid(_) | Error::InvalidTtl | Error::ReservedNamespace(_) | Error::Json(_) => {
             PyValueError::new_err(message)
         }
+        Error::UnindexableField {
+            kind,
+            name,
+            item_key,
+            field,
+            value_type,
+            ..
+        } => Python::attach(|py| {
+            let err = UnindexableFieldError::new_err(message);
+            let instance = err.value(py);
+            for (attr, value) in [
+                ("kind", kind.as_str()),
+                ("name", name.as_str()),
+                ("item_key", item_key.as_str()),
+                ("field", field.as_str()),
+                ("value_type", value_type),
+            ] {
+                if let Err(error) = instance.setattr(attr, value) {
+                    return error;
+                }
+            }
+            err
+        }),
         Error::SqlDenied(_) => PyPermissionError::new_err(message),
         Error::Sql(rusqlite::Error::MultipleStatement) => PyValueError::new_err(message),
         Error::CredentialsRequired
@@ -321,8 +345,37 @@ fn open_db(
     })
 }
 
+type PyFieldIndex = (String, bool, bool, u64);
+type PyIndexReport = std::collections::BTreeMap<(String, String), Vec<PyFieldIndex>>;
+
+fn index_report(
+    reports: std::collections::BTreeMap<(String, String), Vec<crate::FieldIndex>>,
+) -> PyIndexReport {
+    reports
+        .into_iter()
+        .map(|(key, fields)| (key, fields.into_iter().map(field_index_row).collect()))
+        .collect()
+}
+
+fn field_index_row(index: crate::FieldIndex) -> PyFieldIndex {
+    (index.field, index.declared, index.complete, index.rows)
+}
+
 #[pymethods]
 impl Db {
+    fn indexes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let owner = self.0.clone();
+        future_into_py(py, async move {
+            owner.indexes().await.map(index_report).map_err(error)
+        })
+    }
+
+    fn subscribe(&self, py: Python<'_>, name: &str) -> PyResult<channels::PySubscription> {
+        py.detach(|| self.0.channel(name)?.subscribe_now())
+            .map(|subscription| channels::PySubscription(std::sync::Arc::new(subscription)))
+            .map_err(error)
+    }
+
     /// Whether this handle was opened read-only.
     fn read_only(&self) -> bool {
         self.0.read_only()
@@ -548,6 +601,13 @@ struct Tx(Session);
 
 #[pymethods]
 impl Tx {
+    fn indexes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let owner = self.0.clone();
+        future_into_py(py, async move {
+            owner.indexes().await.map(index_report).map_err(error)
+        })
+    }
+
     fn list(&self, name: &str) -> PyList {
         PyList(self.0.list(name))
     }
@@ -950,6 +1010,10 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         ("BeaverReadOnlyError", py.get_type::<BeaverReadOnlyError>()),
         ("SqlSpoolLimitError", py.get_type::<SqlSpoolLimitError>()),
         ("PublishedNotDurable", py.get_type::<PublishedNotDurable>()),
+        (
+            "UnindexableFieldError",
+            py.get_type::<UnindexableFieldError>(),
+        ),
     ] {
         m.add(name, exception)?;
     }

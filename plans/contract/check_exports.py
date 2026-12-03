@@ -1,15 +1,6 @@
-"""Gate the export probe: all green, or exactly the one known failure.
+"""Require a fresh export probe with every expected check passing.
 
-``run_evidence.sh`` runs ``probe_exports.py`` on a fresh JSON file and then
-calls this module with the probe's exit code and the time the run started. A
-lane passes only when the JSON is fresh, well formed and carries the complete
-expected check set, and its failures are either none or exactly
-``wheel_exports_three`` (C12 open). A crash, a missing or stale file, a
-malformed document, an extra or renamed check, or any other failure fails the
-lane.
-
-The self-test mutates a valid document one field at a time and proves each
-mutation is rejected. Run it with ``--self-test``.
+The self-test mutates a valid document and proves each mutation is rejected.
 """
 
 from __future__ import annotations
@@ -30,7 +21,6 @@ CHECKS = {
     "star_matches_all",
     "wheel_exports_three",
 }
-KNOWN_FAILURE = "wheel_exports_three"
 REQUIRED_KEYS = {"checks", "ok", "installed", "main", "wheel"}
 
 
@@ -73,22 +63,15 @@ def validate(path: Path, rc: int, since: float | None = None) -> list[str]:
         problems.append("ok does not equal all(checks.values())")
 
     failures = {key for key, value in checks.items() if value is not True}
-    if failures not in (set(), {KNOWN_FAILURE}):
-        problems.append(
-            "unexpected failure set: "
-            f"{sorted(failures)}; allowed none or exactly ['{KNOWN_FAILURE}']"
-        )
-    expected_rc = 0 if not failures else 1
-    if rc != expected_rc:
-        problems.append(
-            f"exit code {rc}, expected {expected_rc} for failures {sorted(failures)}"
-        )
+    if failures:
+        problems.append(f"failed checks: {sorted(failures)}")
+    if rc != 0:
+        problems.append(f"exit code {rc}, expected 0")
     return problems
 
 
 def _fixture(**overrides) -> dict:
     checks = {name: True for name in CHECKS}
-    checks[KNOWN_FAILURE] = False
     checks.update(overrides)
     return {
         "checks": checks,
@@ -114,28 +97,28 @@ def self_test() -> int:
             return path
 
         all_green = _fixture(wheel_exports_three=True)
-        sole = _fixture()
-        extra = _fixture(installed_exports_13=False)
+        sole = _fixture(wheel_exports_three=False)
+        extra = _fixture(installed_exports_13=False, wheel_exports_three=False)
         different = _fixture(installed_exports_13=False, wheel_exports_three=True)
         missing = _fixture()
         del missing["checks"]["wheel_exports_three"]
         additional = _fixture()
         additional["checks"]["a_new_check"] = True
         non_bool = _fixture()
-        non_bool["checks"][KNOWN_FAILURE] = "no"
+        non_bool["checks"]["wheel_exports_three"] = "no"
         inconsistent = _fixture()
-        inconsistent["ok"] = True
+        inconsistent["ok"] = False
 
         cases = [
             ("all green", write("green.json", all_green), 0, now, True),
-            ("sole known failure", write("sole.json", sole), 1, now, True),
+            ("missing wheel export", write("sole.json", sole), 1, now, False),
             ("extra failure", write("extra.json", extra), 1, now, False),
             ("different failure", write("different.json", different), 1, now, False),
             ("missing check", write("missing.json", missing), 1, now, False),
             ("additional check", write("additional.json", additional), 0, now, False),
             ("non-boolean check", write("nonbool.json", non_bool), 1, now, False),
             ("ok inconsistency", write("ok.json", inconsistent), 1, now, False),
-            ("rc mismatch", write("rc.json", sole), 0, now, False),
+            ("rc mismatch", write("rc.json", all_green), 1, now, False),
             ("crash rc", write("crash.json", sole), 2, now, False),
             ("malformed json", write("bad.json", "{not json"), 1, now, False),
             ("empty file", write("empty.json", ""), 1, now, False),

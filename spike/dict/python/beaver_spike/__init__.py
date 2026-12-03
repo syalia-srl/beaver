@@ -20,9 +20,10 @@ from .graphs import AsyncBeaverGraph, Edge
 from .locks import AsyncBeaverLock
 from .lifecycle import _locked_mutation, _mutation_lock
 from .blobs import AsyncBeaverBlob, AsyncBlobBatch, BlobItem
-from .channels import AsyncBeaverChannel, ChannelMessage
+from .channels import AsyncBeaverChannel, ChannelMessage, PubSubEngine
 from .events import AsyncBeaverEvents, Event, EventHandler, _EventsMixin
-from .sketches import AsyncBeaverSketch
+from .sketches import AsyncBeaverSketch, AsyncSketchBatch
+from .security import Secret
 from .vectors import AsyncBeaverVectors, VectorHit
 from .docs import (
     AsyncBeaverDocuments,
@@ -66,6 +67,8 @@ __all__ = [
     "AsyncBeaverGraph",
     "AsyncBeaverLock",
     "AsyncBeaverSketch",
+    "AsyncBeaverVectors",
+    "AsyncSketchBatch",
     "Edge",
     "Event",
     "EventHandler",
@@ -89,7 +92,10 @@ __all__ = [
     "PublishedNotDurable",
     "SqlSpoolLimitError",
     "Query",
+    "PubSubEngine",
     "QueryPlan",
+    "Secret",
+    "VectorHit",
     "QueueItem",
     "Row",
     "SessionClosedError",
@@ -145,6 +151,7 @@ class AsyncBeaverDB:
         self._handles = WeakKeyDictionary()
         self._manager_cache: dict[tuple[Any, ...], Any] = {}
         self._channel_subscriptions = set()
+        self._pubsub_engine: PubSubEngine | None = None
         self._orphan_rollbacks = set()
         self._connection_view: AsyncBeaverConnection | None = None
 
@@ -167,9 +174,10 @@ class AsyncBeaverDB:
         async with self._lifecycle:
             if self._scopes:
                 raise RuntimeError("cannot close a database with active transactions")
-            for manager in list(self._manager_cache.values()):
-                if isinstance(manager, AsyncBeaverEvents):
-                    await manager.close()
+            native, self._db = self._db, None
+            self._generation += 1
+            engine, self._pubsub_engine = self._pubsub_engine, None
+            managers = list(self._manager_cache.values())
             self._manager_cache.clear()
             for subscription in list(self._channel_subscriptions):
                 subscription.close()
@@ -177,6 +185,11 @@ class AsyncBeaverDB:
             self._handles.clear()
             view, self._connection_view = self._connection_view, None
             failure = None
+            if engine is not None:
+                await engine._close()
+            for manager in managers:
+                if isinstance(manager, AsyncBeaverEvents):
+                    await manager.close()
             try:
                 if view is not None:
                     try:
@@ -184,16 +197,13 @@ class AsyncBeaverDB:
                     except Exception as error:
                         failure = error
                     if not self._read_only:
-                        await self._db.checkpoint_raw_sql()
+                        await native.checkpoint_raw_sql()
             except Exception as checkpoint_error:
                 if failure is not None:
                     checkpoint_error.add_note(
                         f"SQL cursor close also failed: {failure}"
                     )
                 raise
-            finally:
-                self._db = None
-                self._generation += 1
             if self._orphan_rollbacks:
                 await asyncio.gather(
                     *(asyncio.shield(rollback) for rollback in self._orphan_rollbacks)
@@ -368,6 +378,23 @@ class AsyncBeaverDB:
         if self._db is None:
             raise SessionClosedError("database is not connected")
         return self._db
+
+    async def indexes(self) -> dict[tuple[str, str], list[FieldIndex]]:
+        """Report persisted field indexes keyed by (kind, collection name)."""
+        native = self._connected()
+        scope = self._scopes.get(asyncio.current_task())
+        reports = await (native if scope is None else scope.tx).indexes()
+        return {
+            key: [FieldIndex(*row) for row in rows] for key, rows in reports.items()
+        }
+
+    async def pubsub_engine(self) -> PubSubEngine:
+        """Return this open database's shared queue-style pubsub adapter."""
+        self._connected()
+        if self._pubsub_engine is None:
+            self._pubsub_engine = PubSubEngine(self)
+            await self._pubsub_engine.start()
+        return self._pubsub_engine
 
     async def synchronous(self) -> int:
         """The SQLite synchronous level: 1 for NORMAL, 2 for FULL."""

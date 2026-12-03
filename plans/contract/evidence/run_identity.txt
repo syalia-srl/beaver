@@ -1,10 +1,10 @@
-head=fa9149fc0795e5aa4156885ad40f666ac8c5ac62
-run=47031395619
+head=080201fa10a3db1d1c3f71013f3f24f78a75b23c
+run=47094064837
 job=evidence
 server=https://github.com
 repository=syalia-srl/beaver
-measured_at=2026-12-03T04:05:03Z
-selected_passed=267
+measured_at=2026-12-03T11:27:36Z
+selected_passed=283
 selected_skipped=0
-full_passed=304
+full_passed=320
 full_skipped=0
