@@ -32,9 +32,10 @@ async def main():
                     timeout=90,
                 )
                 if os.getenv("EXPECT_OLD_DRAIN_FAILURE"):
-                    assert "terminal drain failure: expected INVALID_DATA" in result.get(
-                        "error", ""
-                    ), result
+                    assert (
+                        "terminal drain failure: expected INVALID_DATA"
+                        in result.get("error", "")
+                    ), (result)
                     print("Reviewed revision reproduced the terminal drain failure")
                 else:
                     assert result == {"passed": True}, result
