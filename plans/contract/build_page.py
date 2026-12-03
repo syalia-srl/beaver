@@ -950,6 +950,8 @@ def page_text() -> str:
     repository = identity["repository"]
 
     def run_link(run: str, job: str) -> str:
+        if job.isdecimal():
+            return _link(server, repository, run, f"actions/runs/{run}/job/{job}")
         return _link(server, repository, run, f"actions/runs/{run}") + f" ({job})"
 
     coverage_url = html.escape(shared["job_url"] or shared["run_url"], quote=True)

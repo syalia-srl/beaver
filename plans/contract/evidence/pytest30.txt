@@ -2,11 +2,11 @@
 The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
 
   warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
-........................................................................ [ 24%]
-........................................................................ [ 49%]
-........................................................................ [ 73%]
-........................................................................ [ 98%]
-.....                                                                    [100%]
+........................................................................ [ 23%]
+........................................................................ [ 47%]
+........................................................................ [ 70%]
+........................................................................ [ 94%]
+.................                                                        [100%]
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.16-final-0 _______________
 
@@ -26,7 +26,7 @@ Name                                                                            
 <SITE>/lib/python/site-packages/beaver_spike/lists.py         155      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/locks.py          76      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/logs.py          153      0   100%
-<SITE>/lib/python/site-packages/beaver_spike/migrate.py       149     29    81%
+<SITE>/lib/python/site-packages/beaver_spike/migrate.py       172     33    81%
 <SITE>/lib/python/site-packages/beaver_spike/queries.py        38      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/queues.py        118      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/security.py       69      9    87%
@@ -34,5 +34,5 @@ Name                                                                            
 <SITE>/lib/python/site-packages/beaver_spike/sql.py           306     26    92%
 <SITE>/lib/python/site-packages/beaver_spike/vectors.py        77      3    96%
 -------------------------------------------------------------------------------------------------------------
-TOTAL                                                                                      2563    160    94%
-293 passed in 39.79s
+TOTAL                                                                                      2586    164    94%
+305 passed in 58.13s

@@ -47,7 +47,7 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The current union gate pins 10,206/10,206 executable lines and 1,544/1,544
+The current union gate pins 10,328/10,328 executable lines and 1,558/1,558
 branch outcomes across 33 shared modules. The source digests and the native and
 Node WASM counters are recorded in
 [`channel_coverage.txt`](../../../plans/contract/evidence/channel_coverage.txt).
@@ -133,8 +133,8 @@ runtime stub only provides the linker symbol on WASM. Profile counts come from
 the worker's linear memory.
 
 The instrumented Linux Rust tests measure backup and migration separately.
-`src/backup.rs` records **244/259 lines and 25/30 branch outcomes**.
-`src/migrate.rs` records **902/936 lines and 129/160 branch outcomes**.
+`src/backup.rs` records **247/262 lines and 25/30 branch outcomes**.
+`src/migrate.rs` records **1,044/1,097 lines and 139/176 branch outcomes**.
 Both pins check exact hit counts and totals. The evidence records each source
 digest. The migration denominator grew with destination and SQLite sidecar
 validation, now shared with backup. Windows-specific code is compiled out of
