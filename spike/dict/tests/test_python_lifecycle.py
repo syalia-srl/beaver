@@ -417,17 +417,23 @@ async def test_expired_lookup_never_deletes_without_the_internal_lease(tmp_path,
                             await asyncio.gather(pending, return_exceptions=True)
                 await wait_for(lambda: waiter_rows(path, name) == 1, timeout=1)
                 with sqlite3.connect(path) as raw:
-                    assert raw.execute("SELECT count(*) FROM __beaver_dicts__").fetchone() == (1,)
+                    assert raw.execute(
+                        "SELECT count(*) FROM __beaver_dicts__"
+                    ).fetchone() == (1,)
 
         # The task-owned Python pop lease also permits its expired-key cleanup.
         assert await manager.pop("key", "default") == "default"
         with sqlite3.connect(path) as raw:
-            assert raw.execute("SELECT count(*) FROM __beaver_dicts__").fetchone() == (0,)
+            assert raw.execute("SELECT count(*) FROM __beaver_dicts__").fetchone() == (
+                0,
+            )
 
 
 @pytest.mark.parametrize("wait_timeout", [0.03, 0.5])
 @pytest.mark.asyncio
-async def test_writer_wait_counts_toward_timeout_but_not_lease_ttl(tmp_path, wait_timeout):
+async def test_writer_wait_counts_toward_timeout_but_not_lease_ttl(
+    tmp_path, wait_timeout
+):
     path = tmp_path / "distinguish-deadlines.db"
     async with AsyncBeaverDB(path) as db:
         with sqlite3.connect(path) as raw:

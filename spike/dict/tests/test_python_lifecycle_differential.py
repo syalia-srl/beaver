@@ -218,7 +218,9 @@ asyncio.run(main())
                     await asyncio.sleep(0.01)
             if kind == "expired_dict":
                 with sqlite3.connect(path) as raw:
-                    assert raw.execute("SELECT count(*) FROM __beaver_dicts__").fetchone() == (1,)
+                    assert raw.execute(
+                        "SELECT count(*) FROM __beaver_dicts__"
+                    ).fetchone() == (1,)
             else:
                 assert await manager.count() == 0
         finally:
@@ -236,6 +238,8 @@ asyncio.run(main())
         else:
             assert mutation.result() is None
             with sqlite3.connect(path) as raw:
-                assert raw.execute("SELECT count(*) FROM __beaver_dicts__").fetchone() == (0,)
+                assert raw.execute(
+                    "SELECT count(*) FROM __beaver_dicts__"
+                ).fetchone() == (0,)
         assert await manager.acquire(block=False)
         await manager.release()

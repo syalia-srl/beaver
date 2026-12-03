@@ -909,18 +909,43 @@ async fn lease_ttl_starts_after_waiting_for_the_sqlite_writer() {
     let path = directory.path().join("delayed-grant.db");
     let db = Database::open(path.to_str().unwrap().into()).await.unwrap();
     let raw = Connection::open(&path).unwrap();
-    raw.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let lock = db.lock_with("delayed", options(5, Some(500), 20)).unwrap();
+    raw.execute_batch(
+        "CREATE TABLE lease_trace (requested_at REAL, expires_at REAL);
+         CREATE TRIGGER trace_candidate AFTER INSERT ON __beaver_lock_waiters__
+         BEGIN INSERT INTO lease_trace VALUES (NEW.requested_at, NEW.expires_at); END;
+         CREATE TRIGGER trace_grant AFTER UPDATE ON __beaver_lock_waiters__
+         BEGIN INSERT INTO lease_trace VALUES (NEW.requested_at, NEW.expires_at); END;
+         BEGIN IMMEDIATE",
+    )
+    .unwrap();
+    let lock = db.lock_with("delayed", options(5, None, 20)).unwrap();
     let pending = {
         let lock = lock.clone();
         tokio::spawn(async move { lock.acquire(true).await })
     };
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert!(!pending.is_finished());
+    let releasing_writer = now().unwrap();
     raw.execute_batch("COMMIT").unwrap();
-    assert!(pending.await.unwrap().unwrap());
-    assert!(lock.acquired());
-    lock.release().await.unwrap();
+    let acquired = pending.await.unwrap().unwrap();
+    let (requested, granted_until): (f64, f64) = raw
+        .query_row(
+            "SELECT min(requested_at), max(expires_at) FROM lease_trace",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert!(requested >= releasing_writer);
+    assert!(granted_until - requested >= 0.019_999);
+    // Slow instrumented workers can lose a 20 ms lease after a valid grant.
+    // In that case the acquire must return false and leave no waiter behind.
+    if acquired {
+        lock.release().await.unwrap();
+    } else {
+        assert!(now().unwrap() >= granted_until);
+        assert!(!lock.acquired());
+        assert_eq!(rows(&path), 0);
+    }
 }
 
 #[tokio::test]
