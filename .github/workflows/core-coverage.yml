@@ -80,15 +80,15 @@ jobs:
           out="$RUNNER_TEMP/cargo_lib.txt"
           timeout --kill-after=30s 900 cargo test --release --locked --lib 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" \
-            --expect-suites 1 --expect-passed 485 --expect-ignored 1
+            --expect-suites 1 --expect-passed 486 --expect-ignored 1
       - name: Integration suites
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/cargo_tests.txt"
           timeout --kill-after=30s 1200 cargo test --release --locked --tests -- --test-threads=1 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" --tests \
-            --expect-suites 22 --expect-passed 673 --expect-ignored 26 \
-            --library-suites 1 --library-passed 485 --library-ignored 1
+            --expect-suites 22 --expect-passed 674 --expect-ignored 26 \
+            --library-suites 1 --library-passed 486 --library-ignored 1
       - name: Record the Rust lane identity
         run: |
           {
@@ -472,8 +472,10 @@ jobs:
     name: Full contract evidence script
     needs: wheel
     if: >-
-      github.event_name == 'workflow_dispatch' &&
-      (inputs.lanes == 'all' || inputs.lanes == 'evidence')
+      (github.event_name == 'workflow_dispatch' &&
+        (inputs.lanes == 'all' || inputs.lanes == 'evidence')) ||
+      (github.event_name == 'pull_request' &&
+        contains(toJSON(github.event.pull_request.labels), 'clock-order-benchmark'))
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:

@@ -85,6 +85,60 @@ fn schema_refuses_a_foreign_table_a_view_and_a_trigger() {
 }
 
 #[test]
+fn schema_checks_legacy_and_modified_publication_order() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+    let mut connection = schema();
+    connection
+        .authorizer(Some(|context: AuthContext<'_>| match context.action {
+            AuthAction::Read {
+                column_name: "tbl_name",
+                ..
+            } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    assert!(matches!(
+        channel_schema::initialize(&connection, false),
+        Err(Error::Sql(_))
+    ));
+    connection
+        .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+        .unwrap();
+
+    for trigger in ["delete", "insert"] {
+        let connection = schema();
+        connection
+            .execute_batch(&format!(
+                "DROP TRIGGER beaver_pubsub_order_{trigger};
+             CREATE TRIGGER beaver_pubsub_order_{trigger}
+             AFTER INSERT ON __beaver_pubsub_log__ BEGIN SELECT 1; END;"
+            ))
+            .unwrap();
+        assert!(matches!(
+            channel_schema::initialize(&connection, false),
+            Err(Error::UnsupportedSchema(_))
+        ));
+    }
+
+    connection
+        .execute_batch(
+            "DROP TRIGGER beaver_pubsub_order_insert;
+         DROP TRIGGER beaver_pubsub_order_delete;",
+        )
+        .unwrap();
+    assert!(matches!(
+        channel_schema::initialize(&connection, false),
+        Err(Error::UnsupportedSchema(_))
+    ));
+    connection
+        .execute_batch("DROP TABLE __beaver_pubsub_order__")
+        .unwrap();
+    assert!(!channel_schema::initialize(&connection, false).unwrap());
+    assert!(channel_schema::initialize(&connection, true).unwrap());
+}
+
+#[test]
 fn schema_refuses_wrong_columns_and_key() {
     let wrong_columns = Connection::open_in_memory().unwrap();
     wrong_columns
