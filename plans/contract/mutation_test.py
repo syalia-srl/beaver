@@ -322,7 +322,14 @@ def main() -> int:
             print("expected a rebuild failure after a C14 drift", file=sys.stderr)
             return 1
 
-        page.write_text(original_page.replace("9,925/9,925", "8,355/8,355"))
+        from inventory import EXPECTED_SHARED
+
+        covered = EXPECTED_SHARED["lines"]
+        current_pin = f"{covered:,}/{covered:,}"
+        stale_pin_text = f"{covered - 1:,}/{covered - 1:,}"
+        if current_pin not in original_page:
+            raise SystemExit("cannot find the displayed shared-core line pin")
+        page.write_text(original_page.replace(current_pin, stale_pin_text))
         stale_pin = run_check(work, page)
         print(f"stale shared-core line pin: exit {stale_pin.returncode}")
         print((stale_pin.stdout or stale_pin.stderr).strip().splitlines()[-3:])
