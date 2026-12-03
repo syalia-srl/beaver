@@ -1,14 +1,14 @@
 beaver shared core: native + Node WASM union gate
-head: 2221dd20a7be27db1667f0005408ba6662d9d8d2
-run: 47157475141
+head: 8fc208cc17fc4f376b464c3b7edf3d139db65880
+run: 47164480865
 job: coverage
-run_url: https://github.com/syalia-srl/beaver/actions/runs/47157475141
-measured_at: 2026-12-03T17:07:15Z
-final_head: 2221dd20a7be27db1667f0005408ba6662d9d8d2
+run_url: https://github.com/syalia-srl/beaver/actions/runs/47164480865
+measured_at: 2026-12-03T17:42:27Z
+final_head: 8fc208cc17fc4f376b464c3b7edf3d139db65880
 modules: 33
 pin: 10349/10349 lines, 1566/1566 branches
 native lane: 10312/10315 lines, 1563/1564 branches
-wasm-probe lane: 4976/9878 lines, 539/1490 branches
+wasm-probe lane: 4987/9878 lines, 543/1490 branches
 combined: 10349/10349 lines, 1566/1566 branches
 migration lane: 1044/1097 lines, 139/176 branches
 backup lane: 247/262 lines, 25/30 branches
@@ -81,7 +81,7 @@ source-sha256: sketch_db.rs e0d736879f2029b3ed9453097d8bb2460968a5c8d662747f544a
 source-sha256: sketch_format.rs edf4a471dc0936f4dba03ac89ff727f05e111e7d6f4f5bc936ae000a8ae592d9
 source-sha256: sketch_schema.rs ee1311ffa20b60ba14f8f1f5d092169e6d7d62fc61d478d7277efb2e61739518
 source-sha256: vector_graph.rs 7873c3dd01defae96744feda40e200b5dacbce674189f95f61dc793656425b59
-source-sha256: vectors.rs 86d3f21da0efb7b970bc3955d9b94380aff775c1bcc8ae99df0d4073bd571f3f
+source-sha256: vectors.rs cd2c507a4deb7e95d4aa22ca066e0168d4f197986b764a785b756990d062ead7
 source-sha256: vectors_schema.rs 8a2fb698984835f4c2e5de8e15205a49d58e01143d27c0a41cd1f92dc8aa6096
 audit: the gate TSVs are recomputed from the two lane LCOV files and from check/native.json plus check/wasm-probe.json; both unions must match. The workflow checks negative controls in a separate step.
 toolchain: rustc 1.96.0 (ac68faa20 2026-05-25), LLVM (http://llvm.org/):
