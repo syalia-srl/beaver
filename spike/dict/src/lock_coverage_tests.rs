@@ -969,6 +969,36 @@ async fn waiting_for_the_sqlite_writer_consumes_the_contended_wait_deadline() {
     assert!(!lock.acquired());
     assert_eq!(rows(&path), 1);
     holder.release().await.unwrap();
+
+    // If SQLite reports BUSY without consulting the callback, the outer
+    // acquisition loop still retries before exposing the writer lease.
+    db.connection
+        .lock()
+        .await
+        .busy_timeout(Duration::ZERO)
+        .unwrap();
+    raw.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let pending = {
+        let db = db.clone();
+        tokio::spawn(async move { db.transaction().await })
+    };
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(!pending.is_finished());
+    raw.execute_batch("ROLLBACK").unwrap();
+    pending.await.unwrap().unwrap().finish(false).await.unwrap();
+
+    // The policy must deny retries after its deadline and outside the
+    // operation's blocking call, including after a worker is reused.
+    let cancellation = crate::Cancellation::new();
+    let wait = crate::LockWait {
+        start: crate::Instant::now() - Duration::from_secs(2),
+        timeout: Some(Duration::from_secs(1)),
+        cancelled: cancellation.flag(),
+    };
+    assert!(matches!(wait.check_acquisition(), Err(Error::LockTimeout)));
+    assert!(matches!(wait.retry().await, Err(Error::LockTimeout)));
+    wait.run(|| Ok(())).unwrap();
+    assert!(!crate::sqlite_busy(0));
 }
 
 #[tokio::test]
