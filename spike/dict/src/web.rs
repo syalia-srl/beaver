@@ -3,8 +3,8 @@ use std::io::{self, Cursor};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
-mod storage;
 mod sql;
+mod storage;
 
 type WebResult<T> = std::result::Result<T, JsValue>;
 
@@ -824,10 +824,7 @@ impl WebDocs {
         cancel: js_sys::Promise,
         signal: JsValue,
     ) -> WebResult<JsValue> {
-        let docs = cancellable(cancel, signal, async {
-            self.0.get_many_raw(ids).await
-        })
-        .await?;
+        let docs = cancellable(cancel, signal, async { self.0.get_many_raw(ids).await }).await?;
         doc_records(docs)
     }
 
@@ -852,7 +849,7 @@ impl WebDocs {
         cancel: js_sys::Promise,
         signal: JsValue,
     ) -> WebResult<JsValue> {
-        let filters = log_filters(&filters).map_err(error)?;
+        let filters = parse_filters(&filters).map_err(error)?;
         let sort = doc_sort(&sort).map_err(error)?;
         let limit = doc_page_value(limit).map_err(error)?;
         let offset = doc_page_value(offset).map_err(error)?;
@@ -881,11 +878,7 @@ impl WebDocs {
         cancellable(cancel, signal, self.0.clear()).await
     }
 
-    pub async fn snapshot(
-        &self,
-        cancel: js_sys::Promise,
-        signal: JsValue,
-    ) -> WebResult<JsValue> {
+    pub async fn snapshot(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<JsValue> {
         let docs = cancellable(cancel, signal, async { self.0.snapshot_raw().await }).await?;
         doc_records(docs)
     }
@@ -1142,9 +1135,11 @@ impl WebSketch {
 
     pub async fn count(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<f64> {
         let sketch = self.0.clone();
-        cancellable(cancel, signal, async move {
-            Ok(sketch.count().await? as f64)
-        })
+        cancellable(
+            cancel,
+            signal,
+            async move { Ok(sketch.count().await? as f64) },
+        )
         .await
     }
 
@@ -1227,10 +1222,17 @@ impl WebVectors {
         id: String,
         cancel: js_sys::Promise,
         signal: JsValue,
-    ) -> WebResult<Vec<f32>> {
+    ) -> WebResult<String> {
         let collection = self.0.clone();
         cancellable(cancel, signal, async move {
-            collection.get(&id).await
+            let item = collection.fetch(&id).await?;
+            Ok(serde_json::json!({
+                "id": item.id,
+                "vector": item.vector,
+                "metadata": metadata_value(item.metadata),
+                "score": item.score,
+            })
+            .to_string())
         })
         .await
     }
@@ -1242,10 +1244,7 @@ impl WebVectors {
         signal: JsValue,
     ) -> WebResult<()> {
         let collection = self.0.clone();
-        cancellable(cancel, signal, async move {
-            collection.delete(&id).await
-        })
-        .await
+        cancellable(cancel, signal, async move { collection.delete(&id).await }).await
     }
 
     pub async fn count(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<f64> {
@@ -1258,10 +1257,7 @@ impl WebVectors {
 
     pub async fn clear(&self, cancel: js_sys::Promise, signal: JsValue) -> WebResult<()> {
         let collection = self.0.clone();
-        cancellable(cancel, signal, async move {
-            collection.clear().await
-        })
-        .await
+        cancellable(cancel, signal, async move { collection.clear().await }).await
     }
 
     pub async fn near(
@@ -1270,19 +1266,23 @@ impl WebVectors {
         k: f64,
         recall: Option<f32>,
         exact: bool,
+        candidate_ids: Option<Vec<String>>,
+        filters: String,
         cancel: js_sys::Promise,
         signal: JsValue,
     ) -> WebResult<String> {
         let collection = self.0.clone();
         cancellable(cancel, signal, async move {
             let k = vector_count(k, "k")?;
-            let options = if exact {
+            let mut options = if exact {
                 Near::exact(k)
             } else if let Some(recall) = recall {
                 Near::recall(k, recall)
             } else {
                 Near::k(k)
             };
+            options.candidate_ids = candidate_ids;
+            options.filters = parse_filters(&filters)?;
             let found = collection.near(query, options).await?;
             let hits = found
                 .hits
@@ -1291,6 +1291,8 @@ impl WebVectors {
                     serde_json::json!({
                         "id": hit.id,
                         "distance": hit.distance,
+                        "score": hit.score,
+                        "vector": hit.vector,
                         "metadata": metadata_value(hit.metadata),
                     })
                 })
@@ -1478,7 +1480,7 @@ impl WebLog {
                 limit: log_count(limit)?,
                 offset: log_count(offset)?,
                 order: Order::parse(&order)?,
-                filters: log_filters(&filters)?,
+                filters: parse_filters(&filters)?,
             };
             log_items(self.0.range_raw(query).await?)
         })
@@ -1514,7 +1516,7 @@ impl WebLog {
         signal: JsValue,
     ) -> WebResult<String> {
         cancellable(cancel, signal, async {
-            let plan = self.0.explain(&log_filters(&filters)?).await?;
+            let plan = self.0.explain(&parse_filters(&filters)?).await?;
             Ok(serde_json::to_string(&serde_json::json!({
                 "indexed": plan.indexed,
                 "scanned": plan.scanned,
@@ -1632,7 +1634,7 @@ impl WebLogCursor {
     }
 }
 
-fn log_filters(filters: &str) -> Result<Vec<Filter>> {
+fn parse_filters(filters: &str) -> Result<Vec<Filter>> {
     #[derive(serde::Deserialize)]
     struct WebFilter {
         path: String,

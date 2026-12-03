@@ -51,7 +51,12 @@ async def run():
 
 def verify(result):
     assert result["count"] == 3, result
-    assert result["got"] == [1.0, 0.0], result
+    assert result["got"] == {
+        "id": "a",
+        "vector": [1.0, 0.0],
+        "metadata": {"kind": "a"},
+        "score": 0.0,
+    }, result
     assert result["hitIds"] == ["a", "c"], result
     assert result["firstDistance"] == 0.0, result
     assert result["firstMetadata"] == {"kind": "a"}, result
@@ -79,7 +84,22 @@ def verify(result):
     assert result["cleared"] == 0, result
     assert result["persisted"] == [1.0, 2.0, 3.0], result
     assert result["persistedMetadata"] == {"note": "kept"}, result
-    return 24
+    hit = [
+        {
+            "id": "orthogonal",
+            "vector": [0, 3],
+            "metadata": {"tag": "blue"},
+            "score": 0.5,
+            "distance": 1,
+        }
+    ]
+    assert result["graphExact"] is False, result
+    assert result["combined"] == hit, result
+    assert result["combinedExact"] == hit, result
+    assert result["empty"] == [], result
+    assert result["pending"] == "discarded", result
+    assert result["afterRollback"] == hit, result
+    return 30
 
 
 if __name__ == "__main__":

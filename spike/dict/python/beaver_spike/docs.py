@@ -8,7 +8,7 @@ from typing import IO, TYPE_CHECKING, Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel
 
-from .queries import Filter
+from .queries import Filter, _encode_filters
 
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
@@ -231,16 +231,7 @@ class AsyncBeaverDocuments(Generic[T], _EventsMixin):
         return await builder.execute()
 
     async def _execute_query(self, query: DocumentQuery[T]) -> list[ScoredDocument[T]]:
-        filters = json.dumps(
-            [
-                {
-                    "path": filter.path,
-                    "operator": filter.operator,
-                    "value": filter.value,
-                }
-                for filter in query._filters
-            ]
-        )
+        filters = _encode_filters(query._filters)
         sort = json.dumps([[field, order] for field, order in query._sort_fields])
         rows = await self._handle().search_raw(
             filters,

@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass
 from typing import Any, cast, overload
 
@@ -64,3 +65,9 @@ def q(model_or_path: type | str | None = None) -> Any:
         return Query(path=model_or_path)
 
     return Query()
+
+
+def _encode_filters(filters):
+    return json.dumps(
+        [{"path": f.path, "operator": f.operator, "value": f.value} for f in filters]
+    )

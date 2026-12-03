@@ -213,6 +213,20 @@ jobs:
           set -o pipefail
           "$RUNNER_TEMP/wheel/bin/python" -m pytest -q -s tests/test_python_motor_format.py \
             | tee "$RUNNER_TEMP/motor-format.txt"
+      - name: Vector public API (installed 2.5 vs wheel)
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/wheel/bin/python" plans/contract/probe_vector_public_api.py \
+            | tee "$RUNNER_TEMP/vector-public-api.jsonl"
+      - name: Upload vector public API evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vector-public-api-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            ${{ runner.temp }}/vector-public-api.jsonl
+            ${{ runner.temp }}/wheel_provenance.txt
       - name: Automatic-event wheel evidence
         env:
           REFERENCE_PYTHON: ${{ runner.temp }}/wheel/bin/python
@@ -493,8 +507,11 @@ jobs:
           path: ${{ runner.temp }}/cargo_reference.txt
 
   browser:
-    name: Chromium OPFS SQL and document contract
-    if: github.event_name == 'workflow_dispatch' && (inputs.lanes == 'browser' || inputs.lanes == 'all')
+    name: Chromium OPFS SQL, document and vector contract
+    if: >-
+      (github.event_name == 'workflow_dispatch' && (inputs.lanes == 'browser' || inputs.lanes == 'all')) ||
+      (github.event_name == 'pull_request' &&
+        contains(toJSON(github.event.pull_request.labels), 'shared-core-coverage'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -503,7 +520,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_VERSION }}
@@ -519,13 +536,15 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Build and verify the browser package
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
           cargo build --release --locked --target wasm32-unknown-unknown --lib
           wasm-bindgen --target web --out-name beaver_dict --out-dir web/pkg \
             target/wasm32-unknown-unknown/release/beaver_dict.wasm
           python tests/sql_browser.py
           python tests/docs_browser.py
+          python tests/vectors_browser.py
       - name: Reproduce silent truncation on the reviewed revision
+        if: github.event_name == 'workflow_dispatch'
         run: |
           baseline=5859c9de5d5551f6235246d415032651f2bee753
           git fetch origin "$baseline"

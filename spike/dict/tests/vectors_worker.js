@@ -74,7 +74,7 @@ self.onmessage = async ({data: {path}}) => {
                 const scoped = tx.use(outside);
                 await scoped.set("scoped", [0.25, 0.75]);
             });
-            const scopedSurvives = await outside.get("scoped");
+            const scopedSurvives = (await outside.get("scoped")).vector;
 
             await db.transaction(async tx => {
                 const scoped = tx.use(outside);
@@ -82,6 +82,34 @@ self.onmessage = async ({data: {path}}) => {
                 throw new Error("roll back");
             }).catch(() => {});
             const scopedRolledBack = await outside.count();
+
+            const cosine = db.vectors("cosine-graph", {dim: 2, exactBytes: 1});
+            await cosine.set("nearest", [2, 0], {tag: "red"});
+            await cosine.set("orthogonal", [0, 3], {tag: "blue"});
+            await cosine.set("opposite", [-4, 0], {tag: "blue"});
+            await cosine.createIndex();
+            const graph = await cosine.near([1, 0], {k: 3});
+            const restriction = {
+                k: 1,
+                candidateIds: ["missing", "nearest", "orthogonal", "opposite", "discarded"],
+                filters: [{path: "tag", operator: "==", value: "blue"}],
+            };
+            const combined = await cosine.near([1, 0], restriction);
+            const combinedExact = await cosine.near([1, 0], {...restriction, exact: true});
+            const empty = await cosine.near([1, 0], {...restriction, candidateIds: []});
+            let pending;
+            const rollback = new Error("vector parity rollback");
+            try {
+                await db.transaction(async tx => {
+                    const scoped = tx.use(cosine);
+                    await scoped.set("discarded", [1, 0], {tag: "blue"});
+                    pending = (await scoped.near([1, 0], restriction)).hits[0].id;
+                    throw rollback;
+                });
+            } catch (error) {
+                if (error !== rollback) throw error;
+            }
+            const afterRollback = await cosine.near([1, 0], restriction);
 
             const durable = db.vectors("durable", {dim: 3});
             await durable.set("kept", [1, 2, 3], {note: "kept"});
@@ -114,6 +142,12 @@ self.onmessage = async ({data: {path}}) => {
                 rolledBack,
                 scopedSurvives,
                 scopedRolledBack,
+                graphExact: graph.stats.exact,
+                combined: combined.hits,
+                combinedExact: combinedExact.hits,
+                empty: empty.hits,
+                pending,
+                afterRollback: afterRollback.hits,
                 cleared,
             };
         } finally {
@@ -125,7 +159,7 @@ self.onmessage = async ({data: {path}}) => {
             const back = reopened.vectors("durable", {dim: 3});
             const item = await back.get("kept");
             const found = await back.near([1, 2, 3], {k: 1});
-            result.persisted = item;
+            result.persisted = item.vector;
             result.persistedMetadata = found.hits[0].metadata;
         } finally {
             await reopened.close();

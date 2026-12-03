@@ -14,7 +14,7 @@ def test_factory_shape_and_validation(tmp_path):
     with pytest.raises(ValueError, match="metric"):
         db.vectors("emb", metric="hamming")
     hit = VectorHit("a", 0.5, {"n": 1})
-    assert hit._fields == ("id", "distance", "metadata")
+    assert hit._fields == ("id", "distance", "metadata", "vector", "score")
 
 
 @pytest.mark.asyncio
@@ -25,7 +25,12 @@ async def test_store_round_trip_and_metadata():
         await collection.set("b", [0.0, 1.0])
         await collection.set("c", [0.5, 0.5], {"kind": "c"})
         assert await collection.count() == 3
-        assert await collection.get("a") == [1.0, 0.0]
+        assert (await collection.get("a")).model_dump() == {
+            "id": "a",
+            "vector": [1.0, 0.0],
+            "metadata": {"kind": "a"},
+            "score": 0.0,
+        }
         hits, stats = await collection.near([1.0, 0.0], k=2)
         assert [hit.id for hit in hits] == ["a", "c"]
         assert hits[0].metadata == {"kind": "a"}

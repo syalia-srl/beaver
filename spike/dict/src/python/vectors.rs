@@ -42,15 +42,17 @@ impl PyVectors {
     fn get<'py>(&self, py: Python<'py>, id: String) -> PyResult<Bound<'py, PyAny>> {
         let collection = self.0.clone();
         future_into_py(py, async move {
-            collection.get(&id).await.map_err(error)
+            let item = collection.fetch(&id).await.map_err(error)?;
+            Ok((item.id, item.vector, item.metadata, item.score))
         })
     }
 
     fn delete<'py>(&self, py: Python<'py>, id: String) -> PyResult<Bound<'py, PyAny>> {
         let collection = self.0.clone();
-        future_into_py(py, async move {
-            collection.delete(&id).await.map_err(error)
-        })
+        future_into_py(
+            py,
+            async move { collection.delete(&id).await.map_err(error) },
+        )
     }
 
     fn count<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
@@ -63,7 +65,7 @@ impl PyVectors {
         future_into_py(py, async move { collection.clear().await.map_err(error) })
     }
 
-    #[pyo3(signature = (query, k=10, recall=None, exact=false))]
+    #[pyo3(signature = (query, k=10, recall=None, exact=false, candidate_ids=None, filters="[]"))]
     fn near<'py>(
         &self,
         py: Python<'py>,
@@ -71,21 +73,26 @@ impl PyVectors {
         k: usize,
         recall: Option<f32>,
         exact: bool,
+        candidate_ids: Option<Vec<String>>,
+        filters: &str,
     ) -> PyResult<Bound<'py, PyAny>> {
+        let filters = super::docs::parse_filters(filters)?;
         let collection = self.0.clone();
         future_into_py(py, async move {
-            let options = if exact {
+            let mut options = if exact {
                 Near::exact(k)
             } else if let Some(recall) = recall {
                 Near::recall(k, recall)
             } else {
                 Near::k(k)
             };
+            options.candidate_ids = candidate_ids;
+            options.filters = filters;
             let found = collection.near(query, options).await.map_err(error)?;
             let hits = found
                 .hits
                 .into_iter()
-                .map(|hit| (hit.id, hit.distance, hit.metadata))
+                .map(|hit| (hit.id, hit.distance, hit.metadata, hit.vector, hit.score))
                 .collect::<Vec<_>>();
             Ok((hits, stats_dict(&found.stats)))
         })
@@ -104,7 +111,15 @@ impl PyVectors {
             let points = curve
                 .points
                 .into_iter()
-                .map(|point| (point.ef, point.recall, point.sd, point.p95_us, point.samples))
+                .map(|point| {
+                    (
+                        point.ef,
+                        point.recall,
+                        point.sd,
+                        point.p95_us,
+                        point.samples,
+                    )
+                })
                 .collect::<Vec<_>>();
             Ok((curve.k, curve.samples, points, curve.millis))
         })
@@ -161,6 +176,10 @@ fn stats_dict(stats: &crate::SearchStats) -> Vec<(String, f64)> {
         (
             "saturated".to_owned(),
             if stats.saturated { 1.0 } else { 0.0 },
+        ),
+        (
+            "filter_walk".to_owned(),
+            if stats.filter_walk { 1.0 } else { 0.0 },
         ),
         ("millis".to_owned(), f64::from(stats.millis)),
     ]

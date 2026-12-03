@@ -485,7 +485,13 @@ async def _(db):
 
 @op("vectors.get")
 async def _(db):
-    assert await db.vectors("v", dim=3).get("a") == [1.0, 0.0, 0.0]
+    item = await db.vectors("v", dim=3).get("a")
+    assert (item.id, item.vector, item.metadata, item.score) == (
+        "a",
+        [1.0, 0.0, 0.0],
+        None,
+        0.0,
+    )
 
 
 @op("vectors.delete")

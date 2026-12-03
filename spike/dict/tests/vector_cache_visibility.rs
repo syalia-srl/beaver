@@ -55,22 +55,40 @@ async fn visibility(graph: bool) {
     tx.finish(false).await.unwrap();
     assert_eq!(ids(&vectors, graph).await, ["pending", "kept"]);
 
-    let filtered = vectors
-        .near(
-            vec![1.0, 0.0],
-            Near::filtered(
-                10,
-                vec![Filter {
-                    path: "tag".into(),
-                    operator: Operator::Eq,
-                    value: serde_json::json!("blue"),
-                }],
-            ),
-        )
-        .await
-        .unwrap();
+    let mut both = Near::filtered(
+        1,
+        vec![Filter {
+            path: "tag".into(),
+            operator: Operator::Eq,
+            value: serde_json::json!("blue"),
+        }],
+    );
+    both.candidate_ids = Some(vec![
+        "pending".into(),
+        "missing".into(),
+        "kept".into(),
+        "kept".into(),
+    ]);
+    let filtered = vectors.near(vec![1.0, 0.0], both.clone()).await.unwrap();
+    let hit = &filtered.hits[0];
     assert_eq!(filtered.hits.len(), 1);
-    assert_eq!(filtered.hits[0].id, "kept");
+    assert_eq!(hit.id, "kept");
+    assert_eq!(hit.vector, [0.0, 1.0]);
+    assert_eq!(hit.metadata.as_deref(), Some(r#"{"tag":"blue"}"#));
+    assert_eq!((hit.score, hit.distance), (0.5, 1.0));
+    let item = vectors.fetch("kept").await.unwrap();
+    assert_eq!(item.vector, hit.vector);
+    assert_eq!(item.metadata, hit.metadata);
+    assert_eq!(item.score, 0.0);
+    both.candidate_ids = Some(vec![]);
+    assert!(
+        vectors
+            .near(vec![1.0, 0.0], both)
+            .await
+            .unwrap()
+            .hits
+            .is_empty()
+    );
 
     let reopened = Database::open(path)
         .await
