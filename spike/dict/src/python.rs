@@ -381,6 +381,11 @@ impl Db {
         self.0.read_only()
     }
 
+    fn flush_sketches<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let db = self.0.clone();
+        future_into_py(py, async move { db.flush_sketches().await.map_err(error) })
+    }
+
     fn checkpoint_raw_sql<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let db = self.0.clone();
         future_into_py(py, async move { db.checkpoint_raw_sql().await.map_err(error) })

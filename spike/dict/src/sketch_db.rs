@@ -33,8 +33,10 @@ pub struct Arena {
     state: Mutex<State>,
 }
 
+#[derive(Clone)]
 struct State {
     value: Sketch,
+    delta: Option<Sketch>,
     pending: u64,
     first_pending: Option<Instant>,
     revision: i64,
@@ -54,6 +56,7 @@ impl Arena {
             options,
             state: Mutex::new(State {
                 value,
+                delta: None,
                 pending: 0,
                 first_pending: None,
                 revision,
@@ -67,19 +70,10 @@ impl Arena {
     }
 }
 
-/// What a sketch looked like before a transaction first touched it.
-struct Snapshot {
-    value: Sketch,
-    pending: u64,
-    first_pending: Option<Instant>,
-    revision: i64,
-    exists: bool,
-}
-
 /// The sketches one root transaction has written. Nested scopes share it, and
 /// a rollback puts every arena back as it was, pending addends included.
 pub(crate) struct SketchJournal {
-    snapshots: Mutex<HashMap<String, Snapshot>>,
+    snapshots: Mutex<HashMap<String, (Arc<Arena>, State)>>,
 }
 
 impl SketchJournal {
@@ -89,41 +83,26 @@ impl SketchJournal {
         }
     }
 
-    fn record(&self, name: &str, state: &State) {
+    fn record(&self, arena: &Arc<Arena>, state: &State) {
         let mut snapshots = self
             .snapshots
             .lock()
             .expect("the sketch journal is not poisoned");
         snapshots
-            .entry(name.to_string())
-            .or_insert_with(|| Snapshot {
-                value: state.value.clone(),
-                pending: state.pending,
-                first_pending: state.first_pending,
-                revision: state.revision,
-                exists: state.exists,
-            });
+            .entry(arena.name.clone())
+            .or_insert_with(|| (arena.clone(), state.clone()));
     }
 
     /// Put every arena a rolled-back transaction touched back as it was.
-    pub(crate) fn restore(&self, arenas: &HashMap<String, Arc<Arena>>) {
+    pub(crate) fn restore(&self) {
         let snapshots = std::mem::take(
             &mut *self
                 .snapshots
                 .lock()
                 .expect("the sketch journal is not poisoned"),
         );
-        for (name, snapshot) in snapshots {
-            // A recorded name came from this map, and it never evicts.
-            let arena = arenas
-                .get(&name)
-                .expect("a recorded sketch always has an arena");
-            let mut state = arena.lock();
-            state.value = snapshot.value;
-            state.pending = snapshot.pending;
-            state.first_pending = snapshot.first_pending;
-            state.revision = snapshot.revision;
-            state.exists = snapshot.exists;
+        for (_, (arena, snapshot)) in snapshots {
+            *arena.lock() = snapshot;
         }
     }
 
@@ -178,7 +157,10 @@ impl Database {
     pub async fn flush_sketches(&self) -> Result<()> {
         let arenas: Vec<Arc<Arena>> = {
             let map = self.sketches().lock().await;
-            map.values().cloned().collect()
+            map.values()
+                .filter(|arena| arena.lock().delta.is_some())
+                .cloned()
+                .collect()
         };
         for arena in arenas {
             SketchStore {
@@ -219,13 +201,6 @@ impl SketchStore {
         }
     }
 
-    /// Remember the arena before a transaction's first write to it.
-    fn record(&self, arena: &Arc<Arena>) {
-        if let Some(journal) = self.journal() {
-            journal.record(&self.name, &arena.lock());
-        }
-    }
-
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -246,38 +221,19 @@ impl SketchStore {
 
     /// Hash one item and fold it into both structures.
     pub async fn add(&self, item: &[u8]) -> Result<()> {
-        self.ensure_writable()?;
-        let arena = self.shared().await?;
-        self.record(&arena);
-        let flush_first = arena
-            .lock()
-            .first_pending
-            .is_some_and(|first| first.elapsed() >= WINDOW);
-        if flush_first {
-            self.flush().await?;
-        }
-        let full = {
-            let mut state = arena.lock();
-            state.value.add(item);
-            state.pending += 1;
-            if state.first_pending.is_none() {
-                state.first_pending = Some(Instant::now());
-            }
-            state.pending >= self.options.flush_every.max(1)
-        };
-        if full {
-            self.flush().await?;
-        }
-        Ok(())
+        self.add_items(std::iter::once(item)).await
     }
 
     pub async fn add_many(&self, items: &[Vec<u8>]) -> Result<()> {
         if items.is_empty() {
             return Ok(());
         }
+        self.add_items(items.iter().map(Vec::as_slice)).await
+    }
+
+    async fn add_items<'a>(&self, items: impl Iterator<Item = &'a [u8]> + Send) -> Result<()> {
         self.ensure_writable()?;
         let arena = self.shared().await?;
-        self.record(&arena);
         let flush_first = arena
             .lock()
             .first_pending
@@ -285,16 +241,30 @@ impl SketchStore {
         if flush_first {
             self.flush().await?;
         }
-        let full = {
+        let buffer = || {
             let mut state = arena.lock();
+            if let Some(journal) = self.journal() {
+                journal.record(&arena, &state);
+            }
             for item in items {
                 state.value.add(item);
+                if state.delta.is_none() {
+                    state.delta = Some(state.value.empty_like());
+                }
+                state.delta.as_mut().expect("pending sketch").add(item);
+                state.pending += 1;
             }
-            state.pending += items.len() as u64;
-            if state.first_pending.is_none() {
-                state.first_pending = Some(Instant::now());
-            }
+            state.first_pending.get_or_insert_with(Instant::now);
             state.pending >= self.options.flush_every.max(1)
+        };
+        let full = match &self.owner {
+            Owner::Database(db) => {
+                // The connection lease also serializes us with a session's
+                // sketch journal, so its rollback cannot undo this add.
+                let _connection = db.connection.lock().await;
+                buffer()
+            }
+            Owner::Session(session) => session.with_open_lease(buffer)?,
         };
         if full {
             self.flush().await?;
@@ -342,7 +312,7 @@ impl SketchStore {
             exists: state.exists,
             bytes: shape.bytes(),
             pending: state.pending,
-            revision: state.revision,
+            revision: if state.exists { state.revision } else { 0 },
             saturated: value.saturated(),
             capacity: shape.capacity,
             membership_error: shape.membership,
@@ -376,110 +346,131 @@ impl SketchStore {
         let theirs = other.bytes().await?;
         let other_value = Sketch::from_bytes(&theirs)?;
         let arena = self.shared().await?;
-        self.record(&arena);
-        self.refresh(&arena).await?;
-        {
-            let mut state = arena.lock();
-            state.value.merge(&other_value)?;
-            if state.first_pending.is_none() {
-                state.first_pending = Some(Instant::now());
-            }
-        }
-        self.flush().await
+        self.persist(arena, Some(other_value)).await
     }
 
-    /// Write the blob and bump the revision in one transaction.
+    /// Union the pending adds with the current row while holding the writer.
     pub async fn flush(&self) -> Result<()> {
         let arena = self.shared().await?;
-        if self.db.read_only() {
-            // Every add is refused at entry, so a read-only arena is unchanged
-            // and a loaded sketch has nothing to write.
-            return Ok(());
+        if arena.lock().delta.is_none() {
+            return self.refresh(&arena).await;
         }
-        self.record(&arena);
-        let (bytes, pending, capacity, error) = {
-            let mut state = arena.lock();
-            if !state.exists && state.pending == 0 {
-                return Ok(());
-            }
-            let shape = state.value.shape();
-            let snapshot = (
-                state.value.to_bytes(),
-                state.pending,
-                shape.capacity,
-                shape.membership as f64,
-            );
-            // The addends are handed to the write now; an add that lands while
-            // the transaction runs opens the next window instead of being
-            // subtracted twice.
-            state.pending = 0;
-            state.first_pending = None;
-            snapshot
-        };
-        let name = self.name().to_string();
-        let outcome = self
-            .run(true, move |c, _| {
-                c.execute(
-                    "INSERT INTO __beaver_sketches__(name, type, capacity, error_rate, data)
-                     VALUES (?1, 'approx_set', ?2, ?3, ?4)
-                     ON CONFLICT(name) DO UPDATE SET data=excluded.data,
-                       capacity=excluded.capacity, error_rate=excluded.error_rate",
-                    rusqlite::params![name, capacity as i64, error, bytes],
-                )?;
-                c.execute(
-                    "INSERT INTO __beaver_sketch_state__(name, revision) VALUES (?1, 1)
-                     ON CONFLICT(name) DO UPDATE SET revision = revision + 1",
-                    [&name],
-                )?;
-                let revision: i64 = c.query_row(
-                    "SELECT revision FROM __beaver_sketch_state__ WHERE name = ?1",
-                    [&name],
-                    |row| row.get(0),
-                )?;
-                Ok(revision)
-            })
-            .await;
-        match outcome {
-            Ok(revision) => {
-                let mut state = arena.lock();
-                state.revision = revision;
-                state.exists = true;
-                Ok(())
-            }
-            Err(error) => {
-                let mut state = arena.lock();
-                state.pending += pending;
-                if pending > 0 {
-                    state.first_pending = Some(Instant::now());
-                }
-                Err(error)
-            }
-        }
+        self.persist(arena, None).await
     }
 
-    /// Delete the sketch from the file and empty the arena. This is the call
-    /// 2.5 got wrong: it emptied a copy and never wrote it.
+    async fn persist(&self, arena: Arc<Arena>, other: Option<Sketch>) -> Result<()> {
+        let name = self.name.clone();
+        self.write(arena, move |c, state| {
+            if state.delta.is_none() && other.is_none() {
+                return Ok(None);
+            }
+            let mut value =
+                sketch_schema::load(c, &name)?.unwrap_or_else(|| state.value.empty_like());
+            if let Some(delta) = &state.delta {
+                value.merge(delta)?;
+            }
+            if let Some(other) = other {
+                value.merge(&other)?;
+            }
+            let shape = value.shape();
+            c.execute(
+                "INSERT INTO __beaver_sketches__(name, type, capacity, error_rate, data)
+                 VALUES (?1, 'approx_set', ?2, ?3, ?4)
+                 ON CONFLICT(name) DO UPDATE SET data=excluded.data,
+                   capacity=excluded.capacity, error_rate=excluded.error_rate",
+                rusqlite::params![
+                    name,
+                    shape.capacity as i64,
+                    shape.membership as f64,
+                    value.to_bytes()
+                ],
+            )?;
+            Ok(Some(State {
+                value,
+                delta: None,
+                pending: 0,
+                first_pending: None,
+                revision: bump_revision(c, &name)?,
+                exists: true,
+            }))
+        })
+        .await
+    }
+
+    /// Delete the payload and empty the arena. Keep the revision increasing
+    /// so an already open handle can tell a clear and recreation apart.
     pub async fn clear(&self) -> Result<()> {
         self.ensure_writable()?;
         let arena = self.shared().await?;
-        self.record(&arena);
-        let name = self.name().to_string();
-        self.run(true, move |c, _| {
+        let name = self.name.clone();
+        let options = self.options;
+        self.write(arena, move |c, _| {
             c.execute("DELETE FROM __beaver_sketches__ WHERE name = ?1", [&name])?;
-            c.execute(
-                "DELETE FROM __beaver_sketch_state__ WHERE name = ?1",
-                [&name],
-            )?;
-            Ok(())
+            Ok(Some(State {
+                value: Sketch::new(options)?,
+                delta: None,
+                pending: 0,
+                first_pending: None,
+                revision: bump_revision(c, &name)?,
+                exists: false,
+            }))
         })
-        .await?;
-        let mut state = arena.lock();
-        state.value = Sketch::new(self.options)?;
-        state.pending = 0;
-        state.first_pending = None;
-        state.revision = 0;
-        state.exists = false;
-        Ok(())
+        .await
+    }
+
+    /// Keep the arena locked through the SQL commit (or the session's
+    /// savepoint release). The worker publishes the new state even if the
+    /// caller goes away after commit. Before commit the pending window stays
+    /// intact, including while SQLite waits for a writer.
+    async fn write(
+        &self,
+        arena: Arc<Arena>,
+        operation: impl FnOnce(&rusqlite::Connection, &State) -> Result<Option<State>> + Send + 'static,
+    ) -> Result<()> {
+        self.ensure_writable()?;
+        let cursors = self.db.write_cursors.clone();
+        match &self.owner {
+            Owner::Database(db) => {
+                db.acquire(Some(true), db.timeout, move |mut lease, wait| {
+                    let run = || {
+                        let mut state = arena.lock();
+                        let c = lease.connection();
+                        let updated = operation(c, &state)?;
+                        crate::check_cancel(&wait.cancelled)?;
+                        c.execute_batch("COMMIT")?;
+                        if let Some(updated) = updated {
+                            *state = updated;
+                        }
+                        Ok(())
+                    };
+                    #[cfg(not(target_arch = "wasm32"))]
+                    return wait.run(run);
+                    #[cfg(target_arch = "wasm32")]
+                    run()
+                })
+                .await
+            }
+            Owner::Session(session) => {
+                let journal = session.journal().clone();
+                session
+                    .run(move |c, flag| {
+                        cursors.finish_statements(c, flag)?;
+                        let savepoint = c.savepoint()?;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        crate::operation::reserve_write(&savepoint)?;
+                        let mut state = arena.lock();
+                        let updated = operation(&savepoint, &state)?;
+                        crate::check_cancel(flag)?;
+                        savepoint.commit()?;
+                        if let Some(updated) = updated {
+                            journal.record(&arena, &state);
+                            *state = updated;
+                        }
+                        Ok(())
+                    })
+                    .await
+            }
+        }
     }
 
     /// The stored bytes, after flushing anything pending.
@@ -492,27 +483,23 @@ impl SketchStore {
     /// The shared arena for this name, loading it from the file the first time
     /// and adopting the arena another manager in this process already built.
     async fn shared(&self) -> Result<Arc<Arena>> {
-        let mut map = self.db.sketches().lock().await;
-        if let Some(arena) = map.get(&self.name) {
-            if self.options.explicit {
-                let shape = arena.lock().value.shape();
-                self.check_options(shape)?;
+        if let Owner::Session(session) = &self.owner {
+            if !session.is_open() {
+                return Err(Error::SessionClosed);
             }
-            return Ok(arena.clone());
+        }
+        if let Some(arena) = self.db.sketches().lock().await.get(&self.name).cloned() {
+            if self.options.explicit {
+                self.check_options(arena.lock().value.shape())?;
+            }
+            return Ok(arena);
         }
         let name = self.name.clone();
         let options = self.options;
         let read_only = self.db.read_only();
         let (value, revision, exists) = self
             .run(false, move |c, _| {
-                let revision: i64 = c
-                    .query_row(
-                        "SELECT revision FROM __beaver_sketch_state__ WHERE name = ?1",
-                        [&name],
-                        |row| row.get(0),
-                    )
-                    .optional()?
-                    .unwrap_or(0);
+                let revision = revision(c, &name)?;
                 match sketch_schema::load(c, &name)? {
                     Some(value) => {
                         if options.explicit && !fits(&options, value.shape()) {
@@ -547,43 +534,39 @@ impl SketchStore {
             revision,
             exists,
         ));
-        map.insert(self.name.clone(), arena.clone());
-        Ok(arena)
+        let mut map = self.db.sketches().lock().await;
+        let arena = map.entry(self.name.clone()).or_insert(arena);
+        if self.options.explicit {
+            self.check_options(arena.lock().value.shape())?;
+        }
+        Ok(arena.clone())
     }
 
-    /// Pick up a write another process made: reload, and if this arena has
-    /// pending addends, fold them into the reloaded value instead of losing
-    /// them (a union is commutative, so this is exact).
+    /// Refresh the committed base and reapply only this arena's pending delta.
     async fn refresh(&self, arena: &Arc<Arena>) -> Result<()> {
-        let current = arena.lock().revision;
-        let name = self.name.clone();
-        let stored = self
-            .run(false, move |c, _| {
-                let revision: i64 = c
-                    .query_row(
-                        "SELECT revision FROM __beaver_sketch_state__ WHERE name = ?1",
-                        [&name],
-                        |row| row.get(0),
-                    )
-                    .optional()?
-                    .unwrap_or(0);
-                if revision == current {
-                    return Ok(None);
-                }
-                Ok(Some((revision, sketch_schema::load(c, &name)?)))
-            })
-            .await?;
-        if let Some((revision, stored)) = stored {
+        let arena = arena.clone();
+        let options = self.options;
+        self.run(false, move |c, _| {
             let mut state = arena.lock();
-            match stored {
-                Some(value) if state.pending > 0 => state.value.merge(&value)?,
-                Some(value) => state.value = value,
-                None => state.value = Sketch::new(self.options)?,
+            let revision = revision(c, &arena.name)?;
+            if revision != state.revision {
+                let stored = sketch_schema::load(c, &arena.name)?;
+                let exists = stored.is_some();
+                let mut value = match stored {
+                    Some(value) => value,
+                    None if state.delta.is_some() => state.value.empty_like(),
+                    None => Sketch::new(options)?,
+                };
+                if let Some(delta) = &state.delta {
+                    value.merge(delta)?;
+                }
+                state.value = value;
+                state.revision = revision;
+                state.exists = exists;
             }
-            state.revision = revision;
-            state.exists = revision > 0;
-        }
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 
     fn check_options(&self, shape: crate::sketch_format::Shape) -> Result<()> {
@@ -603,6 +586,29 @@ impl SketchStore {
     ) -> Result<T> {
         self.owner.operate(write, operation).await
     }
+}
+
+fn revision(c: &rusqlite::Connection, name: &str) -> Result<i64> {
+    Ok(c.query_row(
+        "SELECT revision FROM __beaver_sketch_state__ WHERE name = ?1",
+        [name],
+        |row| row.get(0),
+    )
+    .optional()?
+    .unwrap_or(0))
+}
+
+fn bump_revision(c: &rusqlite::Connection, name: &str) -> Result<i64> {
+    c.execute(
+        "INSERT INTO __beaver_sketch_state__(name, revision) VALUES (?1, 1)
+         ON CONFLICT(name) DO UPDATE SET revision = revision + 1",
+        [name],
+    )?;
+    Ok(c.query_row(
+        "SELECT revision FROM __beaver_sketch_state__ WHERE name = ?1",
+        [name],
+        |row| row.get(0),
+    )?)
 }
 
 fn mismatch(name: &str, shape: crate::sketch_format::Shape) -> Error {

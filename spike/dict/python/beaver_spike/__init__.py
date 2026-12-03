@@ -174,7 +174,12 @@ class AsyncBeaverDB:
         async with self._lifecycle:
             if self._scopes:
                 raise RuntimeError("cannot close a database with active transactions")
-            native, self._db = self._db, None
+            native = self._db
+            if native is not None and not self._read_only:
+                # Keep the connection and pending arenas available if flushing
+                # fails or the caller cancels a close behind another writer.
+                await native.flush_sketches()
+            self._db = None
             self._generation += 1
             engine, self._pubsub_engine = self._pubsub_engine, None
             managers = list(self._manager_cache.values())

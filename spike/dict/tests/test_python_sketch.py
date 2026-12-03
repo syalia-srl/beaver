@@ -179,3 +179,106 @@ async def test_batched_rejects_an_item_the_sketch_cannot_hash(tmp_path):
         with pytest.raises(TypeError, match="encoding='json'"):
             async with raw.batched() as batch:
                 batch.add({"a": 1})
+
+
+def _forms():
+    for encoding in ("raw", "json"):
+        for dials in (
+            {"capacity": 1000},
+            {"capacity": 1000, "membership": 0.01},
+            {"count": 0.01},
+        ):
+            yield dict(dials, encoding=encoding)
+
+
+def _item(options, label):
+    return {"item": label} if options["encoding"] == "json" else label
+
+
+async def _peer(path):
+    import asyncio
+    import sys
+
+    async with AsyncBeaverDB(path) as db:
+        for i, options in enumerate(_forms()):
+            await db.sketch(f"seen-{i}", **options).add(_item(options, "child"))
+        print("pending", flush=True)
+        assert await asyncio.to_thread(sys.stdin.readline) == "flush\n"
+        for i, options in enumerate(_forms()):
+            await db.sketch(f"seen-{i}", **options).flush()
+        print("committed", flush=True)
+
+
+@pytest.mark.asyncio
+async def test_two_processes_flush_the_exact_union(tmp_path):
+    import asyncio
+    import sys
+
+    path = tmp_path / "handoff.db"
+    async with AsyncBeaverDB(path) as db:
+        for i, options in enumerate(_forms()):
+            await db.sketch(f"seen-{i}", **options).add(_item(options, "parent"))
+        child = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-I",
+            __file__,
+            str(path),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+        )
+        try:
+            assert await asyncio.wait_for(child.stdout.readline(), 15) == b"pending\n"
+            for i, options in enumerate(_forms()):
+                await db.sketch(f"seen-{i}", **options).flush()
+            child.stdin.write(b"flush\n")
+            await child.stdin.drain()
+            assert await asyncio.wait_for(child.stdout.readline(), 15) == b"committed\n"
+            assert await asyncio.wait_for(child.wait(), 15) == 0
+        finally:
+            if child.returncode is None:
+                child.kill()
+                await child.wait()
+
+    async with AsyncBeaverDB(path) as reopened:
+        for i, options in enumerate(_forms()):
+            oracle = reopened.sketch(f"oracle-{i}", **options)
+            await oracle.add_many([_item(options, label) for label in ("parent", "child")])
+            actual = reopened.sketch(f"seen-{i}", **options)
+            assert await actual.to_bytes() == await oracle.to_bytes(), options
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method_name", ["flush", "close"])
+async def test_cancelled_flush_and_close_can_retry(tmp_path, method_name):
+    import asyncio
+    import sqlite3
+
+    path = tmp_path / "cancel.db"
+    db = await AsyncBeaverDB(path).connect()
+    sketch = db.sketch("seen", capacity=1000)
+    try:
+        await sketch.add("pending")
+        with sqlite3.connect(path) as held:
+            held.execute("BEGIN IMMEDIATE")
+            method = sketch.flush if method_name == "flush" else db.close
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(method(), 0.1)
+            held.rollback()
+        assert (await sketch.stats())["pending"] == 1
+        if method_name == "flush":
+            await sketch.flush()
+            await sketch.add("at-close")
+        await db.close()
+        async with AsyncBeaverDB(path) as reopened:
+            assert await reopened.sketch("seen").contains("pending")
+            if method_name == "flush":
+                assert await reopened.sketch("seen").contains("at-close")
+    finally:
+        await db.close()
+
+
+if __name__ == "__main__":
+    import asyncio
+    import sys
+
+    asyncio.run(_peer(sys.argv[1]))

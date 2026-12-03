@@ -999,7 +999,7 @@ mod store {
     }
 
     #[tokio::test]
-    async fn a_clear_that_cannot_delete_its_revision_reports_the_error() {
+    async fn a_clear_that_cannot_bump_its_revision_reports_the_error() {
         use crate::Error;
         use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 
@@ -1012,14 +1012,12 @@ mod store {
         db.connection
             .lock()
             .await
-            .authorizer(Some(
-                |context: AuthContext<'_>| match context.action {
-                    AuthAction::Delete {
-                        table_name: "__beaver_sketch_state__",
-                    } => Authorization::Deny,
-                    _ => Authorization::Allow,
-                },
-            ))
+            .authorizer(Some(|context: AuthContext<'_>| match context.action {
+                AuthAction::Insert {
+                    table_name: "__beaver_sketch_state__",
+                } => Authorization::Deny,
+                _ => Authorization::Allow,
+            }))
             .unwrap();
         let error = seen.clear().await.unwrap_err();
         assert!(matches!(error, Error::Sql(_)), "{error}");

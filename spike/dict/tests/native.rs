@@ -49,3 +49,116 @@ async fn public_dictionary_contract() {
         Err(Error::Missing(_))
     ));
 }
+
+#[tokio::test]
+async fn sketch_flush_unions_independent_opens() {
+    use beaver_dict::{Database, Sketch, SketchOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sketch.db").to_string_lossy().into_owned();
+    let left = Database::open(path.clone()).await.unwrap();
+    let right = Database::open(path.clone()).await.unwrap();
+    for (i, options) in [
+        SketchOptions::default(),
+        SketchOptions::membership_only(1_000, 0.01),
+        SketchOptions::count_only(0.01),
+    ]
+    .into_iter()
+    .flat_map(|options| [options, options.json()])
+    .enumerate()
+    {
+        let name = format!("shape-{i}");
+        let a = left.sketch(&name, options).unwrap();
+        let b = right.sketch(&name, options).unwrap();
+        let (first, second) = if i % 2 == 0 {
+            (b"left".as_slice(), b"right".as_slice())
+        } else {
+            (b"\"left\"".as_slice(), b"\"right\"".as_slice())
+        };
+        a.add(first).await.unwrap();
+        b.add(second).await.unwrap();
+        a.flush().await.unwrap();
+        b.flush().await.unwrap();
+        // A clean flush from the first handle must not rewrite its old copy.
+        a.flush().await.unwrap();
+        let mut expected = Sketch::new(options).unwrap();
+        expected.add(first);
+        expected.add(second);
+        let reopened = Database::open(path.clone()).await.unwrap();
+        assert!(
+            reopened
+                .sketch_value(&name)
+                .await
+                .unwrap()
+                .unwrap()
+                .to_bytes()
+                == expected.to_bytes(),
+            "lost an acknowledged add in {name}"
+        );
+
+        a.add(first).await.unwrap();
+        b.clear().await.unwrap();
+        a.flush().await.unwrap();
+        let mut after_clear = Sketch::new(options).unwrap();
+        after_clear.add(first);
+        assert!(
+            reopened
+                .sketch_value(&name)
+                .await
+                .unwrap()
+                .unwrap()
+                .to_bytes()
+                == after_clear.to_bytes(),
+            "resurrected a cleared add in {name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn sketch_flush_cancellation_preserves_pending_through_rollback_and_retry() {
+    use beaver_dict::{Database, Error, SketchOptions};
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sketch.db").to_string_lossy().into_owned();
+    let db = Database::open_with_timeout(path.clone(), Duration::from_millis(100))
+        .await
+        .unwrap();
+    let other = Database::open(path.clone()).await.unwrap();
+    let options = SketchOptions::membership_only(1_000, 0.01);
+    let sketch = db.sketch("seen", options).unwrap();
+    sketch.add(b"pending").await.unwrap();
+    let held = other.transaction().await.unwrap();
+    let mut flush = Box::pin(sketch.flush());
+    assert!(futures_lite::future::poll_once(&mut flush).await.is_none());
+    drop(flush);
+    assert!(matches!(sketch.flush().await, Err(Error::LockTimeout)));
+    held.finish(false).await.unwrap();
+    assert_eq!(sketch.stats().await.unwrap().pending, 1);
+    assert!(other.sketch_value("seen").await.unwrap().is_none());
+
+    let tx = db.transaction().await.unwrap();
+    let scoped = tx.sketch("seen", options).unwrap();
+    scoped.add(b"rolled back").await.unwrap();
+    scoped.flush().await.unwrap();
+    tx.finish(false).await.unwrap();
+    assert!(matches!(
+        scoped.add(b"closed").await,
+        Err(Error::SessionClosed)
+    ));
+    let abandoned = db.transaction().await.unwrap();
+    let abandoned_sketch = abandoned.sketch("seen", options).unwrap();
+    abandoned_sketch.add(b"abandoned").await.unwrap();
+    abandoned_sketch.flush().await.unwrap();
+    drop(abandoned);
+    assert_eq!(sketch.stats().await.unwrap().pending, 1);
+    db.flush_sketches().await.unwrap();
+    drop(scoped);
+    drop(sketch);
+    drop(db);
+    let reopened = Database::open(path).await.unwrap();
+    let persisted = reopened.sketch_value("seen").await.unwrap().unwrap();
+    assert!(persisted.contains(b"pending").unwrap());
+    assert!(!persisted.contains(b"rolled back").unwrap());
+    assert!(!persisted.contains(b"abandoned").unwrap());
+}

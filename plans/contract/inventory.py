@@ -102,7 +102,7 @@ EXPECTED_PLANNED = 261
 # asserted here, so a stale number in prose cannot pass as a measured result.
 EVIDENCE = CONTRACT / "evidence"
 EXPECTED_CARGO_LIB = {"suites": 1, "passed": 514, "failed": 0, "ignored": 1}
-EXPECTED_CARGO_TESTS = {"suites": 22, "passed": 704, "failed": 0, "ignored": 26}
+EXPECTED_CARGO_TESTS = {"suites": 22, "passed": 706, "failed": 0, "ignored": 26}
 EXPECTED_SHARED = {"lines": 10294, "branches": 1558, "modules": 33}
 
 # Decisions C14 and C2 partition the 52 undecorated 2.5 operations. The page
