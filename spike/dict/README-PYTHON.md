@@ -319,6 +319,45 @@ projection. Use released 2.5 to write that collection so its projection stays
 usable. Native reads and writes to collections without a projection remain
 available.
 
+For a native-writable copy of one released collection, create a fresh database
+and copy its value rows in one SQLite transaction. This preserves item IDs,
+the original float32 BLOBs, and metadata JSON. The new database starts with
+exact search and can build a native index. Keep using released 2.5 for writes
+to the original collection.
+
+```python
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+from beaver_spike import AsyncBeaverDB
+
+
+async def copy_vectors(source: Path, destination: Path, collection: str):
+    destination.touch(exist_ok=False)
+    async with AsyncBeaverDB(destination):
+        pass
+    with (
+        closing(sqlite3.connect(source.absolute().as_uri() + "?mode=ro", uri=True)) as src,
+        closing(sqlite3.connect(destination)) as dst,
+        dst,
+    ):
+        rows = src.execute(
+            "SELECT collection, item_id, vector, metadata FROM __beaver_vectors__ "
+            "WHERE collection = ?",
+            (collection,),
+        )
+        dst.executemany(
+            "INSERT INTO __beaver_vectors__ (collection, item_id, vector, metadata) "
+            "VALUES (?, ?, ?, ?)",
+            rows,
+        )
+```
+
+Open the destination through `AsyncBeaverDB` after the copy returns. Use a
+destination path under your control. This procedure copies only the named
+collection's vector values. Use backup for a full database snapshot.
+
 ### Raw application SQL
 
 `AsyncBeaverDB.connection` and every manager's `connection` are a bounded view

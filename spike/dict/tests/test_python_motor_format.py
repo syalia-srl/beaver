@@ -122,38 +122,81 @@ async def test_released_lsh_writes_refused_without_losing_candidates(tmp_path):
     beaver = pytest.importorskip("beaver")
     assert version("beaver-db") == "2.5.0"
     path = tmp_path / "mixed.db"
-    query = [1.0, 0.0, 0.0]
+    from pydantic import BaseModel
+
+    class Metadata(BaseModel):
+        label: str
+
+    query = [1.0, -0.0, 0.0]
     async with beaver.AsyncBeaverDB(str(path)) as db:
-        vectors = db.vectors("shared")
-        await vectors.set("released-a", query)
-        await vectors.set("released-b", query)
+        await db.vectors("shared", Metadata).set("a", query, Metadata(label="first"))
+
     projection = lsh_rows(path)
     async with AsyncBeaverDB(path) as db:
         shared = db.vectors("shared")
         for change in (
-            lambda: shared.set("native", query),
-            lambda: shared.set("released-a", [0.0, 1.0, 0.0]),
-            lambda: shared.delete("released-a"),
+            lambda: shared.set("b", query),
+            lambda: shared.set("a", [0.0, 1.0, 0.0]),
+            lambda: shared.delete("a"),
             shared.clear,
         ):
             with pytest.raises(
                 BeaverIncompatibleSchemaError, match="2.5 LSH projection"
             ):
                 await change()
+        hits, _ = await shared.near(query, k=10, exact=True)
+        assert [hit.id for hit in hits] == ["a"]
         await db.vectors("native-only").set("motor", query)
     assert lsh_rows(path) == projection
+
+    # All opens use this process, including the released writer between reads.
     async with beaver.AsyncBeaverDB(str(path)) as db:
-        shared = db.vectors("shared")
+        shared = db.vectors("shared", Metadata)
+        await shared.set("b", query, Metadata(label="second"))
         for method in ("exact", "lsh"):
-            assert {
-                hit.id for hit in await shared.near(query, k=10, method=method)
-            } == {
-                "released-a",
-                "released-b",
+            assert {hit.id for hit in await shared.near(query, k=10, method=method)} == {
+                "a",
+                "b",
             }
         assert (await db.vectors("native-only").near(query, method="exact"))[
             0
         ].id == "motor"
+    async with AsyncBeaverDB(path) as db:
+        hits, _ = await db.vectors("shared").near(query, k=10, exact=True)
+        assert {hit.id for hit in hits} == {"a", "b"}
+
+    projection = lsh_rows(path)
+    copy = tmp_path / "native-copy.db"
+    copy.touch(exist_ok=False)
+    async with AsyncBeaverDB(copy):
+        pass
+    select = (
+        "SELECT collection, item_id, vector, metadata FROM __beaver_vectors__ "
+        "WHERE collection = ? ORDER BY item_id"
+    )
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as source:
+        original = source.execute(select, ("shared",)).fetchall()
+    with closing(sqlite3.connect(copy)) as target, target:
+        target.executemany(
+            "INSERT INTO __beaver_vectors__ (collection, item_id, vector, metadata) "
+            "VALUES (?, ?, ?, ?)",
+            original,
+        )
+        assert target.execute(select, ("shared",)).fetchall() == original
+    assert [row[1] for row in original] == ["a", "b"]
+    assert [json.loads(row[3]) for row in original] == [
+        {"label": "first"},
+        {"label": "second"},
+    ]
+    async with AsyncBeaverDB(copy) as db:
+        shared = db.vectors("shared")
+        assert not (await shared.stats())["legacy_lsh"]
+        await shared.set("c", [0.0, 1.0, 0.0])
+        hits, _ = await shared.near(query, k=10, exact=True)
+        assert {hit.id for hit in hits} == {"a", "b", "c"}
+    with closing(sqlite3.connect(copy)) as target:
+        assert target.execute(select, ("shared",)).fetchall()[:2] == original
+    assert lsh_rows(path) == projection
 
 
 @pytest.mark.asyncio

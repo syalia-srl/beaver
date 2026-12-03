@@ -92,3 +92,65 @@ async fn exact_cache_visibility() {
 async fn graph_cache_visibility() {
     visibility(true).await;
 }
+
+#[tokio::test]
+async fn exact_cache_reopen_and_read_snapshot() {
+    async fn ids(vectors: &beaver_dict::Vectors) -> Vec<String> {
+        vectors
+            .near(vec![1.0, 0.0], Near::exact(10))
+            .await
+            .unwrap()
+            .hits
+            .into_iter()
+            .map(|hit| hit.id)
+            .collect()
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vectors.db").to_string_lossy().into_owned();
+    {
+        let db = Database::open(path.clone()).await.unwrap();
+        let vectors = db.vectors("vectors").unwrap();
+        vectors.set("a", vec![1.0, 0.0]).await.unwrap();
+        assert_eq!(ids(&vectors).await, ["a"]);
+        let sibling = db.clone().vectors("vectors").unwrap();
+        assert!(sibling.stats().await.unwrap().arena_bytes > 0);
+    }
+    {
+        // An external writer updates the shared 2.5/3.0 value table.
+        let external = rusqlite::Connection::open(&path).unwrap();
+        external
+            .execute(
+                "INSERT INTO __beaver_vectors__ (collection, item_id, vector, metadata)
+                 SELECT collection, 'b', vector, metadata FROM __beaver_vectors__
+                 WHERE collection = 'vectors' AND item_id = 'a'",
+                [],
+            )
+            .unwrap();
+    }
+    let reader = Database::open(path.clone()).await.unwrap();
+    let vectors = reader.vectors("vectors").unwrap();
+    assert_eq!(ids(&vectors).await, ["a", "b"]);
+
+    let snapshot = reader.session(Some(false)).await.unwrap();
+    let pinned = snapshot.vectors("vectors").unwrap();
+    assert_eq!(ids(&pinned).await, ["a", "b"]);
+    let writer = Database::open(path).await.unwrap();
+    let writes = writer.vectors("vectors").unwrap();
+    writes.set("c", vec![0.0, 1.0]).await.unwrap();
+    assert_eq!(ids(&pinned).await, ["a", "b"]);
+    snapshot.finish(false).await.unwrap();
+    assert_eq!(ids(&vectors).await, ["a", "b", "c"]);
+
+    assert!(matches!(
+        writes
+            .set_many(vec![
+                ("discarded".into(), vec![1.0, 0.0]),
+                ("bad-dimension".into(), vec![1.0]),
+            ])
+            .await,
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(ids(&writes).await, ["a", "b", "c"]);
+    assert_eq!(ids(&vectors).await, ["a", "b", "c"]);
+}
