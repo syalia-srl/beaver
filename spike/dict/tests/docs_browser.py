@@ -87,7 +87,9 @@ async def matrix():
                     "missing": "MISSING_KEY",
                     "ids": 21,
                 }, read
-                print("browser docs: 3 endpoint queries, 16 invalid inputs, and reuse passed")
+                print(
+                    "browser docs: 3 endpoint queries, 16 invalid inputs, and reuse passed"
+                )
                 print("browser docs: write, terminate, reopen passed")
             finally:
                 await browser.close()
