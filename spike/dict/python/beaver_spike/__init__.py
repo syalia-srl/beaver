@@ -11,13 +11,14 @@ import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 from typing import IO, Any
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, WeakSet
 
 from pydantic import BaseModel
 
 from ._streams import _ImportReader
 from .graphs import AsyncBeaverGraph, Edge
 from .locks import AsyncBeaverLock
+from .lifecycle import _locked_mutation, _mutation_lock
 from .blobs import AsyncBeaverBlob, AsyncBlobBatch, BlobItem
 from .channels import AsyncBeaverChannel, ChannelMessage, PubSubEngine
 from .events import AsyncBeaverEvents, Event, EventHandler, _EventsMixin
@@ -35,20 +36,26 @@ from .lists import AsyncBeaverList, AsyncListBatch
 from .logs import AsyncBeaverLog, AsyncLogBatch, FieldIndex, LogEntry, QueryPlan
 from .queries import Filter, Query, q
 from .queues import AsyncBeaverQueue, QueueItem
+from .sql import AsyncBeaverConnection, AsyncBeaverCursor, Row
 
 from ._native import (
     BeaverIncompatibleSchemaError,
     BeaverReadOnlyError,
     CredentialError,
     PublishedNotDurable,
+    SqlSpoolLimitError,
     SessionClosedError,
     SnapshotConflictError,
     TransactionTimeoutError,
+    is_system_name,
     open_db,
 )
+from .cache import DummyCache as _DummyCache
 
 __all__ = [
     "AsyncBeaverDB",
+    "AsyncBeaverConnection",
+    "AsyncBeaverCursor",
     "AsyncBeaverDict",
     "AsyncBeaverList",
     "AsyncBeaverLog",
@@ -83,12 +90,14 @@ __all__ = [
     "Filter",
     "LogEntry",
     "PublishedNotDurable",
+    "SqlSpoolLimitError",
     "Query",
     "PubSubEngine",
     "QueryPlan",
     "Secret",
     "VectorHit",
     "QueueItem",
+    "Row",
     "SessionClosedError",
     "SnapshotConflictError",
     "TransactionTimeoutError",
@@ -102,6 +111,19 @@ class _Scope:
         self.parent = parent
         self.root = (parent.root or parent) if parent is not None else None
         self.handles = parent.handles if parent is not None else WeakKeyDictionary()
+        self.sql_cursors = WeakSet()
+
+
+def _freeze(value):
+    """Snapshot factory arguments without merging different Python types."""
+    kind = type(value)
+    if isinstance(value, dict):
+        return kind, frozenset((_freeze(k), _freeze(v)) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return kind, tuple(_freeze(v) for v in value)
+    if isinstance(value, (set, frozenset)):
+        return kind, frozenset(_freeze(v) for v in value)
+    return kind, value
 
 
 class AsyncBeaverDB:
@@ -127,10 +149,11 @@ class AsyncBeaverDB:
         self._lifecycle = asyncio.Lock()
         self._scopes = {}
         self._handles = WeakKeyDictionary()
+        self._manager_cache: dict[tuple[Any, ...], Any] = {}
         self._channel_subscriptions = set()
         self._pubsub_engine: PubSubEngine | None = None
-        self._event_buses: dict[tuple[str, object], AsyncBeaverEvents] = {}
         self._orphan_rollbacks = set()
+        self._connection_view: AsyncBeaverConnection | None = None
 
     async def connect(self):
         async with self._lifecycle:
@@ -142,32 +165,51 @@ class AsyncBeaverDB:
                     self._read_only,
                     self._sealed,
                 )
-                for name, _model in self._event_buses:
-                    self._db.mark_events(name)
+                for manager in self._manager_cache.values():
+                    if isinstance(manager, AsyncBeaverEvents):
+                        self._db.mark_events(manager.topic)
         return self
 
     async def close(self):
         async with self._lifecycle:
             if self._scopes:
                 raise RuntimeError("cannot close a database with active transactions")
-            # Invalidate this generation before the first teardown await.
+            native, self._db = self._db, None
             self._generation += 1
-            self._db = None
             engine, self._pubsub_engine = self._pubsub_engine, None
-            buses = list(self._event_buses.values())
-            self._event_buses.clear()
-            for subscription in self._channel_subscriptions:
+            managers = list(self._manager_cache.values())
+            self._manager_cache.clear()
+            for subscription in list(self._channel_subscriptions):
                 subscription.close()
             self._channel_subscriptions.clear()
             self._handles.clear()
+            view, self._connection_view = self._connection_view, None
+            failure = None
             if engine is not None:
                 await engine._close()
-            for bus in buses:
-                await bus.close()
+            for manager in managers:
+                if isinstance(manager, AsyncBeaverEvents):
+                    await manager.close()
+            try:
+                if view is not None:
+                    try:
+                        await view.close()
+                    except Exception as error:
+                        failure = error
+                    if not self._read_only:
+                        await native.checkpoint_raw_sql()
+            except Exception as checkpoint_error:
+                if failure is not None:
+                    checkpoint_error.add_note(
+                        f"SQL cursor close also failed: {failure}"
+                    )
+                raise
             if self._orphan_rollbacks:
                 await asyncio.gather(
                     *(asyncio.shield(rollback) for rollback in self._orphan_rollbacks)
                 )
+            if failure is not None:
+                raise failure
 
     def _register_channel_subscription(self, subscription):
         self._channel_subscriptions.add(subscription)
@@ -180,59 +222,97 @@ class AsyncBeaverDB:
         """Whether the file was opened for reading only."""
         return self._read_only
 
+    @property
+    def connection(self) -> AsyncBeaverConnection:
+        """A bounded raw-SQL view on this database's one connection.
+
+        It is not a second handle: statements wait on the same connection lease
+        as every manager, and inside ``async with db.transaction()`` they join
+        that session. Closing the view does not close the database.
+        """
+        self._connected()
+        view = self._connection_view
+        if view is None or view._closed or view._generation != self._generation:
+            view = AsyncBeaverConnection(self)
+            self._connection_view = view
+        return view
+
     async def __aenter__(self):
         return await self.connect()
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
-        await self.close()
+        try:
+            await self.close()
+        except Exception as error:
+            if exc_val is None:
+                raise
+            exc_val.add_note(f"database close also failed: {error}")
+
+    def singleton(self, cls, name, **kwargs):
+        """Return the one manager for ``(cls, name, kwargs)``.
+
+        The key carries every factory argument, as 2.5 ``main`` does after
+        issue #43: two calls that ask for different shapes (a dict with a
+        secret, a log with declared fields) get their own manager instead of
+        silently receiving the first one. This runs on the event loop, so no
+        lock is needed.
+        """
+        key = (cls, name, _freeze(kwargs))
+        manager = self._manager_cache.get(key)
+        if manager is None:
+            manager = cls(name=name, db=self, **kwargs)
+            self._manager_cache[key] = manager
+        return manager
+
+    def cache(self, key: str = "global"):
+        """The 2.5 no-op cache. It performs no I/O and stores nothing."""
+        return _DummyCache()
 
     def dict[T: BaseModel](
         self, name: str, model: type[T] | None = None, secret: str | None = None
     ) -> AsyncBeaverDict[T]:
-        return AsyncBeaverDict(name, self, model, secret)
+        return self.singleton(AsyncBeaverDict, name, model=model, secret=secret)
 
     def list[T: BaseModel](
         self, name: str, model: type[T] | None = None
     ) -> AsyncBeaverList[T]:
-        return AsyncBeaverList(name, self, model)
+        return self.singleton(AsyncBeaverList, name, model=model)
 
     def queue[T: BaseModel](
         self, name: str, model: type[T] | None = None
     ) -> AsyncBeaverQueue[T]:
-        return AsyncBeaverQueue(name, self, model)
+        return self.singleton(AsyncBeaverQueue, name, model=model)
 
     def blob(self, name: str) -> AsyncBeaverBlob:
-        return AsyncBeaverBlob(name, self)
+        return self.singleton(AsyncBeaverBlob, name)
 
     def graph[T: BaseModel](
         self, name: str, model: type[T] | None = None
     ) -> AsyncBeaverGraph[T]:
-        return AsyncBeaverGraph(name, self, model)
+        return self.singleton(AsyncBeaverGraph, name, model=model)
 
     def channel[T: BaseModel](
         self, name: str, model: type[T] | None = None
     ) -> AsyncBeaverChannel[T]:
-        return AsyncBeaverChannel(name, self, model)
+        return self.singleton(AsyncBeaverChannel, name, model=model)
 
     def events[T: BaseModel](
         self, name: str, model: type[T] | None = None
     ) -> AsyncBeaverEvents[T]:
-        key = (name, model)
-        bus = self._event_buses.get(key)
-        if bus is None:
-            bus = AsyncBeaverEvents(name, self, model)
-            self._event_buses[key] = bus
-            # 2.5 wrote a mutation's event once the manager's bus existed, even
-            # with no callback attached. Mark that boundary in the native hub;
-            # before `connect()` the connect path marks every cached bus.
-            if self._db is not None:
-                self._db.mark_events(name)
+        key = (AsyncBeaverEvents, name, _freeze({"model": model}))
+        created = key not in self._manager_cache
+        bus = self.singleton(AsyncBeaverEvents, name, model=model)
+        # 2.5 wrote a mutation's event once the manager's bus existed, even
+        # with no callback attached. Mark that boundary in the native hub;
+        # before `connect()` the connect path marks every cached bus.
+        if created and self._db is not None:
+            self._db.mark_events(name)
         return bus
 
     def graphs[T: BaseModel](
         self, name: str, model: type[T] | None = None
     ) -> AsyncBeaverGraph[T]:
-        return AsyncBeaverGraph(name, self, model)
+        return self.singleton(AsyncBeaverGraph, name, model=model)
 
     def lock(
         self,
@@ -246,7 +326,7 @@ class AsyncBeaverDB:
     def docs[T: BaseModel](
         self, name: str, model: type[T] | None = None
     ) -> AsyncBeaverDocuments[T]:
-        return AsyncBeaverDocuments(name, self, model)
+        return self.singleton(AsyncBeaverDocuments, name, model=model)
 
     def sketch(
         self,
@@ -259,9 +339,9 @@ class AsyncBeaverDB:
         encoding: str = "raw",
         flush_every: int | None = None,
     ) -> AsyncBeaverSketch:
-        return AsyncBeaverSketch(
+        return self.singleton(
+            AsyncBeaverSketch,
             name,
-            self,
             capacity=capacity,
             membership=membership,
             count=count,
@@ -278,8 +358,12 @@ class AsyncBeaverDB:
         metric: str | None = None,
         exact_bytes: int | None = None,
     ) -> AsyncBeaverVectors:
-        return AsyncBeaverVectors(
-            name, self, dim=dim, metric=metric, exact_bytes=exact_bytes
+        return self.singleton(
+            AsyncBeaverVectors,
+            name,
+            dim=dim,
+            metric=metric,
+            exact_bytes=exact_bytes,
         )
 
     def log[T: BaseModel](
@@ -288,7 +372,7 @@ class AsyncBeaverDB:
         model: type[T] | None = None,
         indexed: list[str] | None = None,
     ) -> AsyncBeaverLog[T]:
-        return AsyncBeaverLog(name, self, model, indexed)
+        return self.singleton(AsyncBeaverLog, name, model=model, indexed=indexed)
 
     def _connected(self):
         if self._db is None:
@@ -325,7 +409,18 @@ class AsyncBeaverDB:
             return
         root = scope.root or scope
         root.handles.clear()
-        completion = root.tx.finish(False)
+
+        async def rollback_orphan():
+            current = scope
+            while current is not None:
+                await asyncio.gather(
+                    *(cursor.close() for cursor in current.sql_cursors),
+                    return_exceptions=True,
+                )
+                current = current.parent
+            await root.tx.finish(False)
+
+        completion = asyncio.create_task(rollback_orphan())
         self._orphan_rollbacks.add(completion)
         completion.add_done_callback(self._orphan_finished)
 
@@ -374,8 +469,11 @@ class _Transaction:
         try:
             if exc_type is None:
                 try:
+                    await asyncio.gather(
+                        *(cursor.close() for cursor in scope.sql_cursors)
+                    )
                     await scope.tx.finish(True)
-                except asyncio.CancelledError:
+                except (Exception, asyncio.CancelledError):
                     try:
                         await _rollback(scope.tx)
                     except SessionClosedError:
@@ -383,7 +481,20 @@ class _Transaction:
                         pass
                     raise
             else:
-                await _rollback(scope.tx)
+                try:
+                    results = await asyncio.gather(
+                        *(cursor.close() for cursor in scope.sql_cursors),
+                        return_exceptions=True,
+                    )
+                    for result in results:
+                        if isinstance(result, BaseException):
+                            exc_val.add_note(f"SQL cursor close also failed: {result}")
+                finally:
+                    try:
+                        await _rollback(scope.tx)
+                    except SessionClosedError:
+                        # An interrupted SQLite write may already have rolled back.
+                        pass
         finally:
             self._owner = self._scope = None
             if scope.parent is None:
@@ -435,6 +546,11 @@ class AsyncBeaverDict[T: BaseModel](_EventsMixin):
         self._name = name
         self._model = model
         self._secret = secret
+        self._init_lifecycle()
+
+    def is_system(self) -> bool:
+        """Whether this name is one of the engine's reserved system rows."""
+        return is_system_name(self._name)
 
     async def _handle(self):
         db = self._db
@@ -491,6 +607,7 @@ class AsyncBeaverDict[T: BaseModel](_EventsMixin):
             return default
         return self._deserialize(raw)
 
+    @_locked_mutation
     async def pop(self, key: str, default: Any = None) -> T | Any:
         key = _key(key)
         # Validate the stored value before deleting it. A Python default can be
@@ -498,13 +615,14 @@ class AsyncBeaverDict[T: BaseModel](_EventsMixin):
         async with self._db.transaction():
             handle = await self._handle()
             try:
-                raw = await handle.get(key)
+                raw = await handle.get(key, self._internal_lock._handle())
             except KeyError:
                 return default
             value = self._deserialize(raw)
             await handle.delete(key)
             return value
 
+    @_locked_mutation
     async def delete(self, key: str) -> None:
         key = _key(key)
         await (await self._handle()).delete(key)
@@ -516,6 +634,7 @@ class AsyncBeaverDict[T: BaseModel](_EventsMixin):
     async def count(self) -> int:
         return await (await self._handle()).count()
 
+    @_locked_mutation
     async def clear(self) -> None:
         await (await self._handle()).clear()
 
@@ -685,7 +804,8 @@ class AsyncDictBatch[T: BaseModel]:
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         entries, self._entries = self._entries, []
         if exc_type is None and entries:
-            await (await self._manager._handle()).set_batch(entries)
+            async with _mutation_lock(self._manager):
+                await (await self._manager._handle()).set_batch(entries)
 
 
 Dictionary = AsyncBeaverDict

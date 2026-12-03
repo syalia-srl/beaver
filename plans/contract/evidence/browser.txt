@@ -1,6 +1,6 @@
 --- browser
 ----------------------------------------
-Exception occurred during processing of request from ('127.0.0.1', 51262)
+Exception occurred during processing of request from ('127.0.0.1', 37956)
 Traceback (most recent call last):
   File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/http/server.py", line 735, in send_head
     f = open(path, 'rb')

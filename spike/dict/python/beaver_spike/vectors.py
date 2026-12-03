@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, NamedTuple, Sequence
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
 from .events import _EventsMixin
+from .lifecycle import _locked_mutation
 
 
 class VectorHit(NamedTuple):
@@ -73,6 +74,7 @@ class AsyncBeaverVectors(_EventsMixin):
         self._dim = dim
         self._metric = metric
         self._exact_bytes = exact_bytes
+        self._init_lifecycle()
 
     @property
     def name(self) -> str:
@@ -85,6 +87,7 @@ class AsyncBeaverVectors(_EventsMixin):
             self._name, self._dim, self._metric, self._exact_bytes
         )
 
+    @_locked_mutation
     async def set(
         self, item_id: str, vector: Sequence[float], metadata: dict | None = None
     ) -> None:
@@ -97,12 +100,14 @@ class AsyncBeaverVectors(_EventsMixin):
         """The stored vector, exactly as it was written."""
         return await self._handle().get(item_id)
 
+    @_locked_mutation
     async def delete(self, item_id: str) -> None:
         await self._handle().delete(item_id)
 
     async def count(self) -> int:
         return await self._handle().count()
 
+    @_locked_mutation
     async def clear(self) -> None:
         await self._handle().clear()
 

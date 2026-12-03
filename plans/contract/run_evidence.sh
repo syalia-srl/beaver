@@ -43,14 +43,14 @@ sanitize() {
 summarize_lib() {
   local file=$1
   python3 "$CARGO_SUMMARY" --append "$file" \
-    --expect-suites 1 --expect-passed 483 --expect-ignored 1
+    --expect-suites 1 --expect-passed 511 --expect-ignored 1
 }
 
 summarize_tests() {
   local file=$1
   python3 "$CARGO_SUMMARY" --append "$file" --tests \
-    --expect-suites 22 --expect-passed 672 --expect-ignored 26 \
-    --library-suites 1 --library-passed 483 --library-ignored 1
+    --expect-suites 22 --expect-passed 699 --expect-ignored 26 \
+    --library-suites 1 --library-passed 511 --library-ignored 1
 }
 
 summarize_reference() {
@@ -74,6 +74,9 @@ echo "== operation probes"
   --json "$EVID/probe_inherited.json" | tee "$EVID/probe_inherited.txt"
 "$PY30" "$ROOT/plans/contract/probe_30.py" --json "$EVID/probe_30.json" \
   | tee "$EVID/probe_30.txt"
+"$PY30" "$ROOT/plans/contract/probe_lifecycle_surface.py" \
+  --json "$EVID/lifecycle_surface_wheel.json" \
+  | tee "$EVID/lifecycle_surface_wheel.txt"
 "$PY25" "$ROOT/plans/contract/probe_wal.py" --json "$EVID/probe_wal.json" \
   | tee "$EVID/probe_wal.txt"
 

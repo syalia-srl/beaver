@@ -49,6 +49,8 @@
  "wheel": {
   "all": [
    "AsyncBeaverDB",
+   "AsyncBeaverConnection",
+   "AsyncBeaverCursor",
    "AsyncBeaverDict",
    "AsyncBeaverList",
    "AsyncBeaverLog",
@@ -83,12 +85,14 @@
    "Filter",
    "LogEntry",
    "PublishedNotDurable",
+   "SqlSpoolLimitError",
    "Query",
    "PubSubEngine",
    "QueryPlan",
    "Secret",
    "VectorHit",
    "QueueItem",
+   "Row",
    "SessionClosedError",
    "SnapshotConflictError",
    "TransactionTimeoutError",

@@ -45,6 +45,7 @@ impl Owner {
         if write && self.database().read_only() {
             return Err(Error::ReadOnly);
         }
+        let write_cursors = self.database().write_cursors;
         #[cfg(not(target_arch = "wasm32"))]
         if let Owner::Database(db) = self {
             return db
@@ -53,6 +54,7 @@ impl Owner {
                         return operation(c, flag);
                     }
                     // Keep all reads in the operation in the same snapshot.
+                    write_cursors.finish_statements(c, flag)?;
                     let snapshot = c.savepoint()?;
                     let result = operation(&snapshot, flag)?;
                     check_cancel(flag)?;
@@ -64,6 +66,7 @@ impl Owner {
         let session = self.session(write).await?;
         let result = session
             .run(move |c, flag| {
+                write_cursors.finish_statements(c, flag)?;
                 let savepoint = c.savepoint()?;
                 #[cfg(not(target_arch = "wasm32"))]
                 if write {
@@ -94,6 +97,28 @@ impl Owner {
             self.database().channels().wake();
         }
         Ok(result)
+    }
+
+    pub(crate) async fn internal_write_notify<T: Send + 'static>(
+        &self,
+        kind: &str,
+        namespace: &str,
+        notices: Vec<crate::events::AutoEvent>,
+        operation: impl FnOnce(&Connection, &AtomicBool) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let wake = !notices.is_empty();
+        let value = crate::lock::internal_write(self, kind, namespace, move |c, flag| {
+            let value = operation(c, flag)?;
+            for notice in &notices {
+                crate::events::write(c, Some(notice))?;
+            }
+            Ok(value)
+        })
+        .await?;
+        if wake {
+            self.database().channels().wake();
+        }
+        Ok(value)
     }
 
     /// Run one write and append its automatic events in the same transaction.

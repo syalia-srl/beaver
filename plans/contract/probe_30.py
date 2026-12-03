@@ -25,6 +25,13 @@ def op(mid):
     return deco
 
 
+@op("dict.is_system")
+async def _(db):
+    assert db.dict("d").is_system() is False
+    for name in ("__metadata__", "__security__", "__beaver_event_registry__"):
+        assert db.dict(name).is_system() is True
+
+
 @op("dict.set")
 async def _(db):
     await db.dict("d").set("k", {"x": 1})

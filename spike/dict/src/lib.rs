@@ -28,6 +28,7 @@ mod queue;
 mod queue_schema;
 mod security;
 mod sketch;
+mod sql;
 mod sketch_db;
 mod sketch_format;
 mod sketch_schema;
@@ -37,7 +38,7 @@ mod vectors_schema;
 
 pub use blob::{Blob, BlobItem};
 pub use channel::{Channel, ChannelMessage, Subscription};
-pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry};
+pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry, is_system_name};
 pub use docs::{Doc, DocQuery, Docs, ScoredDoc};
 pub use events::{EventFailure, EventHandler, EventRecord, EventStream, Events};
 pub use format::{Format, LoadStrategy, StagedOutput};
@@ -56,13 +57,16 @@ pub use migrate::{
 pub use queue::{Queue, QueueItem};
 pub use sketch::{Sketch, SketchOptions};
 pub use sketch_db::{SketchStats, SketchStore};
+pub use sql::{SqlArguments, SqlCursor, SqlParam, SqlRows};
 pub use vectors::{
     Hit, Metric, Near, Search, SearchStats, Stats, VectorItem, VectorOptions, Vectors,
 };
 
 use async_lock::{Mutex as AsyncMutex, MutexGuardArc};
 use futures_lite::future::race;
-use rusqlite::{Connection, ErrorCode, OpenFlags};
+use rusqlite::{Connection, ErrorCode};
+#[cfg(not(target_arch = "wasm32"))]
+use rusqlite::OpenFlags;
 use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
@@ -99,6 +103,8 @@ pub enum Error {
         value_type: &'static str,
         reason: &'static str,
     },
+    #[error("raw SQL is not allowed here: {0}")]
+    SqlDenied(String),
     #[error("ttl_seconds must be finite and positive")]
     InvalidTtl,
     #[error("reserved dictionary namespace: {0}")]
@@ -147,6 +153,18 @@ pub enum Error {
     SessionClosed,
     #[error("event bus is closed")]
     BusClosed,
+    #[error("SQL RETURNING spool limit reached ({0})")]
+    SqlSpoolLimit(&'static str),
+    #[error("SQL cursor failed: {0}")]
+    SqlCursorFailed(#[source] Arc<Error>),
+    #[error(
+        "manager operation did not start because an earlier SQL cursor could not be drained: {0}"
+    )]
+    SqlDrainFailed(#[source] Arc<Error>),
+    #[error(
+        "closing an OPFS SQL spool failed; close the database and restart the worker before reusing OPFS: {0}"
+    )]
+    SqlSpoolRecovery(i32),
     #[error("operation canceled")]
     Cancelled,
     #[error("SQLite connection could not be returned to autocommit")]
@@ -214,6 +232,7 @@ pub struct Database {
     sketches: Arc<sketch_db::ArenaMap>,
     channels: Arc<channel::Hub>,
     events: Arc<events::BusCache>,
+    write_cursors: Arc<sql::WriteCursors>,
 }
 
 impl Database {
@@ -318,6 +337,7 @@ impl Database {
             sketches: Arc::new(sketch_db::arena_map()),
             channels: Arc::new(channel::Hub::new()),
             events: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            write_cursors: Arc::default(),
         })
     }
 
@@ -390,7 +410,7 @@ impl Database {
     async fn operate<T: Send + 'static>(
         &self,
         write: bool,
-        operation: impl FnOnce(&mut Connection, &AtomicBool) -> Result<T> + Send + 'static,
+        operation: impl FnOnce(&mut Connection, &Arc<AtomicBool>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         self.acquire(
             write.then_some(true),
@@ -456,10 +476,14 @@ impl Database {
         loop {
             let attempt = wait.clone();
             let session_timeout = self.timeout;
+            let write_cursors = self.write_cursors.clone();
             match work(move || {
                 attempt.check_acquisition()?;
                 if !guard.is_autocommit() {
                     return Err(Error::UnusableConnection);
+                }
+                if write.is_some() {
+                    write_cursors.finish_statements(&mut guard, &attempt.cancelled)?;
                 }
                 let result = match write {
                     Some(true) => guard.execute_batch("BEGIN IMMEDIATE"),
@@ -495,6 +519,8 @@ impl Database {
     pub async fn transaction(&self) -> Result<Session> {
         self.session(Some(true)).await
     }
+
+
 }
 
 #[derive(Clone)]
@@ -591,7 +617,7 @@ async fn open_native(
     let wait = LockWait::new(timeout, &cancellation);
     let connection = work(move || {
         wait.check_acquisition()?;
-        let mut connection = Connection::open(path)?;
+        let mut connection = Connection::open_with_flags(path, sql::open_flags())?;
         connection.busy_handler(Some(sqlite_busy))?;
         // SQLite can bypass its busy handler when switching journal modes.
         // Bootstrap has no user callbacks and can be safely retried from scratch.
@@ -667,7 +693,7 @@ async fn open_read_only_native(
         };
         let complete = initialize(&connection, false).map_err(read_only_failure)?;
         if complete {
-            return Ok((connection, None));
+            return Ok((sql::configure_read_only(connection)?, None));
         }
         if !is_legacy_25(&connection)? {
             return Err(Error::UnsupportedSchema(
@@ -678,7 +704,7 @@ async fn open_read_only_native(
             ));
         }
         let snapshot = snapshot_legacy(&connection)?;
-        Ok((snapshot.0, Some(Arc::new(snapshot.1))))
+        Ok((sql::configure_read_only(snapshot.0)?, Some(Arc::new(snapshot.1))))
     })
     .await
 }
@@ -708,7 +734,7 @@ pub(crate) fn readable_file(path: &str) -> Result<std::path::PathBuf> {
 pub(crate) fn open_locked(file: &std::path::Path, timeout: Duration) -> Result<Connection> {
     let connection = Connection::open_with_flags(
         file,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_FULL_MUTEX,
     )
     .map_err(open_failure)?;
     connection.busy_timeout(timeout)?;
@@ -722,7 +748,7 @@ pub(crate) fn open_sealed(file: &std::path::Path, timeout: Duration) -> Result<C
         &uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY
             | OpenFlags::SQLITE_OPEN_URI
-            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            | OpenFlags::SQLITE_OPEN_FULL_MUTEX,
     )
     .map_err(open_failure)?;
     connection.busy_timeout(timeout)?;
@@ -869,7 +895,7 @@ fn snapshot_legacy(source: &Connection) -> Result<(Connection, tempfile::TempDir
 fn open_snapshot(snapshot: &std::path::Path) -> Result<Connection> {
     let read = Connection::open_with_flags(
         snapshot,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_FULL_MUTEX,
     )?;
     read.busy_timeout(Duration::from_secs(5))?;
     Ok(read)
@@ -1219,7 +1245,11 @@ impl Session {
             };
             let connection = lease.connection();
             if transaction && connection.is_autocommit() {
-                return Err(Error::SessionClosed);
+                return if commit {
+                    Err(Error::SessionClosed)
+                } else {
+                    Ok(true)
+                };
             }
             let mut rolled_back = false;
             if !connection.is_autocommit() {
@@ -1245,7 +1275,7 @@ impl Session {
 
     async fn run<T: Send + 'static>(
         &self,
-        operation: impl FnOnce(&mut Connection, &AtomicBool) -> Result<T> + Send + 'static,
+        operation: impl FnOnce(&mut Connection, &Arc<AtomicBool>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let inner = self.shared()?;
         let cancellation = Cancellation::new();
@@ -1270,7 +1300,6 @@ impl Session {
             #[cfg(target_arch = "wasm32")]
             let result = operation(connection, &flag);
             if transaction && connection.is_autocommit() {
-                locked.take();
                 return result.and(Err(Error::SessionClosed));
             }
             result
@@ -1321,4 +1350,6 @@ mod migrate_coverage_tests;
 mod readonly_coverage_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod sketch_coverage_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod sql_coverage_tests;
 mod vector_graph_tests;
