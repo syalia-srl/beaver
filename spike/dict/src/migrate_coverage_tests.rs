@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 use crate::Error;
 use crate::migrate::*;
 use rusqlite::Connection;
@@ -381,6 +383,61 @@ fn refuses_an_existing_destination_and_a_retry_succeeds() {
     fs::remove_file(&destination).unwrap();
     migrate_database(&source, &destination).unwrap();
     assert!(destination.is_file());
+}
+
+#[test]
+fn reserves_absent_source_sidecars_in_the_canonical_parent() {
+    let (directory, source) = fixture();
+    populate(&source);
+    let original = fs::read(&source).unwrap();
+    let child = directory.path().join("child");
+    fs::create_dir(&child).unwrap();
+    let alias = child.join("..");
+    for (suffix, message) in [
+        ("-journal", "destination is a source SQLite sidecar"),
+        (
+            "-mjABCDEF901",
+            "destination is a source SQLite super-journal",
+        ),
+    ] {
+        let destination = sidecar(&alias.join(source.file_name().unwrap()), suffix);
+        assert!(matches!(
+            migrate_database(&source, &destination),
+            Err(Error::Invalid(reason)) if reason == message
+        ));
+        assert!(!destination.exists());
+    }
+    let near_match = sidecar(&alias.join(source.file_name().unwrap()), "-mjABCDEF801");
+    migrate_database(&source, &near_match).unwrap();
+    assert!(near_match.is_file());
+    assert_eq!(fs::read(&source).unwrap(), original);
+}
+
+#[test]
+fn migration_preserves_a_destination_journal_created_during_copy() {
+    let (directory, source) = fixture();
+    populate(&source);
+    let original = fs::read(&source).unwrap();
+    let destination = directory.path().join("copy.db");
+    let journal = sidecar(&destination, "-journal");
+    let result = migrate_database_hooked(
+        &source,
+        &destination,
+        false,
+        &MigrateCancellation::new(),
+        &mut || fs::write(&journal, b"sentinel").unwrap(),
+    );
+    assert!(matches!(result, Err(Error::DestinationExists(_))));
+    assert_eq!(fs::read(&journal).unwrap(), b"sentinel");
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert!(!destination.exists());
+    assert!(fs::read_dir(directory.path()).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".beaver-migrate-")
+    }));
 }
 
 #[test]
@@ -1099,6 +1156,13 @@ fn refuses_alias_destinations_and_keeps_unrelated_files() {
         migrate_database(&source, &hard).unwrap_err(),
         Error::DestinationExists(_)
     ));
+    for immutable in [false, true] {
+        assert!(matches!(
+            plan_migration_with(&hard, immutable),
+            Err(Error::AmbiguousSource(_))
+        ));
+    }
+    fs::remove_file(hard).unwrap();
 
     let folder = directory.path().join("folder.db");
     fs::create_dir(&folder).unwrap();
@@ -1322,4 +1386,68 @@ fn compact_list_keys_are_short_ordered_and_insertable() {
             count as usize * width
         );
     }
+}
+
+#[tokio::test]
+async fn real_list_recovery_pins_a_snapshot_and_never_publishes_invalid_rows() {
+    // v2.0rc3: beaver/core.py, CREATE TABLE __beaver_lists__.
+    const RELEASED_REAL: &str = "CREATE TABLE __beaver_lists__ (
+        list_name TEXT NOT NULL, item_order REAL NOT NULL, item_value TEXT NOT NULL,
+        PRIMARY KEY (list_name, item_order));";
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("rc3.db");
+    let destination = dir.path().join("recovered.db");
+    let writer = Connection::open(&source).unwrap();
+    writer.execute_batch(RELEASED_REAL).unwrap();
+    writer.execute_batch("PRAGMA journal_mode=WAL;
+        CREATE TABLE application(id INTEGER PRIMARY KEY, label TEXT);
+        INSERT INTO application VALUES (1, 'snapshot');").unwrap();
+    assert_eq!(crate::recover_real_lists(&source, &destination).unwrap(), 0);
+    std::fs::remove_file(&destination).unwrap();
+
+    writer.execute_batch("INSERT INTO __beaver_lists__ VALUES
+        ('a', 1.5, '2'), ('b', -1.5, '3'), ('a', -1.5, '1');").unwrap();
+    let before = std::fs::read(&source).unwrap();
+    let cancel = crate::MigrateCancellation::default();
+    let recovered = crate::migrate::recover_real_lists_hooked(&source, &destination, &cancel, || {
+        writer.execute_batch("INSERT INTO __beaver_lists__ VALUES ('a', 2, '4');
+                              UPDATE application SET label='later'").unwrap();
+    }).unwrap();
+    assert_eq!(recovered, 3);
+    assert_eq!(std::fs::read(&source).unwrap(), before);
+    let copy = Connection::open(&destination).unwrap();
+    let label: String = copy.query_row("SELECT label FROM application", [], |row| row.get(0)).unwrap();
+    assert_eq!(label, "snapshot");
+    let db = crate::Database::open(destination.to_str().unwrap().into()).await.unwrap();
+    assert_eq!(db.list("a").get(0).await.unwrap(), serde_json::json!(1));
+    assert_eq!(db.list("a").get(1).await.unwrap(), serde_json::json!(2));
+    assert_eq!(db.list("a").count().await.unwrap(), 2);
+
+    let raced = dir.path().join("raced.db");
+    let error = crate::migrate::recover_real_lists_hooked(&source, &raced, &cancel, || {
+        std::fs::write(&raced, b"other writer").unwrap();
+    })
+    .unwrap_err();
+    assert!(matches!(error, crate::Error::DestinationExists(_)));
+    assert_eq!(std::fs::read(&raced).unwrap(), b"other writer");
+
+    let dependent = dir.path().join("dependent.db");
+    writer
+        .execute_batch("CREATE VIEW list_view AS SELECT * FROM __beaver_lists__")
+        .unwrap();
+    let error = crate::recover_real_lists(&source, &dependent).unwrap_err();
+    assert!(matches!(error, crate::Error::UnsupportedSchema(_)));
+    assert!(error.to_string().contains("depends on the list table"));
+    assert!(!dependent.exists());
+    writer.execute_batch("DROP VIEW list_view").unwrap();
+
+    let invalid = dir.path().join("invalid.db");
+    writer.execute("INSERT INTO __beaver_lists__ VALUES ('z', 1, 'invalid JSON')", []).unwrap();
+    let error = crate::recover_real_lists(&source, &invalid).unwrap_err();
+    assert!(matches!(error, crate::Error::UnsupportedSchema(_)));
+    assert!(error.to_string().contains("invalid list JSON"));
+    assert!(!invalid.exists());
+    assert!(!std::fs::read_dir(dir.path()).unwrap().any(|entry| {
+        entry.unwrap().file_name().to_string_lossy().starts_with(".beaver-migrate-")
+    }));
 }

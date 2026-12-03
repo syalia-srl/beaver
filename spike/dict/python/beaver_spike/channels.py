@@ -3,17 +3,10 @@
 A channel is an append-only log in the released ``__beaver_pubsub_log__``
 table. ``publish`` appends a message, ``history`` reads the newest N and
 ``count``/``clear`` work on one channel's rows. ``listen`` is a live,
-local-only subscription: messages published after it starts are delivered in
-timestamp order, messages published before it are not replayed while the wall
-clock is well behaved, every subscriber gets its own copy, and dropping or
-cancelling the iterator unregisters it. The registration boundary is a
-wall-clock timestamp, so a backward step can make the rule fail in either
-direction: a row committed after registration but stamped behind that instant
-is missed, and a row committed before registration but stamped ahead of it is
-replayed. External writers are judged by their timestamps too. Within one
-clock domain the post-registration boundary is deterministic; the writer lock
-does not remove clock skew. Two database handles or two processes on one file
-each own a hub, and a listener reads the other's rows once they commit.
+local-only subscription. The engine takes a committed SQLite sequence boundary
+at registration and delivers each retained later publication once in insertion
+order. History still sorts by wall-clock timestamp. Each handle or process has
+its own hub and sees the other's committed writes on the same file.
 
 The queue is unbounded, as the 2.5 ``asyncio.Queue`` was: a slow consumer grows
 memory and never blocks a publisher. A channel cannot be awaited from inside an
@@ -43,6 +36,103 @@ class ChannelMessage[T](BaseModel):
     channel: str
     payload: T
     timestamp: float
+
+
+class PubSubEngine:
+    """The 2.5 queue interface over the native channel hub."""
+
+    def __init__(self, db: "AsyncBeaverDB"):
+        self.db = db
+        self._generation = db._generation
+        self._running = False
+        self._listeners = {}
+
+    def _check_open(self) -> None:
+        if self._generation != self.db._generation:
+            raise SessionClosedError("pubsub engine belongs to a closed database")
+
+    async def start(self) -> None:
+        self._check_open()
+        self.db._connected()
+        if self._running:
+            return
+
+        try:
+            for key in self._listeners:
+                self._attach(key)
+        except Exception:
+            await self.stop()
+            raise
+        self._running = True
+
+    async def stop(self) -> None:
+        self._running = False
+        tasks = []
+        for key, listener in self._listeners.items():
+            if listener is not None:
+                self._listeners[key] = None
+                tasks.append(self._detach(listener))
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _close(self) -> None:
+        self._running = False
+        listeners = self._listeners
+        self._listeners = {}
+        tasks = [self._detach(listener) for listener in listeners.values() if listener]
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    def subscribe(self, channel: str) -> asyncio.Queue[ChannelMessage[str]]:
+        self._check_open()
+        self.db._connected()
+        if self.db._scopes.get(asyncio.current_task()) is not None:
+            raise RuntimeError(
+                "cannot listen for channel messages inside an open transaction"
+            )
+        if not isinstance(channel, str) or not channel:
+            raise TypeError("Channel name must be a non-empty string.")
+        queue = asyncio.Queue()
+        key = (channel, queue)
+        if self._running:
+            self._attach(key)
+        else:
+            self._listeners[key] = None
+        return queue
+
+    def _attach(self, key) -> None:
+        channel, queue = key
+        native = self.db._connected().subscribe(channel)
+        task = asyncio.create_task(self._deliver(native, queue))
+        self._listeners[key] = (native, task)
+        task.add_done_callback(lambda finished: self._finished(key, finished))
+
+    def unsubscribe(self, channel: str, queue: asyncio.Queue) -> None:
+        listener = self._listeners.pop((channel, queue), None)
+        if listener is not None:
+            self._detach(listener)
+
+    @staticmethod
+    def _detach(listener):
+        native, task = listener
+        native.close()
+        task.cancel()
+        return task
+
+    def _finished(self, key, task):
+        listener = self._listeners.get(key)
+        if listener is not None and listener[1] is task:
+            self._listeners.pop(key)
+            listener[0].close()
+        if not task.cancelled():
+            task.result()
+
+    async def _deliver(self, subscription, queue):
+        while self._running and self._generation == self.db._generation:
+            timestamp, channel, raw = await subscription.next()
+            if self._generation != self.db._generation:
+                return
+            queue.put_nowait(
+                ChannelMessage(channel=channel, payload=raw, timestamp=timestamp)
+            )
 
 
 class AsyncBeaverChannel[T: BaseModel](_EventsMixin):
@@ -119,12 +209,9 @@ class AsyncBeaverChannel[T: BaseModel](_EventsMixin):
     async def listen(self) -> AsyncIterator[ChannelMessage[T]]:
         """Yield messages published after this subscription starts.
 
-        The registration boundary is a wall-clock timestamp. A row committed
-        after registration but stamped behind that instant is missed; a row
-        committed before registration but stamped ahead of it is replayed.
-        External writers are judged by their timestamps too. Within one clock
-        domain the post-registration boundary is deterministic; a backward
-        clock step breaks it in either direction.
+        The boundary is a committed SQLite snapshot. Delivery follows the
+        publication sequence even if timestamps jump. Clear and delete remove
+        unread rows from storage. Buffered messages still arrive.
 
         Cancelling the consumer, breaking the loop or closing the generator
         unregisters the subscription. Closing the database also closes every
@@ -136,8 +223,9 @@ class AsyncBeaverChannel[T: BaseModel](_EventsMixin):
         generation = self._db._generation
         subscription = await self._handle().listen()
         self._listeners += 1
-        self._db._register_channel_subscription(subscription)
         try:
+            self._check_generation(generation)
+            self._db._register_channel_subscription(subscription)
             while True:
                 self._check_generation(generation)
                 self._refuse_inside_transaction()

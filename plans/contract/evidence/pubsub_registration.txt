@@ -1,0 +1,3 @@
+2.5.0 memory: 2 synchronous registrations and pending commit deliveries
+wheel memory: commit, rollback, clear, multiple tasks, isolation and lifetime passed
+3 deliveries on each subscription, then 1 marker

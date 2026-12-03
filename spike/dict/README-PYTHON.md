@@ -79,7 +79,7 @@ representation. Invalid inputs raise `TypeError`, `ValueError`, or Pydantic's
 `ValueError` subclass. Lock and lease timeouts raise `TransactionTimeoutError`,
 a `TimeoutError` subclass. Finished scopes and closed connections report
 `SessionClosedError`. A cancelled migration raises `asyncio.CancelledError`
-after the native copy stops; a directory-sync failure after the destination is
+after the native copy stops; on Unix, a directory-sync failure after the destination is
 published raises `PublishedNotDurable`, an `OSError` subclass. Its message names
 the complete destination, the parent directory whose sync failed, and the
 recovery rule: verify it, then fsync that directory with OS tools or migrate
@@ -127,17 +127,12 @@ raises `ValueError`.
 `__beaver_pubsub_log__` table. `publish` appends one message, `history(limit)`
 returns the newest N oldest-first (`0` is empty, a negative limit is all),
 `count` and `clear` act on one channel, and `listen()` is an async iterator.
-A subscription receives messages published after it starts, in timestamp
-order, once per subscriber; older history is not replayed while the wall clock
-is well behaved. The boundary is a wall-clock timestamp, so a clock step can
-break that sentence in either direction. A row committed after registration
-but stamped behind the subscription's registration instant is filtered out and
-missed. A row committed before registration but stamped ahead of that instant
-is replayed. External writers on the same file are judged by their timestamps
-too. Within one clock domain the post-registration boundary is deterministic;
-the writer lock removes the concurrent-commit race, not clock skew. History,
-count and clear always see the committed rows. Breaking the loop,
-closing the generator or cancelling the task unregisters it. The queue is
+A subscription takes a committed SQLite snapshot when it registers. It gets
+one copy of each retained publication after that boundary in insertion order,
+including publications in the same transaction. Earlier rows never replay,
+even when clocks differ or jump. The stored wall clock still orders
+`history`; timestamps can go back or forward in a live stream. Breaking the
+loop, closing the generator or cancelling the task unregisters it. The queue is
 unbounded, so a slow consumer grows memory and never blocks a publisher.
 Delivery is local: another handle or process on the same file must read the
 committed rows itself. A channel created from a transaction joins it for
@@ -145,6 +140,37 @@ publish, history, count and clear, and a rollback discards those rows; calling
 `listen()` inside an open transaction raises `RuntimeError` instead of
 deadlocking on the held connection. A duplicate wall-clock timestamp is nudged
 by one ULP rather than raising the 2.5 integrity error.
+
+The released table and `user_version` stay unchanged. Writable 3.0 open
+adds a sequence table and insert/delete triggers. They track ordinary 2.5 and
+SQLite inserts with numeric timestamps and compatible payloads, and they remove
+sequence entries on delete. Clear or delete removes undelivered rows from
+storage, while a copy already buffered by a subscription is still delivered.
+Reusing a timestamp after delete gives the new publication a new identity.
+The sequence and the row commit or roll back together. The same rules apply to
+explicit and automatic mutation events. 2.5 listeners still poll by timestamp,
+so the ordering fix applies only to 3.0 listeners.
+
+Rows in the file before installation remain available as history. A read-only
+handle to an older 3.0 file needs a writable open on that file before it can
+subscribe. External in-place updates, trigger bypass, and writes to the
+sequence table or SQLite's sequence state are outside the delivery contract.
+
+In the [native comparison](https://github.com/syalia-srl/beaver/actions/runs/47022695660/job/143970153885),
+single-row channel and event writes fell about 45% in throughput. This cost
+was accepted to prevent missed publications and replay across clock changes.
+The independent SQLite probe wrote 13,161 versus 25,774 WAL bytes per row for
+4,000 single-row commits with 80-byte payloads and auto-checkpoint off. See
+[issue #83](../../issues/83-durable-channel-publication-order.md) for latency,
+storage and clear measurements and the installed-wheel check to run once the
+synchronous adapter from #102 is integrated.
+
+Whole-file snapshots must retain the order table, unique index, triggers, and
+its entry in `sqlite_sequence`. See [PR #104](https://github.com/syalia-srl/beaver/pull/104)
+for backup and restore integration.
+
+Use ordinary INSERT and DELETE on the released table. A subscription is live
+and in-memory, with no replay or acknowledgement after closing it.
 
 Native on-disk databases use WAL with FULL synchronous commits. Separate
 processes can read committed snapshots during a write. Writers wait their
@@ -220,6 +246,117 @@ archive is read from a private `VACUUM INTO` snapshot upgraded in a temporary
 directory, including an encrypted dict and an archived sketch; the source is not
 modified. See the [read-only guide](READ-ONLY-GUIDE.html) and
 [validation](READ-ONLY-VALIDATION.html).
+
+### Backup, checkpoint and restore
+
+```python
+from beaver_spike import AsyncBeaverDB, restore_database
+
+async with AsyncBeaverDB("live.db") as db:
+    await db.backup("backup.db")
+    result = await db.checkpoint("passive")
+    print(result.busy, result.log_frames, result.checkpointed_frames)
+
+await restore_database("backup.db", "restored.db", sealed=True)
+```
+
+Backup copies committed SQLite rows, including application tables and
+encrypted dictionaries with their security metadata. Flush buffered sketch
+adds first when they must be included. Perform handle maintenance outside
+its transaction context. Backup also works on read-only handles. Checkpoint
+requires a writable handle and accepts `passive`, `full`, `restart`, and
+`truncate`.
+
+Both copy methods require a new destination. Task cancellation waits for the
+copy to clean up. If publication has already started, the coroutine reports
+its result. Use `sealed=True` only for a writer-free source with no recovery
+journal or nonempty WAL. The default opens the source with SQLite read locks.
+
+Native opens, restore and migration resolve symlinks and raise
+`AmbiguousSourceError` when an existing source reports multiple hard links.
+Backup also checks the pathname of the open handle before copying. SQLite
+names sidecars by pathname, so a different hard link may hold committed WAL
+data. Use the writer's original pathname with its sidecars and remove extra
+hard links while the database is closed. The check assumes stable paths and
+accurate link counts. See the [native filesystem limits](README.md#durable-sqlite-maintenance-native).
+
+Cancelling a backup queued behind a lease or a blocking worker finishes
+without waiting for the queue to drain. After the worker starts, the caller
+awaits the native outcome. On Unix, if directory sync fails after publication,
+`PublishedNotDurable` names the complete destination. On Windows, backup,
+restore and migration flush the staged file and use a same-volume write-through
+move. The filesystem and storage stack determine crash recovery.
+
+For C9, open a validated copy with Beaver 2.5 using `read_only=True` and use
+only compatible rows. A 3.0 native sketch payload is incompatible with 2.5.
+Path restore preserves the original 2.5 sketch format in its original table.
+A 3.0 read-only handle over an upgraded private 2.5 view retains the old
+payloads in `__beaver_sketches_v2__`; 3.0 can query those archived sketches in
+read-only mode using the legacy format.
+
+
+### Recover a released 2.0 RC list database
+
+`beaver_spike.migrate.recover_real_lists(source, destination)` copies a locked
+SQLite snapshot, including committed WAL data, and returns the number of list
+rows converted. Supply the original single-link database with its sidecars and
+a fresh destination path outside the source's sidecar names. The source
+connection is read-only. SQLite uses its normal WAL shared-memory coordination.
+
+SIGINT on the Python main thread requests cancellation through the staging
+flush. The call waits for cleanup and raises `KeyboardInterrupt` if it stops
+before publication. Once publication starts, it returns the row count or a
+publication error. `PublishedNotDurable` means the complete destination is
+visible and the directory sync failed. A second attempt at a published path
+raises `FileExistsError`. SIGKILL bypasses cleanup and can leave a private
+`.beaver-backup-*` directory or a published file. After the process exits,
+inspect the destination before retrying and remove any abandoned staging.
+Rust callers can use `recover_real_lists_with` and `MigrateCancellation`.
+
+Native vector inserts, replacements, deletions and clears raise
+`BeaverIncompatibleSchemaError` for a collection with a released 2.5 LSH
+projection. Use released 2.5 to write that collection so its projection stays
+usable. Native reads and writes to collections without a projection remain
+available.
+
+For a native-writable copy of one released collection, create a fresh database
+and copy its value rows in one SQLite transaction. This preserves item IDs,
+the original float32 BLOBs, and metadata JSON. The new database starts with
+exact search and can build a native index. Keep using released 2.5 for writes
+to the original collection.
+
+```python
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+from beaver_spike import AsyncBeaverDB
+
+
+async def copy_vectors(source: Path, destination: Path, collection: str):
+    destination.touch(exist_ok=False)
+    async with AsyncBeaverDB(destination):
+        pass
+    with (
+        closing(sqlite3.connect(source.absolute().as_uri() + "?mode=ro", uri=True)) as src,
+        closing(sqlite3.connect(destination)) as dst,
+        dst,
+    ):
+        rows = src.execute(
+            "SELECT collection, item_id, vector, metadata FROM __beaver_vectors__ "
+            "WHERE collection = ?",
+            (collection,),
+        )
+        dst.executemany(
+            "INSERT INTO __beaver_vectors__ (collection, item_id, vector, metadata) "
+            "VALUES (?, ?, ?, ?)",
+            rows,
+        )
+```
+
+Open the destination through `AsyncBeaverDB` after the copy returns. Use a
+destination path under your control. This procedure copies only the named
+collection's vector values. Use backup for a full database snapshot.
 
 ### Raw application SQL
 

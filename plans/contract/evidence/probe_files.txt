@@ -36,8 +36,8 @@
   },
   "orders": 1,
   "secret": {
-   "hash": "OHPiMk8EXFNvuQu4eDmiaDDdBhA3zRgCN53F6WDZKao=",
-   "salt": "Hn6bOD4rTY3GFjXO+xBe6g=="
+   "hash": "QXuPY3TUnoFReheFZUTAVEW54R44mqDfQ8WenB8ZJLM=",
+   "salt": "8blPoGOZrAFuFe+ZDu+lEg=="
   },
   "shim_rows": 1
  },
@@ -63,8 +63,8 @@
   "log": 1,
   "queue": 1,
   "secret": {
-   "hash": "yEVH9IH9LNeDq42xAtgmeTG44rgs5e8iI1ROnA1tF8s=",
-   "salt": "KBtzYjF8nhWS/2+yK8fDtg=="
+   "hash": "0xY2GwV82BqXBtqo9LgAUm65xvS4cVtMl41f5xI8pU4=",
+   "salt": "y8IBiMVX84avnljHfFhK2w=="
   },
   "sketch": 0,
   "vector_get": [
@@ -87,7 +87,7 @@
   "bytes": 17647,
   "count": 2
  },
- "tables_after_30_open": 29,
+ "tables_after_30_open": 31,
  "tables_before_30_open": 23,
  "vectors30": {
   "count": 2,
@@ -99,6 +99,7 @@
    "dim": 3.0,
    "exact_bytes": 50331648.0,
    "indexed": 0.0,
+   "legacy_lsh": false,
    "stale": false,
    "tombstones": 0.0
   }
@@ -112,8 +113,8 @@
   },
   "orders": 1,
   "secret": {
-   "hash": "OHPiMk8EXFNvuQu4eDmiaDDdBhA3zRgCN53F6WDZKao=",
-   "salt": "Hn6bOD4rTY3GFjXO+xBe6g=="
+   "hash": "QXuPY3TUnoFReheFZUTAVEW54R44mqDfQ8WenB8ZJLM=",
+   "salt": "8blPoGOZrAFuFe+ZDu+lEg=="
   },
   "shim_rows": 1
  },
@@ -130,8 +131,8 @@
    "__beaver_lsh_index__",
    "__beaver_manager_versions__"
   ],
-  "after": 28,
-  "before": 25
+  "after": 30,
+  "before": 27
  }
 }
 15 / 15 file-contract checks passed

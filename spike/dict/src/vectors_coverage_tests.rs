@@ -360,13 +360,47 @@ async fn a_legacy_2_5_file_opens_and_reports_its_lsh_tables() {
         )
         .unwrap();
     }
+    let db_path = path.clone();
     let db = Database::open(path).await.unwrap();
     let v = db.vectors("emb").unwrap();
     assert_eq!(v.get("old").await.unwrap(), vec![1.0, 0.0, 0.0]);
     let stats = v.stats().await.unwrap();
-    assert!(stats.legacy_lsh);
+    assert!(!stats.legacy_lsh);
+    let c = Connection::open(db_path.as_str()).unwrap();
+    c.execute_batch(
+        "INSERT INTO __beaver_lsh_config__ VALUES ('other', zeroblob(36));
+         INSERT INTO __beaver_lsh_index__ VALUES ('emb', 1, 'old');",
+    ).unwrap();
+    assert!(!v.stats().await.unwrap().legacy_lsh);
+    assert!(db.vectors("other").unwrap().stats().await.unwrap().legacy_lsh);
+    c.execute("INSERT INTO __beaver_lsh_config__ VALUES ('emb', zeroblob(36))", []).unwrap();
+    assert!(v.stats().await.unwrap().legacy_lsh);
     let found = v.near(vec![1.0, 0.0, 0.0], Near::k(1)).await.unwrap();
     assert_eq!(found.hits[0].id, "old");
+
+    let values = vec![1.0, 0.0, 0.0];
+    for result in [
+        v.set("new", values.clone()).await,
+        v.set_many(vec![("new".into(), values.clone())]).await.map(|_| ()),
+        v.delete("old").await,
+        v.clear().await,
+    ] {
+        assert!(matches!(result, Err(Error::UnsupportedSchema(_))));
+    }
+    assert_eq!(v.set_many(vec![]).await.unwrap(), 0);
+    assert_eq!(v.get("old").await.unwrap(), values);
+
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    let mut c = c;
+    for denied in ["sqlite_master", "__beaver_lsh_config__"] {
+        c.authorizer(Some(move |context: AuthContext<'_>| match context.action {
+            AuthAction::Read { table_name, .. } if table_name == denied
+                || (denied == "sqlite_master" && table_name == "sqlite_schema") => Authorization::Deny,
+            _ => Authorization::Allow,
+        })).unwrap();
+        assert!(matches!(crate::vectors_schema::legacy_lsh(&c, "emb"), Err(Error::Sql(_))));
+    }
+
 }
 
 #[tokio::test]
@@ -1395,17 +1429,16 @@ async fn a_legacy_row_that_is_not_whole_floats_names_the_problem() {
 #[test]
 fn the_cache_evicts_the_oldest_entry_over_its_budget() {
     let mut cache = Cache::new();
-    let key = |name: &str| ("db".to_owned(), name.to_owned());
-    let arena = |bytes, version| Arena {
+    let key = |name: &str| (0, name.to_owned());
+    let arena = |bytes| Arena {
         ids: vec!["a".into()],
         values: vec![1.0],
         bytes,
-        version,
     };
-    cache.put_values(key("a"), arena(10, 1), 15);
-    cache.put_values(key("b"), arena(10, 1), 15);
-    assert!(cache.get_values(&key("a"), 1).is_none());
-    assert!(cache.get_values(&key("b"), 1).is_some());
+    cache.put_values(key("a"), arena(10), (1, 0), 15);
+    cache.put_values(key("b"), arena(10), (1, 0), 15);
+    assert!(cache.get_values(&key("a"), (1, 0)).is_none());
+    assert!(cache.get_values(&key("b"), (1, 0)).is_some());
     assert_eq!(cache.total, 10);
 }
 

@@ -85,3 +85,49 @@ async def test_the_graph_answers_above_the_budget(tmp_path):
         assert summary["calibrated"] is True
         assert summary["stale"] is False
         assert summary["indexed"] == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("graph", [False, True])
+async def test_cache_transaction_visibility(tmp_path, graph):
+    path = tmp_path / "visibility.db"
+
+    async def ids(vectors):
+        hits, stats = await vectors.near([1.0, 0.0])
+        assert stats["exact"] is (not graph)
+        return [hit.id for hit in hits]
+
+    async with AsyncBeaverDB(path) as writer, AsyncBeaverDB(path) as reader:
+        vectors = writer.vectors("emb", exact_bytes=1 if graph else None)
+        other = reader.vectors("emb")
+        await vectors.set("kept", [0.0, 1.0])
+        if graph:
+            await vectors.create_index()
+        assert await ids(vectors) == ["kept"]
+
+        with pytest.raises(RuntimeError, match="rollback probe"):
+            async with writer.transaction():
+                await vectors.set("pending", [1.0, 0.0])
+                assert await ids(vectors) == ["pending", "kept"]
+                raise RuntimeError("rollback probe")
+        with pytest.raises(KeyError):
+            await vectors.get("pending")
+        assert (await vectors.stats())["count"] == 1
+        assert await ids(vectors) == ["kept"]
+        assert await ids(other) == ["kept"]
+
+        async with writer.transaction():
+            await vectors.set("pending", [1.0, 0.0])
+            assert await ids(vectors) == ["pending", "kept"]
+            assert await ids(other) == ["kept"]
+        assert await ids(vectors) == ["pending", "kept"]
+        assert await ids(other) == ["pending", "kept"]
+
+        with pytest.raises(RuntimeError, match="rollback probe"):
+            async with writer.transaction():
+                await vectors.delete("kept")
+                assert await ids(vectors) == ["pending"]
+                raise RuntimeError("rollback probe")
+        assert await ids(vectors) == ["pending", "kept"]
+        await other.delete("pending")
+        assert await ids(vectors) == ["kept"]

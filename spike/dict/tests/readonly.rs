@@ -434,6 +434,58 @@ async fn a_sealed_file_reads_every_modality_in_both_read_only_modes() {
 }
 
 #[tokio::test]
+async fn read_only_pre_order_files_keep_history_and_explain_subscription_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pre-order.db");
+    let text = path.to_string_lossy().into_owned();
+    {
+        let writer = Database::open(text.clone()).await.unwrap();
+        writer
+            .channel("c")
+            .unwrap()
+            .publish(&json!("old"))
+            .await
+            .unwrap();
+    }
+    {
+        let sqlite = Connection::open(&path).unwrap();
+        sqlite
+            .execute_batch(
+                "DROP TRIGGER beaver_pubsub_order_insert;
+                 DROP TRIGGER beaver_pubsub_order_delete;
+                 DROP TABLE __beaver_pubsub_order__;
+                 PRAGMA wal_checkpoint(TRUNCATE);",
+            )
+            .unwrap();
+    }
+    for reader in [
+        Database::open_read_only(text.clone()).await.unwrap(),
+        Database::open_sealed_read_only(text.clone()).await.unwrap(),
+    ] {
+        let channel = reader.channel("c").unwrap();
+        assert_eq!(channel.count().await.unwrap(), 1);
+        assert!(matches!(
+            channel.listen().await,
+            Err(Error::UnsupportedSchema(detail)) if detail.contains("open the file writable")
+        ));
+    }
+    let writer = Database::open(text.clone()).await.unwrap();
+    let reader = Database::open_read_only(text).await.unwrap();
+    let listener = reader.channel("c").unwrap().listen().await.unwrap();
+    writer
+        .channel("c")
+        .unwrap()
+        .publish(&json!("new"))
+        .await
+        .unwrap();
+    let message = tokio::time::timeout(std::time::Duration::from_secs(2), listener.next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(message.payload, r#""new""#);
+}
+
+#[tokio::test]
 async fn an_expired_ttl_is_absent_without_a_cleanup_write() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("ttl.db");
@@ -1024,5 +1076,28 @@ async fn full_and_truncate_checkpoints_are_read_with_a_live_writer() {
         assert_eq!(read.dict("sealed").get("second").await.unwrap(), json!(2));
         drop(read);
         release(writer);
+    }
+}
+
+
+#[tokio::test]
+async fn backup_and_restore_keep_seeded_modalities_and_indexes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.db");
+    let backup = dir.path().join("backup.db");
+    let restored = dir.path().join("restored.db");
+    seed(source.to_str().unwrap()).await;
+    let db = Database::open_sealed_read_only(source.display().to_string())
+        .await
+        .unwrap();
+    db.backup(backup.clone()).await.unwrap();
+    beaver_dict::restore_database(&backup, &restored).unwrap();
+    for path in [backup, restored] {
+        let copy = Database::open_read_only(path.display().to_string())
+            .await
+            .unwrap();
+        assert_modalities(&copy).await;
+        assert_encrypted_reads(&copy).await;
+        assert_indexed_log_reads(&copy).await;
     }
 }

@@ -34,7 +34,7 @@ def _metadata(value):
 
 def _stats(pairs) -> dict:
     raw = dict(pairs)
-    for key in ("exact", "saturated", "calibrated", "stale"):
+    for key in ("exact", "saturated", "calibrated", "stale", "legacy_lsh"):
         if key in raw:
             raw[key] = bool(raw[key])
     if raw.get("recall") is not None and raw["recall"] < 0:

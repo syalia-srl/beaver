@@ -999,7 +999,7 @@ mod store {
     }
 
     #[tokio::test]
-    async fn a_clear_that_cannot_delete_its_revision_reports_the_error() {
+    async fn a_clear_that_cannot_bump_its_revision_reports_the_error() {
         use crate::Error;
         use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 
@@ -1012,14 +1012,12 @@ mod store {
         db.connection
             .lock()
             .await
-            .authorizer(Some(
-                |context: AuthContext<'_>| match context.action {
-                    AuthAction::Delete {
-                        table_name: "__beaver_sketch_state__",
-                    } => Authorization::Deny,
-                    _ => Authorization::Allow,
-                },
-            ))
+            .authorizer(Some(|context: AuthContext<'_>| match context.action {
+                AuthAction::Insert {
+                    table_name: "__beaver_sketch_state__",
+                } => Authorization::Deny,
+                _ => Authorization::Allow,
+            }))
             .unwrap();
         let error = seen.clear().await.unwrap_err();
         assert!(matches!(error, Error::Sql(_)), "{error}");
@@ -1461,8 +1459,16 @@ mod store {
         let db = Database::open(path(&file)).await.unwrap();
         let seen = db.sketch("seen", opts()).unwrap();
         seen.add(b"a").await.unwrap();
-        raw(&path(&file))
-            .execute_batch("DROP TABLE __beaver_sketches__")
+        db.connection
+            .lock()
+            .await
+            .authorizer(Some(|context: rusqlite::hooks::AuthContext<'_>| {
+                use rusqlite::hooks::{AuthAction, Authorization};
+                match context.action {
+                    AuthAction::Insert { table_name: "__beaver_sketches__" } => Authorization::Deny,
+                    _ => Authorization::Allow,
+                }
+            }))
             .unwrap();
         assert!(seen.flush().await.is_err());
     }
@@ -1606,6 +1612,17 @@ mod transactions {
         seen.add(b"a").await.unwrap();
         db.flush_sketches().await.unwrap();
         assert!(seen.stats().await.unwrap().exists);
+
+        seen.add(b"b").await.unwrap();
+        let held = db.session(None).await.unwrap();
+        let mut first = Box::pin(seen.flush());
+        let mut second = Box::pin(seen.flush());
+        assert!(futures_lite::future::poll_once(&mut first).await.is_none());
+        assert!(futures_lite::future::poll_once(&mut second).await.is_none());
+        held.finish(true).await.unwrap();
+        first.await.unwrap();
+        second.await.unwrap();
+        assert_eq!(seen.stats().await.unwrap().revision, 2);
     }
 
     #[tokio::test]

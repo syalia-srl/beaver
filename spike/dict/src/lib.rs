@@ -1,5 +1,7 @@
 //! Async dictionary, list, priority queue, time-log and blob storage sharing
 //! Beaver 2.5's SQLite format.
+#[cfg(not(target_arch = "wasm32"))]
+mod backup;
 mod blob;
 mod blob_schema;
 mod channel;
@@ -28,14 +30,16 @@ mod queue;
 mod queue_schema;
 mod security;
 mod sketch;
-mod sql;
 mod sketch_db;
 mod sketch_format;
 mod sketch_schema;
+mod sql;
 mod vector_graph;
 mod vectors;
 mod vectors_schema;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use backup::{CheckpointMode, CheckpointResult, restore_database, restore_database_with};
 pub use blob::{Blob, BlobItem};
 pub use channel::{Channel, ChannelMessage, Subscription};
 pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry, is_system_name};
@@ -51,8 +55,8 @@ pub use log::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use migrate::{
-    MigrationReport, MigrateCancellation, migrate_database, migrate_database_with, plan_migration,
-    plan_migration_with,
+    MigrateCancellation, MigrationReport, migrate_database, migrate_database_with, plan_migration,
+    plan_migration_with, recover_real_lists, recover_real_lists_with,
 };
 pub use queue::{Queue, QueueItem};
 pub use sketch::{Sketch, SketchOptions};
@@ -64,9 +68,9 @@ pub use vectors::{
 
 use async_lock::{Mutex as AsyncMutex, MutexGuardArc};
 use futures_lite::future::race;
-use rusqlite::{Connection, ErrorCode};
 #[cfg(not(target_arch = "wasm32"))]
 use rusqlite::OpenFlags;
+use rusqlite::{Connection, ErrorCode};
 use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
@@ -92,6 +96,17 @@ pub enum Error {
     ListIndex(i64),
     #[error("{0}")]
     Invalid(String),
+    #[error(
+        "cannot index {kind} {name:?}, item {item_key:?}, field {field:?} of type {value_type}: {reason}"
+    )]
+    UnindexableField {
+        kind: String,
+        name: String,
+        item_key: String,
+        field: String,
+        value_type: &'static str,
+        reason: &'static str,
+    },
     #[error("raw SQL is not allowed here: {0}")]
     SqlDenied(String),
     #[error("ttl_seconds must be finite and positive")]
@@ -119,6 +134,8 @@ pub enum Error {
          recover it with a writable open, or copy a consistent snapshot"
     )]
     HotJournal(String),
+    #[error("cannot establish a unique SQLite sidecar pathname: {0}")]
+    AmbiguousSource(String),
     #[error("dictionary credentials are required")]
     CredentialsRequired,
     #[error("incorrect dictionary credentials")]
@@ -211,8 +228,13 @@ enum ReadOnlyMode {
 #[derive(Clone)]
 pub struct Database {
     connection: Arc<AsyncMutex<Connection>>,
+    vector_cache_id: u64,
     timeout: Option<Duration>,
     read_only: bool,
+    #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+    subscription_file: Option<(std::path::PathBuf, Option<ReadOnlyMode>)>,
+    #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+    memory_subscription_boundary: Option<Arc<std::sync::atomic::AtomicI64>>,
     /// The private consistent snapshot a legacy 2.5 file was upgraded into.
     /// Dropping it removes the copy; the source is never touched.
     #[cfg(not(target_arch = "wasm32"))]
@@ -297,6 +319,8 @@ impl Database {
         synchronous: bool,
         read_only: Option<ReadOnlyMode>,
     ) -> Result<Self> {
+        #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+        let memory_subscription_boundary = (path == ":memory:").then(Arc::default);
         #[cfg(not(target_arch = "wasm32"))]
         let (connection, snapshot) = open_native(path, timeout, synchronous, read_only).await?;
         #[cfg(target_arch = "wasm32")]
@@ -317,8 +341,18 @@ impl Database {
             })
             .await?
         };
+        #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+        let subscription_file = connection
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(|path| (std::path::PathBuf::from(path), read_only));
         Ok(Self {
+            #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+            subscription_file,
+            #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+            memory_subscription_boundary,
             connection: Arc::new(AsyncMutex::new(connection)),
+            vector_cache_id: vectors::next_cache_id(),
             timeout,
             read_only: read_only.is_some(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -401,6 +435,8 @@ impl Database {
         write: bool,
         operation: impl FnOnce(&mut Connection, &Arc<AtomicBool>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
+        #[cfg(feature = "python")]
+        let db = self.clone();
         self.acquire(
             write.then_some(true),
             self.timeout,
@@ -418,6 +454,9 @@ impl Database {
                         // so the next caller finds an idle connection instead of
                         // a lock held by the deferred rollback.
                         match &result {
+                            #[cfg(feature = "python")]
+                            Ok(_) => db.finish_sql(connection, "COMMIT")?,
+                            #[cfg(not(feature = "python"))]
                             Ok(_) => connection.execute_batch("COMMIT")?,
                             Err(_) => {
                                 let _ = connection.execute_batch("ROLLBACK");
@@ -429,6 +468,23 @@ impl Database {
             },
         )
         .await
+    }
+
+    #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+    fn finish_sql(&self, connection: &Connection, sql: &str) -> Result<()> {
+        if sql == "COMMIT"
+            && let Some(committed) = &self.memory_subscription_boundary
+        {
+            // Read the candidate boundary inside the transaction. Only publish
+            // it after a successful commit, while still holding the lease.
+            // This store orders synchronous registration against the commit:
+            // readers cannot see the new rows until the lease is released.
+            let boundary = channel_schema::boundary(connection)?;
+            connection.execute_batch("COMMIT")?;
+            committed.store(boundary, Ordering::Release);
+            return Ok(());
+        }
+        Ok(connection.execute_batch(sql)?)
     }
 
     async fn acquire<T: Send + 'static, F>(
@@ -484,6 +540,7 @@ impl Database {
                         let lease = Lease {
                             guard: Some(guard),
                             transaction: write.is_some(),
+                            sketch_journal: None,
                             #[cfg(not(target_arch = "wasm32"))]
                             timeout: session_timeout,
                         };
@@ -508,8 +565,6 @@ impl Database {
     pub async fn transaction(&self) -> Result<Session> {
         self.session(Some(true)).await
     }
-
-
 }
 
 #[derive(Clone)]
@@ -606,6 +661,7 @@ async fn open_native(
     let wait = LockWait::new(timeout, &cancellation);
     let connection = work(move || {
         wait.check_acquisition()?;
+        backup::check_existing_source(&path)?;
         let mut connection = Connection::open_with_flags(path, sql::open_flags())?;
         connection.busy_handler(Some(sqlite_busy))?;
         // SQLite can bypass its busy handler when switching journal modes.
@@ -693,7 +749,10 @@ async fn open_read_only_native(
             ));
         }
         let snapshot = snapshot_legacy(&connection)?;
-        Ok((sql::configure_read_only(snapshot.0)?, Some(Arc::new(snapshot.1))))
+        Ok((
+            sql::configure_read_only(snapshot.0)?,
+            Some(Arc::new(snapshot.1)),
+        ))
     })
     .await
 }
@@ -709,14 +768,16 @@ pub(crate) fn readable_file(path: &str) -> Result<std::path::PathBuf> {
             "read_only needs a nonempty file path".into(),
         ));
     }
-    let metadata = std::fs::metadata(&candidate)?;
+    let canonical = std::fs::canonicalize(&candidate)?;
+    let metadata = std::fs::metadata(&canonical)?;
     if !metadata.is_file() {
         return Err(Error::Invalid(format!(
             "read_only needs a regular file, not {}",
             candidate.display()
         )));
     }
-    Ok(std::fs::canonicalize(&candidate)?)
+    backup::require_single_link(&canonical)?;
+    Ok(canonical)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -732,6 +793,7 @@ pub(crate) fn open_locked(file: &std::path::Path, timeout: Duration) -> Result<C
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn open_sealed(file: &std::path::Path, timeout: Duration) -> Result<Connection> {
+    migrate::verify_immutable_contract(file)?;
     let uri = format!("file:{}?immutable=1", uri_path(file)?);
     let connection = Connection::open_with_flags(
         &uri,
@@ -979,6 +1041,7 @@ fn initialize(connection: &Connection, write: bool) -> Result<bool> {
     if app_id != 0 {
         return Err(Error::UnsupportedSchema(format!("application_id {app_id}")));
     }
+    let lists_available = list_schema::initialize(&transaction, write)?;
     let table_type: Option<String> = transaction
         .query_row(
             "SELECT type FROM sqlite_schema WHERE name='__beaver_dicts__' COLLATE NOCASE",
@@ -1053,7 +1116,7 @@ fn initialize(connection: &Connection, write: bool) -> Result<bool> {
             "unexpected dictionary index or trigger".into(),
         ));
     }
-    if !list_schema::initialize(&transaction, write)?
+    if !lists_available
         || !queue_schema::initialize(&transaction, write)?
         || !log_schema::initialize(&transaction, write)?
         || !blob_schema::initialize(&transaction, write)?
@@ -1079,6 +1142,7 @@ fn initialize(connection: &Connection, write: bool) -> Result<bool> {
 struct Lease {
     guard: Option<MutexGuardArc<Connection>>,
     transaction: bool,
+    sketch_journal: Option<Arc<sketch_db::SketchJournal>>,
     #[cfg(not(target_arch = "wasm32"))]
     timeout: Option<Duration>,
 }
@@ -1089,23 +1153,42 @@ impl Lease {
             .as_deref_mut()
             .expect("live lease owns its guard")
     }
+
+    fn open_connection(&mut self) -> Result<&mut Connection> {
+        let transaction = self.transaction;
+        let connection = self.connection();
+        if transaction && connection.is_autocommit() {
+            return Err(Error::SessionClosed);
+        }
+        Ok(connection)
+    }
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
         // Only Drop takes the guard, transferring it to deferred rollback if needed.
         let guard = self.guard.take().expect("live lease owns its guard");
+        let journal = self.sketch_journal.take();
         if guard.is_autocommit() {
+            if self.transaction {
+                if let Some(journal) = journal {
+                    journal.restore();
+                }
+            }
             return;
         }
+        let rollback = move || {
+            let _ = guard.execute_batch("ROLLBACK");
+            if let Some(journal) = journal {
+                journal.restore();
+            }
+        };
         #[cfg(not(target_arch = "wasm32"))]
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn_blocking(move || {
-                let _ = guard.execute_batch("ROLLBACK");
-            });
+            runtime.spawn_blocking(rollback);
             return;
         }
-        let _ = guard.execute_batch("ROLLBACK");
+        rollback();
     }
 }
 
@@ -1126,11 +1209,13 @@ pub struct Session {
 }
 
 impl Session {
-    fn root(lease: Lease, db: Database) -> Self {
+    fn root(mut lease: Lease, db: Database) -> Self {
+        let journal = Arc::new(sketch_db::SketchJournal::new());
+        lease.sketch_journal = Some(journal.clone());
         Self {
             scope: Scope::Root(Arc::new(Mutex::new(Some(lease)))),
             db,
-            journal: Arc::new(sketch_db::SketchJournal::new()),
+            journal,
         }
     }
 
@@ -1187,6 +1272,14 @@ impl Session {
             .unwrap_or(false)
     }
 
+    pub(crate) fn with_open_lease<T>(&self, operation: impl FnOnce() -> T) -> Result<T> {
+        let lease = self.shared()?;
+        let mut locked = lease.lock().map_err(|_| Error::UnusableConnection)?;
+        let lease = locked.as_mut().ok_or(Error::SessionClosed)?;
+        lease.open_connection()?;
+        Ok(operation())
+    }
+
     /// One sketch whose writes join this transaction. A rollback restores the
     /// in-memory arena as it was, so a later add cannot resurrect the writes.
     pub fn sketch(&self, name: &str, options: SketchOptions) -> Result<SketchStore> {
@@ -1217,9 +1310,12 @@ impl Session {
             return Ok(());
         }
         let inner = self.shared()?;
+        let journal = self.journal.clone();
         let cancellation = Cancellation::new();
         let flag = cancellation.flag();
-        let rolled_back = work(move || {
+        #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+        let db = self.db.clone();
+        work(move || {
             let mut lease = inner
                 .lock()
                 .map_err(|_| Error::UnusableConnection)?
@@ -1237,29 +1333,28 @@ impl Session {
                 return if commit {
                     Err(Error::SessionClosed)
                 } else {
-                    Ok(true)
+                    Ok(())
                 };
             }
-            let mut rolled_back = false;
             if !connection.is_autocommit() {
                 check_cancel(&flag)?;
                 let sql = if commit { "COMMIT" } else { "ROLLBACK" };
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+                wait.run(|| db.finish_sql(connection, sql))?;
+                #[cfg(all(not(feature = "python"), not(target_arch = "wasm32")))]
                 wait.run(|| Ok(connection.execute_batch(sql)?))?;
                 #[cfg(target_arch = "wasm32")]
                 connection.execute_batch(sql)?;
-                rolled_back = !commit;
             }
-            Ok(rolled_back)
+            lease.sketch_journal = None;
+            if commit {
+                journal.clear();
+            } else {
+                journal.restore();
+            }
+            Ok(())
         })
-        .await?;
-        if rolled_back {
-            let arenas = self.db.sketches().lock().await;
-            self.journal.restore(&arenas);
-        } else {
-            self.journal.clear();
-        }
-        Ok(())
+        .await
     }
 
     async fn run<T: Send + 'static>(
@@ -1280,10 +1375,7 @@ impl Session {
                 timeout: lease.timeout,
                 cancelled: flag.clone(),
             };
-            let connection = lease.connection();
-            if transaction && connection.is_autocommit() {
-                return Err(Error::SessionClosed);
-            }
+            let connection = lease.open_connection()?;
             #[cfg(not(target_arch = "wasm32"))]
             let result = wait.run(|| operation(connection, &flag));
             #[cfg(target_arch = "wasm32")]

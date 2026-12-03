@@ -448,9 +448,38 @@ async fn stale_index_from_a_foreign_writer_never_hides_rows() {
         "a stale index must be reported as a scan: {plan:?}"
     );
 
+    let key = ("log".into(), "events".into());
+    let report = db.indexes().await.unwrap();
+    assert_eq!(report[&key], log.indexes().await.unwrap());
+    assert!(!report[&key][0].complete);
+
+    let session = db.session(Some(true)).await.unwrap();
+    let pending = session.indexed_log("pending", vec!["kind".into()]).unwrap();
+    pending.append(json!({"kind": "fixture"})).await.unwrap();
+    assert_eq!(session.indexes().await.unwrap().len(), 2);
+    session.finish(false).await.unwrap();
+    assert_eq!(db.indexes().await.unwrap(), report);
+
     let reopened = open(&path).await;
     let cold = reopened.indexed_log("events", vec!["kind".into()]).unwrap();
     assert_eq!(ids(cold.range(query()).await.unwrap()), [1, 2]);
+
+    let foreign = ("future-kind".into(), "fixture".into());
+    let sqlite = raw(&path);
+    sqlite
+        .execute(
+            "INSERT INTO __beaver_field_index_manifest__ VALUES ('future-kind','fixture','kind',1)",
+            [],
+        )
+        .unwrap();
+    let reports = db.indexes().await.unwrap();
+    assert!(reports[&foreign][0].complete);
+    assert_eq!(reports[&foreign][0].rows, 0);
+
+    sqlite
+        .execute_batch("DROP TABLE __beaver_field_index_manifest__")
+        .unwrap();
+    assert!(db.indexes().await.unwrap().is_empty());
 }
 
 /// The harder case: the index was already stale before this engine opened the
@@ -522,7 +551,10 @@ async fn reindex_failure_and_clear_keep_flags_honest() {
             )
             .unwrap();
     }
-    assert!(matches!(log.reindex(None).await, Err(Error::Invalid(_))));
+    assert!(matches!(
+        log.reindex(None).await,
+        Err(Error::UnindexableField { .. })
+    ));
     let indexes = log.indexes().await.unwrap();
     assert!(!indexes[0].complete);
     assert_eq!(
@@ -833,7 +865,7 @@ async fn scoped_transactions_cover_all_modalities_and_rollback() {
     let scoped = root.indexed_log("audit", vec!["actor".into()]).unwrap();
     assert!(matches!(
         scoped.append_at(json!({"actor": [1, 2]}), Some(4.0)).await,
-        Err(Error::Invalid(_))
+        Err(Error::UnindexableField { .. })
     ));
     scoped
         .append_at(json!({"actor": "ok"}), Some(4.0))
@@ -1407,7 +1439,7 @@ async fn selective_reindex_failure_keeps_the_other_projection_and_flags() {
     }
     assert!(matches!(
         log.reindex(Some(vec!["state".into()])).await,
-        Err(Error::Invalid(_))
+        Err(Error::UnindexableField { .. })
     ));
     assert_eq!(
         snapshot(),
@@ -1676,4 +1708,34 @@ with sqlite3.connect(sys.argv[1]) as c:
     );
     assert_eq!(events.reindex(None).await.unwrap(), 1);
     assert_eq!(events.explain(&[new]).await.unwrap().indexed, ["kind"]);
+}
+
+#[tokio::test]
+async fn first_projection_failure_keeps_context_and_rolls_back_declaration() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("projection.db");
+    let db = open(&path).await;
+    let log = db
+        .indexed_log("audit", vec!["details.actor".into()])
+        .unwrap();
+    let error = log
+        .append_batch(vec![
+            (Some(1.0), json!({"details": {"actor": "ok"}})),
+            (Some(2.0), json!({"details": {"actor": []}})),
+        ])
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::UnindexableField { kind, name, item_key, field, value_type: "list", .. }
+            if kind == "log" && name == "audit" && item_key.parse::<f64>() == Ok(2.0)
+                && field == "details.actor"
+    ));
+    assert_eq!(log.count().await.unwrap(), 0);
+    drop(log);
+    drop(db);
+    let reopened = Database::open_read_only(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    assert!(reopened.indexes().await.unwrap().is_empty());
 }

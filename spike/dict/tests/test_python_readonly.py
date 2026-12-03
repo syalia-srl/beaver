@@ -302,6 +302,21 @@ async def test_a_25_archive_reads_read_only_without_modification(tmp_path):
 
     assert data_fingerprint(path) == before
 
+    def payload(table):
+        with sqlite3.connect(path) as raw:
+            return raw.execute(
+                f"SELECT data FROM {table} WHERE name='seen'"
+            ).fetchone()[0]
+
+    archived = payload("__beaver_sketches__")
+    async with AsyncBeaverDB(path) as writer:
+        live = writer.sketch("seen")
+        assert await live.count() == 0
+        await live.add("native")
+    assert payload("__beaver_sketches_v2__") == archived
+    async with AsyncBeaverDB(path, read_only=True) as db:
+        assert await db.sketch("seen").contains("native")
+
 
 @pytest.mark.asyncio
 async def test_a_25_archive_on_sealed_media_reads_without_modification(tmp_path):

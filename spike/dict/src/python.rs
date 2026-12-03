@@ -1,5 +1,6 @@
 use super::*;
 
+mod backup;
 mod blobs;
 mod channels;
 mod docs;
@@ -23,8 +24,8 @@ use lists::{PyList, validate_list_json};
 use locks::PyLock;
 use logs::PyLog;
 use pyo3::{
-    create_exception,
     conversion::IntoPyObjectExt,
+    create_exception,
     exceptions::{
         PyFileExistsError, PyFileNotFoundError, PyIndexError, PyKeyError, PyOSError,
         PyOverflowError, PyPermissionError, PyRuntimeError, PyTimeoutError, PyTypeError,
@@ -49,6 +50,9 @@ create_exception!(_native, SessionClosedError, PyRuntimeError);
 create_exception!(_native, BeaverIncompatibleSchemaError, PyRuntimeError);
 create_exception!(_native, BeaverReadOnlyError, PyRuntimeError);
 create_exception!(_native, PublishedNotDurable, PyOSError);
+create_exception!(_native, AmbiguousSourceError, BeaverReadOnlyError);
+
+create_exception!(_native, UnindexableFieldError, PyTypeError);
 
 create_exception!(_native, SqlSpoolLimitError, PyOSError);
 
@@ -67,6 +71,29 @@ fn error(e: Error) -> PyErr {
         Error::Invalid(_) | Error::InvalidTtl | Error::ReservedNamespace(_) | Error::Json(_) => {
             PyValueError::new_err(message)
         }
+        Error::UnindexableField {
+            kind,
+            name,
+            item_key,
+            field,
+            value_type,
+            ..
+        } => Python::attach(|py| {
+            let err = UnindexableFieldError::new_err(message);
+            let instance = err.value(py);
+            for (attr, value) in [
+                ("kind", kind.as_str()),
+                ("name", name.as_str()),
+                ("item_key", item_key.as_str()),
+                ("field", field.as_str()),
+                ("value_type", value_type),
+            ] {
+                if let Err(error) = instance.setattr(attr, value) {
+                    return error;
+                }
+            }
+            err
+        }),
         Error::SqlDenied(_) => PyPermissionError::new_err(message),
         Error::Sql(rusqlite::Error::MultipleStatement) => PyValueError::new_err(message),
         Error::CredentialsRequired
@@ -82,6 +109,7 @@ fn error(e: Error) -> PyErr {
         Error::ReadOnly | Error::ReadOnlyUnavailable(_) | Error::HotJournal(_) => {
             BeaverReadOnlyError::new_err(message)
         }
+        Error::AmbiguousSource(_) => AmbiguousSourceError::new_err(message),
         Error::LockTimeout => TransactionTimeoutError::new_err(message),
         Error::SnapshotConflict => SnapshotConflictError::new_err(message),
         Error::SessionClosed => SessionClosedError::new_err(message),
@@ -116,7 +144,6 @@ fn data_format(format: &str) -> PyResult<Format> {
         _ => Err(PyValueError::new_err("format must be 'json' or 'jsonl'")),
     }
 }
-
 
 #[pyclass]
 struct PySqlCursor(SqlCursor);
@@ -160,10 +187,7 @@ impl<'py> IntoPyObject<'py> for SqlRows {
     type Output = Bound<'py, PyTuple>;
     type Error = PyErr;
 
-    fn into_pyobject(
-        self,
-        py: Python<'py>,
-    ) -> std::result::Result<Self::Output, Self::Error> {
+    fn into_pyobject(self, py: Python<'py>) -> std::result::Result<Self::Output, Self::Error> {
         let columns = PyListObject::new(py, self.columns)?;
         let rows = PyListObject::empty(py);
         for row in self.rows {
@@ -321,16 +345,84 @@ fn open_db(
     })
 }
 
+type PyFieldIndex = (String, bool, bool, u64);
+type PyIndexReport = std::collections::BTreeMap<(String, String), Vec<PyFieldIndex>>;
+
+fn index_report(
+    reports: std::collections::BTreeMap<(String, String), Vec<crate::FieldIndex>>,
+) -> PyIndexReport {
+    reports
+        .into_iter()
+        .map(|(key, fields)| (key, fields.into_iter().map(field_index_row).collect()))
+        .collect()
+}
+
+fn field_index_row(index: crate::FieldIndex) -> PyFieldIndex {
+    (index.field, index.declared, index.complete, index.rows)
+}
+
 #[pymethods]
 impl Db {
+    fn backup<'py>(
+        &self,
+        py: Python<'py>,
+        destination: String,
+        cancel: &migrate::MigrationCancel,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        sqlite::require_shared_image(py)?;
+        let db = self.0.clone();
+        let cancel = cancel.cancellation.clone();
+        future_into_py(py, async move {
+            db.backup_with(destination, &cancel)
+                .await
+                .map_err(backup::copy_error)
+        })
+    }
+
+    fn checkpoint<'py>(&self, py: Python<'py>, mode: &str) -> PyResult<Bound<'py, PyAny>> {
+        let mode = match mode.to_ascii_lowercase().as_str() {
+            "passive" => CheckpointMode::Passive,
+            "full" => CheckpointMode::Full,
+            "restart" => CheckpointMode::Restart,
+            "truncate" => CheckpointMode::Truncate,
+            _ => return Err(PyValueError::new_err("invalid WAL checkpoint mode")),
+        };
+        let db = self.0.clone();
+        future_into_py(py, async move {
+            let result = db.checkpoint(mode).await.map_err(error)?;
+            Ok((result.busy, result.log_frames, result.checkpointed_frames))
+        })
+    }
+
+    fn indexes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let owner = self.0.clone();
+        future_into_py(py, async move {
+            owner.indexes().await.map(index_report).map_err(error)
+        })
+    }
+
+    fn subscribe(&self, py: Python<'_>, name: &str) -> PyResult<channels::PySubscription> {
+        py.detach(|| self.0.channel(name)?.subscribe_now())
+            .map(|subscription| channels::PySubscription(std::sync::Arc::new(subscription)))
+            .map_err(error)
+    }
+
     /// Whether this handle was opened read-only.
     fn read_only(&self) -> bool {
         self.0.read_only()
     }
 
+    fn flush_sketches<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let db = self.0.clone();
+        future_into_py(py, async move { db.flush_sketches().await.map_err(error) })
+    }
+
     fn checkpoint_raw_sql<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let db = self.0.clone();
-        future_into_py(py, async move { db.checkpoint_raw_sql().await.map_err(error) })
+        future_into_py(
+            py,
+            async move { db.checkpoint_raw_sql().await.map_err(error) },
+        )
     }
 
     #[pyo3(signature = (sql, parameters=None))]
@@ -363,15 +455,9 @@ impl Db {
             None => SqlArguments::default(),
         };
         let database = self.0.clone();
-        future_into_py(
-            py,
-            async move {
-                database
-                    .sql_execute(&sql, arguments)
-                    .await
-                    .map_err(error)
-            },
-        )
+        future_into_py(py, async move {
+            database.sql_execute(&sql, arguments).await.map_err(error)
+        })
     }
 
     fn sql_executemany<'py>(
@@ -382,15 +468,12 @@ impl Db {
     ) -> PyResult<Bound<'py, PyAny>> {
         let arguments = sql_many_arguments(parameters)?;
         let database = self.0.clone();
-        future_into_py(
-            py,
-            async move {
-                database
-                    .sql_executemany_iter(&sql, arguments)
-                    .await
-                    .map_err(error)
-            },
-        )
+        future_into_py(py, async move {
+            database
+                .sql_executemany_iter(&sql, arguments)
+                .await
+                .map_err(error)
+        })
     }
 
     fn sql_executescript<'py>(
@@ -399,15 +482,9 @@ impl Db {
         script: String,
     ) -> PyResult<Bound<'py, PyAny>> {
         let database = self.0.clone();
-        future_into_py(
-            py,
-            async move {
-                database
-                    .sql_executescript(&script)
-                    .await
-                    .map_err(error)
-            },
-        )
+        future_into_py(py, async move {
+            database.sql_executescript(&script).await.map_err(error)
+        })
     }
 
     /// The SQLite synchronous level: 1 for NORMAL, 2 for FULL.
@@ -548,6 +625,13 @@ struct Tx(Session);
 
 #[pymethods]
 impl Tx {
+    fn indexes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let owner = self.0.clone();
+        future_into_py(py, async move {
+            owner.indexes().await.map(index_report).map_err(error)
+        })
+    }
+
     fn list(&self, name: &str) -> PyList {
         PyList(self.0.list(name))
     }
@@ -604,10 +688,9 @@ impl Tx {
             None => SqlArguments::default(),
         };
         let tx = self.0.clone();
-        future_into_py(
-            py,
-            async move { tx.sql_execute(&sql, arguments).await.map_err(error) },
-        )
+        future_into_py(py, async move {
+            tx.sql_execute(&sql, arguments).await.map_err(error)
+        })
     }
 
     fn sql_executemany<'py>(
@@ -618,10 +701,11 @@ impl Tx {
     ) -> PyResult<Bound<'py, PyAny>> {
         let arguments = sql_many_arguments(parameters)?;
         let tx = self.0.clone();
-        future_into_py(
-            py,
-            async move { tx.sql_executemany_iter(&sql, arguments).await.map_err(error) },
-        )
+        future_into_py(py, async move {
+            tx.sql_executemany_iter(&sql, arguments)
+                .await
+                .map_err(error)
+        })
     }
 
     fn sql_executescript<'py>(
@@ -630,10 +714,9 @@ impl Tx {
         script: String,
     ) -> PyResult<Bound<'py, PyAny>> {
         let tx = self.0.clone();
-        future_into_py(
-            py,
-            async move { tx.sql_executescript(&script).await.map_err(error) },
-        )
+        future_into_py(py, async move {
+            tx.sql_executescript(&script).await.map_err(error)
+        })
     }
 
     fn graph(&self, name: &str) -> PyResult<PyGraph> {
@@ -922,6 +1005,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         .import("atexit")?
         .call_method1("register", (wrap_pyfunction!(shutdown, m)?,))?;
     m.add_function(wrap_pyfunction!(open_db, m)?)?;
+    m.add_function(wrap_pyfunction!(backup::restore, m)?)?;
     m.add_function(wrap_pyfunction!(py_is_system_name, m)?)?;
     m.add_class::<migrate::MigrationCancel>()?;
     m.add(
@@ -930,6 +1014,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     m.add_function(wrap_pyfunction!(migrate::plan_legacy_migration, m)?)?;
     m.add_function(wrap_pyfunction!(migrate::migrate_legacy_database, m)?)?;
+    m.add_function(wrap_pyfunction!(migrate::recover_real_lists, m)?)?;
     m.add_function(wrap_pyfunction!(validate_list_json, m)?)?;
     let py = m.py();
     for (name, exception) in [
@@ -947,9 +1032,17 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
             "BeaverIncompatibleSchemaError",
             py.get_type::<BeaverIncompatibleSchemaError>(),
         ),
+        (
+            "AmbiguousSourceError",
+            py.get_type::<AmbiguousSourceError>(),
+        ),
         ("BeaverReadOnlyError", py.get_type::<BeaverReadOnlyError>()),
         ("SqlSpoolLimitError", py.get_type::<SqlSpoolLimitError>()),
         ("PublishedNotDurable", py.get_type::<PublishedNotDurable>()),
+        (
+            "UnindexableFieldError",
+            py.get_type::<UnindexableFieldError>(),
+        ),
     ] {
         m.add(name, exception)?;
     }

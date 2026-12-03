@@ -107,6 +107,12 @@ The new model goes into a new dictionary, `accounts`. Within one `BeaverDB`,
 `db.dict(name)` returns the same object for the same name, with the model of
 its first call, so reusing `staff` would keep reading the old `Agent`.
 
+The 3.0 wheel exports the same value type from `beaver_spike`. Install the
+wheel with its `security` extra to hash and verify candidates. String
+comparison and `secret.verify(candidate)` both check the hash. Pydantic
+models can load the same `{"hash": "...", "salt": "..."}` JSON from either
+version.
+
 The file holds only `hash` and `salt`. A `Secret` goes inside a model, as
 here. Put into a plain dictionary value, it cannot be stored: in beaver 2.4
 the write fails with a `TypeError` (issue #43).
