@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -70,6 +71,7 @@ def main() -> int:
         args.json.write_text(
             json.dumps(
                 {
+                    "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
                     "lines": {
                         "covered": lines["covered"],
                         "count": lines["count"],

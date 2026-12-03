@@ -386,6 +386,61 @@ fn refuses_an_existing_destination_and_a_retry_succeeds() {
 }
 
 #[test]
+fn reserves_absent_source_sidecars_in_the_canonical_parent() {
+    let (directory, source) = fixture();
+    populate(&source);
+    let original = fs::read(&source).unwrap();
+    let child = directory.path().join("child");
+    fs::create_dir(&child).unwrap();
+    let alias = child.join("..");
+    for (suffix, message) in [
+        ("-journal", "destination is a source SQLite sidecar"),
+        (
+            "-mjABCDEF901",
+            "destination is a source SQLite super-journal",
+        ),
+    ] {
+        let destination = sidecar(&alias.join(source.file_name().unwrap()), suffix);
+        assert!(matches!(
+            migrate_database(&source, &destination),
+            Err(Error::Invalid(reason)) if reason == message
+        ));
+        assert!(!destination.exists());
+    }
+    let near_match = sidecar(&alias.join(source.file_name().unwrap()), "-mjABCDEF801");
+    migrate_database(&source, &near_match).unwrap();
+    assert!(near_match.is_file());
+    assert_eq!(fs::read(&source).unwrap(), original);
+}
+
+#[test]
+fn migration_preserves_a_destination_journal_created_during_copy() {
+    let (directory, source) = fixture();
+    populate(&source);
+    let original = fs::read(&source).unwrap();
+    let destination = directory.path().join("copy.db");
+    let journal = sidecar(&destination, "-journal");
+    let result = migrate_database_hooked(
+        &source,
+        &destination,
+        false,
+        &MigrateCancellation::new(),
+        &mut || fs::write(&journal, b"sentinel").unwrap(),
+    );
+    assert!(matches!(result, Err(Error::DestinationExists(_))));
+    assert_eq!(fs::read(&journal).unwrap(), b"sentinel");
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert!(!destination.exists());
+    assert!(fs::read_dir(directory.path()).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".beaver-migrate-")
+    }));
+}
+
+#[test]
 fn refuses_unexpected_legacy_columns_before_writing() {
     let (directory, source) = fixture();
     let connection = Connection::open(&source).unwrap();
@@ -538,7 +593,8 @@ fn refuses_a_hot_wal_on_sealed_media() {
     let destination = tempfile::tempdir().unwrap();
     let target = destination.path().join("copy.db");
     let generic = migrate_database(&sealed_source, &target);
-    let explicit = migrate_database_with(&sealed_source, &target, true, &MigrateCancellation::new());
+    let explicit =
+        migrate_database_with(&sealed_source, &target, true, &MigrateCancellation::new());
     fs::set_permissions(sealed.path(), fs::Permissions::from_mode(0o755)).unwrap();
     drop(writer);
     let generic = generic.unwrap_err();
@@ -783,11 +839,9 @@ fn a_writer_opened_before_chmod_can_still_commit_visible_rows() {
     writer.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
     let shm = sidecar(&source, "-shm");
     {
-        let reader = Connection::open_with_flags(
-            &source,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .unwrap();
+        let reader =
+            Connection::open_with_flags(&source, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
         let _: i64 = reader
             .query_row("SELECT COUNT(*) FROM beaver_dicts", [], |row| row.get(0))
             .unwrap();
@@ -1232,8 +1286,8 @@ fn the_explicit_immutable_contract_refuses_a_hot_journal() {
         .unwrap();
     assert!(!status.success());
     let destination = directory.path().join("copy.db");
-    let error =
-        migrate_database_with(&source, &destination, true, &MigrateCancellation::new()).unwrap_err();
+    let error = migrate_database_with(&source, &destination, true, &MigrateCancellation::new())
+        .unwrap_err();
     assert!(matches!(error, Error::HotJournal(_)), "{error:?}");
     assert!(!destination.exists());
 }
