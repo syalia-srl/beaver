@@ -25,7 +25,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from inventory import EXPECTED_SHARED
+from inventory import EXPECTED_CARGO_LIB, EXPECTED_SHARED
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -298,10 +298,13 @@ def main() -> int:
         # A stale suite summary must fail even though every structural row is
         # intact; the check reads the numbers from the committed evidence.
         page_text = page.read_text()
-        if page_text.count("484 passed, 1 ignored") < 2:
+        passed = EXPECTED_CARGO_LIB["passed"]
+        ignored = EXPECTED_CARGO_LIB["ignored"]
+        summary = f"{passed} passed, {ignored} ignored"
+        if page_text.count(summary) < 2:
             raise SystemExit("cannot find the Rust library summary in the page")
         page.write_text(
-            page_text.replace("484 passed, 1 ignored", "389 passed, 1 ignored", 1)
+            page_text.replace(summary, f"{passed - 1} passed, {ignored} ignored", 1)
         )
         stale = run_check(work, page)
         print(f"stale Rust library summary: exit {stale.returncode}")
