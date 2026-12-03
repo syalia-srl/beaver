@@ -111,8 +111,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     fuzzy: spec.get("fuzzy").and_then(Value::as_str).map(str::to_owned),
                     filters,
                     sort,
-                    limit: spec.get("limit").and_then(Value::as_u64),
-                    offset: spec.get("offset").and_then(Value::as_u64),
+                    limit: spec.get("limit").and_then(Value::as_i64),
+                    offset: spec.get("offset").and_then(Value::as_i64),
                 })
                 .await?;
             let rows = rows

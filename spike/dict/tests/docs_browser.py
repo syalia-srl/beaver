@@ -54,8 +54,14 @@ async def matrix():
                 assert written["scores"] is True
                 assert written["filtered"] == ["c19", "c18"], written["filtered"]
                 assert written["pages"] == [
-                    ["c19", "c18"], ["c18"], ["c19", "c18"], ["c19"], [], []
-                ]
+                    ["c19", "c18"],
+                    ["c18"],
+                    ["c19", "c18"],
+                    ["c19"],
+                    [],
+                    [],
+                    ["c19"],
+                ], written["pages"]
                 assert written["missing"] == "DROPPED"
                 assert written["envelope"] == {
                     "type": "Documents",

@@ -24,7 +24,6 @@ async function write() {
             limit: 2,
         });
         const pageIds = async options => (await docs.search({
-            query: "alpha",
             where: [{path: "meta.n", operator: ">=", value: 21}],
             sort: {"meta.n": "DESC"},
             ...options,
@@ -36,6 +35,7 @@ async function write() {
             pageIds({limit: 1, offset: -1}),
             pageIds({limit: 0}),
             pageIds({limit: -1, offset: 10}),
+            pageIds({query: "alpha", where: [{path: "meta.n", operator: ">=", value: 22}], limit: -1}),
         ]);
         const missing = await docs.drop("missing").then(() => "DROPPED").catch(error => error.code);
         await docs.drop("b");
