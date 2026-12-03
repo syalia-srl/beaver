@@ -142,8 +142,8 @@ def main(argv: list[str] | None = None) -> int:
     out.extend(
         [
             "audit: the gate TSVs are recomputed from the two lane LCOV files and "
-            "from check/native.json plus check/wasm-probe.json; both unions match, "
-            "and the negative controls (pin, lane set, source digest) fail as expected.",
+            "from check/native.json plus check/wasm-probe.json; both unions must match. "
+            "The workflow checks negative controls in a separate step.",
             f"toolchain: {args.rust_version or toolchain()}",
             (
                 "result: PASS on the combined sources (full union, no combined misses)."

@@ -47,7 +47,7 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The current union gate pins 10,166/10,166 executable lines and 1,540/1,540
+The current union gate pins 10,170/10,170 executable lines and 1,540/1,540
 branch outcomes across 33 shared modules. The source digests and the native and
 Node WASM counters are recorded in
 [`channel_coverage.txt`](../../../plans/contract/evidence/channel_coverage.txt).
@@ -83,7 +83,7 @@ only records that name neither a counter array nor a profile name before
 export, leaves every counted record in place, and the exact union total fails
 if a row disappears. `coverage/write_channel_coverage.py` writes
 `plans/contract/evidence/channel_coverage.txt` from the manifest, both gate
-TSVs and the migration pin, and records the measured commit plus the public run
+TSVs and the separate backup and migration pins, and records the measured commit plus the public run
 and job. A later docs-only commit is not the measured source; the source
 digests in the file still identify the measured tree. The current
 automatic-event load-parity measurement is recorded there; the older owner-policy run is
@@ -131,3 +131,8 @@ The counter extraction follows the list browser coverage collector and depends
 on LLVM's CovMap V3 function record and wasm-ld's counter symbol layout. The
 runtime stub only provides the linker symbol on WASM. Profile counts come from
 the worker's linear memory.
+
+The native backup pin measures `src/backup.rs` with its Rust unit and
+integration tests. It records **237/261 lines and 23/32 branches**. The
+Python C9 tests exercise the downloaded wheel separately from these
+instrumented Rust test executables.

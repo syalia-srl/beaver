@@ -15,6 +15,7 @@ on:
       - "spike/dict/python/**"
       - "spike/dict/tests/*backup*"
       - "spike/dict/tests/readonly.rs"
+      - "spike/dict/tests/test_python_migrate_faults.py"
   workflow_dispatch:
 
 permissions:

@@ -72,6 +72,7 @@ jobs:
         run: |
           set -o pipefail
           "$RUNNER_TEMP/c9-env/bin/python" -m pytest -sv --timeout=90 tests/test_python_backup.py \
+            tests/test_python_migrate_faults.py::test_destination_aliases_are_refused_and_mode_matches_umask \
             | tee "$RUNNER_TEMP/c9-wheel.txt"
       - name: Record the validated artifact
         id: validated

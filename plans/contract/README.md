@@ -35,11 +35,12 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` includes the graph, lock, channel and events modules.
-The current native plus Node WASM union pin is **9,926/9,926 lines and
-1,498/1,498 branches over 33 modules**, measured at
-`32143ef0e6b500744e1696afd7d85ce5f55e839c` and recorded in
-`evidence/channel_coverage.txt`. The [C9 release lane](https://github.com/syalia-srl/beaver/actions/runs/47013367689)
-tests the native-only backup module and the installed Python boundary. The
+The native plus Node WASM union pin is **10,170/10,170 lines and
+1,540/1,540 branches over 33 modules**, recorded in
+`evidence/channel_coverage.txt`. The same artifact records the separate native
+backup pin of **237/261 lines and 23/32 branches** and the migration pin of
+**845/877 lines and 114/140 branches**. The C9 artifact gate exercises the Python
+boundary on the exact downloaded wheel. The
 earlier owner-policy measurement at `6a17a4a` recorded 8,312/1,292 in
 `evidence/lock_coverage.txt`; that file is historical and must not be quoted
 as the current pin. A WASM build can
