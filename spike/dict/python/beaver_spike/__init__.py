@@ -398,7 +398,11 @@ class _Transaction:
                         *(cursor.close() for cursor in scope.sql_cursors)
                     )
                 finally:
-                    await _rollback(scope.tx)
+                    try:
+                        await _rollback(scope.tx)
+                    except SessionClosedError:
+                        # An interrupted SQLite write may already have rolled back.
+                        pass
         finally:
             self._owner = self._scope = None
             if scope.parent is None:

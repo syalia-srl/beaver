@@ -98,12 +98,17 @@ fn result(rows: SqlRows) -> Array {
 pub struct WebSqlCursor {
     cursor: SqlCursor,
     metadata: Array,
+    _slot: super::storage::CursorSlot,
 }
 
 #[wasm_bindgen]
 impl WebSqlCursor {
     pub fn metadata(&self) -> Array {
         self.metadata.clone()
+    }
+
+    pub fn has_rows(&self) -> bool {
+        self.cursor.needs_cleanup()
     }
 
     pub async fn fetch(
@@ -130,29 +135,51 @@ macro_rules! sql_methods {
                 signal: JsValue,
             ) -> WebResult<WebSqlCursor> {
                 let arguments = arguments(parameters).map_err(error)?;
+                let slot = super::storage::reserve_cursor_slot().await?;
                 let (cursor, metadata) =
                     cancellable(cancel, signal, self.0.sql_cursor(&sql, arguments)).await?;
                 Ok(WebSqlCursor {
                     cursor,
                     metadata: result(metadata),
+                    _slot: slot,
                 })
             }
 
             pub async fn sql_executemany(
                 &self,
                 sql: String,
-                parameters: Array,
+                parameters: JsValue,
                 cancel: js_sys::Promise,
                 signal: JsValue,
             ) -> WebResult<Array> {
-                let arguments = parameters
-                    .iter()
-                    .map(arguments)
-                    .collect::<Result<Vec<_>>>()
-                    .map_err(error)?;
-                cancellable(cancel, signal, self.0.sql_executemany(&sql, arguments))
-                    .await
-                    .map(result)
+                let mut iterator = js_sys::try_iter(&parameters)?.ok_or_else(|| {
+                    error(Error::Invalid("expected iterable SQL parameters".into()))
+                })?;
+                // The core requires an owned iterator. Save the original JS
+                // exception in shared state when next() throws.
+                let failure = std::sync::Arc::new(std::sync::Mutex::new(None));
+                let error_slot = failure.clone();
+                let rows = cancellable(
+                    cancel,
+                    signal,
+                    self.0.sql_executemany_iter(
+                        &sql,
+                        std::iter::from_fn(move || {
+                            iterator.next().map(|value| match value {
+                                Ok(value) => arguments(value),
+                                Err(cause) => {
+                                    *error_slot.lock().unwrap() = Some(cause);
+                                    Err(Error::Cancelled)
+                                }
+                            })
+                        }),
+                    ),
+                )
+                .await;
+                if let Some(cause) = failure.lock().unwrap().take() {
+                    return Err(cause);
+                }
+                rows.map(result)
             }
 
             pub async fn sql_executescript(

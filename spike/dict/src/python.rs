@@ -250,15 +250,23 @@ fn sql_arguments(value: &Bound<'_, PyAny>) -> PyResult<SqlArguments> {
     })
 }
 
-fn sql_many_arguments(value: &Bound<'_, PyAny>) -> PyResult<Vec<SqlArguments>> {
-    if value.is_none() {
-        return Ok(Vec::new());
-    }
-    let mut arguments = Vec::new();
-    for value in value.try_iter()? {
-        arguments.push(sql_arguments(&value?)?);
-    }
-    Ok(arguments)
+fn sql_many_arguments(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<impl Iterator<Item = Result<SqlArguments>> + Send + 'static> {
+    let iterator = if value.is_none() {
+        None
+    } else {
+        Some(value.try_iter()?.unbind())
+    };
+    Ok(std::iter::from_fn(move || {
+        Python::attach(|py| {
+            iterator.as_ref()?.bind(py).clone().next().map(|value| {
+                value
+                    .and_then(|value| sql_arguments(&value))
+                    .map_err(|error| Error::Io(std::io::Error::other(error)))
+            })
+        })
+    }))
 }
 
 #[pyclass]
@@ -366,7 +374,7 @@ impl Db {
             py,
             async move {
                 database
-                    .sql_executemany(&sql, arguments)
+                    .sql_executemany_iter(&sql, arguments)
                     .await
                     .map_err(error)
             },
@@ -600,7 +608,7 @@ impl Tx {
         let tx = self.0.clone();
         future_into_py(
             py,
-            async move { tx.sql_executemany(&sql, arguments).await.map_err(error) },
+            async move { tx.sql_executemany_iter(&sql, arguments).await.map_err(error) },
         )
     }
 

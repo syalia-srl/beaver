@@ -20,7 +20,7 @@ on:
       lanes:
         description: Which shared-core lane to run
         type: choice
-        options: [wheel, rust, reference, evidence, coverage, faults, migration, all]
+        options: [wheel, rust, reference, browser, evidence, coverage, faults, migration, all]
         default: wheel
       benchmark:
         description: Run the 256 KiB cold-path parent/head benchmark
@@ -467,6 +467,39 @@ jobs:
           name: cargo-reference-${{ github.event.pull_request.head.sha || github.sha }}
           if-no-files-found: warn
           path: ${{ runner.temp }}/cargo_reference.txt
+
+  browser:
+    name: Chromium OPFS SQL contract
+    if: github.event_name == 'workflow_dispatch' && (inputs.lanes == 'browser' || inputs.lanes == 'all')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: spike/dict
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.REFERENCE_PYTHON_VERSION }}
+      - name: Install Chromium and the WASM toolchain
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang lld
+          cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Build and verify the browser package
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo build --release --locked --target wasm32-unknown-unknown --lib
+          wasm-bindgen --target web --out-name beaver_dict --out-dir web/pkg \
+            target/wasm32-unknown-unknown/release/beaver_dict.wasm
+          python tests/sql_browser.py
 
   evidence:
     name: Full contract evidence script

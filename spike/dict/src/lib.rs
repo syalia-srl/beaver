@@ -209,6 +209,7 @@ pub struct Database {
     sketches: Arc<sketch_db::ArenaMap>,
     channels: Arc<channel::Hub>,
     events: Arc<events::BusCache>,
+    write_cursors: Arc<sql::WriteCursors>,
 }
 
 impl Database {
@@ -313,6 +314,7 @@ impl Database {
             sketches: Arc::new(sketch_db::arena_map()),
             channels: Arc::new(channel::Hub::new()),
             events: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            write_cursors: Arc::default(),
         })
     }
 
@@ -385,7 +387,7 @@ impl Database {
     async fn operate<T: Send + 'static>(
         &self,
         write: bool,
-        operation: impl FnOnce(&mut Connection, &AtomicBool) -> Result<T> + Send + 'static,
+        operation: impl FnOnce(&mut Connection, &Arc<AtomicBool>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         self.acquire(
             write.then_some(true),
@@ -451,10 +453,14 @@ impl Database {
         loop {
             let attempt = wait.clone();
             let session_timeout = self.timeout;
+            let write_cursors = self.write_cursors.clone();
             match work(move || {
                 attempt.check_acquisition()?;
                 if !guard.is_autocommit() {
                     return Err(Error::UnusableConnection);
+                }
+                if write.is_some() {
+                    write_cursors.finish_statements(&mut guard, &attempt.cancelled)?;
                 }
                 let result = match write {
                     Some(true) => guard.execute_batch("BEGIN IMMEDIATE"),
@@ -1216,7 +1222,11 @@ impl Session {
             };
             let connection = lease.connection();
             if transaction && connection.is_autocommit() {
-                return Err(Error::SessionClosed);
+                return if commit {
+                    Err(Error::SessionClosed)
+                } else {
+                    Ok(true)
+                };
             }
             let mut rolled_back = false;
             if !connection.is_autocommit() {
@@ -1267,7 +1277,6 @@ impl Session {
             #[cfg(target_arch = "wasm32")]
             let result = operation(connection, &flag);
             if transaction && connection.is_autocommit() {
-                locked.take();
                 return result.and(Err(Error::SessionClosed));
             }
             result

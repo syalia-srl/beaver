@@ -133,6 +133,10 @@ function encode(value, canonical = false) {
     }
 }
 
+const sqlCursorFinalizer = new FinalizationRegistry(({native, cursors}) => {
+    if (cursors.delete(native)) native.free();
+});
+
 // Every callback scope owns its handles and drains its active calls before
 // closing. The database uses the same lifetime mechanism for close().
 class Lifetime {
@@ -157,7 +161,10 @@ class Lifetime {
     }
 
     closeSqlCursors() {
-        for (const cursor of this.sqlCursors) cursor.free();
+        for (const cursor of this.sqlCursors) {
+            sqlCursorFinalizer.unregister(cursor);
+            cursor.free();
+        }
         this.sqlCursors.clear();
     }
 
@@ -239,6 +246,7 @@ class SqlCursor {
 
     #reset() {
         if (!this.#native) return;
+        sqlCursorFinalizer.unregister(this.#native);
         if (this.#context.life.sqlCursors.delete(this.#native)) this.#native.free();
         this.#native = undefined;
     }
@@ -255,9 +263,11 @@ class SqlCursor {
             this.#reset();
             this.#native = await this.#context.handle.sql_cursor(
                 string(sql, "SQL"), parameters, cancel, active);
-            this.#context.life.sqlCursors.add(this.#native);
+            const cursors = this.#context.life.sqlCursors;
+            cursors.add(this.#native);
+            sqlCursorFinalizer.register(this, {native: this.#native, cursors}, this.#native);
             this.#adopt(this.#native.metadata());
-            if (!this.columns.length) this.#reset();
+            if (!this.#native.has_rows()) this.#reset();
             return this;
         });
     }
@@ -266,7 +276,7 @@ class SqlCursor {
         return this.#call(signal, async (cancel, active) => {
             this.#reset();
             return this.#adopt(await this.#context.handle.sql_executemany(
-                string(sql, "SQL"), Array.from(parameters), cancel, active));
+                string(sql, "SQL"), parameters, cancel, active));
         });
     }
 
@@ -285,10 +295,16 @@ class SqlCursor {
             const rows = [];
             while (this.#native && size !== 0) {
                 const count = size < 0 ? 64 : Math.min(size, 64);
-                const [, batch, , , rowcount] = await this.#native.fetch(count, cancel, active);
+                let batch, rowcount;
+                try {
+                    [, batch, , , rowcount] = await this.#native.fetch(count, cancel, active);
+                } catch (error) {
+                    this.#reset();
+                    throw error;
+                }
                 this.rowcount = rowcount ?? -1;
                 rows.push(...batch);
-                if (batch.length < count) {
+                if (!this.#native.has_rows()) {
                     this.#reset();
                     break;
                 }

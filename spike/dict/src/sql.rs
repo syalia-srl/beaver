@@ -11,7 +11,9 @@ use rusqlite::types::{ToSql, ToSqlOutput, Value, ValueRef};
 use rusqlite::{Connection, ErrorCode, Statement, ffi};
 use std::ffi::{CStr, CString};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
+
+mod spool;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn open_flags() -> rusqlite::OpenFlags {
@@ -481,7 +483,7 @@ fn dml_policy(classified: Arc<AtomicBool>) -> impl for<'a> FnMut(AuthContext<'a>
 fn execute_many(
     connection: &mut Connection,
     sql: &str,
-    arguments: &[SqlArguments],
+    mut arguments: impl Iterator<Item = Result<SqlArguments>>,
     cancelled: &AtomicBool,
 ) -> Result<SqlRows> {
     let dml = Arc::new(AtomicBool::new(false));
@@ -493,9 +495,12 @@ fn execute_many(
             ));
         }
         let mut changes = 0_u64;
-        for arguments in arguments {
+        loop {
             crate::check_cancel(cancelled)?;
-            bind(&mut statement, arguments)?;
+            let Some(arguments) = arguments.next() else {
+                break;
+            };
+            bind(&mut statement, &arguments?)?;
             {
                 let mut rows = statement.raw_query();
                 // sqlite3 discards RETURNING rows for executemany.
@@ -579,12 +584,57 @@ enum CursorOwner {
 #[derive(Default)]
 struct CursorState {
     statement: Option<OwnedStatement>,
+    spool: Option<spool::Spool>,
     pending: Option<Vec<SqlParam>>,
     columns: Vec<String>,
     last_insert_rowid: i64,
     changes: u64,
     writes: bool,
     dml: bool,
+}
+
+/// Track write statements without extending a cursor's lifetime.
+#[derive(Default)]
+pub(crate) struct WriteCursors(Mutex<Vec<Weak<Mutex<CursorState>>>>);
+
+impl WriteCursors {
+    fn register(&self, state: &Arc<Mutex<CursorState>>) {
+        let mut cursors = self.0.lock().unwrap();
+        cursors.retain(|cursor| cursor.strong_count() != 0);
+        cursors.push(Arc::downgrade(state));
+    }
+
+    pub(crate) fn finish_statements(
+        &self,
+        connection: &mut Connection,
+        cancelled: &Arc<AtomicBool>,
+    ) -> Result<()> {
+        let mut cursors = self.0.lock().map_err(|_| Error::UnusableConnection)?;
+        let mut drain = cursors.drain(..);
+        while let Some(cursor) = drain.next() {
+            let Some(state) = cursor.upgrade() else {
+                continue;
+            };
+            let mut state = state.lock().map_err(|_| Error::UnusableConnection)?;
+            if state.statement.is_none() {
+                continue;
+            }
+            // SQLite refuses SAVEPOINT while a write VM is active. Its
+            // RETURNING side effects have already happened at the first step.
+            // Finish that same VM, retaining unread rows in delivery order.
+            let result = interruptible(connection, cancelled, None, |connection| {
+                with_authorizer(connection, |connection| state.spool_rows(connection))
+            });
+            if let Err(error) = result {
+                state.statement = None;
+                state.pending = None;
+                let remaining: Vec<_> = drain.collect();
+                *cursors = remaining;
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
 }
 
 struct OwnedStatement {
@@ -748,12 +798,46 @@ impl CursorState {
         }
     }
 
+    fn spool_rows(&mut self, connection: &Connection) -> Result<()> {
+        use std::io::Write;
+
+        let mut file = std::io::BufWriter::new(spool::temporary()?);
+        let mut count = 0;
+        while let Some(row) = self.pending.take() {
+            spool::write_row(&mut file, row)?;
+            count += 1;
+            self.pending = self.step(connection)?;
+        }
+        file.flush()?;
+        self.spool = Some(spool::Spool::new(
+            file.into_inner().map_err(|err| err.into_error())?,
+            count,
+        )?);
+        Ok(())
+    }
+
+    fn next_row(&mut self, connection: &Connection) -> Result<Option<Vec<SqlParam>>> {
+        if let Some(spool) = &mut self.spool {
+            let row = spool.next(self.columns.len())?;
+            if !spool.has_rows() {
+                self.spool = None;
+            }
+            return Ok(row);
+        }
+        let row = self.pending.take();
+        if row.is_some() {
+            self.pending = self.step(connection)?;
+        }
+        Ok(row)
+    }
+
     fn metadata(&self) -> SqlRows {
         SqlRows {
             columns: self.columns.clone(),
             rows: Vec::new(),
             changes: self.changes,
-            rowcount: (self.dml && self.statement.is_none()).then_some(self.changes),
+            rowcount: (self.dml && self.statement.is_none() && self.spool.is_none())
+                .then_some(self.changes),
             last_insert_rowid: self.last_insert_rowid,
         }
     }
@@ -832,7 +916,8 @@ impl SqlCursor {
             CursorOwner::Session(session) => session.database(),
         };
         let sql = sql.to_owned();
-        let state = owner
+        let registry = db.write_cursors.clone();
+        let (state, metadata) = owner
             .run(move |connection, cancelled| {
                 interruptible(connection, cancelled, None, |connection| {
                     let dml = Arc::new(AtomicBool::new(false));
@@ -841,14 +926,19 @@ impl SqlCursor {
                             prepare_cursor(connection, db, &sql, &arguments)
                         })?;
                     state.dml = dml.load(Ordering::Relaxed);
-                    Ok(state)
+                    let metadata = state.metadata();
+                    let writes = state.writes && state.statement.is_some();
+                    let state = Arc::new(Mutex::new(state));
+                    if writes {
+                        registry.register(&state);
+                    }
+                    Ok((state, metadata))
                 })
             })
             .await?;
-        let metadata = state.metadata();
         let cursor = Self {
             owner: Arc::new(Mutex::new(Some(owner))),
-            state: Arc::new(Mutex::new(state)),
+            state,
             closed: Arc::new(AtomicBool::new(false)),
         };
         Ok((cursor, metadata))
@@ -875,11 +965,10 @@ impl SqlCursor {
                             for _ in 0..size.min(64) {
                                 crate::check_cancel(cancelled)?;
                                 crate::check_cancel(&closed)?;
-                                let Some(row) = state.pending.take() else {
+                                let Some(row) = state.next_row(connection)? else {
                                     break;
                                 };
                                 rows.push(row);
-                                state.pending = state.step(connection)?;
                             }
                             Ok(SqlRows {
                                 rows,
@@ -890,17 +979,17 @@ impl SqlCursor {
                 if result.is_err() {
                     state.statement = None;
                     state.pending = None;
+                    state.spool = None;
                 }
                 result
             })
             .await
     }
 
-    #[cfg(feature = "python")]
     pub(crate) fn needs_cleanup(&self) -> bool {
-        self.state
-            .try_lock()
-            .map_or(true, |state| state.statement.is_some())
+        self.state.try_lock().map_or(true, |state| {
+            state.statement.is_some() || state.spool.is_some()
+        })
     }
 
     /// Interrupt a running fetch and finalize the cursor.
@@ -966,11 +1055,20 @@ impl crate::Database {
         sql: &str,
         arguments: Vec<SqlArguments>,
     ) -> Result<SqlRows> {
+        self.sql_executemany_iter(sql, arguments.into_iter().map(Ok))
+            .await
+    }
+
+    pub(crate) async fn sql_executemany_iter(
+        &self,
+        sql: &str,
+        arguments: impl Iterator<Item = Result<SqlArguments>> + Send + 'static,
+    ) -> Result<SqlRows> {
         let sql = sql.to_owned();
         CursorOwner::Database(self.clone())
             .run(move |connection, cancelled| {
                 interruptible(connection, cancelled, None, |connection| {
-                    execute_many(connection, &sql, &arguments, cancelled)
+                    execute_many(connection, &sql, arguments, cancelled)
                 })
             })
             .await
@@ -1024,10 +1122,19 @@ impl crate::Session {
         sql: &str,
         arguments: Vec<SqlArguments>,
     ) -> Result<SqlRows> {
+        self.sql_executemany_iter(sql, arguments.into_iter().map(Ok))
+            .await
+    }
+
+    pub(crate) async fn sql_executemany_iter(
+        &self,
+        sql: &str,
+        arguments: impl Iterator<Item = Result<SqlArguments>> + Send + 'static,
+    ) -> Result<SqlRows> {
         let sql = sql.to_owned();
         self.run(move |connection, cancelled| {
             interruptible(connection, cancelled, None, |connection| {
-                execute_many(connection, &sql, &arguments, cancelled)
+                execute_many(connection, &sql, arguments, cancelled)
             })
         })
         .await

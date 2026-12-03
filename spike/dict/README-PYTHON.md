@@ -232,9 +232,10 @@ or await the same call and close the cursor explicitly. Fetch and iteration step
 incrementally and release the engine lease between batches. `fetchall()` still
 returns a list of all remaining rows. Cancelling an operation interrupts SQLite
 at the next progress-handler check.
-Consume or close a write's `RETURNING` cursor before starting another manager
-operation in the transaction. SQLite refuses a new savepoint while a write
-statement is active.
+Manager operations can run while a `RETURNING` cursor is open. If a manager
+needs a savepoint, Beaver finishes the write statement and keeps its unread
+rows in a temporary file until the cursor consumes them or closes. Close
+cursors promptly to release their resources.
 
 `commit()` and `rollback()` are no-ops outside a transaction and refuse
 a managed one.

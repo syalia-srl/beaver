@@ -1,4 +1,4 @@
-"""Measure the native-only raw-SQL module from the native coverage lane."""
+"""Measure native raw SQL and its row spool from the native coverage lane."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-SOURCE = "src/sql.rs"
+SOURCES = ("src/sql.rs", "src/sql/spool.rs")
 
 
 def objects(artifacts: Path) -> list[str]:
@@ -50,46 +50,39 @@ def main() -> int:
     ]
     for obj in rest:
         command.extend(["-object", obj])
-    source = str(Path(SOURCE).resolve())
-    command.append(source)
+    sources = {Path(source).resolve(): source for source in SOURCES}
+    command.extend(str(path) for path in sources)
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
         raise SystemExit(result.stderr.strip() or result.stdout.strip())
     if result.stderr:
         raise SystemExit(result.stderr.strip())
-    files = [
-        file
+    files = {
+        sources[path]: file["summary"]
         for mapping in json.loads(result.stdout)["data"]
         for file in mapping["files"]
-        if Path(file["filename"]).resolve() == Path(source)
-    ]
-    if len(files) != 1:
-        raise SystemExit(
-            f"expected exactly one native mapping for {source}, found {len(files)}"
+        if (path := Path(file["filename"]).resolve()) in sources
+    }
+    if files.keys() != set(SOURCES):
+        raise SystemExit(f"expected SQL mappings for {SOURCES}, found {list(files)}")
+    report = {}
+    for source, summary in files.items():
+        sub = {
+            kind: {key: summary[kind][key] for key in ("covered", "count")}
+            for kind in ("lines", "branches")
+        }
+        lines, branches = sub["lines"], sub["branches"]
+        if not lines["count"] or not lines["covered"] or not branches["count"]:
+            raise SystemExit(f"native SQL profile has no measurable coverage for {source}")
+        print(
+            f"Total {source}: lines {lines['covered']}/{lines['count']}, "
+            f"branches {branches['covered']}/{branches['count']}"
         )
-    lines = files[0]["summary"]["lines"]
-    branches = files[0]["summary"]["branches"]
-    if not lines["count"] or not lines["covered"] or not branches["count"]:
-        raise SystemExit(f"native SQL profile has no measurable coverage for {source}")
-    print(
-        f"Total {SOURCE}: lines {lines['covered']}/{lines['count']}, "
-        f"branches {branches['covered']}/{branches['count']}"
-    )
+        report[source] = sub
+    # Keep the existing top-level counters for sql.rs.
+    lines, branches = report[SOURCES[0]]["lines"], report[SOURCES[0]]["branches"]
     if args.json is not None:
-        args.json.write_text(
-            json.dumps(
-                {
-                    "lines": {
-                        "covered": lines["covered"],
-                        "count": lines["count"],
-                    },
-                    "branches": {
-                        "covered": branches["covered"],
-                        "count": branches["count"],
-                    },
-                }
-            )
-        )
+        args.json.write_text(json.dumps({"lines": lines, "branches": branches, "files": report}))
     if args.expect_lines is not None and lines["covered"] != args.expect_lines:
         print(
             f"expected {args.expect_lines} covered lines, found {lines['covered']}",

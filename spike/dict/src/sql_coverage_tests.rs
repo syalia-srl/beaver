@@ -169,13 +169,25 @@ async fn raw_and_manager_writes_share_one_transaction_and_one_rollback() {
     assert!(matches!(error, Error::Missing(_)), "{error}");
 
     let tx = db.transaction().await.unwrap();
-    tx.sql_execute("INSERT INTO app(value) VALUES (?1)", one("kept"))
+    let (cursor, metadata) = tx
+        .sql_cursor(
+            "INSERT INTO app(value) VALUES (?1) RETURNING value",
+            one("kept"),
+        )
         .await
         .unwrap();
-    tx.dict("managed")
+    assert_eq!(metadata.rowcount, None);
+    let nested = tx.nested().await.unwrap();
+    nested
+        .dict("managed")
         .set("key", json!({"value": 2}), None)
         .await
         .unwrap();
+    nested.finish(true).await.unwrap();
+    let returned = cursor.fetch(1).await.unwrap();
+    assert_eq!(returned.rows, [[SqlParam::Text("kept".into())]]);
+    assert_eq!(returned.rowcount, Some(1));
+    cursor.close().await.unwrap();
     tx.finish(true).await.unwrap();
     assert_eq!(
         db.sql_execute("SELECT count(*) FROM app", SqlArguments::default())
@@ -428,6 +440,38 @@ async fn cursor_metadata_and_authorizer_cover_direct_and_indirect_writes() {
 #[tokio::test]
 async fn dropping_a_long_sql_future_releases_the_engine_lease() {
     let db = Database::open(":memory:".into()).await.unwrap();
+    db.sql_executescript("CREATE TABLE app(id INTEGER PRIMARY KEY); INSERT INTO app VALUES (1)")
+        .await
+        .unwrap();
+    for commit in [false, true] {
+        let session = db.transaction().await.unwrap();
+        session
+            .sql_execute("INSERT INTO app VALUES (2)", ().into())
+            .await
+            .unwrap();
+        let error = session
+            .sql_execute("INSERT OR ROLLBACK INTO app VALUES (1)", ().into())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::Sql(_)));
+        assert!(matches!(
+            session.in_transaction().await,
+            Err(Error::SessionClosed)
+        ));
+        let finished = session.finish(commit).await;
+        if commit {
+            assert!(matches!(finished, Err(Error::SessionClosed)));
+        } else {
+            finished.unwrap();
+        }
+        assert_eq!(
+            db.sql_execute("SELECT id FROM app", ().into())
+                .await
+                .unwrap()
+                .rows,
+            [[SqlParam::Integer(1)]]
+        );
+    }
     let slow = db.sql_cursor(
         "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n
          WHERE i < 1000000000) SELECT sum(i) FROM n",

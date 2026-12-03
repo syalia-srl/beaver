@@ -45,6 +45,7 @@ impl Owner {
         if write && self.database().read_only() {
             return Err(Error::ReadOnly);
         }
+        let write_cursors = self.database().write_cursors;
         #[cfg(not(target_arch = "wasm32"))]
         if let Owner::Database(db) = self {
             return db
@@ -53,6 +54,7 @@ impl Owner {
                         return operation(c, flag);
                     }
                     // Keep all reads in the operation in the same snapshot.
+                    write_cursors.finish_statements(c, flag)?;
                     let snapshot = c.savepoint()?;
                     let result = operation(&snapshot, flag)?;
                     check_cancel(flag)?;
@@ -64,6 +66,7 @@ impl Owner {
         let session = self.session(write).await?;
         let result = session
             .run(move |c, flag| {
+                write_cursors.finish_statements(c, flag)?;
                 let savepoint = c.savepoint()?;
                 #[cfg(not(target_arch = "wasm32"))]
                 if write {

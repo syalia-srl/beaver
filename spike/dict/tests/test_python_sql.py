@@ -421,3 +421,92 @@ async def test_close_interrupts_fetch_and_finalizes_returning_cursor(tmp_path):
                 await pending
             async with conn.execute("select 42") as other:
                 assert tuple(await other.fetchone()) == (42,)
+
+
+@pytest.mark.asyncio
+async def test_live_returning_cursor_allows_reentrant_manager_writes(tmp_path):
+    path = tmp_path / "app.db"
+    async with AsyncBeaverDB(str(path)) as db:
+        connection = db.connection
+        manager = db.dict("managed")
+        await connection.execute("CREATE TABLE app(id INTEGER PRIMARY KEY)")
+        async with db.transaction():
+            returning = await connection.execute("""
+                WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<130)
+                INSERT INTO app SELECT i FROM n RETURNING id
+            """)
+            assert tuple(await returning.fetchone()) == (1,)
+            async with db.transaction():
+                await manager.set("during", True)
+            assert returning.rowcount == -1
+            assert [row[0] for row in await returning.fetchall()] == list(range(2, 131))
+            assert returning.rowcount == 130
+            await returning.close()
+            returning = await connection.execute("INSERT INTO app VALUES (131) RETURNING id")
+            await manager.set("before-close", True)
+            await returning.close()
+        assert await manager.get("during") is True
+        assert await manager.get("before-close") is True
+        with contextlib.closing(sqlite3.connect(path)) as reader:
+            assert reader.execute("SELECT id FROM app ORDER BY id").fetchall() == [
+                (n,) for n in range(1, 132)
+            ]
+
+
+@pytest.mark.asyncio
+async def test_interrupted_insert_preserves_timeout_and_rolls_back(tmp_path):
+    async with AsyncBeaverDB(str(tmp_path / "app.db")) as db:
+        connection = db.connection
+        await connection.execute("CREATE TABLE app(id INTEGER PRIMARY KEY)")
+        with pytest.raises(TimeoutError) as timeout:
+            async with db.transaction():
+                await db.dict("managed").set("rolled-back", True)
+                await connection.execute("INSERT INTO app VALUES (-1)")
+                async with asyncio.timeout(0.1):
+                    await connection.execute("""
+                        WITH RECURSIVE n(i) AS (
+                            VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000000000
+                        ) INSERT INTO app SELECT i FROM n
+                    """)
+        assert type(timeout.value) is TimeoutError
+        # OR ROLLBACK exercises the same already-ended SQLite transaction
+        # path independently of whether cancellation reached an active VM.
+        with pytest.raises(Exception, match="UNIQUE constraint failed"):
+            async with db.transaction():
+                await connection.execute("INSERT INTO app VALUES (2)")
+                await connection.execute("INSERT OR ROLLBACK INTO app VALUES (2)")
+        assert not await db.dict("managed").contains("rolled-back")
+        await connection.execute("INSERT INTO app VALUES (1)")
+        async with connection.execute("SELECT id FROM app") as cursor:
+            assert [tuple(row) for row in await cursor.fetchall()] == [(1,)]
+
+
+@pytest.mark.asyncio
+async def test_executemany_stops_at_failure_and_keeps_autocommit_prefix(tmp_path):
+    path = tmp_path / "app.db"
+    async with AsyncBeaverDB(str(path)) as db:
+        connection = db.connection
+        await connection.execute("CREATE TABLE app(id INTEGER PRIMARY KEY)")
+        failure = RuntimeError("parameter source failed")
+
+        def parameters(value):
+            yield (value,)
+            raise failure
+
+        with pytest.raises(RuntimeError) as caught:
+            await connection.executemany("INSERT INTO app VALUES (?)", parameters(1))
+        assert caught.value is failure
+        with pytest.raises(RuntimeError) as caught:
+            async with db.transaction():
+                await connection.executemany("INSERT INTO app VALUES (?)", parameters(2))
+        assert caught.value is failure
+
+        def duplicate():
+            yield (3,)
+            yield (3,)
+            pytest.fail("executemany consumed past the failed statement")
+
+        with pytest.raises(Exception, match="UNIQUE constraint failed"):
+            await connection.executemany("INSERT INTO app VALUES (?)", duplicate())
+        with contextlib.closing(sqlite3.connect(path)) as reader:
+            assert reader.execute("SELECT id FROM app ORDER BY id").fetchall() == [(1,), (3,)]

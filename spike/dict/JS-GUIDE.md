@@ -243,8 +243,9 @@ Rows are arrays. SQL integers outside JavaScript's safe integer range use
 records. The cursor fetches bounded batches on the same connection. An
 `AbortSignal` is observed while waiting for the lease and between batches.
 The worker has a five-second SQLite VM progress deadline for each native call.
-Consume or close a write's `RETURNING` cursor before starting another manager
-operation in the transaction. SQLite refuses a new savepoint while a write
-statement is active.
+Manager operations can run while a `RETURNING` cursor is open. If a manager
+needs a savepoint, Beaver finishes the write statement and keeps its unread
+rows in a temporary file until the cursor consumes them or closes. Close
+cursors promptly to release their resources.
 Transaction control, attachments, configuration writes and access that
 modifies Beaver storage are denied. Browser database opens are read-write.
