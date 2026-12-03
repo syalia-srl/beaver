@@ -125,7 +125,8 @@ async def check_memory(db_type, *, reference):
         for queue in (first, second):
             await expect(queue, "pending commit")
         assert [row.payload for row in await channel.history()] == [
-            "retained", "pending commit"
+            "retained",
+            "pending commit",
         ]
         if reference:
             # The released poller can read its own uncommitted connection.
@@ -144,7 +145,8 @@ async def check_memory(db_type, *, reference):
         except Abort:
             pass
         assert [row.payload for row in await channel.history()] == [
-            "retained", "pending commit"
+            "retained",
+            "pending commit",
         ]
         await channel.publish("after rollback")
         for queue in (first, second, after_rollback):
@@ -156,7 +158,9 @@ async def check_memory(db_type, *, reference):
             after_clear = await asyncio.create_task(register())
         for queue in (first, second, after_rollback, after_clear):
             await expect(queue, "commit after clear")
-        assert [row.payload for row in await channel.history()] == ["commit after clear"]
+        assert [row.payload for row in await channel.history()] == [
+            "commit after clear"
+        ]
 
         # A separate open, even while the original is live, has its own
         # sequence and history. Its first write uses sequence one again.
@@ -186,7 +190,9 @@ async def memory_wheel():
     from beaver_spike import AsyncBeaverDB
 
     await check_memory(AsyncBeaverDB, reference=False)
-    print("wheel memory: commit, rollback, clear, multiple tasks, isolation and lifetime passed")
+    print(
+        "wheel memory: commit, rollback, clear, multiple tasks, isolation and lifetime passed"
+    )
 
 
 async def main():
