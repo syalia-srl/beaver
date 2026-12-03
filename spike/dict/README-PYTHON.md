@@ -220,3 +220,67 @@ archive is read from a private `VACUUM INTO` snapshot upgraded in a temporary
 directory, including an encrypted dict and an archived sketch; the source is not
 modified. See the [read-only guide](READ-ONLY-GUIDE.html) and
 [validation](READ-ONLY-VALIDATION.html).
+
+### Raw application SQL
+
+`AsyncBeaverDB.connection` and every manager's `connection` are a bounded view
+of the engine's one SQLite connection, for application tables stored beside
+beaver's managers. It mirrors the aiosqlite lifecycle applications use:
+
+```python
+async with AsyncBeaverDB(path) as db:
+    conn = db.connection
+    await conn.executescript("CREATE TABLE app(id INTEGER PRIMARY KEY, data BLOB)")
+    await conn.execute("INSERT INTO app(data) VALUES (?)", (b"\x00\x01",))
+    async with await conn.execute("SELECT id, data FROM app") as cursor:
+        row = await cursor.fetchone()
+        assert row["data"] == b"\x00\x01"
+```
+
+`execute`, `executemany` and `executescript` return an `AsyncBeaverCursor` with
+`fetchone`, `fetchmany`, `fetchall`, async iteration, `rowcount`, `lastrowid`,
+`description`, `arraysize` and an async context manager. `row_factory` defaults
+to `sqlite3.Row` (the wheel's `Row` equivalent), accepts `None` for tuples, or a
+callable that receives `(cursor, tuple)`. Parameters may be positional
+sequences or mappings; `None`, `bool`, `int`, `float`, `str`, `bytes`,
+`bytearray` and `memoryview` are accepted, and rows preserve null and blob
+values. As in 2.5, the connection is in SQLite autocommit mode outside
+`db.transaction()`. Use `async with db.connection.execute(sql, parameters) as cursor:`
+or await the same call and close the cursor explicitly. Fetch and iteration step
+incrementally and release the engine lease between batches. `fetchall()` still
+returns a list of all remaining rows. Cancelling an operation interrupts SQLite
+at the next progress-handler check.
+Manager operations can run while a `RETURNING` cursor is open. If a manager
+needs a savepoint, Beaver finishes the write statement and keeps its unread
+rows in a temporary file until the cursor consumes them or closes. The spill
+limit is 256 MiB per process of encoded rows across 16 simultaneously live files.
+Only cursors that actually spill count. Exhaustion raises `SqlSpoolLimitError`. A failed
+drain prevents the manager operation from starting. The original cursor reports
+the drain error on fetch and close. A prior autocommit write can still commit
+when its SQLite statement finishes. A managed transaction controls whether its
+writes commit or roll back.
+
+SQLite computes and buffers the entire `RETURNING` result during its first
+step. The file limit bounds Beaver's spill storage. Fetch batches bound the
+number of rows converted at once, and `fetchall()` collects all remaining rows.
+Spilling preserves SQLite's row delivery order. SQLite does not guarantee any
+particular SQL order for `RETURNING`. Native spills contain plaintext, use
+private temporary files (owner-only permissions on Unix), and close when
+consumed, cancelled, or explicitly retired.
+
+`commit()` and `rollback()` are no-ops outside a transaction and refuse
+a managed one.
+
+Inside `async with db.transaction()` the same task's raw statements join that
+session. A nested scope shares the root transaction, an exception or
+cancellation rolls it back, and `executescript` never issues an implicit
+`COMMIT`; a script inside the transaction rolls back with it. Outside a
+transaction every statement autocommits. Another task waits for the active
+lease, so there is no second writer.
+
+The raw view is local only: no server route or remote client exposes it. It
+denies `BEGIN`/`COMMIT`/`ROLLBACK`, savepoints, `ATTACH`/`DETACH`, pragmas with
+a value and writes or DDL that name a `__beaver_*` table. Read-only and sealed
+opens keep SQLite's enforcement and raise `BeaverReadOnlyError` for raw writes.
+`connection.close()` retires that view, not the database; after `db.close()`
+old views and cursors raise `SessionClosedError`.

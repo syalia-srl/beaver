@@ -101,6 +101,8 @@
 {
  "all": [
   "AsyncBeaverDB",
+  "AsyncBeaverConnection",
+  "AsyncBeaverCursor",
   "AsyncBeaverDict",
   "AsyncBeaverList",
   "AsyncBeaverLog",
@@ -133,9 +135,11 @@
   "Filter",
   "LogEntry",
   "PublishedNotDurable",
+  "SqlSpoolLimitError",
   "Query",
   "QueryPlan",
   "QueueItem",
+  "Row",
   "SessionClosedError",
   "SnapshotConflictError",
   "TransactionTimeoutError",
@@ -154,6 +158,8 @@
  "public_classes": [
   "AsyncBeaverBlob",
   "AsyncBeaverChannel",
+  "AsyncBeaverConnection",
+  "AsyncBeaverCursor",
   "AsyncBeaverDB",
   "AsyncBeaverDict",
   "AsyncBeaverDocuments",
@@ -184,12 +190,15 @@
   "Query",
   "QueryPlan",
   "QueueItem",
+  "Row",
   "ScoredDocument",
   "VectorHit"
  ],
  "star": [
   "AsyncBeaverBlob",
   "AsyncBeaverChannel",
+  "AsyncBeaverConnection",
+  "AsyncBeaverCursor",
   "AsyncBeaverDB",
   "AsyncBeaverDict",
   "AsyncBeaverDocuments",
@@ -223,9 +232,11 @@
   "Query",
   "QueryPlan",
   "QueueItem",
+  "Row",
   "ScoredDocument",
   "SessionClosedError",
   "SnapshotConflictError",
+  "SqlSpoolLimitError",
   "TransactionTimeoutError",
   "q"
  ],

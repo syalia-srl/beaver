@@ -1,0 +1,35 @@
+PR #100 Python cursor context review
+
+Reviewed head: cf8f312f95573e620d1b68294fb22ae310bf7b8c
+Fixed source and tests: 63e6c1c037caac8ee7de7098af940fc9a738e8f6
+Source: spike/dict/python/beaver_spike/sql.py:98
+Source SHA-256: 5d222040b85843a78bfaa1100c1e93fd7ff1814792778d5c0f6a6640c48ce816
+Tests: spike/dict/tests/test_python_sql.py:593 and :659
+Test file SHA-256: e899b81addb26f9c582fa9c95c1e78fa167712987fd2be013710ea3c336b3099
+
+Baseline: CI Installed wheel, run 47033409117, job 144003562862.
+Baseline wheel SHA-256: 6697b137cf96d1deb747ea69f2a6d20502df5258d77404715a4fe954289602c5
+Fixed local wheel SHA-256: e71edfc440be478b4ec34a1c4761eee594b516090e8f44070a3369e00cd7a5d1
+The local fixed wheel was repacked from the baseline release wheel with the
+fixed sql.py and a regenerated RECORD. The native extension is unchanged.
+Both runs used Python 3.12 and imported beaver_spike from site-packages.
+
+python -m pytest -o asyncio_default_fixture_loop_scope=function --tb=short -q spike/dict/tests/test_python_sql.py -k 'context_exit_after or honors_cursor'
+
+Baseline exit 1: 3 failed, 4 passed, 17 deselected.
+  execute-context-timeout: cursor close replaced TimeoutError with ValueError.
+  execute-context-manager-error: cursor close replaced the manager's ValueError
+    with a distinct ValueError reporting terminal cursor failure.
+  test_execute_context_honors_cursor_exit_suppression: TimeoutError escaped.
+  All three direct-cursor cases and execute-context-handled passed.
+
+Fixed exit 0: 7 passed, 17 deselected.
+  The two-row RETURNING fixture forces manager drain to fail on invalid UTF-8.
+  The context retains both original body exception objects and their cleanup
+  notes. After a successful body, the terminal cleanup error still propagates.
+  Each case checks rollback, connection reuse and normal cursor close.
+  The suppression case checks forwarding of exception type, object and
+  traceback and honors the cursor's True exit result.
+
+execute, executemany, executescript and cursor use the same cursor context
+adapter. The cursor's own __aexit__ continues to own its cleanup policy.

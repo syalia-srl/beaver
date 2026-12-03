@@ -11,7 +11,7 @@ import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 from typing import IO, Any
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, WeakSet
 
 from pydantic import BaseModel
 
@@ -35,12 +35,14 @@ from .lists import AsyncBeaverList, AsyncListBatch
 from .logs import AsyncBeaverLog, AsyncLogBatch, FieldIndex, LogEntry, QueryPlan
 from .queries import Filter, Query, q
 from .queues import AsyncBeaverQueue, QueueItem
+from .sql import AsyncBeaverConnection, AsyncBeaverCursor, Row
 
 from ._native import (
     BeaverIncompatibleSchemaError,
     BeaverReadOnlyError,
     CredentialError,
     PublishedNotDurable,
+    SqlSpoolLimitError,
     SessionClosedError,
     SnapshotConflictError,
     TransactionTimeoutError,
@@ -51,6 +53,8 @@ from .cache import DummyCache as _DummyCache
 
 __all__ = [
     "AsyncBeaverDB",
+    "AsyncBeaverConnection",
+    "AsyncBeaverCursor",
     "AsyncBeaverDict",
     "AsyncBeaverList",
     "AsyncBeaverLog",
@@ -83,9 +87,11 @@ __all__ = [
     "Filter",
     "LogEntry",
     "PublishedNotDurable",
+    "SqlSpoolLimitError",
     "Query",
     "QueryPlan",
     "QueueItem",
+    "Row",
     "SessionClosedError",
     "SnapshotConflictError",
     "TransactionTimeoutError",
@@ -99,6 +105,7 @@ class _Scope:
         self.parent = parent
         self.root = (parent.root or parent) if parent is not None else None
         self.handles = parent.handles if parent is not None else WeakKeyDictionary()
+        self.sql_cursors = WeakSet()
 
 
 def _freeze(value):
@@ -139,6 +146,7 @@ class AsyncBeaverDB:
         self._manager_cache: dict[tuple[Any, ...], Any] = {}
         self._channel_subscriptions = set()
         self._orphan_rollbacks = set()
+        self._connection_view: AsyncBeaverConnection | None = None
 
     async def connect(self):
         async with self._lifecycle:
@@ -167,12 +175,31 @@ class AsyncBeaverDB:
                 subscription.close()
             self._channel_subscriptions.clear()
             self._handles.clear()
-            self._db = None
-            self._generation += 1
+            view, self._connection_view = self._connection_view, None
+            failure = None
+            try:
+                if view is not None:
+                    try:
+                        await view.close()
+                    except Exception as error:
+                        failure = error
+                    if not self._read_only:
+                        await self._db.checkpoint_raw_sql()
+            except Exception as checkpoint_error:
+                if failure is not None:
+                    checkpoint_error.add_note(
+                        f"SQL cursor close also failed: {failure}"
+                    )
+                raise
+            finally:
+                self._db = None
+                self._generation += 1
             if self._orphan_rollbacks:
                 await asyncio.gather(
                     *(asyncio.shield(rollback) for rollback in self._orphan_rollbacks)
                 )
+            if failure is not None:
+                raise failure
 
     def _register_channel_subscription(self, subscription):
         self._channel_subscriptions.add(subscription)
@@ -185,11 +212,31 @@ class AsyncBeaverDB:
         """Whether the file was opened for reading only."""
         return self._read_only
 
+    @property
+    def connection(self) -> AsyncBeaverConnection:
+        """A bounded raw-SQL view on this database's one connection.
+
+        It is not a second handle: statements wait on the same connection lease
+        as every manager, and inside ``async with db.transaction()`` they join
+        that session. Closing the view does not close the database.
+        """
+        self._connected()
+        view = self._connection_view
+        if view is None or view._closed or view._generation != self._generation:
+            view = AsyncBeaverConnection(self)
+            self._connection_view = view
+        return view
+
     async def __aenter__(self):
         return await self.connect()
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
-        await self.close()
+        try:
+            await self.close()
+        except Exception as error:
+            if exc_val is None:
+                raise
+            exc_val.add_note(f"database close also failed: {error}")
 
     def singleton(self, cls, name, **kwargs):
         """Return the one manager for ``(cls, name, kwargs)``.
@@ -335,7 +382,18 @@ class AsyncBeaverDB:
             return
         root = scope.root or scope
         root.handles.clear()
-        completion = root.tx.finish(False)
+
+        async def rollback_orphan():
+            current = scope
+            while current is not None:
+                await asyncio.gather(
+                    *(cursor.close() for cursor in current.sql_cursors),
+                    return_exceptions=True,
+                )
+                current = current.parent
+            await root.tx.finish(False)
+
+        completion = asyncio.create_task(rollback_orphan())
         self._orphan_rollbacks.add(completion)
         completion.add_done_callback(self._orphan_finished)
 
@@ -384,8 +442,11 @@ class _Transaction:
         try:
             if exc_type is None:
                 try:
+                    await asyncio.gather(
+                        *(cursor.close() for cursor in scope.sql_cursors)
+                    )
                     await scope.tx.finish(True)
-                except asyncio.CancelledError:
+                except (Exception, asyncio.CancelledError):
                     try:
                         await _rollback(scope.tx)
                     except SessionClosedError:
@@ -393,7 +454,20 @@ class _Transaction:
                         pass
                     raise
             else:
-                await _rollback(scope.tx)
+                try:
+                    results = await asyncio.gather(
+                        *(cursor.close() for cursor in scope.sql_cursors),
+                        return_exceptions=True,
+                    )
+                    for result in results:
+                        if isinstance(result, BaseException):
+                            exc_val.add_note(f"SQL cursor close also failed: {result}")
+                finally:
+                    try:
+                        await _rollback(scope.tx)
+                    except SessionClosedError:
+                        # An interrupted SQLite write may already have rolled back.
+                        pass
         finally:
             self._owner = self._scope = None
             if scope.parent is None:
