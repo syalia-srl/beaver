@@ -14,7 +14,11 @@ from pathlib import Path
 
 import pytest
 
-from beaver_spike import AsyncBeaverDB, BeaverIncompatibleSchemaError, BeaverReadOnlyError
+from beaver_spike import (
+    AsyncBeaverDB,
+    BeaverIncompatibleSchemaError,
+    BeaverReadOnlyError,
+)
 from beaver_spike.migrate import recover_real_lists
 
 
@@ -132,17 +136,24 @@ async def test_released_lsh_writes_refused_without_losing_candidates(tmp_path):
             lambda: shared.delete("released-a"),
             shared.clear,
         ):
-            with pytest.raises(BeaverIncompatibleSchemaError, match="2.5 LSH projection"):
+            with pytest.raises(
+                BeaverIncompatibleSchemaError, match="2.5 LSH projection"
+            ):
                 await change()
         await db.vectors("native-only").set("motor", query)
     assert lsh_rows(path) == projection
     async with beaver.AsyncBeaverDB(str(path)) as db:
         shared = db.vectors("shared")
         for method in ("exact", "lsh"):
-            assert {hit.id for hit in await shared.near(query, k=10, method=method)} == {
-                "released-a", "released-b",
+            assert {
+                hit.id for hit in await shared.near(query, k=10, method=method)
+            } == {
+                "released-a",
+                "released-b",
             }
-        assert (await db.vectors("native-only").near(query, method="exact"))[0].id == "motor"
+        assert (await db.vectors("native-only").near(query, method="exact"))[
+            0
+        ].id == "motor"
 
 
 @pytest.mark.asyncio
@@ -218,7 +229,9 @@ def rc3_hot_wal(source):
         writer.execute("INSERT INTO __beaver_lists__ VALUES ('a', 1.25, '42')")
     # Pin a current read mark before comparing the WAL coordination bytes.
     writer.execute("BEGIN")
-    assert writer.execute("SELECT item_value FROM __beaver_lists__").fetchone() == ("42",)
+    assert writer.execute("SELECT item_value FROM __beaver_lists__").fetchone() == (
+        "42",
+    )
     assert Path(str(source) + "-wal").stat().st_size > 32
     return writer
 
@@ -227,7 +240,10 @@ def source_digests(source):
     # Closing another descriptor in the writer process drops its POSIX locks.
     # Hash from a separate process while SQLite keeps the live snapshot pinned.
     return subprocess.check_output(
-        [sys.executable, "-c", """
+        [
+            sys.executable,
+            "-c",
+            """
 import hashlib
 from pathlib import Path
 import sys
@@ -235,7 +251,9 @@ import sys
 source = Path(sys.argv[1])
 for path in sorted(source.parent.glob(source.name + '*')):
     print(path.name, hashlib.sha256(path.read_bytes()).hexdigest())
-""", str(source)],
+""",
+            str(source),
+        ],
         text=True,
     )
 
@@ -272,7 +290,9 @@ def test_hot_rc3_recovery_reserves_absent_canonical_sidecar(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux fsync interposition")
-@pytest.mark.parametrize("point,fail", [("staging", False), ("directory", False), ("directory", True)])
+@pytest.mark.parametrize(
+    "point,fail", [("staging", False), ("directory", False), ("directory", True)]
+)
 def test_recovery_sigint_publication_boundary(tmp_path, point, fail):
     source = tmp_path / "rc3.db"
     output = tmp_path / "output"
@@ -281,8 +301,16 @@ def test_recovery_sigint_publication_boundary(tmp_path, point, fail):
     acknowledged = output / "cancel-requested"
     library = tmp_path / "fsync.so"
     subprocess.run(
-        ["cc", "-shared", "-fPIC", "-o", str(library),
-         str(Path(__file__).with_name("backup_fsync.c")), "-ldl"], check=True,
+        [
+            "cc",
+            "-shared",
+            "-fPIC",
+            "-o",
+            str(library),
+            str(Path(__file__).with_name("backup_fsync.c")),
+            "-ldl",
+        ],
+        check=True,
     )
     code = """
 import sys
@@ -310,7 +338,12 @@ except KeyboardInterrupt:
 except PublishedNotDurable:
     print('published-not-durable')
 """
-    env = dict(os.environ, LD_PRELOAD=str(library), C9_SYNC_DIRECTORY=str(output), C9_SYNC_POINT=point)
+    env = dict(
+        os.environ,
+        LD_PRELOAD=str(library),
+        C9_SYNC_DIRECTORY=str(output),
+        C9_SYNC_POINT=point,
+    )
     if fail:
         env["C9_SYNC_FAIL"] = "1"
 
@@ -318,14 +351,26 @@ except PublishedNotDurable:
         deadline = time.monotonic() + 8
         while not predicate():
             assert child.poll() is None, child.communicate()
-            assert time.monotonic() < deadline, "timed out waiting for subprocess handshake"
+            assert (
+                time.monotonic() < deadline
+            ), "timed out waiting for subprocess handshake"
             time.sleep(0.01)
 
     with closing(rc3_hot_wal(source)):
         before = source_digests(source)
         child = subprocess.Popen(
-            [sys.executable, "-c", code, str(source), str(destination), str(acknowledged)],
-            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            [
+                sys.executable,
+                "-c",
+                code,
+                str(source),
+                str(destination),
+                str(acknowledged),
+            ],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
         )
         try:
             until(lambda: list(output.glob("sync-*")))
@@ -339,8 +384,10 @@ except PublishedNotDurable:
                 child.kill()
                 child.communicate(timeout=5)
         assert child.returncode == 0, stderr
-        expected = "cancelled" if point == "staging" else (
-            "published-not-durable" if fail else "completed 1"
+        expected = (
+            "cancelled"
+            if point == "staging"
+            else ("published-not-durable" if fail else "completed 1")
         )
         assert stdout.strip() == expected
         assert not list(output.glob(".beaver-*"))
@@ -352,4 +399,6 @@ except PublishedNotDurable:
             with pytest.raises(FileExistsError):
                 recover_real_lists(source, destination)
         with closing(sqlite3.connect(destination)) as copy:
-            assert copy.execute("SELECT item_value FROM __beaver_lists__").fetchall() == [("42",)]
+            assert copy.execute(
+                "SELECT item_value FROM __beaver_lists__"
+            ).fetchall() == [("42",)]

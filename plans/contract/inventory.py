@@ -1484,7 +1484,9 @@ def _shared_evidence(text: str) -> dict:
     if run_url not in fields["run_url"]:
         raise SystemExit("channel_coverage.txt run URL disagrees with the id")
     job_url = fields.get("job_url")
-    if job_url and not re.fullmatch(re.escape(fields["run_url"]) + r"/job/\d+", job_url):
+    if job_url and not re.fullmatch(
+        re.escape(fields["run_url"]) + r"/job/\d+", job_url
+    ):
         raise SystemExit("channel_coverage.txt job URL disagrees with the run")
     pin = re.search(r"^pin: (\d+)/(\d+) lines, (\d+)/(\d+) branches$", text, re.M)
     if not pin:

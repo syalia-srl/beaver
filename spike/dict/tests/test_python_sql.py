@@ -290,7 +290,9 @@ async def test_live_writer_read_only_and_sealed_application_tables(tmp_path):
     external.close()
     checkpoint = await writer.checkpoint("truncate")
     assert (checkpoint.busy, checkpoint.log_frames, checkpoint.checkpointed_frames) == (
-        False, 0, 0,
+        False,
+        0,
+        0,
     )
     await writer.close()
 
