@@ -112,7 +112,26 @@ def verify(result):
     for key in ("replaced", "replacedExact", "replacedReopened"):
         assert result[key]["hits"] == replacement_hits, result[key]
         assert result[key]["stats"]["exact"] is (key == "replacedExact"), result[key]
-    return 36
+    assert result["zeroErrors"] == ["INVALID_DATA", "INVALID_DATA"], result
+    assert len(result["scoreOrders"]) == 16, result
+    checked = 38
+    for case in result["scoreOrders"]:
+        query, search = case["query"], case["search"]
+        expected = ["tilted", "aligned"] if query < 1 else ["aligned", "tilted"]
+        assert [hit["id"] for hit in search["hits"]] == expected[: case["k"]], case
+        assert search["stats"]["exact"] is (case["exact"] or case["restricted"]), case
+        checked += 2
+        for found in search["hits"]:
+            if found["id"] == "aligned":
+                distance = 0
+                score = (1 - query * 2e-5 / (query * 2e-5 + 1e-10)) / 2
+            else:
+                distance = 0.29289323
+                score = (1 - query / (query * 2**0.5 + 1e-10)) / 2
+            assert abs(found["distance"] - distance) < 1e-6, case
+            assert abs(found["score"] - score) < 1e-6, case
+            checked += 2
+    return checked
 
 
 if __name__ == "__main__":

@@ -277,3 +277,74 @@ async fn singleton_replacement() {
     );
     check(&vectors, &singleton).await;
 }
+
+#[tokio::test]
+async fn cosine_ranks_by_compatible_score_before_truncating() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scores.db").to_string_lossy().into_owned();
+    let db = Database::open(path).await.unwrap();
+    let vectors = db
+        .vectors_with(
+            "scores",
+            VectorOptions {
+                exact_bytes: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for (id, values) in [("tilted", vec![1.0, 1.0]), ("aligned", vec![2e-5, 0.0])] {
+        vectors
+            .set_with(id, values, Some(r#"{"tag":"keep"}"#.into()))
+            .await
+            .unwrap();
+    }
+    vectors.create_index().await.unwrap();
+
+    for (query, expected) in [(1e-5, ["tilted", "aligned"]), (1.0, ["aligned", "tilted"])] {
+        for k in [1, 2] {
+            for exact in [false, true] {
+                for restricted in [false, true] {
+                    let mut options = if exact { Near::exact(k) } else { Near::k(k) };
+                    if restricted {
+                        options.candidate_ids = Some(vec!["tilted".into(), "aligned".into()]);
+                        options.filters = vec![Filter {
+                            path: "tag".into(),
+                            operator: Operator::Eq,
+                            value: serde_json::json!("keep"),
+                        }];
+                    }
+                    let search = vectors.near(vec![query, 0.0], options).await.unwrap();
+                    assert_eq!(search.stats.exact, exact || restricted);
+                    let ids: Vec<_> = search.hits.iter().map(|hit| hit.id.as_str()).collect();
+                    assert_eq!(ids, expected[..k]);
+                    for hit in search.hits {
+                        let (distance, expected_score) = if hit.id == "aligned" {
+                            (0.0, (1.0 - (query * 2e-5) / (query * 2e-5 + 1e-10)) / 2.0)
+                        } else {
+                            (0.29289323, 0.14645)
+                        };
+                        assert!((hit.distance - distance).abs() < 1e-6);
+                        assert!((hit.score - expected_score).abs() < 5e-6);
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(matches!(
+        vectors.set("zero", vec![0.0; 2]).await,
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        vectors.near(vec![0.0; 2], Near::exact(1)).await,
+        Err(Error::Invalid(_))
+    ));
+
+    for id in ["z-tie", "a-tie"] {
+        vectors.set(id, vec![1.0, 0.0]).await.unwrap();
+    }
+    for options in [Near::exact(1), Near::k(1)] {
+        let found = vectors.near(vec![1e-5, 0.0], options).await.unwrap();
+        assert_eq!(found.hits[0].id, "a-tie");
+    }
+}

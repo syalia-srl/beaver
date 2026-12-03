@@ -111,6 +111,38 @@ self.onmessage = async ({data: {path}}) => {
             }
             const afterRollback = await cosine.near([1, 0], restriction);
 
+            const scores = db.vectors("scores", {dim: 2, exactBytes: 1});
+            await scores.set("aligned", [2e-5, 0], {tag: "keep"});
+            await scores.set("tilted", [1, 1], {tag: "keep"});
+            await scores.createIndex();
+            const scoreOrders = [];
+            for (const query of [1e-5, 1]) {
+                for (const k of [1, 2]) {
+                    for (const exact of [true, false]) {
+                        for (const restricted of [true, false]) {
+                            const options = {k, exact};
+                            if (restricted) {
+                                options.candidateIds = ["tilted", "aligned"];
+                                options.filters = [{path: "tag", operator: "==", value: "keep"}];
+                            }
+                            const search = await scores.near([query, 0], options);
+                            scoreOrders.push({query, k, exact, restricted, search});
+                        }
+                    }
+                }
+            }
+            const zeroErrors = [];
+            for (const operation of [
+                () => scores.set("zero", [0, 0]),
+                () => scores.near([0, 0], {exact: true}),
+            ]) {
+                try {
+                    await operation();
+                } catch (error) {
+                    zeroErrors.push(error.code);
+                }
+            }
+
             const singleton = db.vectors("singleton", {dim: 2, exactBytes: 1});
             await singleton.set("a", [0, 1]);
             await singleton.createIndex();
@@ -156,6 +188,8 @@ self.onmessage = async ({data: {path}}) => {
                 empty: empty.hits,
                 pending,
                 afterRollback: afterRollback.hits,
+                scoreOrders,
+                zeroErrors,
                 replaced,
                 replacedExact,
                 cleared,

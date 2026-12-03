@@ -1010,19 +1010,14 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-fn score(metric: Metric, query: &[f32], values: &[f32], qnorm: f32) -> f32 {
+fn cosine_score(query: &[f32], values: &[f32], qnorm: f32) -> f32 {
+    ((1.0 - dot(query, values) / (qnorm * norm(values) + 1e-10)) / 2.0).max(0.0)
+}
+
+fn rank_value(metric: Metric, query: &[f32], values: &[f32], qnorm: f32) -> f32 {
     match metric {
-        Metric::Euclid => {
-            let mut sum = 0.0;
-            for (q, v) in query.iter().zip(values) {
-                let d = q - v;
-                sum += d * d;
-            }
-            sum.sqrt()
-        }
-        // The arena already holds unit vectors, so the cosine is the dot.
-        Metric::Cosine => 1.0 - dot(query, values) / qnorm,
-        Metric::InnerProduct => -dot(query, values),
+        Metric::Cosine => cosine_score(query, values, qnorm),
+        _ => exact_distance(metric, query, values),
     }
 }
 
@@ -1151,9 +1146,9 @@ fn search(
     for (index, id) in arena.ids.iter().enumerate() {
         check_cancel(flag)?;
         let values = &arena.values[index * config.dim..(index + 1) * config.dim];
-        best.push(score(config.metric, query, values, qnorm), id);
+        best.push(rank_value(config.metric, query, values, qnorm), id);
     }
-    let hits = hydrate_hits(c, name, config.metric, query, best.into_sorted())?;
+    let hits = hydrate_hits(c, name, config.metric, query, best.into_sorted(), true)?;
     Ok(Search {
         hits,
         stats: SearchStats {
@@ -1467,6 +1462,7 @@ fn graph_search(
     };
     // The answer comes from the float32 values, never from the int8 codes, in
     // one query for the whole candidate set.
+    let qnorm = norm(query);
     let mut scored: Vec<(f32, String)> = Vec::with_capacity(candidates.len());
     for chunk in candidates.chunks(400) {
         let placeholders = vec!["?"; chunk.len()].join(",");
@@ -1484,12 +1480,12 @@ fn graph_search(
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let vector = decode(&row.get::<_, Vec<u8>>(1)?)?;
-            scored.push((exact_distance(config.metric, query, &vector), id));
+            scored.push((rank_value(config.metric, query, &vector, qnorm), id));
         }
     }
     scored.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     let ranked = scored.into_iter().take(options.k);
-    let hits = hydrate_hits(c, name, config.metric, query, ranked)?;
+    let hits = hydrate_hits(c, name, config.metric, query, ranked, false)?;
     Ok(Search {
         hits,
         stats: SearchStats {
@@ -1615,6 +1611,7 @@ fn filtered_scan(
     let all = value_parameters(&owned, &parameters);
     let mut rows = statement.query(all.as_slice())?;
     let mut best: Vec<(f32, String)> = Vec::new();
+    let qnorm = norm(query);
     let mut visited = 0u32;
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
@@ -1630,11 +1627,11 @@ fn filtered_scan(
         push_bounded(
             &mut best,
             options.k,
-            exact_distance(config.metric, query, &vector),
+            rank_value(config.metric, query, &vector, qnorm),
             &id,
         );
     }
-    let hits = hydrate_hits(c, name, config.metric, query, best)?;
+    let hits = hydrate_hits(c, name, config.metric, query, best, false)?;
     Ok(Search {
         hits,
         stats: SearchStats {
@@ -1655,23 +1652,26 @@ fn hydrate_hits(
     metric: Metric,
     query: &[f32],
     ranked: impl IntoIterator<Item = (f32, String)>,
+    from_arena: bool,
 ) -> Result<Vec<Hit>> {
     let mut statement = c.prepare_cached(ROW)?;
     let qnorm = norm(query);
     ranked
         .into_iter()
-        .map(|(distance, id)| {
+        .map(|(rank, id)| {
             let (bytes, metadata) = statement.query_row(params![name, id], |row| {
                 Ok((row.get::<_, Vec<u8>>(0)?, row.get(1)?))
             })?;
             let vector = decode(&bytes)?;
-            let score = match metric {
-                Metric::Cosine => {
-                    (1.0 - dot(query, &vector) / (qnorm * norm(&vector) + 1e-10)) / 2.0
+            let (distance, score) = match metric {
+                // Keep the native distance calculation of each search tier.
+                Metric::Cosine if from_arena => {
+                    let unit = normalize(metric, &vector);
+                    (1.0 - dot(query, &unit) / qnorm, rank)
                 }
-                _ => distance,
-            }
-            .max(0.0);
+                Metric::Cosine => (exact_distance(metric, query, &vector), rank),
+                _ => (rank, rank.max(0.0)),
+            };
             Ok(Hit {
                 id,
                 distance,
@@ -2054,16 +2054,8 @@ fn load_rows(c: &Connection, name: &str, config: &Config) -> Result<Arena> {
                 config.dim * 4
             )));
         }
-        let mut vector = decode(&bytes)?;
-        if config.metric == Metric::Cosine {
-            let length = norm(&vector);
-            if length > 1e-10 {
-                for value in &mut vector {
-                    *value /= length;
-                }
-            }
-        }
-        values.extend_from_slice(&vector);
+        // Released cosine scores depend on the original magnitude.
+        values.extend(decode(&bytes)?);
         ids.push(id);
     }
     let bytes = values.len() * 4 + ids.iter().map(String::len).sum::<usize>();
