@@ -132,7 +132,15 @@ on LLVM's CovMap V3 function record and wasm-ld's counter symbol layout. The
 runtime stub only provides the linker symbol on WASM. Profile counts come from
 the worker's linear memory.
 
-The native backup pin measures `src/backup.rs` with its Rust unit and
-integration tests. It records **237/261 lines and 23/32 branches**. The
-Python C9 tests exercise the downloaded wheel separately from these
-instrumented Rust test executables.
+The instrumented Linux Rust tests measure backup and migration separately.
+`src/backup.rs` records **244/259 lines and 25/30 branch outcomes**.
+`src/migrate.rs` records **902/936 lines and 129/160 branch outcomes**.
+Both pins check exact hit counts and totals. The evidence records each source
+digest. The migration denominator grew with destination and SQLite sidecar
+validation, now shared with backup. Windows-specific code is compiled out of
+these Linux measurements.
+
+C9 runs the Windows publication tests on NTFS. They exercise case-insensitive
+sidecar reservation, no-clobber publication, and live WAL and hard-link
+behavior with Windows APIs. C9 also validates the downloaded Linux wheel in
+a fresh Python environment after the Linux and Windows Rust jobs pass.

@@ -23,11 +23,11 @@ python3 coverage/whole_core.py "$output/manifest.json" "$output/check" \
     --expect-lines 10170 --expect-branches 1540 || gate_status=1
 python3 coverage/migrate_core.py "$output/native-lane" \
     --llvm-cov "$llvm/llvm-cov" \
-    --expect-lines 845 --expect-branches 114 \
+    --expect-lines 902 --total-lines 936 --expect-branches 129 --total-branches 160 \
     --json "$output/migrate.json" || gate_status=1
 python3 coverage/migrate_core.py "$output/native-lane" --source backup \
     --llvm-cov "$llvm/llvm-cov" \
-    --expect-lines 237 --total-lines 261 --expect-branches 23 --total-branches 32 \
+    --expect-lines 244 --total-lines 259 --expect-branches 25 --total-branches 30 \
     --json "$output/backup.json" || gate_status=1
 python3 coverage/write_channel_coverage.py "$output" \
     --out "$output/channel_coverage.txt" \

@@ -1,17 +1,18 @@
 beaver shared core: native + Node WASM union gate
-head: cfd2328dc61240e8a371bd10aa246217611ee5e8
-run: 47031355501
+head: f95ea176d23d7d1acdebf3a2e1b131c2404540c0
+run: 47037405265
 job: coverage
-run_url: https://github.com/syalia-srl/beaver/actions/runs/47031355501
-measured_at: 2026-12-03T04:01:19Z
-final_head: cfd2328dc61240e8a371bd10aa246217611ee5e8
+run_url: https://github.com/syalia-srl/beaver/actions/runs/47037405265
+measured_at: 2026-12-03T04:50:04Z
 modules: 33
 pin: 10170/10170 lines, 1540/1540 branches
 native lane: 10134/10137 lines, 1537/1538 branches
-wasm-probe lane: 4848/9733 lines, 527/1466 branches
+wasm-probe lane: 4850/9733 lines, 528/1466 branches
 combined: 10170/10170 lines, 1540/1540 branches
-migration lane: 845/877 lines, 114/140 branches
-backup lane: 237/261 lines, 23/32 branches
+migration lane: 902/936 lines, 129/160 branches
+backup lane: 244/259 lines, 25/30 branches
+native-source-sha256: migrate.rs e8d6960975aee9765ef350d862aeaeeb6e9f45aeccab40b529d338fc84ae987e
+native-source-sha256: backup.rs 9858a5cabe06ef3fe2b77f8c0134814cac51f738dac0ce5c3c46d2d283ca571c
 blob.rs: combined 385/385 lines, 36/36 branches
 blob_schema.rs: combined 63/63 lines, 8/8 branches
 channel.rs: combined 304/304 lines, 30/30 branches

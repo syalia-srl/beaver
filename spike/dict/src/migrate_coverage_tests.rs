@@ -593,8 +593,7 @@ fn refuses_a_hot_wal_on_sealed_media() {
     let destination = tempfile::tempdir().unwrap();
     let target = destination.path().join("copy.db");
     let generic = migrate_database(&sealed_source, &target);
-    let explicit =
-        migrate_database_with(&sealed_source, &target, true, &MigrateCancellation::new());
+    let explicit = migrate_database_with(&sealed_source, &target, true, &MigrateCancellation::new());
     fs::set_permissions(sealed.path(), fs::Permissions::from_mode(0o755)).unwrap();
     drop(writer);
     let generic = generic.unwrap_err();
@@ -839,9 +838,11 @@ fn a_writer_opened_before_chmod_can_still_commit_visible_rows() {
     writer.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
     let shm = sidecar(&source, "-shm");
     {
-        let reader =
-            Connection::open_with_flags(&source, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .unwrap();
+        let reader = Connection::open_with_flags(
+            &source,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
         let _: i64 = reader
             .query_row("SELECT COUNT(*) FROM beaver_dicts", [], |row| row.get(0))
             .unwrap();
@@ -1286,8 +1287,8 @@ fn the_explicit_immutable_contract_refuses_a_hot_journal() {
         .unwrap();
     assert!(!status.success());
     let destination = directory.path().join("copy.db");
-    let error = migrate_database_with(&source, &destination, true, &MigrateCancellation::new())
-        .unwrap_err();
+    let error =
+        migrate_database_with(&source, &destination, true, &MigrateCancellation::new()).unwrap_err();
     assert!(matches!(error, Error::HotJournal(_)), "{error:?}");
     assert!(!destination.exists());
 }
