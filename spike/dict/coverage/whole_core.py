@@ -73,8 +73,8 @@ EXCLUDED = {
     "readonly_coverage_tests.rs",
 }
 
-# These modules compile only on native targets. Migration has its own pin
-# in migrate_core.py. Backup runs in the Rust and installed-wheel C9 suite.
+# These modules compile only on native targets. log_core.sh pins them
+# separately using the native lane objects and profile.
 NATIVE_ONLY_SOURCES = {"backup.rs", "migrate.rs"}
 
 

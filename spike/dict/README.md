@@ -431,3 +431,19 @@ database. Backup through that handle copies the upgraded view. Use path
 restore to preserve the original 2.5 table and payload layout. Enable sealed
 mode only when the source is guaranteed to remain writer-free. A journal or
 nonempty WAL precludes a sealed copy.
+
+Path-based native opens, restore, and migration planning/copy resolve symlinks
+and require a single link before opening an existing source with SQLite.
+Handle backup checks the SQLite pathname again before starting its snapshot.
+A source with multiple links raises `Error::AmbiguousSource` even when the
+named path has no sidecars. A different hard link could own the live WAL or
+rollback journal. Use the writer's authoritative pathname and remove extra
+links while the database is closed. Keep its database and sidecars together.
+
+The check uses Unix file metadata or the Windows link count. Other native
+platforms refuse existing sources when they cannot establish the count. It
+assumes a filesystem that reports accurate link counts and a stable namespace.
+It cannot detect alternate mount names, a removed alias that left sidecars
+behind, or path/link changes concurrent with an open or backup. Coordinate
+renames, linking and unlinking with all users of the database. Sealed mode
+still requires the caller to guarantee that the source stays writer-free.

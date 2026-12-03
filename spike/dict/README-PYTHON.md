@@ -228,6 +228,19 @@ copy to clean up. If publication has already started, the coroutine reports
 its result. Use `sealed=True` only for a writer-free source with no recovery
 journal or nonempty WAL. The default opens the source with SQLite read locks.
 
+Native opens, restore and migration resolve symlinks and raise
+`AmbiguousSourceError` when an existing source reports multiple hard links.
+Backup also checks the pathname of the open handle before copying. SQLite
+names sidecars by pathname, so a different hard link may hold committed WAL
+data. Use the writer's original pathname with its sidecars and remove extra
+hard links while the database is closed. The check assumes stable paths and
+accurate link counts. See the [native filesystem limits](README.md#durable-sqlite-maintenance-native).
+
+Cancelling a backup queued behind a lease or a blocking worker finishes
+without waiting for the queue to drain. After the worker starts, the caller
+awaits the native outcome. If directory sync fails after publication,
+`PublishedNotDurable` names the complete destination.
+
 For C9, open a validated copy with Beaver 2.5 using `read_only=True` and use
 only compatible rows. A 3.0 native sketch payload is incompatible with 2.5.
 Path restore preserves the original 2.5 sketch format in its original table.

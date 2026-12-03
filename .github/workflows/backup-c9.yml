@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/backup-c9.yml"
+      - ".github/workflows/c9-release-candidate.yml"
       - "spike/dict/Cargo.*"
       - "spike/dict/src/backup.rs"
       - "spike/dict/src/lib.rs"
@@ -23,11 +24,10 @@ env:
   CARGO_TERM_COLOR: never
   RUST_VERSION: "1.96.0"
   REFERENCE_PYTHON_VERSION: "3.12"
-  REFERENCE_BEAVER: "beaver-db[security]==2.5.0"
 
 jobs:
   backup:
-    name: C9 Rust, fresh wheel and 2.5 backup evidence
+    name: C9 Rust backup tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -54,20 +54,68 @@ jobs:
             cargo test --release --locked --test backup --test readonly --test migrate &&
             cargo test --release --locked --lib backup::tests
           } 2>&1 | tee "$RUNNER_TEMP/c9-rust.txt"
-      - name: Install and exercise the release wheel
-        run: |
-          set -o pipefail
-          uv build --wheel --out-dir "$RUNNER_TEMP/c9-dist" .
-          git rev-parse HEAD | tee "$RUNNER_TEMP/c9-wheel.txt"
-          sha256sum "$RUNNER_TEMP"/c9-dist/*.whl | tee -a "$RUNNER_TEMP/c9-wheel.txt"
-          uv venv --python "${{ env.REFERENCE_PYTHON_VERSION }}" "$RUNNER_TEMP/c9-env"
-          VIRTUAL_ENV="$RUNNER_TEMP/c9-env" uv pip install --no-cache pytest pytest-asyncio \
-            pytest-timeout "${{ env.REFERENCE_BEAVER }}" "$RUNNER_TEMP"/c9-dist/*.whl
-          "$RUNNER_TEMP/c9-env/bin/python" -m pytest -sv --timeout=90 tests/test_python_backup.py \
-            | tee -a "$RUNNER_TEMP/c9-wheel.txt"
-      - name: Upload C9 evidence
+      - name: Upload native test evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: backup-c9-${{ github.event.pull_request.head.sha || github.sha }}
-          path: ${{ runner.temp }}/c9-*.txt
+          name: backup-c9-rust-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/c9-rust.txt
+
+  windows:
+    name: C9 Windows source link count
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - working-directory: spike/dict
+        run: cargo test --locked --features rusqlite/bundled --test backup windows_refuses_a_multiply_linked_source_before_sqlite_opens_it
+
+  wheel:
+    name: Build candidate wheel
+    runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.wheel.outputs.artifact }}
+      sha256: ${{ steps.wheel.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.REFERENCE_PYTHON_VERSION }}
+      - uses: astral-sh/setup-uv@v5
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - name: Build and hash the candidate
+        id: wheel
+        run: |
+          set -euo pipefail
+          uv build --wheel --out-dir "$RUNNER_TEMP/c9-dist" spike/dict
+          cd "$RUNNER_TEMP/c9-dist"
+          wheels=(*.whl)
+          test "${#wheels[@]}" -eq 1
+          sha256sum "${wheels[0]}" > wheel.sha256
+          git -C "$GITHUB_WORKSPACE" rev-parse HEAD > source.sha
+          echo "artifact=c9-wheel-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(cut -d' ' -f1 wheel.sha256)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.wheel.outputs.artifact }}
+          path: ${{ runner.temp }}/c9-dist/
+          if-no-files-found: error
+
+  candidate:
+    name: Validate exact C9 wheel bytes
+    needs: [backup, windows, wheel]
+    uses: ./.github/workflows/c9-release-candidate.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      artifact: ${{ needs.wheel.outputs.artifact }}
+      sha256: ${{ needs.wheel.outputs.sha256 }}

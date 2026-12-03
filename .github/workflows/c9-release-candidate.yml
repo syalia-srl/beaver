@@ -1,0 +1,88 @@
+name: C9 release candidate validation
+
+on:
+  workflow_call:
+    inputs:
+      source:
+        description: Exact source commit used by the package build
+        required: true
+        type: string
+      artifact:
+        description: Immutable same-run build artifact with one wheel, wheel.sha256 and source.sha
+        required: true
+        type: string
+      sha256:
+        description: SHA-256 from the wheel build job
+        required: true
+        type: string
+    outputs:
+      artifact:
+        description: Build artifact containing the successfully tested wheel
+        value: ${{ jobs.validate.outputs.artifact }}
+      sha256:
+        description: SHA-256 of the successfully tested wheel
+        value: ${{ jobs.validate.outputs.sha256 }}
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      artifact: ${{ steps.validated.outputs.artifact }}
+      sha256: ${{ steps.validated.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/c9-candidate
+      - name: Verify the build identity and install the downloaded wheel
+        env:
+          EXPECTED_SHA256: ${{ inputs.sha256 }}
+          EXPECTED_SOURCE: ${{ inputs.source }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/c9-candidate"
+          wheels=(*.whl)
+          test "${#wheels[@]}" -eq 1
+          [[ "$EXPECTED_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          test "$(cat source.sha)" = "$EXPECTED_SOURCE"
+          test "$(cat wheel.sha256)" = "$(sha256sum "${wheels[0]}")"
+          printf '%s  %s\n' "$EXPECTED_SHA256" "${wheels[0]}" | sha256sum --check --strict
+          uv venv --python 3.12 "$RUNNER_TEMP/c9-env"
+          uv pip install --python "$RUNNER_TEMP/c9-env/bin/python" --no-cache \
+            pytest pytest-asyncio pytest-timeout "./${wheels[0]}"
+          uv venv --python 3.12 "$RUNNER_TEMP/c9-reference"
+          uv pip install --python "$RUNNER_TEMP/c9-reference/bin/python" --no-cache 'beaver-db[security]==2.5.0'
+      - name: Exercise mixed writers and fault paths
+        working-directory: spike/dict
+        env:
+          C9_REFERENCE_PYTHON: ${{ runner.temp }}/c9-reference/bin/python
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/c9-env/bin/python" -m pytest -sv --timeout=90 tests/test_python_backup.py \
+            | tee "$RUNNER_TEMP/c9-wheel.txt"
+      - name: Record the validated artifact
+        id: validated
+        env:
+          ARTIFACT: ${{ inputs.artifact }}
+          SHA256: ${{ inputs.sha256 }}
+        run: |
+          echo "artifact=$ARTIFACT" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: c9-wheel-tests-${{ inputs.artifact }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/c9-wheel.txt

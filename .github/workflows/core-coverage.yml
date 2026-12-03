@@ -912,7 +912,14 @@ jobs:
             echo "negative control 4 failed: a wrong migration line pin passed" >&2
             exit 1
           fi
-          echo "negative controls passed: shared pin, lane set, source digests and migration pin can fail"
+          # 5. The native backup pin must reject a wrong hit count too.
+          backup_lines=$(jq -r '.lines.covered' "$output/backup.json")
+          if python3 coverage/migrate_core.py "$output/native-lane" --source backup \
+              --llvm-cov "$llvm/llvm-cov" --expect-lines "$((backup_lines + 1))"; then
+            echo "negative control 5 failed: a wrong backup line pin passed" >&2
+            exit 1
+          fi
+          echo "negative controls passed: shared pin, lane set, source digests, migration and backup pins can fail"
       - name: Post measured counters
         if: always()
         run: |
@@ -937,6 +944,7 @@ jobs:
             ${{ runner.temp }}/gate.log
             ${{ runner.temp }}/coverage/manifest.json
             ${{ runner.temp }}/coverage/migrate.json
+            ${{ runner.temp }}/coverage/backup.json
             ${{ runner.temp }}/coverage/channel_coverage.txt
             ${{ runner.temp }}/coverage/check
             ${{ runner.temp }}/coverage/native-lane/*.lcov
