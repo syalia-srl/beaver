@@ -152,5 +152,6 @@ An earlier independent run on FastAPI 0.165.0 and Starlette 1.10.0 had
 the same routes, now recorded by `probe_routes.py`. The dependency ceiling and
 the route assertions are implementation backlog, not contract evidence. The
 two Python coverage lanes are below 100%: 2.5 covers 3,335 of 3,767 statements
-(88.53%, rounded to 89%) and 3.0 covers 1,896 of 2,009 (94.38%, rounded to 94%). Browser and whole-port coverage were not run. See sections 12 and
-15 of the page.
+(88.53%, rounded to 89%) and 3.0 covers 2,422 of 2,586 (93.66%, rounded to 94%).
+Browser integration probes ran in Chromium. Browser coverage and whole-port
+coverage remain unmeasured. See sections 12 and 15 of the page.
