@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 use crate::Error;
 use crate::migrate::*;
 use rusqlite::Connection;

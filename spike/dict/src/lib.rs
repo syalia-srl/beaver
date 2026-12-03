@@ -1314,7 +1314,7 @@ mod web;
 mod durability_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod list_coverage_tests;
-#[cfg(all(test, unix))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod migrate_coverage_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod readonly_coverage_tests;
