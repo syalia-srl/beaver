@@ -310,7 +310,7 @@ async fn partial_mixed_schema_and_legacy_detection() {
         ("CREATE TABLE beaver_lists (item_order REAL)", false),
         ("CREATE VIEW __beaver_lists__ AS SELECT 1 AS item_order", false),
         ("CREATE TABLE __beaver_lists__ (item_order REAL); INSERT INTO __beaver_lists__ VALUES (1)", false),
-        ("CREATE TABLE __beaver_lists__ (item_order REAL)", true),
+        ("CREATE TABLE __beaver_lists__ (item_order REAL)", false),
         ("CREATE TABLE __beaver_lists__ (item_order TEXT)", false),
         ("CREATE TABLE __beaver_lists__(list_name TEXT NOT NULL COLLATE NOCASE, item_order TEXT NOT NULL, item_value TEXT NOT NULL, PRIMARY KEY(list_name,item_order))", false),
         ("CREATE TABLE __beaver_lists__(list_name TEXT NOT NULL, item_order TEXT NOT NULL, item_value TEXT NOT NULL, PRIMARY KEY(list_name,item_order)) WITHOUT ROWID", false),

@@ -1,0 +1,15 @@
+{
+  "source": "fd151fa176aa5cac46b5bf62478cd7a996910831",
+  "run": "https://github.com/syalia-srl/beaver/actions/runs/47030912226/job/143995823401",
+  "beaver": "2.5.0",
+  "sqlite": "3.46.1",
+  "read_only_table_set_unchanged": true,
+  "writable_before_tables": 25,
+  "writable_after_tables": 28,
+  "writable_added_tables": [
+    "__beaver_lsh_config__",
+    "__beaver_lsh_index__",
+    "__beaver_manager_versions__"
+  ],
+  "motor_format_tests_passed": 6
+}
