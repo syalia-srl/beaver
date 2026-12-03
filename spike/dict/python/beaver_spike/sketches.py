@@ -160,12 +160,22 @@ class AsyncBeaverSketch(_EventsMixin):
             f"to add {type(item).__name__}"
         )
 
+    async def _add(self, write, items) -> None:
+        finished = asyncio.get_running_loop().create_future()
+        active = self._db._sketch_adds
+        active.add(finished)
+        try:
+            await write(items)
+        finally:
+            active.remove(finished)
+            finished.set_result(None)
+
     @_locked_mutation
     async def add(self, item) -> None:
-        await self._handle().add(self._encode(item))
+        await self._add(self._handle().add, self._encode(item))
 
     async def add_many(self, items: Iterable) -> None:
-        await self._handle().add_many([self._encode(item) for item in items])
+        await self._add(self._handle().add_many, [self._encode(item) for item in items])
 
     def batched(self) -> "AsyncSketchBatch":
         """Buffer adds and flush them in one call on exit."""

@@ -160,6 +160,7 @@ class AsyncBeaverDB:
         self._orphan_rollbacks = set()
         self._connection_view: AsyncBeaverConnection | None = None
         self._used_sketches = False
+        self._sketch_adds: set[asyncio.Future] = set()
 
     async def connect(self):
         async with self._lifecycle:
@@ -183,6 +184,8 @@ class AsyncBeaverDB:
             native, self._db = self._db, None
             if native is not None and self._used_sketches and not self._read_only:
                 try:
+                    if self._sketch_adds:
+                        await asyncio.wait(self._sketch_adds)
                     await native.flush_sketches()
                 except BaseException:
                     # A failed or cancelled flush leaves the open connection
