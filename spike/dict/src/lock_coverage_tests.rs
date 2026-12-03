@@ -925,7 +925,7 @@ async fn lease_ttl_starts_after_waiting_for_the_sqlite_writer() {
     };
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert!(!pending.is_finished());
-    let releasing_writer = now().unwrap();
+    let releasing_writer = super::now().unwrap();
     raw.execute_batch("COMMIT").unwrap();
     let acquired = pending.await.unwrap().unwrap();
     let (requested, granted_until): (f64, f64) = raw
@@ -942,7 +942,7 @@ async fn lease_ttl_starts_after_waiting_for_the_sqlite_writer() {
     if acquired {
         lock.release().await.unwrap();
     } else {
-        assert!(now().unwrap() >= granted_until);
+        assert!(super::now().unwrap() >= granted_until);
         assert!(!lock.acquired());
         assert_eq!(rows(&path), 0);
     }
