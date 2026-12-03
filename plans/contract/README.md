@@ -35,12 +35,12 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` includes the graph, lock, channel and events modules.
-The native plus Node WASM union pin is **10,170/10,170 lines and
-1,540/1,540 branches over 33 modules**, recorded in
-`evidence/channel_coverage.txt`. The same artifact records the separate native
-backup pin of **237/261 lines and 23/32 branches** and the migration pin of
-**845/877 lines and 114/140 branches**. The C9 artifact gate exercises the Python
-boundary on the exact downloaded wheel. The
+The integrated native plus Node WASM union pin is **10,175/10,175 lines and
+1,544/1,544 branches over 33 modules**, recorded with the source digests in
+`evidence/channel_coverage.txt`. Separate native SQL coverage is recorded in
+`evidence/sql_coverage.txt`. The installed-wheel SQL and manager lifecycle
+cases and explicit Chromium results are in `evidence/pytest30_sql_lifecycle.txt`
+and `evidence/sql_chromium.txt`. The
 earlier owner-policy measurement at `6a17a4a` recorded 8,312/1,292 in
 `evidence/lock_coverage.txt`; that file is historical and must not be quoted
 as the current pin. A WASM build can
@@ -54,8 +54,8 @@ records before export and the exact union total guards the rows.
 `cargo test --release --locked --lib` runs one library harness. `cargo test
 --release --locked --tests -- --test-threads=1` selects every target whose
 manifest sets `test = true`, and that includes the library target: its result
-line comes first and its 484 tests are part of the 672 total. The committed
-summary therefore reads `22 suites (1 library + 21 integration), 672 passed, 0
+line comes first and its 511 tests are part of the 699 total. The committed
+summary therefore reads `22 suites (1 library + 21 integration), 699 passed, 0
 failed, 26 ignored`; the 1 suite is the library harness, not an integration
 suite. `cargo_summary.py --self-test` proves the checker rejects a hand-edited
 final total, a second appended summary, a missing summary and a removed suite

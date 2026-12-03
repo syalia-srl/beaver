@@ -18,6 +18,9 @@ LIST_COVERAGE_DIR="$output/wasm-lane" bash coverage/wasm_core.sh
 python3 coverage/core_manifest.py "$output" \
     --native "$output/native-lane" --wasm "$output/wasm-lane" > "$output/manifest.json"
 gate_status=0
+python3 coverage/sql_core.py "$output/native-lane" \
+    --llvm-cov "$llvm/llvm-cov" \
+    --json "$output/sql.json" || gate_status=1
 python3 coverage/whole_core.py "$output/manifest.json" "$output/check" \
     --llvm-cov "$llvm/llvm-cov" --lanes native wasm-probe \
     --expect-lines 10170 --expect-branches 1540 || gate_status=1

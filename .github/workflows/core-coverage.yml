@@ -20,7 +20,7 @@ on:
       lanes:
         description: Which shared-core lane to run
         type: choice
-        options: [wheel, rust, reference, evidence, coverage, faults, migration, all]
+        options: [wheel, rust, reference, browser, evidence, coverage, faults, migration, all]
         default: wheel
       benchmark:
         description: Run the 256 KiB cold-path parent/head benchmark
@@ -80,15 +80,15 @@ jobs:
           out="$RUNNER_TEMP/cargo_lib.txt"
           timeout --kill-after=30s 900 cargo test --release --locked --lib 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" \
-            --expect-suites 1 --expect-passed 495 --expect-ignored 1
+            --expect-suites 1 --expect-passed 511 --expect-ignored 1
       - name: Integration suites
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/cargo_tests.txt"
           timeout --kill-after=30s 1200 cargo test --release --locked --tests -- --test-threads=1 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" --tests \
-            --expect-suites 23 --expect-passed 690 --expect-ignored 26 \
-            --library-suites 1 --library-passed 496 --library-ignored 1
+            --expect-suites 22 --expect-passed 699 --expect-ignored 26 \
+            --library-suites 1 --library-passed 511 --library-ignored 1
       - name: Record the Rust lane identity
         run: |
           {
@@ -192,6 +192,15 @@ jobs:
             tests/test_auto_events.py tests/test_auto_events_typed.py \
             tests/test_auto_events_differential.py \
             | tee "$RUNNER_TEMP/pytest30.txt"
+      - name: SQL and manager lifecycle integration evidence
+        env:
+          REFERENCE_PYTHON: ${{ runner.temp }}/wheel/bin/python
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/wheel/bin/python" -m pytest -v \
+            tests/test_python_sql.py tests/test_python_lifecycle.py \
+            tests/test_python_lifecycle_differential.py \
+            | tee "$RUNNER_TEMP/pytest30_sql_lifecycle.txt"
       - name: Full wheel suite
         env:
           REFERENCE_PYTHON: ${{ runner.temp }}/wheel/bin/python
@@ -245,6 +254,7 @@ jobs:
             ${{ runner.temp }}/pytest30.txt
             ${{ runner.temp }}/pytest30_full.txt
             ${{ runner.temp }}/motor-format.txt
+            ${{ runner.temp }}/pytest30_sql_lifecycle.txt
             ${{ runner.temp }}/pytest30_auto_events.txt
       - name: Upload the tested wheel
         if: always()
@@ -474,6 +484,48 @@ jobs:
           if-no-files-found: warn
           path: ${{ runner.temp }}/cargo_reference.txt
 
+  browser:
+    name: Chromium OPFS SQL contract
+    if: github.event_name == 'workflow_dispatch' && (inputs.lanes == 'browser' || inputs.lanes == 'all')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: spike/dict
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.REFERENCE_PYTHON_VERSION }}
+      - name: Install Chromium and the WASM toolchain
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang lld
+          cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Build and verify the browser package
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo build --release --locked --target wasm32-unknown-unknown --lib
+          wasm-bindgen --target web --out-name beaver_dict --out-dir web/pkg \
+            target/wasm32-unknown-unknown/release/beaver_dict.wasm
+          python tests/sql_browser.py
+      - name: Reproduce silent truncation on the reviewed revision
+        run: |
+          baseline=5859c9de5d5551f6235246d415032651f2bee753
+          git fetch origin "$baseline"
+          git restore --source="$baseline" -- src web/beaver.js
+          cargo build --release --locked --target wasm32-unknown-unknown --lib
+          wasm-bindgen --target web --out-name beaver_dict --out-dir web/pkg \
+            target/wasm32-unknown-unknown/release/beaver_dict.wasm
+          EXPECT_OLD_DRAIN_FAILURE=1 python tests/sql_browser.py
+
   evidence:
     name: Full contract evidence script
     needs: wheel
@@ -554,6 +606,7 @@ jobs:
           test -n "$wheel"
           export CHROMIUM="$chrome" PY30_WHEEL="$wheel"
           set -o pipefail
+          "$PY25" spike/dict/tests/sql_browser.py
           bash plans/contract/run_evidence.sh 2>&1 | tee "$RUNNER_TEMP/run_evidence.log"
           tail -1 "$RUNNER_TEMP/run_evidence.log"
       - name: Upload the regenerated evidence
@@ -951,6 +1004,7 @@ jobs:
             ${{ runner.temp }}/coverage/manifest.json
             ${{ runner.temp }}/coverage/migrate.json
             ${{ runner.temp }}/coverage/backup.json
+            ${{ runner.temp }}/coverage/sql.json
             ${{ runner.temp }}/coverage/channel_coverage.txt
             ${{ runner.temp }}/coverage/check
             ${{ runner.temp }}/coverage/native-lane/*.lcov

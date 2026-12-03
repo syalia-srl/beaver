@@ -26,7 +26,7 @@ web-time = "1"
 thiserror = "2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-rusqlite = { version = "0.43", features = ["backup"] }
+rusqlite = { version = "0.43", features = ["backup", "hooks"] }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 pyo3 = { version = "0.27", features = ["extension-module"], optional = true }
@@ -36,7 +36,7 @@ pyo3-async-runtimes = { version = "0.27", features = ["tokio-runtime"], optional
 windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_Storage_FileSystem"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled", "hooks"] }
 futures-timer = { version = "3", features = ["wasm-bindgen"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"

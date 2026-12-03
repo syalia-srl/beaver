@@ -69,13 +69,14 @@ EXCLUDED = {
     "vector_graph_tests.rs",
     "sketch_coverage_tests.rs",
     "migrate_coverage_tests.rs",
+    "sql_coverage_tests.rs",
     "durability_tests.rs",
     "readonly_coverage_tests.rs",
 }
 
-# These modules compile only on native targets. log_core.sh pins them
-# separately using the native lane objects and profile.
-NATIVE_ONLY_SOURCES = {"backup.rs", "migrate.rs"}
+# Migration is native-only. SQL is shared, but its Rust tests and coverage
+# report are in the native lane. The browser has its own integration test.
+NATIVE_MEASURED_SOURCES = {"backup.rs", "migrate.rs", "sql.rs", "sql/spool.rs"}
 
 
 def production_sources(root, names=None):
@@ -85,7 +86,7 @@ def production_sources(root, names=None):
         name = path.relative_to(root / "src").as_posix()
         if name in EXCLUDED or name.startswith(("python/", "web/")):
             continue
-        if name in NATIVE_ONLY_SOURCES:
+        if name in NATIVE_MEASURED_SOURCES:
             continue
         if name not in ALL_SOURCES:
             raise ValueError(f"unclassified shared source: {name}")
