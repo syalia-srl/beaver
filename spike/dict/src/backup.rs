@@ -330,7 +330,15 @@ mod tests {
         assert_eq!(dir.path().read_dir().unwrap().count(), 0);
 
         let staged = stage_copy();
-        let competing = stage_copy();
+        let other = Connection::open_in_memory().unwrap();
+        other
+            .execute_batch("CREATE TABLE data AS SELECT zeroblob(16) AS bytes")
+            .unwrap();
+        #[cfg(windows)]
+        let competing_path = dir.path().join("COPY.DB");
+        #[cfg(not(windows))]
+        let competing_path = destination.clone();
+        let competing = stage(&other, None, &competing_path, &|| Ok(())).unwrap();
         staged.publish(|| Ok(())).unwrap();
         let bytes = std::fs::read(&destination).unwrap();
         assert!(matches!(
