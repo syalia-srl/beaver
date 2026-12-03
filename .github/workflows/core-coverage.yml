@@ -80,15 +80,15 @@ jobs:
           out="$RUNNER_TEMP/cargo_lib.txt"
           timeout --kill-after=30s 900 cargo test --release --locked --lib 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" \
-            --expect-suites 1 --expect-passed 483 --expect-ignored 1
+            --expect-suites 1 --expect-passed 485 --expect-ignored 1
       - name: Integration suites
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/cargo_tests.txt"
           timeout --kill-after=30s 1200 cargo test --release --locked --tests -- --test-threads=1 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" --tests \
-            --expect-suites 22 --expect-passed 671 --expect-ignored 26 \
-            --library-suites 1 --library-passed 483 --library-ignored 1
+            --expect-suites 22 --expect-passed 673 --expect-ignored 26 \
+            --library-suites 1 --library-passed 485 --library-ignored 1
       - name: Record the Rust lane identity
         run: |
           {
@@ -591,6 +591,41 @@ jobs:
         with:
           name: beaver-spike-wheel-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/dist
+      - name: Compare native channel and event endpoints with current-main baseline
+        if: contains(toJSON(github.event.pull_request.labels), 'clock-order-benchmark')
+        env:
+          BASELINE: e1ef1703a0f3c79c9f5a22a3de2bb2f744efa674
+        run: |
+          set -euo pipefail
+          git fetch origin "$BASELINE"
+          git worktree add --detach "$RUNNER_TEMP/clock-baseline" "$BASELINE"
+          cargo build --release --locked --example channel_bench --example events_bench
+          cargo build --release --locked --example channel_bench --example events_bench \
+            --manifest-path "$RUNNER_TEMP/clock-baseline/spike/dict/Cargo.toml"
+          mkdir "$RUNNER_TEMP/clock-benchmark"
+          for round in 1 2 3; do
+            sides=(baseline head)
+            if [[ "$round" = 2 ]]; then sides=(head baseline); fi
+            for side in "${sides[@]}"; do
+              source_path="$GITHUB_WORKSPACE"
+              if [[ "$side" = baseline ]]; then source_path="$RUNNER_TEMP/clock-baseline"; fi
+              sha=$(git -C "$source_path" rev-parse HEAD)
+              for endpoint in channel events; do
+                key="$side-$endpoint-$round"
+                timeout 120 "$source_path/spike/dict/target/release/examples/${endpoint}_bench" \
+                  "$RUNNER_TEMP/clock-benchmark/$key.db" \
+                  | jq -c --arg side "$side" --arg sha "$sha" --arg endpoint "$endpoint" \
+                      --argjson round "$round" '. + {runtime:"native Rust", side:$side, sha:$sha, endpoint:$endpoint, round:$round}' \
+                  >> "$RUNNER_TEMP/clock-benchmark/comparison.jsonl"
+              done
+            done
+          done
+      - name: Upload native clock-order comparison
+        if: always() && contains(toJSON(github.event.pull_request.labels), 'clock-order-benchmark')
+        uses: actions/upload-artifact@v4
+        with:
+          name: clock-order-native-comparison
+          path: ${{ runner.temp }}/clock-benchmark/comparison.jsonl
       - name: Native release benchmark
         run: |
           cargo run --release --locked --example events_bench -- \

@@ -13,22 +13,11 @@
 //! before a subscriber registered were not replayed; the engine had already
 //! read them (measured on 2.5.0, see the issue).
 //!
-//! 3.0 keeps the same observable contract without a background task. Each
-//! subscription records the instant it was created; `next` reads the rows
-//! after the hub's high-water mark, dispatches them to every subscription that
-//! was created at or before that row, and then pops its own copy. A message
-//! published while nobody is waiting is therefore never lost for a subscriber
-//! that registered first: the next poll of any subscriber fans it out to all of
-//! them.
-//!
-//! The registration boundary is a wall-clock timestamp, so it is deterministic
-//! only within one clock domain. Two observed backward-step outcomes are part
-//! of the contract as it stands: a row committed after registration but
-//! stamped behind the subscription's `since` is filtered and missed; a row
-//! committed before registration but stamped ahead of `since` is replayed.
-//! External writers are judged by their row timestamps in the same way, so
-//! their clocks count too. The writer lock fixes the concurrent-commit race,
-//! not clock skew. History, count and clear always see the committed rows.
+//! Each subscription takes a committed sequence boundary from SQLite. The
+//! hub reads and dispatches retained rows in insertion order, independent of
+//! wall-clock timestamps. The sequence tracks compatible inserts by other
+//! processes, including 2.5, as well as native publishes and event appends.
+//! Clear and delete remove rows that have not yet been buffered by the hub.
 //!
 //! The queue is unbounded, as the 2.5 `asyncio.Queue` was: a slow consumer
 //! accumulates memory and never blocks a publisher. There is no backpressure
@@ -100,9 +89,12 @@ const HISTORY: &str = "SELECT timestamp, channel_name, message_payload
                        WHERE channel_name=? ORDER BY timestamp DESC LIMIT ?";
 const COUNT: &str = "SELECT COUNT(*) FROM __beaver_pubsub_log__ WHERE channel_name=?";
 const CLEAR: &str = "DELETE FROM __beaver_pubsub_log__ WHERE channel_name=?";
-const NEW_ROWS: &str = "SELECT timestamp, channel_name, message_payload
-                        FROM __beaver_pubsub_log__
-                        WHERE timestamp > ? ORDER BY timestamp ASC";
+const NEW_ROWS: &str =
+    "SELECT publication.seq, log.timestamp, log.channel_name, log.message_payload
+                       FROM __beaver_pubsub_order__ AS publication
+                       CROSS JOIN __beaver_pubsub_log__ AS log
+                       WHERE publication.seq > ? AND log.timestamp = publication.timestamp
+                       ORDER BY publication.seq";
 
 impl Channel {
     fn new(owner: Owner, database: Database, name: &str) -> Result<Self> {
@@ -131,14 +123,17 @@ impl Channel {
 
     /// Append already-validated JSON text and return its timestamp.
     ///
-    /// The timestamp is read inside the write operation, after the writer lock
-    /// is held. Reading it before `BEGIN IMMEDIATE` let a third connection
-    /// commit a later row first: a listener advanced its cursor past that row,
-    /// then the first publisher committed an earlier timestamp and the cursor
-    /// skipped it. The write lock also turns a timestamp collision into a
-    /// single-writer retry; the released key stays a wall-clock float, so the
-    /// lock does not order rows across a backward clock step.
+    /// The timestamp remains the released on-disk key and history sort key.
+    /// The SQLite insert trigger assigns the independent delivery sequence.
     pub async fn publish_raw(&self, raw: &str) -> Result<f64> {
+        self.publish_raw_with_clock(raw, now).await
+    }
+
+    async fn publish_raw_with_clock(
+        &self,
+        raw: &str,
+        clock: impl FnOnce() -> Result<f64> + Send + 'static,
+    ) -> Result<f64> {
         let raw = raw.to_owned();
         let name = self.name.clone();
         let topic = events::topic(&self.database, "channel", &self.name);
@@ -153,7 +148,7 @@ impl Channel {
         let stamp = self
             .owner
             .operate(true, move |c, _| {
-                let timestamp = now()?;
+                let timestamp = clock()?;
                 let stamp = insert(c, timestamp, &name, &raw)?;
                 events::write(c, notice.as_ref())?;
                 Ok(stamp)
@@ -202,26 +197,41 @@ impl Channel {
             .await
     }
 
-    /// Register a live subscription. Messages published after this call are
-    /// delivered while the wall clock behaves; older history is not replayed.
-    /// The boundary is a wall-clock timestamp, so a backward step can miss a
-    /// row committed after registration but stamped behind this instant, and
-    /// can replay a row committed before registration but stamped ahead of it.
-    /// External writers are judged by their timestamps too; within one clock
-    /// domain the post-registration boundary is deterministic.
+    /// Register at a committed SQLite snapshot. Retained inserts after that
+    /// boundary are delivered once, in publication order.
     ///
     /// A channel handle created from a transaction refuses to listen while
     /// that transaction is open: the pump needs the connection, and a wait
     /// inside the writer would hold it forever. History, count, clear and
     /// publish work inside a transaction.
     pub async fn listen(&self) -> Result<Subscription> {
+        self.listen_with_clock(now).await
+    }
+
+    async fn listen_with_clock(
+        &self,
+        clock: impl FnOnce() -> Result<f64> + Send,
+    ) -> Result<Subscription> {
         if self.owner.in_transaction().await? {
             return Err(Error::Invalid(
                 "cannot listen for channel messages inside an open transaction".into(),
             ));
         }
-        let since = now()?;
-        let id = self.database.channels().register(&self.name, since);
+        let hub = self.database.channels();
+        // Keep the snapshot and registration atomic with respect to the hub
+        // pump. Other processes may commit after the snapshot; the pump must
+        // see those rows after the subscriber has joined.
+        let _gate = hub.pump.lock().await;
+        let boundary = Owner::Database(self.database.clone())
+            .operate(false, |c, _| {
+                Ok(
+                    c.prepare_cached("SELECT coalesce(max(seq), 0) FROM __beaver_pubsub_order__")?
+                        .query_row([], |row| row.get(0))?,
+                )
+            })
+            .await?;
+        let since = clock()?;
+        let id = hub.register(&self.name, boundary);
         Ok(Subscription {
             hub: self.database.channels_arc(),
             database: self.database.clone(),
@@ -243,7 +253,7 @@ fn insert(c: &Connection, timestamp: f64, name: &str, raw: &str) -> Result<f64> 
                 if is_timestamp_collision(code.extended_code) && attempt < COLLISION_RETRIES =>
             {
                 attempt += 1;
-                stamp = f64::from_bits(stamp.to_bits().wrapping_add(1));
+                stamp = stamp.next_up();
             }
             Err(error) => return Err(error.into()),
         }
@@ -292,10 +302,14 @@ fn history(c: &Connection, name: &str, limit: i64) -> Result<Vec<ChannelMessage>
 }
 
 fn now() -> Result<f64> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| Error::Invalid(error.to_string()))
-        .map(|elapsed| elapsed.as_secs_f64())
+    Ok(wall_timestamp(SystemTime::now()))
+}
+
+fn wall_timestamp(time: SystemTime) -> f64 {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => elapsed.as_secs_f64(),
+        Err(error) => -error.duration().as_secs_f64(),
+    }
 }
 
 /// One live subscription. Dropping it, or calling `close`, unregisters it.
@@ -313,8 +327,7 @@ impl Subscription {
         &self.channel
     }
 
-    /// The instant this subscription registered. Rows stamped before it are
-    /// not delivered to this subscription.
+    /// The wall-clock instant this subscription registered, for display.
     pub fn since(&self) -> f64 {
         self.since
     }
@@ -408,13 +421,13 @@ impl Buffered {
 struct SubscriptionState {
     id: u64,
     channel: String,
-    since: f64,
+    boundary: i64,
     queue: VecDeque<Buffered>,
 }
 
 #[derive(Default)]
 struct HubState {
-    mark: f64,
+    mark: i64,
     next_id: u64,
     subscriptions: Vec<SubscriptionState>,
     /// Event-bus channels whose bus has been opened in this process. This is
@@ -449,21 +462,21 @@ impl Hub {
         }
     }
 
-    fn register(&self, channel: &str, since: f64) -> u64 {
+    fn register(&self, channel: &str, boundary: i64) -> u64 {
         let mut state = lock(&self.state);
         if state.subscriptions.is_empty() {
             // A live hub with no subscribers has no one that needs the rows
             // written while it was idle. Start the next subscriber at its own
-            // registration instant instead of scanning that whole backlog and
+            // registration boundary instead of scanning that whole backlog and
             // dropping it row by row in the dispatch filter.
-            state.mark = since;
+            state.mark = boundary;
         }
         let id = state.next_id;
         state.next_id += 1;
         state.subscriptions.push(SubscriptionState {
             id,
             channel: channel.into(),
-            since,
+            boundary,
             queue: VecDeque::new(),
         });
         id
@@ -502,9 +515,9 @@ impl Hub {
         lock(&self.state).subscriptions.len()
     }
 
-    /// The high-water timestamp. Used by the first-subscriber tests.
+    /// The high-water sequence. Used by the first-subscriber tests.
     #[cfg(test)]
-    pub(crate) fn mark(&self) -> f64 {
+    pub(crate) fn mark(&self) -> i64 {
         lock(&self.state).mark
     }
 
@@ -554,9 +567,10 @@ impl Hub {
                 let mut statement = c.prepare_cached(NEW_ROWS)?;
                 let rows = statement.query_map([mark], |row| {
                     Ok((
-                        row.get::<_, f64>(0)?,
-                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, f64>(1)?,
                         row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
                     ))
                 })?;
                 let mut rows_out = Vec::new();
@@ -573,12 +587,12 @@ impl Hub {
         // The mark never rewinds: a registration that reset it while this
         // read was in flight must not be undone by an older snapshot.
         state.mark = state.mark.max(rows[rows.len() - 1].0);
-        for (timestamp, channel, raw) in rows {
+        for (sequence, timestamp, channel, raw) in rows {
             for subscription in &mut state.subscriptions {
                 if subscription.channel != channel {
                     continue;
                 }
-                if timestamp < subscription.since {
+                if sequence <= subscription.boundary {
                     continue;
                 }
                 subscription.queue.push_back(Buffered {

@@ -352,8 +352,10 @@ purpose**: it carries the automatic mutation payloads (`{"key": key}`,
 Validating them against `_model` killed a typed manager's listener on 2.5; a
 typed payload belongs on `db.events(name, model=User)` instead.
 Delivery is committed-only and local-only; an event published before `attach`
-is history, not delivery. The wall-clock registration boundary carries the
-channel's clock-rollback limits (#83).
+is available in history. Live events use the channel's committed publication
+sequence, including explicit emits and automatic mutation events. Envelope
+and history timestamps stay wall-clock metadata. See the channel section in
+[the Python guide](README-PYTHON.md) for SQLite interchange and delete rules.
 
 Automatic mutation events (`@emits` in 2.5) now live in the shared manager
 paths. A `manager.set(...)` appends its `set` envelope in the same transaction

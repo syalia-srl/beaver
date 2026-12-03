@@ -255,8 +255,8 @@ async fn names_and_registration_metadata_are_visible() {
 fn the_registry_reports_missing_ids_without_panicking() {
     let hub = Hub::new();
     assert_eq!(hub.subscribers(), 0);
-    let first = hub.register("a", 1.0);
-    let second = hub.register("b", 2.0);
+    let first = hub.register("a", 1);
+    let second = hub.register("b", 2);
     assert_ne!(first, second);
     assert_eq!(hub.subscribers(), 2);
     assert!(hub.pop(first).is_none());
@@ -301,16 +301,16 @@ fn insert_reports_a_non_constraint_write_error() {
 #[test]
 fn an_idle_hub_resets_its_mark_for_the_next_first_subscriber() {
     let hub = Hub::new();
-    let first = hub.register("a", 10.0);
-    assert_eq!(hub.mark(), 10.0);
+    let first = hub.register("a", 10);
+    assert_eq!(hub.mark(), 10);
     hub.unregister(first);
     // Empty again: the next subscriber starts at its own instant so an idle
     // backlog is not read and filtered row by row.
-    let second = hub.register("b", 20.0);
-    assert_eq!(hub.mark(), 20.0);
+    let second = hub.register("b", 20);
+    assert_eq!(hub.mark(), 20);
     // A second live subscriber does not move the mark backwards or forwards.
-    let third = hub.register("c", 30.0);
-    assert_eq!(hub.mark(), 20.0);
+    let third = hub.register("c", 30);
+    assert_eq!(hub.mark(), 20);
     assert_eq!(hub.subscribers(), 2);
     hub.unregister(second);
     hub.unregister(third);
@@ -331,4 +331,48 @@ async fn a_wake_that_lands_before_the_sleep_is_not_lost() {
     tokio::time::timeout(std::time::Duration::from_millis(20), hub.idle(observed))
         .await
         .expect("the recorded wake was lost before the wait");
+}
+
+#[tokio::test]
+async fn clock_jumps_and_reused_timestamps_do_not_move_live_boundaries() {
+    let database = Database::open(":memory:".into()).await.unwrap();
+    let channel = database.channel("clock").unwrap();
+    let publish = |raw, stamp| channel.publish_raw_with_clock(raw, move || Ok(stamp));
+
+    publish("0", 10_000.0).await.unwrap();
+    let first = channel.listen_with_clock(|| Ok(500.0)).await.unwrap();
+    assert_eq!(first.since(), 500.0);
+    publish("1", 100.0).await.unwrap();
+    publish("2", 20_000.0).await.unwrap();
+    let second = channel.listen_with_clock(|| Ok(70.0)).await.unwrap();
+    publish("3", -5.0).await.unwrap();
+
+    let received = first.next().await.unwrap();
+    assert_eq!(
+        (received.payload.as_str(), received.timestamp),
+        ("1", 100.0)
+    );
+    // Both queues have been pumped. Deleting durable history preserves
+    // buffered messages, and reusing a timestamp creates a new sequence.
+    channel.clear().await.unwrap();
+    publish("4", -5.0).await.unwrap();
+    for (subscription, payloads) in [(&first, &["2", "3", "4"][..]), (&second, &["3", "4"][..])] {
+        for payload in payloads {
+            assert_eq!(subscription.next().await.unwrap().payload, *payload);
+        }
+    }
+
+    publish("5", 41.0).await.unwrap();
+    channel.clear().await.unwrap();
+    publish("6", 41.0).await.unwrap();
+    for subscription in [&first, &second] {
+        assert_eq!(subscription.next().await.unwrap().payload, "6");
+        database.channels().pump(&database).await.unwrap();
+        assert!(database.channels().pop(subscription.id).is_none());
+    }
+}
+
+#[test]
+fn wall_clock_before_the_epoch_is_valid_metadata() {
+    assert_eq!(wall_timestamp(UNIX_EPOCH - Duration::from_secs(2)), -2.0);
 }

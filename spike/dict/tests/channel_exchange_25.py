@@ -21,8 +21,11 @@ import sqlite3
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
-from beaver import AsyncBeaverDB
+from beaver import AsyncBeaverDB, channels
+
+assert __import__("beaver").__version__ == "2.5.0"
 
 
 async def write(db):
@@ -114,6 +117,7 @@ async def publish(db, ready, go):
         if time.time() > deadline:
             raise AssertionError("the ready file never appeared")
         await asyncio.sleep(0.01)
+    channels.time = SimpleNamespace(time=lambda: 4_000_000_001.0)
     await db.channel("live").publish({"from": "2.5"})
     Path(go).write_text("published")
     print(json.dumps({"published": True}))
@@ -130,6 +134,9 @@ async def main():
             await verify(db)
         elif mode == "schema":
             await schema(path)
+        elif mode == "future-before":
+            channels.time = SimpleNamespace(time=lambda: 4_000_000_000.0)
+            await db.channel("live").publish({"from": "2.5 before registration"})
         elif mode == "live":
             await live(db, sys.argv[3], sys.argv[4])
         elif mode == "publish":

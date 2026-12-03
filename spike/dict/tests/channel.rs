@@ -483,6 +483,7 @@ async fn installed_25_live_delivery_both_directions() {
     let ready = directory.path().join("ready");
     let go = directory.path().join("go");
 
+    reference(&python, &path, "future-before");
     {
         let db = open(&path).await;
         let channel = db.channel("live").unwrap();
@@ -492,6 +493,12 @@ async fn installed_25_live_delivery_both_directions() {
         assert_eq!(next(&subscription).await, json!({"from": "2.5"}));
         let status = child.wait().unwrap();
         assert!(status.success());
+        channel
+            .publish(&json!("after a future stamp"))
+            .await
+            .unwrap();
+        assert_eq!(next(&subscription).await, json!("after a future stamp"));
+        channel.clear().await.unwrap();
     }
     std::fs::remove_file(&ready).unwrap();
     std::fs::remove_file(&go).unwrap();
