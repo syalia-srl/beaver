@@ -1485,13 +1485,8 @@ fn graph_search(
         }
     }
     scored.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    let hits = hydrate_hits(
-        c,
-        name,
-        config.metric,
-        query,
-        scored.into_iter().take(options.k),
-    )?;
+    let ranked = scored.into_iter().take(options.k);
+    let hits = hydrate_hits(c, name, config.metric, query, ranked)?;
     Ok(Search {
         hits,
         stats: SearchStats {
@@ -2117,9 +2112,6 @@ impl<'a> TopK<'a> {
     }
 
     fn push(&mut self, distance: f32, id: &'a str) {
-        if self.k == 0 {
-            return;
-        }
         if self.inner.len() < self.k {
             self.inner.push(Candidate { distance, id });
             return;
