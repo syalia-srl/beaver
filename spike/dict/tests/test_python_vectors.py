@@ -195,7 +195,9 @@ async def test_calibration_matches_public_id_overlap(tmp_path, tiny_count):
             await vectors.set(item_id, values)
         await vectors.create_index()
         curve = await vectors.calibrate(k=1, samples=4)
-        expected = [min(rows.items(), key=lambda item: rank(q, item))[0] for q in queries]
+        expected = [
+            min(rows.items(), key=lambda item: rank(q, item))[0] for q in queries
+        ]
         for q, item_id in zip(queries, expected):
             hits, _ = await vectors.near(q, k=1, exact=True)
             assert [hit.id for hit in hits] == [item_id] == ["z"]
@@ -203,7 +205,19 @@ async def test_calibration_matches_public_id_overlap(tmp_path, tiny_count):
         # Choose each width in turn through public near(), independently of
         # the measured recall that we are checking.
         assert [p["ef"] for p in curve] == [
-            16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024
+            16,
+            24,
+            32,
+            48,
+            64,
+            96,
+            128,
+            192,
+            256,
+            384,
+            512,
+            768,
+            1024,
         ]
         for point in curve:
             with sqlite3.connect(path) as sql:

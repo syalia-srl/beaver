@@ -158,7 +158,9 @@ def verify(result):
             assert points[width]["recall"] == overlap / len(samples)
             checked += 3
         print("calibration", [(p["ef"], p["recall"]) for p in points.values()])
-        print(f"target .95: {item_id}, ef={ef}, estimate={recall}, saturated={saturated}")
+        print(
+            f"target .95: {item_id}, ef={ef}, estimate={recall}, saturated={saturated}"
+        )
         checked += 2
     return checked
 

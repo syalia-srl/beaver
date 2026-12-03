@@ -1,7 +1,7 @@
 //! Slice tests for vector collections: the value table, the dimension and
 //! metric rules, and the exact tier over the float32 arena.
 
-use crate::vectors::MAX_DIMENSION;
+use crate::vectors::{CALIBRATION_PREFIX, MAX_DIMENSION};
 use crate::{Database, Error, Metric, Near, VectorOptions};
 use rusqlite::Connection;
 
