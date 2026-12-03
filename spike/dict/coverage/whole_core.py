@@ -76,7 +76,7 @@ EXCLUDED = {
 
 # Migration is native-only. SQL is shared, but its Rust tests and coverage
 # report are in the native lane. The browser has its own integration test.
-NATIVE_MEASURED_SOURCES = {"migrate.rs", "sql.rs"}
+NATIVE_MEASURED_SOURCES = {"migrate.rs", "sql.rs", "sql/spool.rs"}
 
 
 def production_sources(root, names=None):
