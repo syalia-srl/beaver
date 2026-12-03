@@ -17,6 +17,7 @@ async fn visibility(graph: bool) {
         .unwrap();
     if graph {
         vectors.create_index().await.unwrap();
+        assert_eq!(vectors.set_many(Vec::new()).await.unwrap(), 0);
     }
 
     async fn ids(vectors: &beaver_dict::Vectors, graph: bool) -> Vec<String> {
