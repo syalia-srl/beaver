@@ -302,3 +302,48 @@ INSERT INTO beaver_edges VALUES ('keep', 'edge-a', 'edge-b', 'knows', NULL);
     let empty: Vec<_> = db.list("empty").iter().await.unwrap().collect();
     assert_eq!(empty, [json!(0), json!(1)]);
 }
+
+#[test]
+fn real_list_recovery_rejects_path_aliases_and_allows_retry() {
+    use beaver_dict::{Error, MigrateCancellation, recover_real_lists, recover_real_lists_with};
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("rc3.db");
+    let alias = dir.path().join("alias.db");
+    let output = dir.path().join("copy.db");
+    let writer = Connection::open(&source).unwrap();
+    writer.execute_batch(include_str!("fixtures/beaver-2.0rc3.sql")).unwrap();
+    writer.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+        INSERT INTO __beaver_lists__ VALUES ('a', 1.25, '42'); BEGIN;").unwrap();
+    let value: String = writer.query_row("SELECT item_value FROM __beaver_lists__", [], |row| row.get(0)).unwrap();
+    assert_eq!(value, "42");
+    let paths = ["rc3.db", "rc3.db-wal", "rc3.db-shm"].map(|name| dir.path().join(name));
+    let bytes = || paths.each_ref().map(|p| fs::read(p).unwrap());
+    let before = bytes();
+    assert!(before[1].len() > 32);
+    fs::hard_link(&source, &alias).unwrap();
+    assert!(matches!(recover_real_lists(&alias, &output), Err(Error::AmbiguousSource(_))));
+    assert!(!dir.path().join("alias.db-shm").exists());
+    assert!(!output.exists());
+    fs::remove_file(alias).unwrap();
+    let nested = dir.path().join("nested");
+    fs::create_dir(&nested).unwrap();
+    let source_alias = nested.join("..").join("rc3.db");
+    for name in ["rc3.db-journal", "rc3.db-mj123abc9ff"] {
+        let destination = nested.join("..").join(name);
+        assert!(matches!(recover_real_lists(&source_alias, &destination), Err(Error::Invalid(_))));
+        assert!(!destination.exists());
+    }
+    #[cfg(windows)]
+    for name in ["RC3.DB-JOURNAL", "RC3.DB-MJ123ABC9FF", "rc3.db-wal:stream", "rc3.db-journal."] {
+        let destination = nested.join("..").join(name);
+        assert!(matches!(recover_real_lists(&source_alias, &destination), Err(Error::Invalid(_))), "{name}");
+        assert!(!destination.exists());
+    }
+    let cancel = MigrateCancellation::default();
+    cancel.cancel();
+    assert!(matches!(recover_real_lists_with(&source, &output, &cancel), Err(Error::Cancelled)));
+    assert!(!output.exists());
+    assert_eq!(recover_real_lists(&source_alias, &output).unwrap(), 1);
+    assert_eq!(bytes(), before);
+}

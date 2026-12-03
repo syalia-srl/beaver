@@ -429,16 +429,30 @@ pub(crate) fn migrate_database_hooked(
 /// Recover a released 2.0 RC REAL-key list table into a new SQLite file.
 /// All other schema and rows are copied from the same committed snapshot.
 pub fn recover_real_lists(source: impl AsRef<Path>, destination: impl AsRef<Path>) -> Result<u64> {
-    recover_real_lists_hooked(source.as_ref(), destination.as_ref(), || {})
+    recover_real_lists_with(source, destination, &MigrateCancellation::default())
+}
+
+/// Recover a REAL-key list archive with cancellation up to publication.
+/// Once publication starts, this returns the completed result or publication error.
+pub fn recover_real_lists_with(
+    source: impl AsRef<Path>,
+    destination: impl AsRef<Path>,
+    cancel: &MigrateCancellation,
+) -> Result<u64> {
+    recover_real_lists_hooked(source.as_ref(), destination.as_ref(), cancel, || {})
 }
 
 pub(crate) fn recover_real_lists_hooked(
     source: &Path,
     destination: &Path,
+    cancel: &MigrateCancellation,
     snapshot_pinned: impl FnOnce(),
 ) -> Result<u64> {
-    refuse_existing_destination(destination)?;
-    let source = Source::open(source, false)?;
+    let check = || check_cancel(cancel);
+    check()?;
+    let canonical = canonical_source(source)?;
+    let (destination, _) = copy_destination(destination, Some(&canonical))?;
+    let source = Source::open_resolved(source, &canonical, false)?;
     let c = &source.connection;
     let names = table_names(c)?;
     if !legacy_tables(&names).is_empty() {
@@ -472,30 +486,14 @@ pub(crate) fn recover_real_lists_hooked(
     }
 
     snapshot_pinned();
-    let mut converted = 0;
-    publish_copy(destination, &MigrateCancellation::default(), |staging| {
-        // Stale output sidecars can belong to a prior database at this path.
-        check_recovery_sidecars(destination)?;
-        c.backup(
-            rusqlite::MAIN_DB,
-            staging,
-            None::<fn(rusqlite::backup::Progress)>,
-        )?;
-        source.finish()?;
-        let mut output = Connection::open(staging)?;
-        output.pragma_update(None, "journal_mode", "DELETE")?;
-        converted = convert_real_lists(&mut output)?;
-        output.close().map_err(|(_, error)| error)?;
-        check_recovery_sidecars(destination)
-    })?;
+    let staged = crate::backup::stage(c, Some(&canonical), &destination, &check)?;
+    source.finish()?;
+    let mut output = Connection::open(staged.path())?;
+    let converted = convert_real_lists(&mut output, cancel)?;
+    output.close().map_err(|(_, error)| error)?;
+    set_destination_mode(staged.path())?;
+    staged.publish(check)?;
     Ok(converted)
-}
-
-fn check_recovery_sidecars(destination: &Path) -> Result<()> {
-    for suffix in ["-wal", "-shm", "-journal"] {
-        refuse_existing_destination(&sidecar(destination, suffix))?;
-    }
-    Ok(())
 }
 
 fn real_refusal(reason: &str) -> Error {
@@ -506,7 +504,8 @@ fn real_refusal(reason: &str) -> Error {
     ))
 }
 
-fn convert_real_lists(output: &mut Connection) -> Result<u64> {
+fn convert_real_lists(output: &mut Connection, cancel: &MigrateCancellation) -> Result<u64> {
+    check_cancel(cancel)?;
     let tx = output.transaction()?;
     let other_schema = |c: &Connection| -> Result<Vec<(String, String, String)>> {
         let mut stmt = c.prepare(
@@ -559,6 +558,7 @@ fn convert_real_lists(output: &mut Connection) -> Result<u64> {
             let size = u64::try_from(size).map_err(|_| real_refusal("negative list count"))?;
             let mut rows = read.query([&name])?;
             for key in list_keys::CompactKeys::new(size) {
+                check_cancel(cancel)?;
                 let row = rows
                     .next()?
                     .ok_or_else(|| real_refusal("list count changed"))?;
@@ -644,17 +644,23 @@ pub(crate) struct Source {
     locked: bool,
 }
 
+fn canonical_source(source: &Path) -> Result<PathBuf> {
+    let text = source
+        .to_str()
+        .ok_or_else(|| Error::Invalid("source path is not valid UTF-8".into()))?;
+    crate::readable_file(text)
+}
+
 impl Source {
     pub(crate) fn open(source: &Path, immutable: bool) -> Result<Self> {
-        let text = source
-            .to_str()
-            .ok_or_else(|| Error::Invalid("source path is not valid UTF-8".into()))?;
-        // `readable_file` checks that the path is a regular file and returns
-        // the canonical path. Every later sidecar lookup uses this path.
-        let canonical = crate::readable_file(text)?;
-        let wal = wal_bytes(&canonical);
+        let canonical = canonical_source(source)?;
+        Self::open_resolved(source, &canonical, immutable)
+    }
+
+    fn open_resolved(source: &Path, canonical: &Path, immutable: bool) -> Result<Self> {
+        let wal = wal_bytes(canonical);
         if immutable {
-            let connection = crate::open_sealed(&canonical, BUSY_TIMEOUT)?;
+            let connection = crate::open_sealed(canonical, BUSY_TIMEOUT)?;
             connection.pragma_update(None, "query_only", "ON")?;
             connection.pragma_update(None, "temp_store", "MEMORY")?;
             return Ok(Self {
@@ -665,7 +671,7 @@ impl Source {
             });
         }
         let connection =
-            crate::open_locked(&canonical, BUSY_TIMEOUT).map_err(source_unavailable)?;
+            crate::open_locked(canonical, BUSY_TIMEOUT).map_err(source_unavailable)?;
         connection.pragma_update(None, "query_only", "ON")?;
         connection.pragma_update(None, "temp_store", "MEMORY")?;
         // A deferred transaction begins a read snapshot on the first read.

@@ -1353,7 +1353,8 @@ async fn real_list_recovery_pins_a_snapshot_and_never_publishes_invalid_rows() {
     writer.execute_batch("INSERT INTO __beaver_lists__ VALUES
         ('a', 1.5, '2'), ('b', -1.5, '3'), ('a', -1.5, '1');").unwrap();
     let before = std::fs::read(&source).unwrap();
-    let recovered = crate::migrate::recover_real_lists_hooked(&source, &destination, || {
+    let cancel = crate::MigrateCancellation::default();
+    let recovered = crate::migrate::recover_real_lists_hooked(&source, &destination, &cancel, || {
         writer.execute_batch("INSERT INTO __beaver_lists__ VALUES ('a', 2, '4');
                               UPDATE application SET label='later'").unwrap();
     }).unwrap();
@@ -1368,7 +1369,7 @@ async fn real_list_recovery_pins_a_snapshot_and_never_publishes_invalid_rows() {
     assert_eq!(db.list("a").count().await.unwrap(), 2);
 
     let raced = dir.path().join("raced.db");
-    let error = crate::migrate::recover_real_lists_hooked(&source, &raced, || {
+    let error = crate::migrate::recover_real_lists_hooked(&source, &raced, &cancel, || {
         std::fs::write(&raced, b"other writer").unwrap();
     })
     .unwrap_err();

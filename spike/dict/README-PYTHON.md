@@ -267,3 +267,28 @@ Path restore preserves the original 2.5 sketch format in its original table.
 A 3.0 read-only handle over an upgraded private 2.5 view retains the old
 payloads in `__beaver_sketches_v2__`; 3.0 can query those archived sketches in
 read-only mode using the legacy format.
+
+
+### Recover a released 2.0 RC list database
+
+`beaver_spike.migrate.recover_real_lists(source, destination)` copies a locked
+SQLite snapshot, including committed WAL data, and returns the number of list
+rows converted. Supply the original single-link database with its sidecars and
+a fresh destination path outside the source's sidecar names. The source
+connection is read-only. SQLite uses its normal WAL shared-memory coordination.
+
+SIGINT on the Python main thread requests cancellation through the staging
+flush. The call waits for cleanup and raises `KeyboardInterrupt` if it stops
+before publication. Once publication starts, it returns the row count or a
+publication error. `PublishedNotDurable` means the complete destination is
+visible and the directory sync failed. A second attempt at a published path
+raises `FileExistsError`. SIGKILL bypasses cleanup and can leave a private
+`.beaver-backup-*` directory or a published file. After the process exits,
+inspect the destination before retrying and remove any abandoned staging.
+Rust callers can use `recover_real_lists_with` and `MigrateCancellation`.
+
+Native vector inserts, replacements, deletions and clears raise
+`BeaverIncompatibleSchemaError` for a collection with a released 2.5 LSH
+projection. Use released 2.5 to write that collection so its projection stays
+usable. Native reads and writes to collections without a projection remain
+available.

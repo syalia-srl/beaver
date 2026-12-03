@@ -230,7 +230,7 @@ fn pin_snapshot(source: &Connection) -> Result<()> {
         .map_err(read_only_failure)
 }
 
-struct StagedBackup {
+pub(crate) struct StagedBackup {
     file: tempfile::NamedTempFile,
     destination: PathBuf,
     directory: PathBuf,
@@ -239,7 +239,11 @@ struct StagedBackup {
 }
 
 impl StagedBackup {
-    fn publish(self, check: impl FnOnce() -> Result<()>) -> Result<()> {
+    pub(crate) fn path(&self) -> &Path {
+        self.file.path()
+    }
+
+    pub(crate) fn publish(self, check: impl FnOnce() -> Result<()>) -> Result<()> {
         publish_new_file(self.file, &self.destination, &self.directory, || {
             refuse_sidecars(&self.destination)?;
             check()
@@ -247,7 +251,7 @@ impl StagedBackup {
     }
 }
 
-fn stage(
+pub(crate) fn stage(
     source: &Connection,
     source_path: Option<&Path>,
     destination: &Path,

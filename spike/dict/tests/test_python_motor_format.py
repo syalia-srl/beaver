@@ -2,14 +2,19 @@
 
 import hashlib
 import json
+import os
+import signal
 import sqlite3
+import subprocess
+import sys
+import time
 from contextlib import closing
 from importlib.metadata import version
 from pathlib import Path
 
 import pytest
 
-from beaver_spike import AsyncBeaverDB, BeaverIncompatibleSchemaError
+from beaver_spike import AsyncBeaverDB, BeaverIncompatibleSchemaError, BeaverReadOnlyError
 from beaver_spike.migrate import recover_real_lists
 
 
@@ -109,6 +114,38 @@ async def test_released_25_vector_round_trips(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_released_lsh_writes_refused_without_losing_candidates(tmp_path):
+    beaver = pytest.importorskip("beaver")
+    assert version("beaver-db") == "2.5.0"
+    path = tmp_path / "mixed.db"
+    query = [1.0, 0.0, 0.0]
+    async with beaver.AsyncBeaverDB(str(path)) as db:
+        vectors = db.vectors("shared")
+        await vectors.set("released-a", query)
+        await vectors.set("released-b", query)
+    projection = lsh_rows(path)
+    async with AsyncBeaverDB(path) as db:
+        shared = db.vectors("shared")
+        for change in (
+            lambda: shared.set("native", query),
+            lambda: shared.set("released-a", [0.0, 1.0, 0.0]),
+            lambda: shared.delete("released-a"),
+            shared.clear,
+        ):
+            with pytest.raises(BeaverIncompatibleSchemaError, match="2.5 LSH projection"):
+                await change()
+        await db.vectors("native-only").set("motor", query)
+    assert lsh_rows(path) == projection
+    async with beaver.AsyncBeaverDB(str(path)) as db:
+        shared = db.vectors("shared")
+        for method in ("exact", "lsh"):
+            assert {hit.id for hit in await shared.near(query, k=10, method=method)} == {
+                "released-a", "released-b",
+            }
+        assert (await db.vectors("native-only").near(query, method="exact"))[0].id == "motor"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("data", [False, True])
 async def test_recover_released_real_lists(tmp_path, data):
     source, destination = tmp_path / "historic.db", tmp_path / "recovered.db"
@@ -167,3 +204,139 @@ def test_recovery_refuses_partial_and_foreign_input(tmp_path, definition):
         recover_real_lists(source, destination)
     assert hashlib.sha256(source.read_bytes()).digest() == digest
     assert not destination.exists()
+
+
+RC3_SCHEMA = Path(__file__).with_name("fixtures") / "beaver-2.0rc3.sql"
+
+
+def rc3_hot_wal(source):
+    writer = sqlite3.connect(source)
+    writer.executescript(RC3_SCHEMA.read_text())
+    assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+    writer.execute("PRAGMA wal_autocheckpoint=0")
+    with writer:
+        writer.execute("INSERT INTO __beaver_lists__ VALUES ('a', 1.25, '42')")
+    # Pin a current read mark before comparing the WAL coordination bytes.
+    writer.execute("BEGIN")
+    assert writer.execute("SELECT item_value FROM __beaver_lists__").fetchone() == ("42",)
+    assert Path(str(source) + "-wal").stat().st_size > 32
+    return writer
+
+
+def source_bytes(source):
+    return {p.name: p.read_bytes() for p in source.parent.glob(source.name + "*")}
+
+
+def test_hot_rc3_recovery_refuses_hardlinks(tmp_path):
+    source = tmp_path / "rc3.db"
+    alias = tmp_path / "alias.db"
+    destination = tmp_path / "copy.db"
+    with closing(rc3_hot_wal(source)):
+        alias.hardlink_to(source)
+        before = source_bytes(source)
+        # The alias has no WAL. Opening it first can silently miss row 42.
+        with pytest.raises(BeaverReadOnlyError, match="hard links"):
+            recover_real_lists(alias, destination)
+        assert source_bytes(source) == before
+        assert not list(tmp_path.glob("alias.db-*"))
+        assert not destination.exists()
+        alias.unlink()
+        assert recover_real_lists(source, destination) == 1
+        assert source_bytes(source) == before
+
+
+def test_hot_rc3_recovery_reserves_absent_canonical_sidecar(tmp_path):
+    source = tmp_path / "rc3.db"
+    alias_dir = tmp_path / "nested"
+    alias_dir.mkdir()
+    destination = alias_dir / ".." / "rc3.db-journal"
+    with closing(rc3_hot_wal(source)):
+        before = source_bytes(source)
+        assert not destination.exists()
+        with pytest.raises(ValueError, match="source SQLite sidecar"):
+            recover_real_lists(alias_dir / ".." / source.name, destination)
+        assert source_bytes(source) == before
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux fsync interposition")
+@pytest.mark.parametrize("point,fail", [("staging", False), ("directory", False), ("directory", True)])
+def test_recovery_sigint_publication_boundary(tmp_path, point, fail):
+    source = tmp_path / "rc3.db"
+    output = tmp_path / "output"
+    output.mkdir()
+    destination = output / "copy.db"
+    acknowledged = output / "cancel-requested"
+    library = tmp_path / "fsync.so"
+    subprocess.run(
+        ["cc", "-shared", "-fPIC", "-o", str(library),
+         str(Path(__file__).with_name("backup_fsync.c")), "-ldl"], check=True,
+    )
+    code = """
+import sys
+from pathlib import Path
+from beaver_spike import PublishedNotDurable
+from beaver_spike import migrate
+
+OriginalCancel = migrate.MigrationCancel
+class ObservedCancel:
+    def __init__(self):
+        self.token = OriginalCancel()
+    def cancel(self):
+        self.token.cancel()
+        Path(sys.argv[3]).touch()
+
+migrate.MigrationCancel = ObservedCancel
+native = migrate._recover_real_lists
+def run(source, destination, observed):
+    return native(source, destination, observed.token)
+migrate._recover_real_lists = run
+try:
+    print('completed', migrate.recover_real_lists(*sys.argv[1:3]))
+except KeyboardInterrupt:
+    print('cancelled')
+except PublishedNotDurable:
+    print('published-not-durable')
+"""
+    env = dict(os.environ, LD_PRELOAD=str(library), C9_SYNC_DIRECTORY=str(output), C9_SYNC_POINT=point)
+    if fail:
+        env["C9_SYNC_FAIL"] = "1"
+
+    def until(predicate):
+        deadline = time.monotonic() + 8
+        while not predicate():
+            assert child.poll() is None, child.communicate()
+            assert time.monotonic() < deadline, "timed out waiting for subprocess handshake"
+            time.sleep(0.01)
+
+    with closing(rc3_hot_wal(source)):
+        before = source_bytes(source)
+        child = subprocess.Popen(
+            [sys.executable, "-c", code, str(source), str(destination), str(acknowledged)],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            until(lambda: list(output.glob("sync-*")))
+            assert destination.exists() == (point == "directory")
+            child.send_signal(signal.SIGINT)
+            until(acknowledged.exists)
+            (output / "release").touch()
+            stdout, stderr = child.communicate(timeout=10)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.communicate(timeout=5)
+        assert child.returncode == 0, stderr
+        expected = "cancelled" if point == "staging" else (
+            "published-not-durable" if fail else "completed 1"
+        )
+        assert stdout.strip() == expected
+        assert not list(output.glob(".beaver-*"))
+        assert source_bytes(source) == before
+        if point == "staging":
+            assert not destination.exists()
+            assert recover_real_lists(source, destination) == 1
+        else:
+            with pytest.raises(FileExistsError):
+                recover_real_lists(source, destination)
+        with closing(sqlite3.connect(destination)) as copy:
+            assert copy.execute("SELECT item_value FROM __beaver_lists__").fetchall() == [("42",)]

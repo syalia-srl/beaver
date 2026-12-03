@@ -55,7 +55,7 @@ pub use log::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use migrate::{
     MigrateCancellation, MigrationReport, migrate_database, migrate_database_with, plan_migration,
-    plan_migration_with, recover_real_lists,
+    plan_migration_with, recover_real_lists, recover_real_lists_with,
 };
 pub use queue::{Queue, QueueItem};
 pub use sketch::{Sketch, SketchOptions};

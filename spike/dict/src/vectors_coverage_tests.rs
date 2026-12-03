@@ -378,6 +378,18 @@ async fn a_legacy_2_5_file_opens_and_reports_its_lsh_tables() {
     let found = v.near(vec![1.0, 0.0, 0.0], Near::k(1)).await.unwrap();
     assert_eq!(found.hits[0].id, "old");
 
+    let values = vec![1.0, 0.0, 0.0];
+    for result in [
+        v.set("new", values.clone()).await,
+        v.set_many(vec![("new".into(), values.clone())]).await.map(|_| ()),
+        v.delete("old").await,
+        v.clear().await,
+    ] {
+        assert!(matches!(result, Err(Error::UnsupportedSchema(_))));
+    }
+    assert_eq!(v.set_many(vec![]).await.unwrap(), 0);
+    assert_eq!(v.get("old").await.unwrap(), values);
+
     use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
     let mut c = c;
     for denied in ["sqlite_master", "__beaver_lsh_config__"] {

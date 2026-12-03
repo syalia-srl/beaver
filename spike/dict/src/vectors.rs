@@ -331,6 +331,7 @@ impl Vectors {
             .into_iter()
             .collect();
         self.operate_notify(notices, move |c, name, _| {
+            require_writable_vectors(c, name)?;
             write_vector(c, name, &options, &id, &vector, metadata.as_deref())?;
             let config = effective_config(c, name, options.metric)?
                 .ok_or_else(|| Error::Missing(format!("vector collection {name:?}")))?;
@@ -345,6 +346,9 @@ impl Vectors {
     pub async fn set_many(&self, rows: Vec<(String, Vec<f32>)>) -> Result<usize> {
         let options = self.options.clone();
         self.operate(true, move |c, name, _| {
+            if !rows.is_empty() {
+                require_writable_vectors(c, name)?;
+            }
             let config = match effective_config(c, name, options.metric)? {
                 Some(config) => config,
                 None => {
@@ -449,6 +453,7 @@ impl Vectors {
         self.operate_notify(notices, move |c, name, _| {
             // 2.5 ran both DELETEs unconditionally and returned; deleting an
             // absent id was a successful no-op that still published `delete`.
+            require_writable_vectors(c, name)?;
             c.execute(DELETE_ITEM, params![name, wanted])?;
             if let Some(config) = effective_config(c, name, fallback)? {
                 retire_item(c, name, &config, &wanted)?;
@@ -474,6 +479,7 @@ impl Vectors {
 
     pub async fn clear(&self) -> Result<()> {
         self.operate(true, |c, name, _| {
+            require_writable_vectors(c, name)?;
             c.execute(CLEAR_VALUES, [name])?;
             c.execute(CLEAR_NODES, [name])?;
             forget(c, name);
@@ -1007,6 +1013,15 @@ fn score(metric: Metric, query: &[f32], values: &[f32], qnorm: f32) -> f32 {
         Metric::Cosine => 1.0 - dot(query, values) / qnorm,
         Metric::InnerProduct => -dot(query, values),
     }
+}
+
+fn require_writable_vectors(c: &Connection, name: &str) -> Result<()> {
+    if crate::vectors_schema::legacy_lsh(c, name)? {
+        return Err(Error::UnsupportedSchema(format!(
+            "vector collection {name:?} has a Beaver 2.5 LSH projection; use Beaver 2.5 to write it"
+        )));
+    }
+    Ok(())
 }
 
 fn write_vector(
