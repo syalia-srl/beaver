@@ -542,13 +542,12 @@ pub(crate) fn set(
             }
         })
         .transpose()?;
-    let raw = Credential::encode(credential, value)?;
-    c.prepare_cached(
+    const UPSERT: &str =
         "INSERT INTO __beaver_dicts__ (dict_name,key,value,expires_at) VALUES (?,?,?,?)
          ON CONFLICT(dict_name COLLATE BINARY,key COLLATE BINARY) DO UPDATE
-         SET value=excluded.value, expires_at=excluded.expires_at",
-    )?
-    .execute(params![name, key, raw, expiry])?;
+         SET value=excluded.value, expires_at=excluded.expires_at";
+    let raw = Credential::encode(credential, value)?;
+    c.prepare_cached(UPSERT)?.execute(params![name, key, raw, expiry])?;
     Ok(())
 }
 

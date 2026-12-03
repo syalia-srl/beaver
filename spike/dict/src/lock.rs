@@ -512,13 +512,14 @@ fn grant(c: &Connection, name: &str, waiter_id: &str, ttl: Duration) -> Result<f
     Ok(expiry)
 }
 
+const LIVE_FRONT: &str = "SELECT waiter_id, expires_at FROM __beaver_lock_waiters__
+                         WHERE lock_name=? AND expires_at>? ORDER BY rowid LIMIT 1";
+
 fn live_front(c: &Connection, name: &str, now: f64) -> Result<Option<(String, f64)>> {
-    Ok(c.prepare_cached(
-        "SELECT waiter_id, expires_at FROM __beaver_lock_waiters__
-         WHERE lock_name=? AND expires_at>? ORDER BY rowid LIMIT 1",
-    )?
-    .query_row(params![name, now], |row| Ok((row.get(0)?, row.get(1)?)))
-    .optional()?)
+    let mut statement = c.prepare_cached(LIVE_FRONT)?;
+    Ok(statement
+        .query_row(params![name, now], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?)
 }
 
 fn cannot_wait_in_transaction() -> Error {
@@ -548,6 +549,7 @@ pub(crate) async fn internal_write<T: Send + 'static>(
     let lock_name = format!("__internal_lock__{kind}__{namespace}");
     let waiter = waiter_id();
     let start = Instant::now();
+    let in_transaction = owner.in_transaction().await?;
     let block = !matches!(owner, Owner::Database(db) if db.timeout == Some(Duration::ZERO));
     let mut queued = false;
     let mut operation = operation;
@@ -583,6 +585,9 @@ pub(crate) async fn internal_write<T: Send + 'static>(
                 } else if front.is_none() {
                     return operation(c, flag).map(WriteAttempt::Done);
                 } else if block {
+                    if in_transaction {
+                        return Err(cannot_wait_in_transaction());
+                    }
                     insert(
                         c,
                         &name,
@@ -614,12 +619,6 @@ pub(crate) async fn internal_write<T: Send + 'static>(
                 registration.disarm();
                 return Err(error);
             }
-        }
-        if owner.in_transaction().await? {
-            remove(owner, &lock_name, &waiter).await?;
-            #[cfg(not(target_arch = "wasm32"))]
-            registration.disarm();
-            return Err(cannot_wait_in_transaction());
         }
         delay(jitter(INTERNAL_OPTIONS.poll_interval)).await;
     }
