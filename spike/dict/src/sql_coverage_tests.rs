@@ -242,7 +242,10 @@ async fn another_task_waits_for_the_transaction_then_reads_its_commit() {
             .await
     });
     tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(!task.is_finished(), "raw SQL must wait for the open transaction");
+    assert!(
+        !task.is_finished(),
+        "raw SQL must wait for the open transaction"
+    );
     tx.finish(true).await.unwrap();
     task.await.unwrap().unwrap();
     assert_eq!(
@@ -327,14 +330,120 @@ async fn raw_sql_denies_control_attach_and_beaver_tables_on_a_live_database() {
             .unwrap_err();
         assert!(matches!(error, Error::SqlDenied(_)), "{sql}: {error}");
     }
-    db.dict("managed")
-        .set("key", json!(1), None)
-        .await
-        .unwrap();
+    db.dict("managed").set("key", json!(1), None).await.unwrap();
     let error = db
         .sql_execute("DELETE FROM __beaver_dicts__", SqlArguments::default())
         .await
         .unwrap_err();
     assert!(matches!(error, Error::SqlDenied(_)), "{error}");
     assert_eq!(db.dict("managed").get("key").await.unwrap(), json!(1));
+}
+
+#[tokio::test]
+async fn cursor_batches_are_bounded_and_release_the_engine_lease() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let (cursor, metadata) = db
+        .sql_cursor(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n
+             WHERE i < 1000000000) SELECT i FROM n; -- one statement",
+            ().into(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(metadata.columns, ["i"]);
+    assert_eq!(
+        cursor.fetch(1).await.unwrap().rows,
+        [[SqlParam::Integer(1)]]
+    );
+    assert_eq!(cursor.fetch(usize::MAX).await.unwrap().rows.len(), 64);
+    assert_eq!(
+        db.sql_execute("SELECT 1", ().into())
+            .await
+            .unwrap()
+            .rows
+            .len(),
+        1
+    );
+    cursor.close().await.unwrap();
+    assert!(matches!(cursor.fetch(1).await, Err(Error::Cancelled)));
+}
+
+#[tokio::test]
+async fn cursor_metadata_and_authorizer_cover_direct_and_indirect_writes() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    db.sql_executescript(
+        "CREATE TABLE app(value);         CREATE TABLE __beaver_probe__(value);         CREATE TEMP TABLE shadow(value);",
+    )
+    .await
+    .unwrap_err();
+    db.sql_executescript("CREATE TEMP TABLE shadow(value)")
+        .await
+        .unwrap();
+    for sql in [
+        "PRAGMA wal_checkpoint",
+        "PRAGMA optimize",
+        "SELECT load_extension('plugin')",
+        "ALTER TABLE temp.shadow RENAME TO __beaver_probe__",
+        "CREATE TEMP VIEW __BEAVER_PROBE__ AS SELECT 1",
+        "REINDEX",
+        "ANALYZE",
+    ] {
+        assert!(
+            matches!(
+                db.sql_cursor(sql, ().into()).await,
+                Err(Error::SqlDenied(_))
+            ),
+            "{sql}"
+        );
+    }
+    assert!(matches!(
+        db.sql_cursor("SELECT 1; SELECT 2", ().into()).await,
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        db.sql_cursor("SELECT '\0'", ().into()).await,
+        Err(Error::Invalid(_))
+    ));
+    let (cursor, metadata) = db
+        .sql_cursor(
+            "INSERT INTO app VALUES (?), (?) RETURNING value",
+            args([SqlParam::Integer(1), SqlParam::Integer(2)]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(metadata.rowcount, None);
+    assert_eq!(cursor.fetch(2).await.unwrap().rowcount, Some(2));
+    cursor.close().await.unwrap();
+
+    let tx = db.transaction().await.unwrap();
+    let (cursor, _) = tx
+        .sql_cursor("SELECT value FROM app", ().into())
+        .await
+        .unwrap();
+    assert_eq!(cursor.fetch(1).await.unwrap().rows.len(), 1);
+    cursor.close().await.unwrap();
+    tx.finish(false).await.unwrap();
+}
+
+#[tokio::test]
+async fn dropping_a_long_sql_future_releases_the_engine_lease() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    let slow = db.sql_cursor(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n
+         WHERE i < 1000000000) SELECT sum(i) FROM n",
+        ().into(),
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), slow)
+            .await
+            .is_err()
+    );
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        db.sql_execute("SELECT 1", ().into()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(result.rows, [[SqlParam::Integer(1)]]);
 }

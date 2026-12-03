@@ -226,7 +226,14 @@ to `sqlite3.Row` (the wheel's `Row` equivalent), accepts `None` for tuples, or a
 callable that receives `(cursor, tuple)`. Parameters may be positional
 sequences or mappings; `None`, `bool`, `int`, `float`, `str`, `bytes`,
 `bytearray` and `memoryview` are accepted, and rows preserve null and blob
-values. `commit()` and `rollback()` are no-ops outside a transaction and refuse
+values. As in 2.5, the connection is in SQLite autocommit mode outside
+`db.transaction()`. Use `async with db.connection.execute(sql, parameters) as cursor:`
+or await the same call and close the cursor explicitly. Fetch and iteration step
+incrementally and release the engine lease between batches. `fetchall()` still
+returns a list of all remaining rows. Cancelling an operation interrupts SQLite
+at the next progress-handler check.
+
+`commit()` and `rollback()` are no-ops outside a transaction and refuse
 a managed one.
 
 Inside `async with db.transaction()` the same task's raw statements join that

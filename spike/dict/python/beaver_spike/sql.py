@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from collections.abc import AsyncIterator, Callable, Iterable, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Sequence
+from functools import wraps
+from weakref import WeakSet
 from typing import Any
 
 from ._native import SessionClosedError
@@ -37,11 +39,17 @@ class Row(Sequence[Any]):
     def __init__(self, keys: Iterable[str], values: Iterable[Any]) -> None:
         self._keys = tuple(keys)
         self._values = tuple(values)
-        self._index = {key: index for index, key in enumerate(self._keys)}
+        self._index = {}
+        for index, key in enumerate(self._keys):
+            self._index.setdefault(key.lower() if key.isascii() else key, index)
 
     def __getitem__(self, key: str | int | slice) -> Any:
         if isinstance(key, str):
-            return self._values[self._index[key]]
+            try:
+                index = self._index[key.lower() if key.isascii() else key]
+            except KeyError:
+                raise IndexError("No item with that key") from None
+            return self._values[index]
         return self._values[key]
 
     def __iter__(self):
@@ -67,14 +75,47 @@ class Row(Sequence[Any]):
         return hash(self._values)
 
 
-class _SqlResult:
-    __slots__ = ("columns", "rows", "changes", "lastrowid")
+class _CursorContext(Coroutine):
+    def __init__(self, coroutine):
+        self._coroutine = coroutine
 
-    def __init__(self, columns, rows, changes, lastrowid):
+    def send(self, value):
+        return self._coroutine.send(value)
+
+    def throw(self, *args):
+        return self._coroutine.throw(*args)
+
+    def close(self):
+        return self._coroutine.close()
+
+    def __await__(self):
+        return self._coroutine.__await__()
+
+    async def __aenter__(self):
+        self._cursor = await self
+        return self._cursor
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        await self._cursor.close()
+
+
+def _cursor_context(method):
+    @wraps(method)
+    def wrapped(*args, **kwargs):
+        return _CursorContext(method(*args, **kwargs))
+
+    return wrapped
+
+
+class _SqlResult:
+    __slots__ = ("columns", "rows", "changes", "lastrowid", "rowcount")
+
+    def __init__(self, columns, rows, changes, lastrowid, rowcount):
         self.columns = tuple(columns)
         self.rows = list(rows)
         self.changes = int(changes)
         self.lastrowid = lastrowid
+        self.rowcount = -1 if rowcount is None else rowcount
 
 
 def _validate_row_factory(factory):
@@ -90,6 +131,8 @@ class AsyncBeaverConnection:
         self._db = db
         self._generation = db._generation
         self._closed = False
+        self._cursors = WeakSet()
+        self._operations = set()
         self._row_factory: Callable | type | None = sqlite3.Row
 
     def _ensure_open(self) -> None:
@@ -107,38 +150,36 @@ class AsyncBeaverConnection:
         scope = db._scopes.get(asyncio.current_task())
         return scope.tx if scope is not None else native
 
-    async def _execute(self, sql: str, parameters: Any = None) -> _SqlResult:
-        columns, rows, changes, lastrowid = await self._target().sql_execute(
-            sql, parameters
-        )
-        return _SqlResult(columns, rows, changes, lastrowid)
+    async def _run(self, operation):
+        self._operations.add(operation)
+        try:
+            return await operation
+        finally:
+            self._operations.discard(operation)
 
-    async def _executemany(self, sql: str, parameters: Iterable[Any]) -> _SqlResult:
-        columns, rows, changes, lastrowid = await self._target().sql_executemany(
-            sql, parameters
-        )
-        return _SqlResult(columns, rows, changes, lastrowid)
-
-    async def _executescript(self, sql_script: str) -> _SqlResult:
-        columns, rows, changes, lastrowid = await self._target().sql_executescript(
-            sql_script
-        )
-        return _SqlResult(columns, rows, changes, lastrowid)
-
+    @_cursor_context
     async def execute(self, sql: str, parameters: Any = None) -> "AsyncBeaverCursor":
-        return AsyncBeaverCursor(self, await self._execute(sql, parameters))
+        cursor = await self.cursor()
+        return await cursor.execute(sql, parameters)
 
+    @_cursor_context
     async def executemany(
         self, sql: str, parameters: Iterable[Any]
     ) -> "AsyncBeaverCursor":
-        return AsyncBeaverCursor(self, await self._executemany(sql, parameters))
+        cursor = await self.cursor()
+        return await cursor.executemany(sql, parameters)
 
+    @_cursor_context
     async def executescript(self, sql_script: str) -> "AsyncBeaverCursor":
-        return AsyncBeaverCursor(self, await self._executescript(sql_script))
+        cursor = await self.cursor()
+        return await cursor.executescript(sql_script)
 
+    @_cursor_context
     async def cursor(self) -> "AsyncBeaverCursor":
         self._ensure_open()
-        return AsyncBeaverCursor(self, None)
+        cursor = AsyncBeaverCursor(self)
+        self._cursors.add(cursor)
+        return cursor
 
     async def commit(self) -> None:
         """No-op outside a transaction; a managed transaction owns its commit."""
@@ -157,6 +198,9 @@ class AsyncBeaverConnection:
     async def close(self) -> None:
         """Retire this view. The database still owns the underlying connection."""
         self._closed = True
+        for operation in tuple(self._operations):
+            operation.cancel()
+        await asyncio.gather(*(cursor.close() for cursor in self._cursors))
 
     async def __aenter__(self) -> "AsyncBeaverConnection":
         return self
@@ -174,42 +218,35 @@ class AsyncBeaverConnection:
 
 
 class AsyncBeaverCursor:
-    """An aiosqlite-shaped cursor over materialized rows from the Rust engine."""
+    """An aiosqlite-shaped cursor on an incremental SQLite statement."""
 
-    def __init__(
-        self,
-        connection: AsyncBeaverConnection,
-        result: _SqlResult | None = None,
-    ) -> None:
+    def __init__(self, connection: AsyncBeaverConnection) -> None:
         self._connection = connection
-        self._rows: list[tuple[Any, ...]] = []
+        self._native = None
+        self._scope = None
+        self._pending = None
+        self._operation_lock = asyncio.Lock()
         self._columns: tuple[str, ...] = ()
         self._description: tuple | None = None
-        self._position = 0
         self._rowcount = -1
         self._lastrowid: int | None = None
         self._closed = False
         self._arraysize = 1
         self._row_factory = connection.row_factory
-        if result is not None:
-            self._adopt(result)
 
     def _adopt(self, result: _SqlResult) -> None:
         self._columns = result.columns
-        self._rows = [tuple(row) for row in result.rows]
         self._description = (
             tuple((name, None, None, None, None, None, None) for name in self._columns)
             if self._columns
             else None
         )
-        self._position = 0
-        self._rowcount = -1 if self._columns else result.changes
-        self._lastrowid = None if self._columns else result.lastrowid
+        self._rowcount = result.rowcount
 
     def _ensure_open(self) -> None:
+        self._connection._ensure_open()
         if self._closed:
             raise sqlite3.ProgrammingError("Cannot operate on a closed cursor")
-        self._connection._ensure_open()
 
     def _convert(self, row: tuple[Any, ...]):
         factory = self._row_factory
@@ -219,60 +256,105 @@ class AsyncBeaverCursor:
             return Row(self._columns, row)
         return factory(self, tuple(row))
 
+    async def _reset(self):
+        native, self._native = self._native, None
+        if self._scope is not None:
+            self._scope.sql_cursors.discard(self)
+            self._scope = None
+        if native is not None:
+            await native.close()
+
+    async def _execute(self, method, *args):
+        async with self._operation_lock:
+            self._ensure_open()
+            await self._reset()
+            target = self._connection._target()
+            self._pending = getattr(target, method)(*args)
+            try:
+                result = await self._connection._run(self._pending)
+            finally:
+                self._pending = None
+            if method == "sql_cursor":
+                self._native, result = result
+                self._scope = self._connection._db._scopes.get(asyncio.current_task())
+                if self._scope is not None:
+                    self._scope.sql_cursors.add(self)
+            if self._closed:
+                await self._reset()
+                self._ensure_open()
+            result = _SqlResult(*result)
+            self._adopt(result)
+            if method == "sql_cursor":
+                self._lastrowid = result.lastrowid
+            return self
+
     async def execute(self, sql: str, parameters: Any = None) -> "AsyncBeaverCursor":
-        self._ensure_open()
-        self._adopt(await self._connection._execute(sql, parameters))
-        return self
+        return await self._execute("sql_cursor", sql, parameters)
 
     async def executemany(
         self, sql: str, parameters: Iterable[Any]
     ) -> "AsyncBeaverCursor":
-        self._ensure_open()
-        self._adopt(await self._connection._executemany(sql, parameters))
-        return self
+        return await self._execute("sql_executemany", sql, parameters)
 
     async def executescript(self, sql_script: str) -> "AsyncBeaverCursor":
-        self._ensure_open()
-        self._adopt(await self._connection._executescript(sql_script))
+        await self._execute("sql_executescript", sql_script)
+        self._rowcount = -1
         return self
 
+    async def _fetch(self, size):
+        async with self._operation_lock:
+            self._ensure_open()
+            active = self._connection._db._scopes.get(asyncio.current_task())
+            current = active
+            while current is not None and current is not self._scope:
+                current = current.parent
+            if self._native is not None and (
+                current is not self._scope
+                or (active is not None and self._scope is None)
+            ):
+                raise SessionClosedError(
+                    "cursor must be fetched in its owning transaction"
+                )
+            rows = []
+            while self._native is not None and size != 0:
+                batch_size = 64 if size < 0 else min(size, 64)
+                result = _SqlResult(
+                    *await self._connection._run(self._native.fetch(batch_size))
+                )
+                self._ensure_open()
+                self._rowcount = result.rowcount
+                rows.extend(self._convert(row) for row in result.rows)
+                if len(result.rows) < batch_size:
+                    break
+                if size > 0:
+                    size -= len(result.rows)
+            return rows
+
     async def fetchone(self):
-        self._ensure_open()
-        if self._position >= len(self._rows):
-            return None
-        row = self._rows[self._position]
-        self._position += 1
-        return self._convert(row)
+        rows = await self._fetch(1)
+        return rows[0] if rows else None
 
     async def fetchmany(self, size: int | None = None):
-        self._ensure_open()
-        if size is None:
-            size = self._arraysize
-        if size < 0:
-            size = len(self._rows) - self._position
-        start = self._position
-        self._position = min(start + size, len(self._rows))
-        return [self._convert(row) for row in self._rows[start : self._position]]
+        size = self._arraysize if size is None else size
+        return await self._fetch(size or -1)
 
     async def fetchall(self):
-        self._ensure_open()
-        rows = [self._convert(row) for row in self._rows[self._position :]]
-        self._position = len(self._rows)
-        return rows
+        return await self._fetch(-1)
 
     async def close(self) -> None:
         self._closed = True
-        self._rows.clear()
-        self._position = 0
+        if self._pending is not None:
+            self._pending.cancel()
+        await self._reset()
 
     def __aiter__(self) -> AsyncIterator[Any]:
         return self
 
     async def __anext__(self):
-        row = await self.fetchone()
-        if row is None:
+        rows = await self._fetch(1)
+        if not rows:
             raise StopAsyncIteration
-        return row
+        return rows[0]
 
     async def __aenter__(self) -> "AsyncBeaverCursor":
         return self

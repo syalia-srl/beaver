@@ -74,10 +74,9 @@ EXCLUDED = {
     "readonly_coverage_tests.rs",
 }
 
-# These modules are compiled only for non-WASM targets. They are measured from
-# the native lane with their own pins (`migrate_core.py`, `sql_core.py`); the
-# shared native+WASM union cannot require rows the WASM lane cannot compile.
-NATIVE_ONLY_SOURCES = {"migrate.rs", "sql.rs"}
+# Migration is native-only. SQL is shared, but its Rust tests and coverage
+# report are in the native lane. The browser has its own integration test.
+NATIVE_MEASURED_SOURCES = {"migrate.rs", "sql.rs"}
 
 
 def production_sources(root, names=None):
@@ -87,7 +86,7 @@ def production_sources(root, names=None):
         name = path.relative_to(root / "src").as_posix()
         if name in EXCLUDED or name.startswith(("python/", "web/")):
             continue
-        if name in NATIVE_ONLY_SOURCES:
+        if name in NATIVE_MEASURED_SOURCES:
             continue
         if name not in ALL_SOURCES:
             raise ValueError(f"unclassified shared source: {name}")

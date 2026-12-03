@@ -34,6 +34,16 @@ Rust, in `beaver_dict`:
   `Database::sql_executescript`.
 - The same three methods on `Session`; they run in that session's transaction,
   including a nested session, and roll back with it.
+- `Database::sql_cursor` and `Session::sql_cursor` open an incremental
+  statement. `SqlCursor::fetch` reads up to 64 rows per lease and
+  `SqlCursor::close` finalizes the statement. Close transaction cursors before
+  finishing the session.
+
+JavaScript in the OPFS worker:
+
+- `db.connection`, `scope.connection` and manager `.connection` expose
+  the same local authorization policy, with async cursor reads, iteration and
+  explicit close. Use `scope.connection` inside a transaction callback.
 
 Python, in `beaver_spike`:
 
@@ -93,7 +103,8 @@ Python, in `beaver_spike`:
   `BeaverReadOnlyError`, and keep the database digest unchanged. A live writer
   and a read-only reader on one file see each other's committed rows.
 - The final PR runs the core Rust suites and the installed wheel suite in the
-  remote `core-coverage` workflow, with the new tests in the coverage lane.
+  remote `core-coverage` workflow, with the new tests in the native coverage
+  lane. The OPFS worker integration test exercises the JavaScript binding.
 
 ## 5. Out of scope
 

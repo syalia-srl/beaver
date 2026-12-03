@@ -11,7 +11,7 @@ import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 from typing import IO, Any
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, WeakSet
 
 from pydantic import BaseModel
 
@@ -100,6 +100,7 @@ class _Scope:
         self.parent = parent
         self.root = (parent.root or parent) if parent is not None else None
         self.handles = parent.handles if parent is not None else WeakKeyDictionary()
+        self.sql_cursors = WeakSet()
 
 
 class AsyncBeaverDB:
@@ -156,7 +157,7 @@ class AsyncBeaverDB:
             self._channel_subscriptions.clear()
             self._handles.clear()
             if self._connection_view is not None:
-                self._connection_view._closed = True
+                await self._connection_view.close()
                 self._connection_view = None
             self._db = None
             self._generation += 1
@@ -319,7 +320,17 @@ class AsyncBeaverDB:
             return
         root = scope.root or scope
         root.handles.clear()
-        completion = root.tx.finish(False)
+
+        async def rollback_orphan():
+            current = scope
+            while current is not None:
+                await asyncio.gather(
+                    *(cursor.close() for cursor in current.sql_cursors)
+                )
+                current = current.parent
+            await root.tx.finish(False)
+
+        completion = asyncio.create_task(rollback_orphan())
         self._orphan_rollbacks.add(completion)
         completion.add_done_callback(self._orphan_finished)
 
@@ -368,6 +379,9 @@ class _Transaction:
         try:
             if exc_type is None:
                 try:
+                    await asyncio.gather(
+                        *(cursor.close() for cursor in scope.sql_cursors)
+                    )
                     await scope.tx.finish(True)
                 except asyncio.CancelledError:
                     try:
@@ -377,7 +391,12 @@ class _Transaction:
                         pass
                     raise
             else:
-                await _rollback(scope.tx)
+                try:
+                    await asyncio.gather(
+                        *(cursor.close() for cursor in scope.sql_cursors)
+                    )
+                finally:
+                    await _rollback(scope.tx)
         finally:
             self._owner = self._scope = None
             if scope.parent is None:

@@ -57,10 +57,20 @@ def main() -> int:
         raise SystemExit(result.stderr.strip() or result.stdout.strip())
     if result.stderr:
         raise SystemExit(result.stderr.strip())
-    data = json.loads(result.stdout)["data"]
-    totals = data[0]["totals"]
-    lines = totals["lines"]
-    branches = totals["branches"]
+    files = [
+        file
+        for mapping in json.loads(result.stdout)["data"]
+        for file in mapping["files"]
+        if Path(file["filename"]).resolve() == Path(source)
+    ]
+    if len(files) != 1:
+        raise SystemExit(
+            f"expected exactly one native mapping for {source}, found {len(files)}"
+        )
+    lines = files[0]["summary"]["lines"]
+    branches = files[0]["summary"]["branches"]
+    if not lines["count"] or not lines["covered"] or not branches["count"]:
+        raise SystemExit(f"native SQL profile has no measurable coverage for {source}")
     print(
         f"Total {SOURCE}: lines {lines['covered']}/{lines['count']}, "
         f"branches {branches['covered']}/{branches['count']}"

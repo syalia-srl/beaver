@@ -42,8 +42,7 @@ async def test_connection_round_trips_values_and_cursor_lifecycle(tmp_path):
         assert connection is db.connection
         assert db.dict("managed").connection is connection
 
-        await connection.executescript(
-            """
+        await connection.executescript("""
             CREATE TABLE app(
                 id INTEGER PRIMARY KEY,
                 label TEXT,
@@ -51,8 +50,7 @@ async def test_connection_round_trips_values_and_cursor_lifecycle(tmp_path):
                 note TEXT,
                 data BLOB
             );
-            """
-        )
+            """)
         cursor = await connection.execute(
             "INSERT INTO app(label, amount, note, data) VALUES (?, ?, ?, ?)",
             ("one", 1.5, None, b"\x00\x01\xff"),
@@ -340,3 +338,84 @@ async def test_parameter_errors_are_typed(tmp_path):
         cursor.arraysize = 2
         assert len(await cursor.fetchmany()) == 1
         assert await cursor.fetchmany() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("release", [False, True], ids=["wheel", "released-2.5"])
+async def test_released_raw_sql_consumer_pattern(tmp_path, release):
+    if release:
+        from beaver import AsyncBeaverDB as ReleasedDB
+
+    factory = ReleasedDB if release else AsyncBeaverDB
+    async with factory(str(tmp_path / "consumer.db")) as db:
+        conn = db.connection
+        async with conn.executescript("create table app(key text, value blob)") as cur:
+            assert cur.rowcount == -1
+        async with conn.executemany(
+            "insert into app values (?, ?)", [("a", b"b")]
+        ) as cur:
+            assert cur.rowcount == 1
+        await conn.commit()
+        await conn.rollback()
+        async with conn.cursor() as cur:
+            await cur.execute("select key as Key, value from app")
+            row = await cur.fetchone()
+            assert row["KEY"] == "a"
+            assert row["value"] == b"b"
+        async with conn.execute("select count(*) from app") as cur:
+            assert tuple(await cur.fetchone()) == (1,)
+
+
+SLOW = """WITH RECURSIVE n(i) AS (
+    VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 1000000000
+) SELECT sum(i) FROM n"""
+STREAM = """WITH RECURSIVE n(i) AS (
+    VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 1000000000
+) SELECT i FROM n"""
+
+
+@pytest.mark.asyncio
+async def test_fetch_is_incremental_and_cancellation_releases_the_lease(tmp_path):
+    async with AsyncBeaverDB(str(tmp_path / "stream.db")) as db:
+        conn = db.connection
+        async with asyncio.timeout(2):
+            async with conn.execute(STREAM) as cursor:
+                assert tuple(await cursor.fetchone()) == (1,)
+                assert len(await cursor.fetchmany(100)) == 100
+                # A partially consumed cursor does not retain the engine lease.
+                async with conn.execute("select 42") as other:
+                    assert tuple(await other.fetchone()) == (42,)
+        query = asyncio.create_task(conn.execute(SLOW))
+        await asyncio.sleep(0.05)
+        assert not query.done()
+        query.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await query
+        async with asyncio.timeout(2):
+            async with conn.execute("select 42") as cursor:
+                assert tuple(await cursor.fetchone()) == (42,)
+
+
+@pytest.mark.asyncio
+async def test_close_interrupts_fetch_and_finalizes_returning_cursor(tmp_path):
+    async with AsyncBeaverDB(str(tmp_path / "close.db")) as db:
+        conn = db.connection
+        await conn.execute("create table app(value)")
+        async with db.transaction():
+            returning = await conn.execute("insert into app values (1) returning value")
+            assert returning.rowcount == -1
+        async with conn.execute("select * from app") as cursor:
+            assert tuple(await cursor.fetchone()) == (1,)
+        cursor = await conn.execute(
+            "select 1 union all select 2 union all select (" + SLOW + ")"
+        )
+        assert tuple(await cursor.fetchone()) == (1,)
+        pending = asyncio.create_task(cursor.fetchone())
+        await asyncio.sleep(0.05)
+        assert not pending.done()
+        async with asyncio.timeout(2):
+            await cursor.close()
+            with pytest.raises((RuntimeError, ValueError, sqlite3.ProgrammingError)):
+                await pending
+            async with conn.execute("select 42") as other:
+                assert tuple(await other.fetchone()) == (42,)

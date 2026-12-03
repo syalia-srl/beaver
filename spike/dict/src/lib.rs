@@ -28,7 +28,6 @@ mod queue;
 mod queue_schema;
 mod security;
 mod sketch;
-#[cfg(not(target_arch = "wasm32"))]
 mod sql;
 mod sketch_db;
 mod sketch_format;
@@ -58,15 +57,16 @@ pub use migrate::{
 pub use queue::{Queue, QueueItem};
 pub use sketch::{Sketch, SketchOptions};
 pub use sketch_db::{SketchStats, SketchStore};
-#[cfg(not(target_arch = "wasm32"))]
-pub use sql::{SqlArguments, SqlParam, SqlRows};
+pub use sql::{SqlArguments, SqlCursor, SqlParam, SqlRows};
 pub use vectors::{
     Hit, Metric, Near, Search, SearchStats, Stats, VectorItem, VectorOptions, Vectors,
 };
 
 use async_lock::{Mutex as AsyncMutex, MutexGuardArc};
 use futures_lite::future::race;
-use rusqlite::{Connection, ErrorCode, OpenFlags};
+use rusqlite::{Connection, ErrorCode};
+#[cfg(not(target_arch = "wasm32"))]
+use rusqlite::OpenFlags;
 use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
@@ -588,7 +588,7 @@ async fn open_native(
     let wait = LockWait::new(timeout, &cancellation);
     let connection = work(move || {
         wait.check_acquisition()?;
-        let mut connection = Connection::open(path)?;
+        let mut connection = Connection::open_with_flags(path, sql::open_flags())?;
         connection.busy_handler(Some(sqlite_busy))?;
         // SQLite can bypass its busy handler when switching journal modes.
         // Bootstrap has no user callbacks and can be safely retried from scratch.
@@ -664,7 +664,7 @@ async fn open_read_only_native(
         };
         let complete = initialize(&connection, false).map_err(read_only_failure)?;
         if complete {
-            return Ok((connection, None));
+            return Ok((sql::configure_read_only(connection)?, None));
         }
         if !is_legacy_25(&connection)? {
             return Err(Error::UnsupportedSchema(
@@ -675,7 +675,7 @@ async fn open_read_only_native(
             ));
         }
         let snapshot = snapshot_legacy(&connection)?;
-        Ok((snapshot.0, Some(Arc::new(snapshot.1))))
+        Ok((sql::configure_read_only(snapshot.0)?, Some(Arc::new(snapshot.1))))
     })
     .await
 }
@@ -705,7 +705,7 @@ pub(crate) fn readable_file(path: &str) -> Result<std::path::PathBuf> {
 pub(crate) fn open_locked(file: &std::path::Path, timeout: Duration) -> Result<Connection> {
     let connection = Connection::open_with_flags(
         file,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_FULL_MUTEX,
     )
     .map_err(open_failure)?;
     connection.busy_timeout(timeout)?;
@@ -719,7 +719,7 @@ pub(crate) fn open_sealed(file: &std::path::Path, timeout: Duration) -> Result<C
         &uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY
             | OpenFlags::SQLITE_OPEN_URI
-            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            | OpenFlags::SQLITE_OPEN_FULL_MUTEX,
     )
     .map_err(open_failure)?;
     connection.busy_timeout(timeout)?;
@@ -866,7 +866,7 @@ fn snapshot_legacy(source: &Connection) -> Result<(Connection, tempfile::TempDir
 fn open_snapshot(snapshot: &std::path::Path) -> Result<Connection> {
     let read = Connection::open_with_flags(
         snapshot,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_FULL_MUTEX,
     )?;
     read.busy_timeout(Duration::from_secs(5))?;
     Ok(read)
@@ -1242,7 +1242,7 @@ impl Session {
 
     async fn run<T: Send + 'static>(
         &self,
-        operation: impl FnOnce(&mut Connection, &AtomicBool) -> Result<T> + Send + 'static,
+        operation: impl FnOnce(&mut Connection, &Arc<AtomicBool>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let inner = self.shared()?;
         let cancellation = Cancellation::new();

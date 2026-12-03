@@ -548,6 +548,7 @@ jobs:
           test -n "$wheel"
           export CHROMIUM="$chrome" PY30_WHEEL="$wheel"
           set -o pipefail
+          "$PY25" spike/dict/tests/sql_browser.py
           bash plans/contract/run_evidence.sh 2>&1 | tee "$RUNNER_TEMP/run_evidence.log"
           tail -1 "$RUNNER_TEMP/run_evidence.log"
       - name: Upload the regenerated evidence

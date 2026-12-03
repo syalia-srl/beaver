@@ -17,6 +17,9 @@ LIST_COVERAGE_DIR="$output/native-lane" bash coverage/native_core.sh
 LIST_COVERAGE_DIR="$output/wasm-lane" bash coverage/wasm_core.sh
 python3 coverage/core_manifest.py "$output" \
     --native "$output/native-lane" --wasm "$output/wasm-lane" > "$output/manifest.json"
+python3 coverage/sql_core.py "$output/native-lane" \
+    --llvm-cov "$llvm/llvm-cov" \
+    --json "$output/sql.json"
 python3 coverage/whole_core.py "$output/manifest.json" "$output/check" \
     --llvm-cov "$llvm/llvm-cov" --lanes native wasm-probe \
     --expect-lines 9925 --expect-branches 1498
@@ -24,9 +27,6 @@ python3 coverage/migrate_core.py "$output/native-lane" \
     --llvm-cov "$llvm/llvm-cov" \
     --expect-lines 835 --expect-branches 114 \
     --json "$output/migrate.json"
-python3 coverage/sql_core.py "$output/native-lane" \
-    --llvm-cov "$llvm/llvm-cov" \
-    --json "$output/sql.json"
 python3 coverage/write_channel_coverage.py "$output" \
     --out "$output/channel_coverage.txt" \
     --head "$(git rev-parse HEAD)" \

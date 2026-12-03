@@ -8,7 +8,23 @@
 use crate::{Error, Result};
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::types::{ToSql, ToSqlOutput, Value, ValueRef};
-use rusqlite::{Connection, ErrorCode, Statement};
+use rusqlite::{Connection, ErrorCode, Statement, ffi};
+use std::ffi::{CStr, CString};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn open_flags() -> rusqlite::OpenFlags {
+    use rusqlite::OpenFlags;
+    (OpenFlags::default() - OpenFlags::SQLITE_OPEN_NO_MUTEX) | OpenFlags::SQLITE_OPEN_FULL_MUTEX
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn configure_read_only(mut connection: Connection) -> Result<Connection> {
+    connection.pragma_update(None, "query_only", true)?;
+    connection.busy_handler(Some(crate::sqlite_busy))?;
+    Ok(connection)
+}
 
 /// One SQLite value on the way in or out of a raw statement.
 #[derive(Clone, Debug, PartialEq)]
@@ -113,6 +129,7 @@ pub struct SqlRows {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<SqlParam>>,
     pub changes: u64,
+    pub rowcount: Option<u64>,
     pub last_insert_rowid: i64,
 }
 
@@ -131,14 +148,42 @@ fn allow_local(context: AuthContext<'_>) -> Authorization {
         // index name.
         AuthAction::Pragma {
             pragma_name,
-            pragma_value: Some(_),
-        } if !read_only_pragma(pragma_name) => Authorization::Deny,
+            pragma_value,
+        } if !read_only_pragma(pragma_name)
+            && (pragma_value.is_some()
+                || !matches!(
+                    pragma_name.to_ascii_lowercase().as_str(),
+                    "user_version"
+                        | "schema_version"
+                        | "application_id"
+                        | "journal_mode"
+                        | "journal_size_limit"
+                        | "busy_timeout"
+                        | "synchronous"
+                        | "foreign_keys"
+                        | "query_only"
+                        | "encoding"
+                        | "data_version"
+                        | "page_size"
+                )) =>
+        {
+            Authorization::Deny
+        }
+        AuthAction::AlterTable { database_name, .. } if database_name == "temp" => {
+            Authorization::Deny
+        }
+        AuthAction::Function { function_name }
+            if function_name.eq_ignore_ascii_case("load_extension") =>
+        {
+            Authorization::Deny
+        }
         AuthAction::Insert { table_name }
         | AuthAction::Delete { table_name }
         | AuthAction::DropTable { table_name }
         | AuthAction::CreateTable { table_name } => guarded_table(table_name),
-        AuthAction::Update { table_name, .. }
-        | AuthAction::AlterTable { table_name, .. } => guarded_table(table_name),
+        AuthAction::Update { table_name, .. } | AuthAction::AlterTable { table_name, .. } => {
+            guarded_table(table_name)
+        }
         AuthAction::CreateIndex {
             index_name,
             table_name,
@@ -207,12 +252,10 @@ fn allow_local(context: AuthContext<'_>) -> Authorization {
         | AuthAction::DropView { .. }
         | AuthAction::Select
         | AuthAction::Read { .. }
-        | AuthAction::Reindex { .. }
-        | AuthAction::Analyze { .. }
         | AuthAction::Function { .. }
         | AuthAction::Recursive
-        | AuthAction::Unknown { .. } => Authorization::Allow,
-        _ => Authorization::Allow,
+        | AuthAction::Pragma { .. } => Authorization::Allow,
+        _ => Authorization::Deny,
     }
 }
 
@@ -282,7 +325,15 @@ fn with_authorizer<T>(
     connection: &mut Connection,
     operation: impl FnOnce(&mut Connection) -> Result<T>,
 ) -> Result<T> {
-    connection.authorizer(Some(allow_local))?;
+    with_policy(connection, allow_local, operation)
+}
+
+fn with_policy<T>(
+    connection: &mut Connection,
+    policy: impl for<'a> FnMut(AuthContext<'a>) -> Authorization + Send + 'static,
+    operation: impl FnOnce(&mut Connection) -> Result<T>,
+) -> Result<T> {
+    connection.authorizer(Some(policy))?;
     let result = operation(connection);
     let cleared = connection.authorizer(None::<Authorizer>);
     match (result, cleared) {
@@ -301,6 +352,23 @@ fn parameter_key(name: &str) -> &str {
 
 fn bind(statement: &mut Statement<'_>, arguments: &SqlArguments) -> Result<()> {
     let count = statement.parameter_count();
+    let names: Vec<_> = (1..=count)
+        .map(|index| statement.parameter_name(index).map(str::to_owned))
+        .collect();
+    bind_values(
+        count,
+        arguments,
+        |index| names[index - 1].clone(),
+        |index, value| Ok(statement.raw_bind_parameter(index, value)?),
+    )
+}
+
+fn bind_values(
+    count: usize,
+    arguments: &SqlArguments,
+    name: impl Fn(usize) -> Option<String>,
+    mut set: impl FnMut(usize, &SqlParam) -> Result<()>,
+) -> Result<()> {
     if !arguments.named.is_empty() && !arguments.positional.is_empty() {
         return Err(Error::Invalid(
             "SQL parameters must be all positional or all named".into(),
@@ -308,20 +376,20 @@ fn bind(statement: &mut Statement<'_>, arguments: &SqlArguments) -> Result<()> {
     }
     if !arguments.named.is_empty() {
         for index in 1..=count {
-            let Some(name) = statement.parameter_name(index) else {
+            let Some(name) = name(index) else {
                 return Err(Error::Invalid(
                     "a named parameter mapping cannot fill a positional placeholder".into(),
                 ));
             };
-            let key = parameter_key(name);
+            let key = parameter_key(&name);
             let Some((_, value)) = arguments
                 .named
                 .iter()
-                .find(|(candidate, _)| candidate == key || candidate == name)
+                .find(|(candidate, _)| candidate == key || candidate == &name)
             else {
                 return Err(Error::Invalid(format!("missing named parameter: {name}")));
             };
-            statement.raw_bind_parameter(index, value)?;
+            set(index, value)?;
         }
         return Ok(());
     }
@@ -332,7 +400,7 @@ fn bind(statement: &mut Statement<'_>, arguments: &SqlArguments) -> Result<()> {
         )));
     }
     for (index, value) in arguments.positional.iter().enumerate() {
-        statement.raw_bind_parameter(index + 1, value)?;
+        set(index + 1, value)?;
     }
     Ok(())
 }
@@ -383,34 +451,63 @@ pub(crate) fn execute(
             columns,
             rows,
             changes,
+            rowcount: None,
             last_insert_rowid: connection.last_insert_rowid(),
         })
     })
     .map_err(raw_error)
 }
 
-pub(crate) fn execute_many(
+fn dml_policy(classified: Arc<AtomicBool>) -> impl for<'a> FnMut(AuthContext<'a>) -> Authorization {
+    move |context| {
+        let direct_table = match context.action {
+            AuthAction::Insert { table_name }
+            | AuthAction::Delete { table_name }
+            | AuthAction::Update { table_name, .. } => Some(table_name),
+            _ => None,
+        };
+        if context.accessor.is_none()
+            && direct_table.is_some_and(|table| !table.starts_with("sqlite_"))
+        {
+            classified.store(true, Ordering::Relaxed);
+        }
+        allow_local(context)
+    }
+}
+
+fn execute_many(
     connection: &mut Connection,
     sql: &str,
     arguments: &[SqlArguments],
+    cancelled: &AtomicBool,
 ) -> Result<SqlRows> {
-    with_authorizer(connection, |connection| {
+    let dml = Arc::new(AtomicBool::new(false));
+    with_policy(connection, dml_policy(dml.clone()), |connection| {
         let mut statement = connection.prepare(sql)?;
-        if statement.column_count() != 0 {
+        if !dml.load(Ordering::Relaxed) {
             return Err(Error::Invalid(
-                "executemany requires a statement that returns no rows".into(),
+                "executemany requires a DML statement".into(),
             ));
         }
         let mut changes = 0_u64;
         for arguments in arguments {
+            crate::check_cancel(cancelled)?;
             bind(&mut statement, arguments)?;
-            changes += statement.raw_execute()? as u64;
+            {
+                let mut rows = statement.raw_query();
+                // sqlite3 discards RETURNING rows for executemany.
+                while rows.next()?.is_some() {
+                    crate::check_cancel(cancelled)?;
+                }
+            }
+            changes += connection.changes();
         }
         drop(statement);
         Ok(SqlRows {
             columns: Vec::new(),
             rows: Vec::new(),
             changes,
+            rowcount: Some(changes),
             last_insert_rowid: connection.last_insert_rowid(),
         })
     })
@@ -427,13 +524,392 @@ pub(crate) fn execute_script(connection: &mut Connection, script: &str) -> Resul
             columns: Vec::new(),
             rows: Vec::new(),
             changes: 0,
+            rowcount: None,
             last_insert_rowid: connection.last_insert_rowid(),
         })
     })
     .map_err(raw_error)
 }
 
+fn interruptible<T>(
+    connection: &mut Connection,
+    cancelled: &Arc<AtomicBool>,
+    closed: Option<Arc<AtomicBool>>,
+    operation: impl FnOnce(&mut Connection) -> Result<T>,
+) -> Result<T> {
+    crate::check_cancel(cancelled)?;
+    let flag = cancelled.clone();
+    #[cfg(target_arch = "wasm32")]
+    let started = crate::Instant::now();
+    connection.progress_handler(
+        1000,
+        Some(move || {
+            #[cfg(target_arch = "wasm32")]
+            if started.elapsed() >= crate::Duration::from_secs(5) {
+                return true;
+            }
+            flag.load(Ordering::Acquire)
+                || closed
+                    .as_ref()
+                    .is_some_and(|flag| flag.load(Ordering::Acquire))
+        }),
+    )?;
+    let result = operation(connection);
+    connection.progress_handler(0, None::<fn() -> bool>)?;
+    result
+}
+
+/// An incremental statement on the engine's connection.
+#[derive(Clone)]
+pub struct SqlCursor {
+    owner: CursorOwner,
+    state: Arc<Mutex<CursorState>>,
+    closed: Arc<AtomicBool>,
+}
+
+#[derive(Clone)]
+enum CursorOwner {
+    Database(crate::Database),
+    Session(crate::Session),
+}
+
+#[derive(Default)]
+struct CursorState {
+    statement: Option<OwnedStatement>,
+    pending: Option<Vec<SqlParam>>,
+    columns: Vec<String>,
+    last_insert_rowid: i64,
+    changes: u64,
+    writes: bool,
+    dml: bool,
+}
+
+struct OwnedStatement {
+    ptr: *mut ffi::sqlite3_stmt,
+    _db: crate::Database,
+}
+
+// Native engine connections use FULL_MUTEX and the WASM worker is
+// single-threaded. The cursor state serializes use
+// of the pointer, and prepare/step additionally take the engine lease. The
+// database reference keeps the connection alive through finalization.
+unsafe impl Send for OwnedStatement {}
+
+impl Drop for OwnedStatement {
+    fn drop(&mut self) {
+        unsafe { ffi::sqlite3_finalize(self.ptr) };
+    }
+}
+
+fn sqlite_error(connection: &Connection, code: i32) -> Error {
+    let detail = unsafe { CStr::from_ptr(ffi::sqlite3_errmsg(connection.handle())) };
+    raw_error(
+        rusqlite::Error::SqliteFailure(
+            ffi::Error::new(code),
+            Some(detail.to_string_lossy().into_owned()),
+        )
+        .into(),
+    )
+}
+
+fn only_sql_comments(mut tail: &str) -> bool {
+    loop {
+        tail = tail.trim_start();
+        if let Some(comment) = tail.strip_prefix("--") {
+            tail = comment.split_once('\n').map_or("", |(_, rest)| rest);
+        } else if let Some(comment) = tail.strip_prefix("/*") {
+            tail = comment.split_once("*/").map_or("", |(_, rest)| rest);
+        } else {
+            return tail.is_empty();
+        }
+    }
+}
+
+fn prepare_cursor(
+    connection: &Connection,
+    db: crate::Database,
+    sql: &str,
+    arguments: &SqlArguments,
+) -> Result<CursorState> {
+    let sql = CString::new(sql).map_err(|_| Error::Invalid("SQL contains a NUL byte".into()))?;
+    let mut ptr = std::ptr::null_mut();
+    let mut tail = std::ptr::null();
+    let code = unsafe {
+        ffi::sqlite3_prepare_v2(connection.handle(), sql.as_ptr(), -1, &mut ptr, &mut tail)
+    };
+    if code != ffi::SQLITE_OK {
+        return Err(sqlite_error(connection, code));
+    }
+    let mut state = CursorState::default();
+    if ptr.is_null() {
+        return Ok(state);
+    }
+    state.statement = Some(OwnedStatement {
+        ptr,
+        _db: db.clone(),
+    });
+    let tail = unsafe { CStr::from_ptr(tail) };
+    if !only_sql_comments(&tail.to_string_lossy()) {
+        return Err(Error::Invalid(
+            "execute requires exactly one SQL statement".into(),
+        ));
+    }
+    state.writes = unsafe { ffi::sqlite3_stmt_readonly(ptr) == 0 };
+    if db.read_only() && state.writes {
+        return Err(Error::ReadOnly);
+    }
+    let count = unsafe { ffi::sqlite3_bind_parameter_count(ptr) } as usize;
+    bind_values(
+        count,
+        arguments,
+        |index| {
+            let name = unsafe { ffi::sqlite3_bind_parameter_name(ptr, index as i32) };
+            (!name.is_null()).then(|| {
+                unsafe { CStr::from_ptr(name) }
+                    .to_string_lossy()
+                    .into_owned()
+            })
+        },
+        |index, value| {
+            let index = index as i32;
+            let code = unsafe {
+                match value {
+                    SqlParam::Null => ffi::sqlite3_bind_null(ptr, index),
+                    SqlParam::Integer(value) => ffi::sqlite3_bind_int64(ptr, index, *value),
+                    SqlParam::Real(value) => ffi::sqlite3_bind_double(ptr, index, *value),
+                    SqlParam::Text(value) => ffi::sqlite3_bind_text64(
+                        ptr,
+                        index,
+                        value.as_ptr().cast(),
+                        value.len() as u64,
+                        ffi::SQLITE_TRANSIENT(),
+                        ffi::SQLITE_UTF8 as u8,
+                    ),
+                    SqlParam::Blob(value) => ffi::sqlite3_bind_blob64(
+                        ptr,
+                        index,
+                        value.as_ptr().cast(),
+                        value.len() as u64,
+                        ffi::SQLITE_TRANSIENT(),
+                    ),
+                }
+            };
+            if code == ffi::SQLITE_OK {
+                Ok(())
+            } else {
+                Err(sqlite_error(connection, code))
+            }
+        },
+    )?;
+    let count = unsafe { ffi::sqlite3_column_count(ptr) };
+    for index in 0..count {
+        let name = unsafe { ffi::sqlite3_column_name(ptr, index) };
+        if name.is_null() {
+            return Err(sqlite_error(connection, ffi::SQLITE_NOMEM));
+        }
+        state.columns.push(
+            unsafe { CStr::from_ptr(name) }
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    state.pending = state.step(connection)?;
+    state.last_insert_rowid = connection.last_insert_rowid();
+    Ok(state)
+}
+
+impl CursorState {
+    fn step(&mut self, connection: &Connection) -> Result<Option<Vec<SqlParam>>> {
+        let Some(statement) = &self.statement else {
+            return Ok(None);
+        };
+        let ptr = statement.ptr;
+        let code = unsafe { ffi::sqlite3_step(ptr) };
+        match code {
+            ffi::SQLITE_ROW => (0..self.columns.len())
+                .map(|index| read_column(connection, ptr, index as i32))
+                .collect::<Result<Vec<_>>>()
+                .map(Some),
+            ffi::SQLITE_DONE => {
+                if self.writes {
+                    self.changes = connection.changes();
+                }
+                self.statement = None;
+                Ok(None)
+            }
+            _ => {
+                let error = sqlite_error(connection, code);
+                self.statement = None;
+                Err(error)
+            }
+        }
+    }
+
+    fn metadata(&self) -> SqlRows {
+        SqlRows {
+            columns: self.columns.clone(),
+            rows: Vec::new(),
+            changes: self.changes,
+            rowcount: (self.dml && self.statement.is_none()).then_some(self.changes),
+            last_insert_rowid: self.last_insert_rowid,
+        }
+    }
+}
+
+fn read_column(
+    connection: &Connection,
+    ptr: *mut ffi::sqlite3_stmt,
+    index: i32,
+) -> Result<SqlParam> {
+    // SQLite owns these bytes until the next step. Copy them before that call.
+    unsafe {
+        let kind = ffi::sqlite3_column_type(ptr, index);
+        Ok(match kind {
+            ffi::SQLITE_NULL => SqlParam::Null,
+            ffi::SQLITE_INTEGER => SqlParam::Integer(ffi::sqlite3_column_int64(ptr, index)),
+            ffi::SQLITE_FLOAT => SqlParam::Real(ffi::sqlite3_column_double(ptr, index)),
+            _ => {
+                let data = if kind == ffi::SQLITE_TEXT {
+                    ffi::sqlite3_column_text(ptr, index)
+                } else {
+                    ffi::sqlite3_column_blob(ptr, index).cast()
+                };
+                let len = ffi::sqlite3_column_bytes(ptr, index) as usize;
+                if data.is_null() && ffi::sqlite3_errcode(connection.handle()) == ffi::SQLITE_NOMEM
+                {
+                    return Err(sqlite_error(connection, ffi::SQLITE_NOMEM));
+                }
+                let bytes = if len == 0 {
+                    &[]
+                } else {
+                    std::slice::from_raw_parts(data, len)
+                };
+                if kind == ffi::SQLITE_TEXT {
+                    SqlParam::Text(
+                        std::str::from_utf8(bytes)
+                            .map_err(|_| Error::Invalid("SQL text is not UTF-8".into()))?
+                            .to_owned(),
+                    )
+                } else {
+                    SqlParam::Blob(bytes.to_vec())
+                }
+            }
+        })
+    }
+}
+
+impl CursorOwner {
+    async fn run<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Connection, &Arc<AtomicBool>) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        match self {
+            Self::Database(db) => {
+                db.acquire(None, db.timeout, move |mut lease, wait| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    return wait.run(|| operation(lease.connection(), &wait.cancelled));
+                    #[cfg(target_arch = "wasm32")]
+                    return operation(lease.connection(), &wait.cancelled);
+                })
+                .await
+            }
+            Self::Session(session) => session.run(operation).await,
+        }
+    }
+}
+
+impl SqlCursor {
+    async fn open(
+        owner: CursorOwner,
+        sql: &str,
+        arguments: SqlArguments,
+    ) -> Result<(Self, SqlRows)> {
+        let db = match &owner {
+            CursorOwner::Database(db) => db.clone(),
+            CursorOwner::Session(session) => session.database(),
+        };
+        let sql = sql.to_owned();
+        let state = owner
+            .run(move |connection, cancelled| {
+                interruptible(connection, cancelled, None, |connection| {
+                    let dml = Arc::new(AtomicBool::new(false));
+                    let mut state =
+                        with_policy(connection, dml_policy(dml.clone()), |connection| {
+                            prepare_cursor(connection, db, &sql, &arguments)
+                        })?;
+                    state.dml = dml.load(Ordering::Relaxed);
+                    Ok(state)
+                })
+            })
+            .await?;
+        let metadata = state.metadata();
+        let cursor = Self {
+            owner,
+            state: Arc::new(Mutex::new(state)),
+            closed: Arc::new(AtomicBool::new(false)),
+        };
+        Ok((cursor, metadata))
+    }
+
+    /// Fetch at most 64 rows. Larger requests can fetch successive batches.
+    pub async fn fetch(&self, size: usize) -> Result<SqlRows> {
+        let state = self.state.clone();
+        let closed = self.closed.clone();
+        self.owner
+            .run(move |connection, cancelled| {
+                let mut state = state.lock().map_err(|_| Error::UnusableConnection)?;
+                crate::check_cancel(&closed)?;
+                let result =
+                    interruptible(connection, cancelled, Some(closed.clone()), |connection| {
+                        with_authorizer(connection, |connection| {
+                            let mut rows = Vec::new();
+                            for _ in 0..size.min(64) {
+                                crate::check_cancel(cancelled)?;
+                                crate::check_cancel(&closed)?;
+                                let Some(row) = state.pending.take() else {
+                                    break;
+                                };
+                                rows.push(row);
+                                state.pending = state.step(connection)?;
+                            }
+                            Ok(SqlRows {
+                                rows,
+                                ..state.metadata()
+                            })
+                        })
+                    });
+                if result.is_err() {
+                    state.statement = None;
+                    state.pending = None;
+                }
+                result
+            })
+            .await
+    }
+
+    /// Interrupt a running fetch and finalize the cursor.
+    pub async fn close(&self) -> Result<()> {
+        self.closed.store(true, Ordering::Release);
+        let state = self.state.clone();
+        crate::work(move || {
+            let mut state = state.lock().map_err(|_| Error::UnusableConnection)?;
+            *state = CursorState::default();
+            Ok(())
+        })
+        .await
+    }
+}
+
 impl crate::Database {
+    /// Open an incremental cursor on the shared connection.
+    pub async fn sql_cursor(
+        &self,
+        sql: &str,
+        arguments: SqlArguments,
+    ) -> Result<(SqlCursor, SqlRows)> {
+        SqlCursor::open(CursorOwner::Database(self.clone()), sql, arguments).await
+    }
+
     /// Run one local SQL statement on this database's connection.
     ///
     /// This is the bounded raw-SQL entry point: it takes the same connection
@@ -444,14 +920,13 @@ impl crate::Database {
     /// to `__beaver_*` tables).
     pub async fn sql_execute(&self, sql: &str, arguments: SqlArguments) -> Result<SqlRows> {
         let sql = sql.to_owned();
-        self.acquire(None, self.timeout, move |mut lease, wait| {
-            wait.run(|| {
-                let connection = lease.connection();
-                crate::check_cancel(&wait.cancelled)?;
-                execute(connection, &sql, &arguments)
+        CursorOwner::Database(self.clone())
+            .run(move |connection, cancelled| {
+                interruptible(connection, cancelled, None, |connection| {
+                    execute(connection, &sql, &arguments)
+                })
             })
-        })
-        .await
+            .await
     }
 
     /// Run one local SQL statement once per argument set.
@@ -461,14 +936,13 @@ impl crate::Database {
         arguments: Vec<SqlArguments>,
     ) -> Result<SqlRows> {
         let sql = sql.to_owned();
-        self.acquire(None, self.timeout, move |mut lease, wait| {
-            wait.run(|| {
-                let connection = lease.connection();
-                crate::check_cancel(&wait.cancelled)?;
-                execute_many(connection, &sql, &arguments)
+        CursorOwner::Database(self.clone())
+            .run(move |connection, cancelled| {
+                interruptible(connection, cancelled, None, |connection| {
+                    execute_many(connection, &sql, &arguments, cancelled)
+                })
             })
-        })
-        .await
+            .await
     }
 
     /// Run a local SQL script on this database's connection.
@@ -478,18 +952,26 @@ impl crate::Database {
     /// stays in that transaction.
     pub async fn sql_executescript(&self, script: &str) -> Result<SqlRows> {
         let script = script.to_owned();
-        self.acquire(None, self.timeout, move |mut lease, wait| {
-            wait.run(|| {
-                let connection = lease.connection();
-                crate::check_cancel(&wait.cancelled)?;
-                execute_script(connection, &script)
+        CursorOwner::Database(self.clone())
+            .run(move |connection, cancelled| {
+                interruptible(connection, cancelled, None, |connection| {
+                    execute_script(connection, &script)
+                })
             })
-        })
-        .await
+            .await
     }
 }
 
 impl crate::Session {
+    /// Open an incremental cursor on the shared connection.
+    pub async fn sql_cursor(
+        &self,
+        sql: &str,
+        arguments: SqlArguments,
+    ) -> Result<(SqlCursor, SqlRows)> {
+        SqlCursor::open(CursorOwner::Session(self.borrowed()), sql, arguments).await
+    }
+
     /// Run one local SQL statement in this session's transaction.
     ///
     /// A root transaction and a nested scope both use the same SQLite
@@ -498,8 +980,9 @@ impl crate::Session {
     pub async fn sql_execute(&self, sql: &str, arguments: SqlArguments) -> Result<SqlRows> {
         let sql = sql.to_owned();
         self.run(move |connection, cancelled| {
-            crate::check_cancel(cancelled)?;
-            execute(connection, &sql, &arguments)
+            interruptible(connection, cancelled, None, |connection| {
+                execute(connection, &sql, &arguments)
+            })
         })
         .await
     }
@@ -512,8 +995,9 @@ impl crate::Session {
     ) -> Result<SqlRows> {
         let sql = sql.to_owned();
         self.run(move |connection, cancelled| {
-            crate::check_cancel(cancelled)?;
-            execute_many(connection, &sql, &arguments)
+            interruptible(connection, cancelled, None, |connection| {
+                execute_many(connection, &sql, &arguments, cancelled)
+            })
         })
         .await
     }
@@ -522,8 +1006,9 @@ impl crate::Session {
     pub async fn sql_executescript(&self, script: &str) -> Result<SqlRows> {
         let script = script.to_owned();
         self.run(move |connection, cancelled| {
-            crate::check_cancel(cancelled)?;
-            execute_script(connection, &script)
+            interruptible(connection, cancelled, None, |connection| {
+                execute_script(connection, &script)
+            })
         })
         .await
     }
@@ -592,7 +1077,13 @@ mod tests {
     #[test]
     fn transaction_control_and_attaches_are_denied() {
         let mut connection = memory();
-        for sql in ["BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT x", "ATTACH ':memory:' AS x"] {
+        for sql in [
+            "BEGIN",
+            "COMMIT",
+            "ROLLBACK",
+            "SAVEPOINT x",
+            "ATTACH ':memory:' AS x",
+        ] {
             let error = execute(&mut connection, sql, &SqlArguments::default()).unwrap_err();
             assert!(matches!(error, Error::SqlDenied(_)), "{sql}: {error}");
         }

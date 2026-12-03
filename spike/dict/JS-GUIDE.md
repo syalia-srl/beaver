@@ -217,3 +217,31 @@ python tests/browser.py
 Run `python tests/pool_browser.py` from this directory after generating the
 WASM package and installing the browser test dependencies. The test uses
 Chromium's origin quota override to force an actual OPFS allocation error.
+
+
+## Local SQL
+
+Use `db.connection` for application tables in the worker's OPFS database.
+Calls inside a transaction use `scope.connection`, including connections
+obtained from managers on that scope.
+
+```javascript
+await db.connection.executescript("CREATE TABLE app(id INTEGER PRIMARY KEY, label TEXT)");
+await db.transaction(async scope => {
+    await scope.connection.execute("INSERT INTO app VALUES (?, ?)", [1, "example"]);
+});
+const cursor = await db.connection.execute("SELECT id, label FROM app");
+try {
+    for await (const [id, label] of cursor) console.log(id, label);
+} finally {
+    await cursor.close();
+}
+```
+
+Rows are arrays. SQL integers outside JavaScript's safe integer range use
+`bigint`, and BLOBs use `Uint8Array`. Parameters may be arrays or named
+records. The cursor fetches bounded batches on the same connection. An
+`AbortSignal` is observed while waiting for the lease and between batches.
+The worker has a five-second SQLite VM progress deadline for each native call.
+Transaction control, attachments, configuration writes and access that
+modifies Beaver storage are denied. Browser database opens are read-write.

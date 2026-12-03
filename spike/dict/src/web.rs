@@ -4,6 +4,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
 mod storage;
+mod sql;
 
 type WebResult<T> = std::result::Result<T, JsValue>;
 
@@ -30,6 +31,8 @@ fn error(e: Error) -> JsValue {
         Error::LockTimeout => "LOCK_TIMEOUT",
         Error::SessionClosed => "SESSION_CLOSED",
         Error::BusClosed => "BUS_CLOSED",
+        Error::SqlDenied(_) => "SQL_DENIED",
+        Error::ReadOnly => "READ_ONLY",
         Error::Cancelled => "CANCELLED",
         _ => "STORAGE_ERROR",
     };

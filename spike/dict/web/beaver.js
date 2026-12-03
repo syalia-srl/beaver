@@ -138,6 +138,7 @@ function encode(value, canonical = false) {
 class Lifetime {
     controller = new AbortController();
     handles = new Set();
+    sqlCursors = new Set();
     pending = new Set();
     accepting = true;
 
@@ -155,10 +156,16 @@ class Lifetime {
         return handle;
     }
 
+    closeSqlCursors() {
+        for (const cursor of this.sqlCursors) cursor.free();
+        this.sqlCursors.clear();
+    }
+
     async release() {
         this.accepting = false;
         this.controller.abort();
         await Promise.allSettled(this.pending);
+        this.closeSqlCursors();
         for (const handle of this.handles) handle.free();
         this.handles.clear();
     }
@@ -170,9 +177,155 @@ function dictionary(context, name, handle) {
     return result;
 }
 
+class SqlConnection {
+    #context;
+
+    constructor(context) { this.#context = context; }
+
+    async cursor() {
+        return this.#context.life.run(() => new SqlCursor(this.#context));
+    }
+
+    async execute(sql, parameters, options) {
+        return (await this.cursor()).execute(sql, parameters, options);
+    }
+
+    async executemany(sql, parameters, options) {
+        return (await this.cursor()).executemany(sql, parameters, options);
+    }
+
+    async executescript(sql, options) {
+        return (await this.cursor()).executescript(sql, options);
+    }
+
+    async commit() { this.#finish(); }
+
+    async rollback() { this.#finish(); }
+
+    #finish() {
+        if (!this.#context.life.accepting) throw closed();
+        if (this.#context.parent) throw invalid("the transaction scope owns commit and rollback");
+    }
+}
+
+class SqlCursor {
+    #context;
+    #native;
+    #closed = false;
+    #signal = new AbortController();
+    #tail = Promise.resolve();
+    columns = [];
+    rowcount = -1;
+    lastrowid = null;
+    arraysize = 1;
+
+    constructor(context) { this.#context = context; }
+
+    get description() {
+        return this.columns.length ? this.columns.map(name => [name, null, null, null, null, null, null]) : null;
+    }
+
+    #call(signal, operation) {
+        const previous = this.#tail;
+        const task = this.#context.life.run(async () => {
+            await previous;
+            if (this.#closed) throw closed();
+            const active = combine(this.#context.signal, this.#signal.signal, signal);
+            return abortable(active, cancel => operation(cancel, active));
+        });
+        this.#tail = task.catch(() => {});
+        return task;
+    }
+
+    #reset() {
+        if (!this.#native) return;
+        if (this.#context.life.sqlCursors.delete(this.#native)) this.#native.free();
+        this.#native = undefined;
+    }
+
+    #adopt([columns, , , lastrowid, rowcount]) {
+        this.columns = columns;
+        this.rowcount = rowcount ?? -1;
+        this.lastrowid = lastrowid;
+        return this;
+    }
+
+    async execute(sql, parameters, {signal} = {}) {
+        return this.#call(signal, async (cancel, active) => {
+            this.#reset();
+            this.#native = await this.#context.handle.sql_cursor(
+                string(sql, "SQL"), parameters, cancel, active);
+            this.#context.life.sqlCursors.add(this.#native);
+            this.#adopt(this.#native.metadata());
+            if (!this.columns.length) this.#reset();
+            return this;
+        });
+    }
+
+    async executemany(sql, parameters, {signal} = {}) {
+        return this.#call(signal, async (cancel, active) => {
+            this.#reset();
+            return this.#adopt(await this.#context.handle.sql_executemany(
+                string(sql, "SQL"), Array.from(parameters), cancel, active));
+        });
+    }
+
+    async executescript(sql, {signal} = {}) {
+        return this.#call(signal, async (cancel, active) => {
+            this.#reset();
+            this.#adopt(await this.#context.handle.sql_executescript(string(sql, "SQL"), cancel, active));
+            this.rowcount = -1;
+            return this;
+        });
+    }
+
+    async #fetch(size, signal) {
+        if (size !== -1) integer(size, 0, Number.MAX_SAFE_INTEGER, "fetch size");
+        return this.#call(signal, async (cancel, active) => {
+            const rows = [];
+            while (this.#native && size !== 0) {
+                const count = size < 0 ? 64 : Math.min(size, 64);
+                const [, batch, , , rowcount] = await this.#native.fetch(count, cancel, active);
+                this.rowcount = rowcount ?? -1;
+                rows.push(...batch);
+                if (batch.length < count) {
+                    this.#reset();
+                    break;
+                }
+                if (size > 0) size -= batch.length;
+                // Let the worker receive abort and close messages between batches.
+                await new Promise(resolve => setTimeout(resolve, 0));
+                checkAbort(active);
+            }
+            return rows;
+        });
+    }
+
+    async fetchone({signal} = {}) { return (await this.#fetch(1, signal))[0] ?? null; }
+
+    async fetchmany(size = this.arraysize, {signal} = {}) {
+        return this.#fetch(size === 0 ? -1 : size, signal);
+    }
+
+    async fetchall({signal} = {}) { return this.#fetch(-1, signal); }
+
+    async close() {
+        this.#closed = true;
+        this.#signal.abort();
+        await this.#tail;
+        this.#reset();
+    }
+
+    async *[Symbol.asyncIterator]() {
+        for (let row; (row = await this.fetchone()) !== null;) yield row;
+    }
+}
+
 class Scope {
     #context;
     constructor(context) { this.#context = context; }
+
+    get connection() { return new SqlConnection(this.#context); }
 
     dict(name) { return dictionary(this.#context, string(name, "name")); }
 
@@ -247,6 +400,7 @@ async function transaction(parent, callback, {write = true, timeoutMs, signal} =
             life.accepting = false;
             await beforeAbort(active, () => Promise.all(life.pending));
             checkAbort(active);
+            life.closeSqlCursors();
             committing = true;
             await handle.finish(true);
             return result;
@@ -321,6 +475,8 @@ export class AsyncBeaverDB {
         return this.#context;
     }
 
+    get connection() { return new SqlConnection(this.#current()); }
+
     dict(name) { return dictionary(this.#current(), string(name, "name")); }
     list(name, options) { return list(this.#current(), name, options); }
     queue(name) { return queue(this.#current(), string(name, "name")); }
@@ -351,6 +507,8 @@ function interchange(format, strategy = "overwrite") {
 }
 
 class Dictionary {
+    get connection() { return new SqlConnection(dictionaries.get(this).context); }
+
     async #call(op, key, value, expires, signal) {
         return onDictionary(this, signal, async (native, active) => JSON.parse(
             await abortable(active, cancel => native.call(op, key, value, expires, cancel, active))));
@@ -536,6 +694,8 @@ function onList(manager, signal, operation) {
 }
 
 class BeaverList {
+    get connection() { return new SqlConnection(lists.get(this).context); }
+
     #decode(value) {
         return validateItem(lists.get(this).validate, value);
     }
@@ -695,6 +855,8 @@ function onQueue(manager, signal, operation) {
 }
 
 class BeaverQueue {
+    get connection() { return new SqlConnection(queues.get(this).context); }
+
     async put(value, level, {signal} = {}) {
         const input = encode(value);
         const rank = priority(level);
@@ -786,6 +948,8 @@ function bytes(value, label) {
 }
 
 class BeaverBlob {
+    get connection() { return new SqlConnection(blobs.get(this).context); }
+
     async batched(callback, {signal} = {}) {
         if (typeof callback !== "function") throw invalid("batched requires a callback");
         return onBlob(this, signal, async (native, active) => {
@@ -956,6 +1120,8 @@ function documentSort(sort) {
 }
 
 class BeaverDocs {
+    get connection() { return new SqlConnection(documents.get(this).context); }
+
     async batched(callback, {signal} = {}) {
         if (typeof callback !== "function") throw invalid("batched requires a callback");
         return onDocs(this, signal, async (native, active) => {
@@ -1183,6 +1349,8 @@ function sketchStats(raw) {
 }
 
 class BeaverSketch {
+    get connection() { return new SqlConnection(sketches.get(this).context); }
+
     async batched(callback, {signal} = {}) {
         if (typeof callback !== "function") throw invalid("batched requires a callback");
         const manager = this;
@@ -1331,6 +1499,8 @@ function onVectors(manager, signal, operation) {
 }
 
 class BeaverVectors {
+    get connection() { return new SqlConnection(vectorManagers.get(this).context); }
+
     async set(id, vector, metadata, {signal} = {}) {
         const key = string(id, "id");
         if (key.length === 0) throw invalid("id must be nonempty");
@@ -1477,6 +1647,8 @@ function logEntry(row) {
 }
 
 class BeaverLog {
+    get connection() { return new SqlConnection(logs.get(this).context); }
+
     async log(data, timestamp, {signal} = {}) {
         const text = encode(data);
         const at = logTimestamp(timestamp);

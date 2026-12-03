@@ -111,6 +111,31 @@ fn data_format(format: &str) -> PyResult<Format> {
 }
 
 
+#[pyclass]
+struct PySqlCursor(SqlCursor);
+
+impl Drop for PySqlCursor {
+    fn drop(&mut self) {
+        let cursor = self.0.clone();
+        pyo3_async_runtimes::tokio::get_runtime().spawn(async move {
+            let _ = cursor.close().await;
+        });
+    }
+}
+
+#[pymethods]
+impl PySqlCursor {
+    fn fetch<'py>(&self, py: Python<'py>, size: usize) -> PyResult<Bound<'py, PyAny>> {
+        let cursor = self.0.clone();
+        future_into_py(py, async move { cursor.fetch(size).await.map_err(error) })
+    }
+
+    fn close<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let cursor = self.0.clone();
+        future_into_py(py, async move { cursor.close().await.map_err(error) })
+    }
+}
+
 fn sql_param_to_py<'py>(py: Python<'py>, value: SqlParam) -> PyResult<Bound<'py, PyAny>> {
     match value {
         SqlParam::Null => Ok(py.None().into_bound(py)),
@@ -146,6 +171,7 @@ impl<'py> IntoPyObject<'py> for SqlRows {
                 rows.into_any(),
                 self.changes.into_bound_py_any(py)?,
                 self.last_insert_rowid.into_bound_py_any(py)?,
+                self.rowcount.into_bound_py_any(py)?,
             ],
         )
     }
@@ -278,6 +304,24 @@ impl Db {
     /// Whether this handle was opened read-only.
     fn read_only(&self) -> bool {
         self.0.read_only()
+    }
+
+    #[pyo3(signature = (sql, parameters=None))]
+    fn sql_cursor<'py>(
+        &self,
+        py: Python<'py>,
+        sql: String,
+        parameters: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let arguments = match parameters {
+            Some(parameters) => sql_arguments(parameters)?,
+            None => SqlArguments::default(),
+        };
+        let owner = self.0.clone();
+        future_into_py(py, async move {
+            let (cursor, metadata) = owner.sql_cursor(&sql, arguments).await.map_err(error)?;
+            Ok((PySqlCursor(cursor), metadata))
+        })
     }
 
     #[pyo3(signature = (sql, parameters=None))]
@@ -501,6 +545,24 @@ impl Tx {
     /// accessing `manager.events` did in 2.5. Idempotent and cheap.
     fn mark_events(&self, topic: &str) -> PyResult<()> {
         self.0.events(topic).map(|_| ()).map_err(error)
+    }
+
+    #[pyo3(signature = (sql, parameters=None))]
+    fn sql_cursor<'py>(
+        &self,
+        py: Python<'py>,
+        sql: String,
+        parameters: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let arguments = match parameters {
+            Some(parameters) => sql_arguments(parameters)?,
+            None => SqlArguments::default(),
+        };
+        let owner = self.0.clone();
+        future_into_py(py, async move {
+            let (cursor, metadata) = owner.sql_cursor(&sql, arguments).await.map_err(error)?;
+            Ok((PySqlCursor(cursor), metadata))
+        })
     }
 
     #[pyo3(signature = (sql, parameters=None))]
