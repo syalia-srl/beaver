@@ -45,7 +45,8 @@ for (const hit of hits) console.log(hit.document.id, hit.score);
 <li><code>sort</code> is an object of dotted paths to <code>"ASC"</code> or <code>"DESC"</code> and is ignored while a search clause is present, as in 2.5.0.</li>
 <li><code>where</code> takes <code>{path, operator, value}</code> records with <code>==</code>, <code>!=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code> or <code>&lt;=</code>. It is a full scan.</li>
 <li>A malformed full-text query rejects with <code>INVALID_DATA</code> carrying the FTS5 message; tokenize user input first.</li>
-<li><code>limit</code> and <code>offset</code> must be nonnegative safe integers.</li>
+<li><code>limit</code> and <code>offset</code> accept JavaScript safe integers from <code>-9007199254740991</code> to <code>9007199254740991</code>, inclusive. Values outside this range, fractions, <code>NaN</code>, and infinities raise <code>INVALID_DATA</code>. The Rust WASM binding also checks the range and integrality before converting to <code>i64</code>.</li>
+<li>A negative limit returns all remaining matches and a zero limit returns none. A negative offset acts as zero. Pagination applies the offset only when a limit is supplied.</li>
 </ul>
 <h2>Transactions</h2>
 <pre><code>await db.transaction(async tx =&gt; {
