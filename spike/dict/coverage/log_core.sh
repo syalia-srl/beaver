@@ -20,7 +20,7 @@ python3 coverage/core_manifest.py "$output" \
 gate_status=0
 python3 coverage/whole_core.py "$output/manifest.json" "$output/check" \
     --llvm-cov "$llvm/llvm-cov" --lanes native wasm-probe \
-    --expect-lines 10363 --expect-branches 1558 || gate_status=1
+    --expect-lines 10349 --expect-branches 1566 || gate_status=1
 python3 coverage/sql_core.py "$output/native-lane" \
     --llvm-cov "$llvm/llvm-cov" \
     --json "$output/sql.json" || gate_status=1
