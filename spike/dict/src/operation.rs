@@ -96,6 +96,28 @@ impl Owner {
         Ok(result)
     }
 
+    pub(crate) async fn internal_write_notify<T: Send + 'static>(
+        &self,
+        kind: &str,
+        namespace: &str,
+        notices: Vec<crate::events::AutoEvent>,
+        operation: impl FnOnce(&Connection, &AtomicBool) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let wake = !notices.is_empty();
+        let value = crate::lock::internal_write(self, kind, namespace, move |c, flag| {
+            let value = operation(c, flag)?;
+            for notice in &notices {
+                crate::events::write(c, Some(notice))?;
+            }
+            Ok(value)
+        })
+        .await?;
+        if wake {
+            self.database().channels().wake();
+        }
+        Ok(value)
+    }
+
     /// Run one write and append its automatic events in the same transaction.
     /// Each event is best effort (an event-only savepoint); the mutation is
     /// not rolled back because a notification could not be written.

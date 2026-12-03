@@ -199,6 +199,9 @@ async def test_cancellation_during_commit_rechecks_rollback(
             def dict(self, name):
                 return self.tx.dict(name)
 
+            def lock(self, *args):
+                return self.tx.lock(*args)
+
             def finish(self, commit):
                 if commit:
                     commit_started.set()

@@ -107,6 +107,11 @@ fn data_format(format: &str) -> PyResult<Format> {
 #[pyclass]
 struct Db(Database);
 
+#[pyfunction(name = "is_system_name")]
+fn py_is_system_name(name: &str) -> bool {
+    crate::is_system_name(name)
+}
+
 #[pyfunction]
 #[pyo3(signature = (path, timeout=None, synchronous=false, read_only=false, sealed=false))]
 fn open_db(
@@ -409,6 +414,11 @@ struct Dict(Dictionary);
 
 #[pymethods]
 impl Dict {
+    /// 2.5's public ``is_system``; the list lives in the Rust core.
+    fn is_system(&self) -> bool {
+        self.0.is_system()
+    }
+
     fn in_session(&self, tx: &Tx) -> Dict {
         Dict(self.0.in_session(&tx.0))
     }
@@ -427,13 +437,21 @@ impl Dict {
         })
     }
 
-    fn get<'py>(&self, py: Python<'py>, key: String) -> PyResult<Bound<'py, PyAny>> {
+    #[pyo3(signature = (key, held=None))]
+    fn get<'py>(
+        &self,
+        py: Python<'py>,
+        key: String,
+        held: Option<PyRef<'_, locks::PyLock>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
         let dict = self.0.clone();
+        let held = held.map(|lock| lock.0.clone());
         future_into_py(py, async move {
-            dict.get(&key)
-                .await
-                .map(|value| value.to_string())
-                .map_err(error)
+            let value = match held {
+                Some(lock) => dict.get_under_lock(&key, lock).await,
+                None => dict.get(&key).await,
+            };
+            value.map(|value| value.to_string()).map_err(error)
         })
     }
 
@@ -588,6 +606,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         .import("atexit")?
         .call_method1("register", (wrap_pyfunction!(shutdown, m)?,))?;
     m.add_function(wrap_pyfunction!(open_db, m)?)?;
+    m.add_function(wrap_pyfunction!(py_is_system_name, m)?)?;
     m.add_class::<migrate::MigrationCancel>()?;
     m.add(
         "MigrationCancelled",

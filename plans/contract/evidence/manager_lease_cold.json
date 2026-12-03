@@ -1,0 +1,2281 @@
+{
+  "measured_ci_source": "80ba2fd6e40b2f54e314cf4c117c2ede993e6520",
+  "benchmark_head_identity": "The benchmark and CI commits differ only in two clock references in the Rust coverage test.",
+  "method": "Linux x86_64, CPython 3.12, Rust 1.96.0, installed Maturin release wheels, no open event subscribers. Fresh database per wheel per round. The package cache was cleared between source builds.",
+  "control_change": "In a scratch build, internal_write delegates directly to owner.operate(true, operation). This removes the namespace guard while retaining the other head changes.",
+  "isolated": {
+    "provenance": {
+      "main": {
+        "commit": "e1ef1703a0f3c79c9f5a22a3de2bb2f744efa674",
+        "wheel": "beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl",
+        "sha256": "3b14685234b0f236a6e139fa2b8f2f7b8ae8afd8bdecfe8e3216aceb0cc39cab",
+        "native_sha256": "1111b9395324f54071ca0d98aa3c7ce0d5346fe34af4b870706b94f6d770db0f"
+      },
+      "wrapped": {
+        "commit": "4f35ec2149ab42b4af22b51c69e8651beb5d826f",
+        "wheel": "beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl",
+        "sha256": "e58d6359a12d0f28608a9e79de6f3982628041b8c4c99ee6711758335123850d",
+        "native_sha256": "acc4bf6f8ed12f28f5f4d9624548bbdd75e0450ee71c314751673c0bfa433cee"
+      },
+      "head": {
+        "commit": "1ced172ce6016a90d0a17200d6df0250661918b7",
+        "wheel": "beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl",
+        "sha256": "e4404c820723ba49c22516743f48c59d85d46d4c903bb03124585415597612ee",
+        "native_sha256": "97e747aaf1e5740dcd8155f292def8bee6423f73c9b0315350073b71f74341cc"
+      }
+    },
+    "rounds": 6,
+    "iterations": 4000,
+    "contested_per_round": 8,
+    "runs": [
+      {
+        "round": 1,
+        "side": "main",
+        "dict.set": {
+          "writes_per_second": 1672.4420508717687,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.157644,
+            0.749896,
+            0.804861,
+            0.755529,
+            0.641547,
+            0.677857,
+            0.997492,
+            0.767553
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1599.643204062335,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.507231,
+            0.729528,
+            0.70528,
+            1.625756,
+            1.161078,
+            1.003851,
+            1.214275,
+            1.116099
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1749.8830928260252,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.621553,
+            0.874603,
+            1.05165,
+            0.956826,
+            0.993818,
+            1.033828,
+            1.564203,
+            1.36866
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 1,
+        "side": "wrapped",
+        "dict.set": {
+          "writes_per_second": 492.37107406951657,
+          "hold_ms": 20,
+          "latency_ms": [
+            27.704471,
+            29.138401,
+            29.004211,
+            29.47212,
+            28.534055,
+            29.385736,
+            29.4501,
+            31.034538
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 422.3484759713678,
+          "hold_ms": 20,
+          "latency_ms": [
+            24.206339,
+            24.633268,
+            24.514948,
+            26.822439,
+            28.474224,
+            29.137787,
+            28.242952,
+            28.619866
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 452.2757629024203,
+          "hold_ms": 20,
+          "latency_ms": [
+            27.200586,
+            32.728189,
+            26.862103,
+            31.232502,
+            31.081272,
+            30.821065,
+            29.76192,
+            27.218301
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 1,
+        "side": "head",
+        "dict.set": {
+          "writes_per_second": 1344.3352009914533,
+          "hold_ms": 20,
+          "latency_ms": [
+            25.417028,
+            25.240869,
+            26.954621,
+            25.543871,
+            27.694329,
+            28.380109,
+            25.331968,
+            27.607142
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 1142.3032866646877,
+          "hold_ms": 20,
+          "latency_ms": [
+            29.128528,
+            29.619543,
+            29.305035,
+            25.813746,
+            26.483724,
+            26.581734,
+            27.001063,
+            27.504956
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 1412.9545530829746,
+          "hold_ms": 20,
+          "latency_ms": [
+            28.508284,
+            25.09807,
+            28.859807,
+            29.008657,
+            23.485056,
+            28.104591,
+            27.496564,
+            27.444227
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 2,
+        "side": "wrapped",
+        "dict.set": {
+          "writes_per_second": 419.2556592798575,
+          "hold_ms": 20,
+          "latency_ms": [
+            28.184717,
+            28.149258,
+            29.827487,
+            27.167746,
+            29.068943,
+            30.961481,
+            26.042121,
+            27.646145
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 398.35456150816003,
+          "hold_ms": 20,
+          "latency_ms": [
+            29.635127,
+            29.136517,
+            29.201464,
+            26.430234,
+            28.920134,
+            28.073292,
+            28.049203,
+            28.793672
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 451.9882223919251,
+          "hold_ms": 20,
+          "latency_ms": [
+            29.847775,
+            23.331531,
+            26.685233,
+            28.83286,
+            30.177275,
+            28.797039,
+            26.498642,
+            26.732277
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 2,
+        "side": "head",
+        "dict.set": {
+          "writes_per_second": 1398.7087377596056,
+          "hold_ms": 20,
+          "latency_ms": [
+            24.981171,
+            26.3584,
+            26.047732,
+            27.815112,
+            27.161585,
+            28.870856,
+            27.723668,
+            28.878926
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 1084.118357913796,
+          "hold_ms": 20,
+          "latency_ms": [
+            28.511461,
+            23.406537,
+            27.701886,
+            26.997762,
+            27.701409,
+            28.275032,
+            27.564995,
+            26.313687
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 1393.3241953907634,
+          "hold_ms": 20,
+          "latency_ms": [
+            27.193603,
+            28.656633,
+            28.011316,
+            25.353987,
+            23.200818,
+            26.283523,
+            24.777286,
+            27.476396
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 2,
+        "side": "main",
+        "dict.set": {
+          "writes_per_second": 1573.8944566845844,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.027299,
+            1.084074,
+            0.946416,
+            0.736028,
+            0.833064,
+            0.856503,
+            1.062048,
+            0.67171
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1107.857306198635,
+          "hold_ms": 20,
+          "latency_ms": [
+            2.070617,
+            1.313583,
+            0.905053,
+            1.022265,
+            1.309024,
+            1.16277,
+            0.99073,
+            1.21867
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1439.5305940059645,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.660205,
+            0.649948,
+            0.950565,
+            1.271952,
+            0.717517,
+            0.876259,
+            1.03389,
+            0.874636
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 3,
+        "side": "head",
+        "dict.set": {
+          "writes_per_second": 1562.9479708042336,
+          "hold_ms": 20,
+          "latency_ms": [
+            25.884332,
+            25.361455,
+            27.144377,
+            26.615467,
+            28.046827,
+            27.448303,
+            27.108277,
+            28.890717
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 1166.4751297492523,
+          "hold_ms": 20,
+          "latency_ms": [
+            22.130187,
+            29.066991,
+            27.989588,
+            25.714636,
+            27.499992,
+            26.667395,
+            28.604011,
+            26.585848
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 1582.9932995459324,
+          "hold_ms": 20,
+          "latency_ms": [
+            27.972111,
+            24.977192,
+            28.51982,
+            28.424058,
+            29.121774,
+            25.254138,
+            26.415478,
+            25.420922
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 3,
+        "side": "main",
+        "dict.set": {
+          "writes_per_second": 1725.6882618471739,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.728706,
+            0.692292,
+            0.62142,
+            0.684636,
+            0.732651,
+            0.757392,
+            0.748836,
+            0.742241
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1219.0421454787263,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.771493,
+            1.563106,
+            0.985349,
+            1.256851,
+            1.271616,
+            1.401701,
+            1.05964,
+            1.165411
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1751.689029909023,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.004449,
+            0.683716,
+            0.664226,
+            1.151016,
+            0.835534,
+            0.822115,
+            0.706791,
+            0.83049
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 3,
+        "side": "wrapped",
+        "dict.set": {
+          "writes_per_second": 467.139571799632,
+          "hold_ms": 20,
+          "latency_ms": [
+            29.691745,
+            29.093555,
+            26.474013,
+            28.912998,
+            29.642647,
+            30.985925,
+            31.170606,
+            30.804831
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 403.96938985331184,
+          "hold_ms": 20,
+          "latency_ms": [
+            27.416799,
+            25.304478,
+            26.296374,
+            28.666976,
+            28.60153,
+            28.80918,
+            28.280647,
+            30.070127
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 437.7860981812975,
+          "hold_ms": 20,
+          "latency_ms": [
+            29.277693,
+            31.234463,
+            25.67729,
+            28.808384,
+            33.356526,
+            25.771299,
+            27.595333,
+            28.40851
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 4,
+        "side": "head",
+        "dict.set": {
+          "writes_per_second": 1405.2536142017198,
+          "hold_ms": 20,
+          "latency_ms": [
+            25.700779,
+            26.599596,
+            26.627641,
+            25.48489,
+            27.933023,
+            27.916185,
+            28.274168,
+            28.385915
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 1096.3625235850773,
+          "hold_ms": 20,
+          "latency_ms": [
+            28.784631,
+            29.448873,
+            27.192577,
+            24.550514,
+            27.401354,
+            27.836588,
+            27.715518,
+            27.149936
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 1612.912083815557,
+          "hold_ms": 20,
+          "latency_ms": [
+            22.314664,
+            30.705822,
+            25.134196,
+            29.909209,
+            28.984683,
+            27.44495,
+            26.063486,
+            26.98845
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 4,
+        "side": "wrapped",
+        "dict.set": {
+          "writes_per_second": 438.04154005132534,
+          "hold_ms": 20,
+          "latency_ms": [
+            26.977437,
+            27.454761,
+            28.708908,
+            28.382119,
+            29.140291,
+            28.827789,
+            32.252733,
+            30.456866
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 399.7926802693988,
+          "hold_ms": 20,
+          "latency_ms": [
+            25.665046,
+            23.158136,
+            26.315883,
+            30.929711,
+            27.851268,
+            31.58593,
+            30.286992,
+            28.635817
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 527.8798289213161,
+          "hold_ms": 20,
+          "latency_ms": [
+            28.434053,
+            28.506365,
+            29.983969,
+            30.209815,
+            25.174294,
+            24.753119,
+            25.979131,
+            26.198873
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 4,
+        "side": "main",
+        "dict.set": {
+          "writes_per_second": 1839.5473444980687,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.899365,
+            0.492638,
+            0.66449,
+            0.951868,
+            0.933219,
+            1.144291,
+            0.600053,
+            0.678495
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1213.5218704638523,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.203297,
+            0.978036,
+            0.961402,
+            1.509804,
+            1.19653,
+            0.944899,
+            1.154964,
+            1.037492
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1735.6988103228757,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.606468,
+            0.774164,
+            0.723012,
+            0.735346,
+            0.732193,
+            0.629742,
+            0.546301,
+            0.804902
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 5,
+        "side": "main",
+        "dict.set": {
+          "writes_per_second": 1910.6962479825443,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.883554,
+            1.171486,
+            0.864606,
+            0.98542,
+            1.093596,
+            1.130097,
+            0.873387,
+            1.610093
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1186.604287266909,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.301882,
+            1.032021,
+            0.935844,
+            0.968245,
+            1.123779,
+            1.358388,
+            0.839448,
+            0.831406
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1649.4363303704718,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.798979,
+            1.388031,
+            1.050277,
+            0.914175,
+            1.001173,
+            0.764524,
+            0.718322,
+            1.111306
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 5,
+        "side": "head",
+        "dict.set": {
+          "writes_per_second": 1437.9422920412321,
+          "hold_ms": 20,
+          "latency_ms": [
+            26.997795,
+            25.845515,
+            25.518532,
+            26.800221,
+            26.97464,
+            27.941226,
+            28.309929,
+            28.894273
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 1097.2895456183767,
+          "hold_ms": 20,
+          "latency_ms": [
+            23.363433,
+            24.895028,
+            27.71614,
+            27.429061,
+            27.491131,
+            28.7648,
+            29.818978,
+            25.291785
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 1371.172247936061,
+          "hold_ms": 20,
+          "latency_ms": [
+            27.008794,
+            27.780479,
+            28.171038,
+            29.028416,
+            28.818989,
+            27.007781,
+            25.065539,
+            26.393761
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 5,
+        "side": "wrapped",
+        "dict.set": {
+          "writes_per_second": 398.8891604223802,
+          "hold_ms": 20,
+          "latency_ms": [
+            29.186784,
+            29.243565,
+            29.484016,
+            28.308455,
+            29.761546,
+            31.649114,
+            30.248376,
+            31.273632
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 367.26723921373014,
+          "hold_ms": 20,
+          "latency_ms": [
+            25.324828,
+            23.973101,
+            29.19483,
+            29.432193,
+            28.598379,
+            26.923393,
+            29.10156,
+            28.855417
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 489.8170216439074,
+          "hold_ms": 20,
+          "latency_ms": [
+            28.90272,
+            29.196929,
+            26.954211,
+            29.432604,
+            29.850156,
+            27.786636,
+            25.852326,
+            28.287157
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 6,
+        "side": "wrapped",
+        "dict.set": {
+          "writes_per_second": 413.844502022115,
+          "hold_ms": 20,
+          "latency_ms": [
+            27.910511,
+            32.534846,
+            29.089962,
+            29.26102,
+            29.891007,
+            30.959291,
+            29.271475,
+            28.217231
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 395.86333005654393,
+          "hold_ms": 20,
+          "latency_ms": [
+            23.846154,
+            29.14699,
+            27.646515,
+            27.455153,
+            29.447719,
+            28.587745,
+            27.750691,
+            31.013239
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 402.16138402466527,
+          "hold_ms": 20,
+          "latency_ms": [
+            31.490121,
+            27.87418,
+            30.319579,
+            26.131918,
+            24.227984,
+            27.119104,
+            29.66907,
+            27.119805
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 6,
+        "side": "main",
+        "dict.set": {
+          "writes_per_second": 1406.7298985965049,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.263101,
+            0.79556,
+            1.183131,
+            1.328067,
+            1.157024,
+            1.105349,
+            0.739837,
+            0.914858
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1101.7447435509705,
+          "hold_ms": 20,
+          "latency_ms": [
+            2.344057,
+            1.747022,
+            0.951497,
+            1.406159,
+            1.569063,
+            1.741449,
+            1.641637,
+            1.687701
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1528.793428241428,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.54546,
+            0.731541,
+            1.154894,
+            0.79682,
+            0.711666,
+            0.794418,
+            1.109944,
+            0.981938
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 6,
+        "side": "head",
+        "dict.set": {
+          "writes_per_second": 1281.2059386771566,
+          "hold_ms": 20,
+          "latency_ms": [
+            26.796928,
+            26.106141,
+            27.135963,
+            27.412846,
+            28.375708,
+            28.916192,
+            27.502771,
+            29.203235
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 1001.8973345611979,
+          "hold_ms": 20,
+          "latency_ms": [
+            21.958077,
+            28.991423,
+            25.886467,
+            25.725723,
+            27.012643,
+            27.937582,
+            27.339908,
+            27.952176
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 1593.4557486272056,
+          "hold_ms": 20,
+          "latency_ms": [
+            27.200917,
+            27.600904,
+            28.813189,
+            29.157384,
+            27.375883,
+            25.243382,
+            25.271669,
+            27.609856
+          ],
+          "completed_under_lease": 0
+        }
+      }
+    ],
+    "summary": {
+      "dict.set": {
+        "main": {
+          "median_writes_per_second": 1699.0651563594713,
+          "median_contested_ms": 0.8605545,
+          "completed_under_lease": 48,
+          "contested_operations": 48
+        },
+        "wrapped": {
+          "median_writes_per_second": 428.6485996655914,
+          "median_contested_ms": 29.2151745,
+          "completed_under_lease": 0,
+          "contested_operations": 48
+        },
+        "head": {
+          "median_writes_per_second": 1401.9811759806626,
+          "median_contested_ms": 27.140169999999998,
+          "completed_under_lease": 0,
+          "contested_operations": 48
+        },
+        "paired_head_over_main": 0.846254277937042,
+        "paired_head_over_wrapped": 3.272104364449774
+      },
+      "list.push": {
+        "main": {
+          "median_writes_per_second": 1200.0630788653807,
+          "median_contested_ms": 1.1809705,
+          "completed_under_lease": 48,
+          "contested_operations": 48
+        },
+        "wrapped": {
+          "median_writes_per_second": 399.0736208887794,
+          "median_contested_ms": 28.530984500000002,
+          "completed_under_lease": 0,
+          "contested_operations": 48
+        },
+        "head": {
+          "median_writes_per_second": 1096.8260346017269,
+          "median_contested_ms": 27.460096,
+          "completed_under_lease": 0,
+          "contested_operations": 48
+        },
+        "paired_head_over_main": 0.9170520927260563,
+        "paired_head_over_wrapped": 2.7319093327407433
+      },
+      "queue.put": {
+        "main": {
+          "median_writes_per_second": 1692.5675703466736,
+          "median_contested_ms": 0.8263024999999999,
+          "completed_under_lease": 48,
+          "contested_operations": 48
+        },
+        "wrapped": {
+          "median_writes_per_second": 452.1319926471727,
+          "median_contested_ms": 28.4212815,
+          "completed_under_lease": 0,
+          "contested_operations": 48
+        },
+        "head": {
+          "median_writes_per_second": 1497.9739263144534,
+          "median_contested_ms": 27.444588500000002,
+          "completed_under_lease": 0,
+          "contested_operations": 48
+        },
+        "paired_head_over_main": 0.9164767172532209,
+        "paired_head_over_wrapped": 3.1033778141597685
+      }
+    }
+  },
+  "control": {
+    "provenance": {
+      "main": {
+        "commit": "e1ef1703a0f3c79c9f5a22a3de2bb2f744efa674",
+        "wheel": "beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl",
+        "sha256": "3b14685234b0f236a6e139fa2b8f2f7b8ae8afd8bdecfe8e3216aceb0cc39cab",
+        "native_sha256": "1111b9395324f54071ca0d98aa3c7ce0d5346fe34af4b870706b94f6d770db0f"
+      },
+      "wrapped": {
+        "commit": "4f35ec2149ab42b4af22b51c69e8651beb5d826f",
+        "wheel": "beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl",
+        "sha256": "e58d6359a12d0f28608a9e79de6f3982628041b8c4c99ee6711758335123850d",
+        "native_sha256": "acc4bf6f8ed12f28f5f4d9624548bbdd75e0450ee71c314751673c0bfa433cee"
+      },
+      "head": {
+        "commit": "1ced172ce6016a90d0a17200d6df0250661918b7",
+        "wheel": "beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl",
+        "sha256": "e4404c820723ba49c22516743f48c59d85d46d4c903bb03124585415597612ee",
+        "native_sha256": "97e747aaf1e5740dcd8155f292def8bee6423f73c9b0315350073b71f74341cc"
+      },
+      "control": {
+        "commit": "80ba2fd6e40b2f54e314cf4c117c2ede993e6520-scratch-without-namespace-guard",
+        "wheel": "beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl",
+        "sha256": "5cad7286f8434ad683cf2a042449155d0e151d2d057c47fbe1321192b77768ef",
+        "native_sha256": "7a6d356c0fb7525684da338393c7bb0c422f016351db589447cfc6182330db5f"
+      }
+    },
+    "rounds": 6,
+    "iterations": 4000,
+    "contested_per_round": 8,
+    "runs": [
+      {
+        "round": 1,
+        "side": "main",
+        "dict.set": {
+          "writes_per_second": 1428.9623288716468,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.885296,
+            0.940551,
+            1.25656,
+            1.759132,
+            0.736415,
+            1.12646,
+            1.049183,
+            1.142975
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1194.1735896783262,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.982812,
+            1.020854,
+            1.250621,
+            1.220821,
+            0.970662,
+            0.988283,
+            1.066563,
+            0.906945
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1620.239529277383,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.702115,
+            0.722607,
+            0.809963,
+            0.848577,
+            1.150121,
+            1.019037,
+            1.325457,
+            1.080519
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 1,
+        "side": "wrapped",
+        "dict.set": {
+          "writes_per_second": 414.0897072239555,
+          "hold_ms": 20,
+          "latency_ms": [
+            29.436442,
+            27.88237,
+            31.314695,
+            30.294136,
+            30.288129,
+            29.571735,
+            30.15388,
+            29.695558
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 372.64657188597994,
+          "hold_ms": 20,
+          "latency_ms": [
+            31.540358,
+            23.682978,
+            28.704735,
+            27.086349,
+            28.466443,
+            29.132632,
+            29.327587,
+            29.890662
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 475.5800032412822,
+          "hold_ms": 20,
+          "latency_ms": [
+            30.65004,
+            29.32228,
+            30.729947,
+            23.397316,
+            29.257464,
+            28.672508,
+            28.399999,
+            27.387571
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 1,
+        "side": "head",
+        "dict.set": {
+          "writes_per_second": 1305.9278467544943,
+          "hold_ms": 20,
+          "latency_ms": [
+            26.4055,
+            25.768252,
+            28.143465,
+            26.809854,
+            26.774476,
+            28.48903,
+            29.232209,
+            22.364784
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 1055.5013476744118,
+          "hold_ms": 20,
+          "latency_ms": [
+            23.285139,
+            22.570234,
+            30.228714,
+            26.289536,
+            28.051871,
+            29.590274,
+            28.528273,
+            26.772661
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 1430.686175882016,
+          "hold_ms": 20,
+          "latency_ms": [
+            28.055827,
+            23.056586,
+            27.362753,
+            28.782948,
+            21.690732,
+            29.420356,
+            26.636241,
+            24.891489
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 1,
+        "side": "control",
+        "dict.set": {
+          "writes_per_second": 1553.1003225875568,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.056455,
+            0.764639,
+            1.447958,
+            1.237836,
+            1.001886,
+            1.051953,
+            0.770373,
+            0.809923
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1107.0514798386253,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.477644,
+            1.39877,
+            1.354981,
+            1.485479,
+            1.684579,
+            1.928863,
+            0.966584,
+            1.813398
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1410.8758960621399,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.653042,
+            0.866695,
+            0.775638,
+            1.063181,
+            0.801323,
+            1.008874,
+            1.352054,
+            1.120403
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 2,
+        "side": "wrapped",
+        "dict.set": {
+          "writes_per_second": 431.9240546448899,
+          "hold_ms": 20,
+          "latency_ms": [
+            27.277844,
+            26.533867,
+            27.892701,
+            29.359978,
+            33.523445,
+            30.907437,
+            29.591696,
+            23.907238
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 397.09837312001116,
+          "hold_ms": 20,
+          "latency_ms": [
+            26.130303,
+            29.71948,
+            23.770335,
+            28.041763,
+            27.91541,
+            27.731416,
+            29.898006,
+            29.542556
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 421.36310823937436,
+          "hold_ms": 20,
+          "latency_ms": [
+            28.155908,
+            29.911183,
+            28.79805,
+            23.865917,
+            30.001813,
+            28.546106,
+            27.77753,
+            27.339794
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 2,
+        "side": "head",
+        "dict.set": {
+          "writes_per_second": 1505.6783136192996,
+          "hold_ms": 20,
+          "latency_ms": [
+            26.593721,
+            27.552532,
+            26.51091,
+            27.062925,
+            26.601355,
+            27.682099,
+            28.583089,
+            28.716626
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 1068.268918492655,
+          "hold_ms": 20,
+          "latency_ms": [
+            23.972762,
+            22.203999,
+            22.327725,
+            25.621009,
+            28.461409,
+            27.016885,
+            26.697691,
+            27.322607
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 1655.9805674853476,
+          "hold_ms": 20,
+          "latency_ms": [
+            27.589421,
+            28.17603,
+            25.342,
+            25.041202,
+            21.924868,
+            21.662403,
+            25.03122,
+            24.154951
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 2,
+        "side": "control",
+        "dict.set": {
+          "writes_per_second": 1363.5174188987228,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.212006,
+            1.237365,
+            1.325502,
+            1.044396,
+            1.464965,
+            1.27012,
+            1.224239,
+            0.71306
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1174.6660513910765,
+          "hold_ms": 20,
+          "latency_ms": [
+            2.055918,
+            1.197316,
+            1.25725,
+            1.097593,
+            1.059951,
+            1.323624,
+            1.228232,
+            1.630143
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1600.1767273581936,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.84027,
+            1.349208,
+            1.047198,
+            1.106121,
+            1.040908,
+            0.683398,
+            0.766121,
+            1.30351
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 2,
+        "side": "main",
+        "dict.set": {
+          "writes_per_second": 1447.9254587905568,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.822214,
+            0.759566,
+            0.875635,
+            1.142476,
+            1.229626,
+            0.933111,
+            0.778233,
+            1.196033
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1063.2761913538693,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.308079,
+            1.162707,
+            1.328483,
+            1.558152,
+            1.052669,
+            1.548044,
+            1.170446,
+            1.266231
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1517.326134322842,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.290162,
+            0.821103,
+            1.024663,
+            1.09393,
+            1.33367,
+            1.307984,
+            0.97344,
+            1.085377
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 3,
+        "side": "head",
+        "dict.set": {
+          "writes_per_second": 1391.273024100321,
+          "hold_ms": 20,
+          "latency_ms": [
+            26.879966,
+            27.131173,
+            27.335964,
+            26.383855,
+            26.311958,
+            28.472966,
+            28.050629,
+            30.105662
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 1102.665629045813,
+          "hold_ms": 20,
+          "latency_ms": [
+            22.334232,
+            29.466681,
+            29.351337,
+            30.13635,
+            29.193641,
+            35.911306,
+            28.555264,
+            27.311378
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 1340.0606656853872,
+          "hold_ms": 20,
+          "latency_ms": [
+            27.193172,
+            29.104993,
+            28.672537,
+            28.821568,
+            22.68425,
+            25.897759,
+            26.711561,
+            25.48227
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 3,
+        "side": "control",
+        "dict.set": {
+          "writes_per_second": 1307.7932839710552,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.596108,
+            0.874923,
+            1.387725,
+            0.983444,
+            1.155648,
+            1.565942,
+            1.387742,
+            1.091202
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1135.5335626197405,
+          "hold_ms": 20,
+          "latency_ms": [
+            2.731566,
+            1.958092,
+            0.956144,
+            1.186973,
+            1.40477,
+            1.054361,
+            1.688184,
+            1.12468
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1419.9986220191372,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.352084,
+            0.906636,
+            1.449297,
+            0.951811,
+            0.968935,
+            1.099425,
+            1.791849,
+            1.129171
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 3,
+        "side": "main",
+        "dict.set": {
+          "writes_per_second": 1478.223965864586,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.943465,
+            1.172423,
+            0.658702,
+            1.370978,
+            0.738153,
+            0.907374,
+            1.13977,
+            1.188703
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1107.5622622639582,
+          "hold_ms": 20,
+          "latency_ms": [
+            2.192735,
+            0.987893,
+            1.28846,
+            1.026172,
+            0.99625,
+            1.442293,
+            1.142036,
+            3.880649
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1834.9291346560717,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.590924,
+            0.928073,
+            0.524944,
+            0.718572,
+            0.639359,
+            0.725398,
+            0.865164,
+            0.686974
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 3,
+        "side": "wrapped",
+        "dict.set": {
+          "writes_per_second": 454.6037057595467,
+          "hold_ms": 20,
+          "latency_ms": [
+            26.502222,
+            28.869452,
+            28.045809,
+            28.961766,
+            29.556686,
+            29.535999,
+            29.448647,
+            30.853131
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 415.7432500663344,
+          "hold_ms": 20,
+          "latency_ms": [
+            30.53446,
+            30.412155,
+            28.330773,
+            28.594721,
+            30.392283,
+            28.694697,
+            30.929226,
+            32.628155
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 490.0251193565025,
+          "hold_ms": 20,
+          "latency_ms": [
+            29.468287,
+            29.164521,
+            26.869973,
+            26.479179,
+            30.020365,
+            27.738894,
+            27.074186,
+            26.23456
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 4,
+        "side": "control",
+        "dict.set": {
+          "writes_per_second": 1470.7379547957785,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.786909,
+            1.047272,
+            1.315964,
+            1.292605,
+            0.750118,
+            1.011495,
+            0.993627,
+            1.378164
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1040.4349639913419,
+          "hold_ms": 20,
+          "latency_ms": [
+            2.669731,
+            1.6584,
+            1.583268,
+            1.880661,
+            2.113307,
+            1.545012,
+            2.20538,
+            1.466046
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1614.3087549686506,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.060928,
+            1.24483,
+            1.123164,
+            1.266371,
+            1.365259,
+            0.978534,
+            0.912685,
+            1.222158
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 4,
+        "side": "main",
+        "dict.set": {
+          "writes_per_second": 1429.868795510999,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.63553,
+            1.013855,
+            1.116963,
+            1.548427,
+            1.221483,
+            1.154288,
+            1.227312,
+            0.905068
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1159.0588217394159,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.578496,
+            1.271602,
+            0.835811,
+            1.086036,
+            1.01413,
+            1.113745,
+            1.110205,
+            1.039878
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1572.6495676224706,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.537252,
+            3.824965,
+            1.158005,
+            1.070803,
+            1.181984,
+            1.765617,
+            1.467176,
+            0.720949
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 4,
+        "side": "wrapped",
+        "dict.set": {
+          "writes_per_second": 432.08003342240164,
+          "hold_ms": 20,
+          "latency_ms": [
+            28.022393,
+            30.561889,
+            27.171141,
+            30.063051,
+            29.213888,
+            30.470605,
+            29.620301,
+            23.965421
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 429.7834273839833,
+          "hold_ms": 20,
+          "latency_ms": [
+            27.583043,
+            23.723805,
+            23.307716,
+            26.418939,
+            27.569709,
+            28.341675,
+            27.152435,
+            28.902008
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 435.9672272806372,
+          "hold_ms": 20,
+          "latency_ms": [
+            31.381478,
+            31.377793,
+            22.43842,
+            32.831096,
+            26.710102,
+            23.125448,
+            22.962935,
+            28.348114
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 4,
+        "side": "head",
+        "dict.set": {
+          "writes_per_second": 1571.1129127926995,
+          "hold_ms": 20,
+          "latency_ms": [
+            27.20864,
+            26.438395,
+            27.709772,
+            28.202895,
+            26.471876,
+            27.273789,
+            26.256091,
+            27.544493
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 964.3193620056929,
+          "hold_ms": 20,
+          "latency_ms": [
+            23.165752,
+            30.257015,
+            28.771246,
+            32.969968,
+            26.99003,
+            26.191678,
+            28.195468,
+            28.685232
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 1329.367283028738,
+          "hold_ms": 20,
+          "latency_ms": [
+            28.874563,
+            24.551515,
+            26.079865,
+            28.56829,
+            28.983956,
+            26.14323,
+            26.79868,
+            27.431617
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 5,
+        "side": "control",
+        "dict.set": {
+          "writes_per_second": 1404.7957950674524,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.187844,
+            0.83369,
+            0.981846,
+            0.94216,
+            0.933402,
+            1.186369,
+            0.988785,
+            2.78351
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1131.0227602069212,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.70879,
+            2.012816,
+            1.167024,
+            2.045318,
+            1.530596,
+            1.280025,
+            1.594675,
+            1.126277
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1542.7278115989418,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.115952,
+            0.758294,
+            1.407388,
+            0.926745,
+            1.184507,
+            1.375078,
+            1.083174,
+            0.781293
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 5,
+        "side": "head",
+        "dict.set": {
+          "writes_per_second": 1530.7102185521799,
+          "hold_ms": 20,
+          "latency_ms": [
+            25.994579,
+            27.025855,
+            28.565717,
+            27.34417,
+            28.41742,
+            23.052351,
+            33.298345,
+            31.324508
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 1118.2912519957783,
+          "hold_ms": 20,
+          "latency_ms": [
+            22.233201,
+            30.005764,
+            22.144305,
+            25.978263,
+            26.967759,
+            27.783584,
+            27.726215,
+            27.843362
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 1362.3642529189183,
+          "hold_ms": 20,
+          "latency_ms": [
+            27.71436,
+            27.339346,
+            22.219361,
+            28.786993,
+            22.759394,
+            22.177721,
+            25.373523,
+            26.488462
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 5,
+        "side": "wrapped",
+        "dict.set": {
+          "writes_per_second": 411.1081700523983,
+          "hold_ms": 20,
+          "latency_ms": [
+            28.333253,
+            28.462345,
+            28.06866,
+            28.030411,
+            29.370715,
+            30.550201,
+            30.211422,
+            27.247478
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 387.7825330906738,
+          "hold_ms": 20,
+          "latency_ms": [
+            24.303698,
+            25.331046,
+            24.809418,
+            33.14785,
+            30.283706,
+            29.776185,
+            30.854797,
+            23.119114
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 410.7420595770931,
+          "hold_ms": 20,
+          "latency_ms": [
+            29.539002,
+            24.409971,
+            30.042026,
+            27.408628,
+            31.856955,
+            24.415423,
+            27.332358,
+            26.974024
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 5,
+        "side": "main",
+        "dict.set": {
+          "writes_per_second": 1444.3530004900585,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.171452,
+            0.994132,
+            0.685963,
+            1.023372,
+            0.590321,
+            0.976414,
+            0.806167,
+            1.335778
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1088.680301148339,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.530118,
+            1.571303,
+            1.57366,
+            0.893387,
+            1.309888,
+            1.528274,
+            1.68746,
+            1.502444
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1482.865749839986,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.893009,
+            1.0037,
+            0.830938,
+            1.048383,
+            0.947573,
+            1.278079,
+            0.82494,
+            0.866244
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 6,
+        "side": "main",
+        "dict.set": {
+          "writes_per_second": 1484.6652322477023,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.210827,
+            1.911393,
+            0.951047,
+            1.255195,
+            1.081031,
+            1.051012,
+            0.755745,
+            1.298218
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1110.9776407261934,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.784569,
+            1.045728,
+            1.971577,
+            1.52443,
+            1.505388,
+            2.138086,
+            1.659183,
+            1.136041
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1367.6341129398022,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.085208,
+            0.903258,
+            1.440508,
+            1.209662,
+            1.501442,
+            0.878433,
+            0.868195,
+            1.082046
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 6,
+        "side": "control",
+        "dict.set": {
+          "writes_per_second": 1375.73959420949,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.835995,
+            0.933257,
+            1.156081,
+            1.136785,
+            0.749163,
+            0.771685,
+            0.805586,
+            1.208874
+          ],
+          "completed_under_lease": 8
+        },
+        "list.push": {
+          "writes_per_second": 1235.053783972434,
+          "hold_ms": 20,
+          "latency_ms": [
+            1.740902,
+            1.297626,
+            1.255551,
+            0.992764,
+            1.17312,
+            1.31746,
+            0.954031,
+            1.427658
+          ],
+          "completed_under_lease": 8
+        },
+        "queue.put": {
+          "writes_per_second": 1673.6790436368651,
+          "hold_ms": 20,
+          "latency_ms": [
+            0.651256,
+            1.091439,
+            0.745689,
+            1.259217,
+            0.987692,
+            0.9099,
+            1.018648,
+            0.645618
+          ],
+          "completed_under_lease": 8
+        }
+      },
+      {
+        "round": 6,
+        "side": "head",
+        "dict.set": {
+          "writes_per_second": 1450.5410318962217,
+          "hold_ms": 20,
+          "latency_ms": [
+            28.270885,
+            26.349118,
+            26.308926,
+            27.310287,
+            26.12325,
+            27.124929,
+            27.459031,
+            28.979167
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 1162.5081477035503,
+          "hold_ms": 20,
+          "latency_ms": [
+            27.298916,
+            22.009174,
+            27.216528,
+            26.476189,
+            24.901433,
+            26.380299,
+            26.752367,
+            27.208741
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 1657.3447131107216,
+          "hold_ms": 20,
+          "latency_ms": [
+            27.008281,
+            28.935396,
+            28.098107,
+            28.92348,
+            23.406736,
+            25.468589,
+            25.802464,
+            26.334344
+          ],
+          "completed_under_lease": 0
+        }
+      },
+      {
+        "round": 6,
+        "side": "wrapped",
+        "dict.set": {
+          "writes_per_second": 535.4544141254668,
+          "hold_ms": 20,
+          "latency_ms": [
+            26.924752,
+            27.879503,
+            27.236913,
+            27.812298,
+            28.623741,
+            30.152366,
+            30.880318,
+            25.039331
+          ],
+          "completed_under_lease": 0
+        },
+        "list.push": {
+          "writes_per_second": 427.14356810929155,
+          "hold_ms": 20,
+          "latency_ms": [
+            26.423097,
+            23.092318,
+            30.005055,
+            27.558275,
+            27.287808,
+            28.537336,
+            28.737423,
+            27.667791
+          ],
+          "completed_under_lease": 0
+        },
+        "queue.put": {
+          "writes_per_second": 459.1483303626765,
+          "hold_ms": 20,
+          "latency_ms": [
+            29.246366,
+            29.930247,
+            30.20493,
+            30.927873,
+            28.847562,
+            30.020145,
+            27.364457,
+            27.932458
+          ],
+          "completed_under_lease": 0
+        }
+      }
+    ],
+    "summary": {
+      "dict.set": {
+        "main": {
+          "median_writes_per_second": 1446.1392296403078,
+          "median_contested_ms": 1.0500975000000001,
+          "completed_under_lease": 48,
+          "contested_operations": 48
+        },
+        "wrapped": {
+          "median_writes_per_second": 432.0020440336458,
+          "median_contested_ms": 29.286933,
+          "completed_under_lease": 0,
+          "contested_operations": 48
+        },
+        "head": {
+          "median_writes_per_second": 1478.1096727577606,
+          "median_contested_ms": 27.241214499999998,
+          "completed_under_lease": 0,
+          "contested_operations": 48
+        },
+        "control": {
+          "median_writes_per_second": 1390.2676946384713,
+          "median_contested_ms": 1.054204,
+          "completed_under_lease": 48,
+          "contested_operations": 48
+        },
+        "paired_head_over_main": 1.0084510903106185,
+        "paired_head_over_wrapped": 3.3198555125523326,
+        "paired_head_over_control": 1.06604027126287
+      },
+      "list.push": {
+        "main": {
+          "median_writes_per_second": 1109.269951495076,
+          "median_contested_ms": 1.2689165,
+          "completed_under_lease": 48,
+          "contested_operations": 48
+        },
+        "wrapped": {
+          "median_writes_per_second": 406.42081159317274,
+          "median_contested_ms": 28.404059,
+          "completed_under_lease": 0,
+          "contested_operations": 48
+        },
+        "head": {
+          "median_writes_per_second": 1085.467273769234,
+          "median_contested_ms": 27.2126345,
+          "completed_under_lease": 0,
+          "contested_operations": 48
+        },
+        "control": {
+          "median_writes_per_second": 1133.278161413331,
+          "median_contested_ms": 1.446852,
+          "completed_under_lease": 48,
+          "contested_operations": 48
+        },
+        "paired_head_over_main": 1.0001372581551649,
+        "paired_head_over_wrapped": 2.70588677272021,
+        "paired_head_over_control": 0.9473479496243956
+      },
+      "queue.put": {
+        "main": {
+          "median_writes_per_second": 1544.9878509726564,
+          "median_contested_ms": 0.98857,
+          "completed_under_lease": 48,
+          "contested_operations": 48
+        },
+        "wrapped": {
+          "median_writes_per_second": 447.5577788216568,
+          "median_contested_ms": 28.4730525,
+          "completed_under_lease": 0,
+          "contested_operations": 48
+        },
+        "head": {
+          "median_writes_per_second": 1396.5252144004671,
+          "median_contested_ms": 26.5623515,
+          "completed_under_lease": 0,
+          "contested_operations": 48
+        },
+        "control": {
+          "median_writes_per_second": 1571.4522694785678,
+          "median_contested_ms": 1.0540630000000002,
+          "completed_under_lease": 48,
+          "contested_operations": 48
+        },
+        "paired_head_over_main": 0.9008732374809731,
+        "paired_head_over_wrapped": 3.183036612719045,
+        "paired_head_over_control": 0.966973037067915
+      }
+    }
+  }
+}

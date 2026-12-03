@@ -20,6 +20,7 @@ use web_time::{Instant, SystemTime};
 pub struct Queue {
     owner: Owner,
     name: String,
+    use_manager_lock: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,7 +57,14 @@ impl Queue {
         Ok(Self {
             owner,
             name: name.into(),
+            use_manager_lock: false,
         })
+    }
+
+    #[cfg(feature = "python")]
+    pub(crate) fn with_manager_lock(mut self) -> Self {
+        self.use_manager_lock = true;
+        self
     }
 
     async fn operate<T: Send + 'static>(
@@ -100,8 +108,16 @@ impl Queue {
 
     /// Store pre-serialized host JSON verbatim. The host owns validation.
     pub async fn put_raw(&self, data: String, priority: f64) -> Result<()> {
-        let notices = self.topic().event("put", || Some(json!({}))).into_iter().collect();
-        self.operate_notify(notices, move |c, name, _| insert(c, name, priority, &data))
+        let notices = self
+            .topic()
+            .event("put", || Some(json!({})))
+            .into_iter()
+            .collect();
+        let name = self.name.clone();
+        self.owner
+            .internal_write_notify("queue", &self.name, notices, move |c, _| {
+                insert(c, &name, priority, &data)
+            })
             .await
     }
 
@@ -237,6 +253,29 @@ impl Queue {
     }
 
     async fn try_pop<T: Send + 'static>(
+        &self,
+        convert: std::sync::Arc<impl Fn(QueueItem<String>) -> Result<T> + Send + Sync + 'static>,
+        deadline: Option<(Instant, Duration)>,
+    ) -> Result<Option<T>> {
+        if self.use_manager_lock {
+            let name = format!("__internal_lock__queue__{}", self.name);
+            let options = crate::LockOptions {
+                timeout: Some(Duration::from_secs(5)),
+                lock_ttl: Duration::from_secs(5),
+                poll_interval: Duration::from_millis(5),
+            };
+            let lock = match &self.owner {
+                Owner::Database(db) => db.lock_with(&name, options)?,
+                Owner::Session(session) => session.lock_with(&name, options)?,
+            };
+            let block =
+                !matches!(&self.owner, Owner::Database(db) if db.timeout == Some(Duration::ZERO));
+            return lock.run(block, self.pop_locked(convert, deadline)).await;
+        }
+        self.pop_locked(convert, deadline).await
+    }
+
+    async fn pop_locked<T: Send + 'static>(
         &self,
         convert: std::sync::Arc<impl Fn(QueueItem<String>) -> Result<T> + Send + Sync + 'static>,
         deadline: Option<(Instant, Duration)>,
