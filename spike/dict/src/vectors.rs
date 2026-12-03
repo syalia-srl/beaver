@@ -599,7 +599,7 @@ impl Vectors {
                 exact_bytes,
                 indexed,
                 tombstones,
-                legacy_lsh: crate::vectors_schema::legacy_lsh(c)?,
+                legacy_lsh: crate::vectors_schema::legacy_lsh(c, &name)?,
                 arena_bytes: arena,
                 calibrated: calibrated_at.is_some(),
                 stale: calibrated_at

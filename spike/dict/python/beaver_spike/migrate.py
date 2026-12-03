@@ -26,6 +26,7 @@ import asyncio
 import concurrent.futures
 import json
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import BeaverIncompatibleSchemaError
 from ._native import (
@@ -33,6 +34,7 @@ from ._native import (
     MigrationCancelled,
     PublishedNotDurable,
     migrate_legacy_database,
+    recover_real_lists as _recover_real_lists,
     plan_legacy_migration,
 )
 
@@ -42,6 +44,7 @@ __all__ = [
     "PublishedNotDurable",
     "format_report",
     "migrate_database",
+    "recover_real_lists",
     "plan_migration",
 ]
 
@@ -164,6 +167,11 @@ async def _finish(
             future.cancel()
             if future.cancelled():
                 raise
+
+
+def recover_real_lists(source: str | Path, destination: str | Path) -> int:
+    """Copy a released 2.0 RC REAL-key SQLite file and return the converted row count."""
+    return _recover_real_lists(str(source), str(destination))
 
 
 async def migrate_database(

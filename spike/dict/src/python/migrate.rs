@@ -105,3 +105,13 @@ pub(super) fn migrate_legacy_database(
         Err(error) => Err(py_error(error)),
     }
 }
+
+#[pyfunction]
+pub(super) fn recover_real_lists(
+    py: Python<'_>,
+    source: String,
+    destination: String,
+) -> PyResult<u64> {
+    py.detach(move || crate::recover_real_lists(source, destination))
+        .map_err(py_error)
+}

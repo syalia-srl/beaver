@@ -360,11 +360,21 @@ async fn a_legacy_2_5_file_opens_and_reports_its_lsh_tables() {
         )
         .unwrap();
     }
+    let db_path = path.clone();
     let db = Database::open(path).await.unwrap();
     let v = db.vectors("emb").unwrap();
     assert_eq!(v.get("old").await.unwrap(), vec![1.0, 0.0, 0.0]);
     let stats = v.stats().await.unwrap();
-    assert!(stats.legacy_lsh);
+    assert!(!stats.legacy_lsh);
+    let c = Connection::open(db_path.as_str()).unwrap();
+    c.execute_batch(
+        "INSERT INTO __beaver_lsh_config__ VALUES ('other', zeroblob(36));
+         INSERT INTO __beaver_lsh_index__ VALUES ('emb', 1, 'old');",
+    ).unwrap();
+    assert!(!v.stats().await.unwrap().legacy_lsh);
+    assert!(db.vectors("other").unwrap().stats().await.unwrap().legacy_lsh);
+    c.execute("INSERT INTO __beaver_lsh_config__ VALUES ('emb', zeroblob(36))", []).unwrap();
+    assert!(v.stats().await.unwrap().legacy_lsh);
     let found = v.near(vec![1.0, 0.0, 0.0], Near::k(1)).await.unwrap();
     assert_eq!(found.hits[0].id, "old");
 }

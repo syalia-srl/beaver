@@ -391,6 +391,181 @@ pub(crate) fn migrate_database_hooked(
     }
     check_cancel(cancel)?;
 
+    publish_copy(destination, cancel, |staging| {
+        copy_into(
+            &source.connection,
+            staging,
+            report.clone(),
+            cancel,
+            on_batch,
+        )?;
+        source.finish()
+    })?;
+    Ok(report)
+}
+
+/// Recover a released 2.0 RC REAL-key list table into a new SQLite file.
+/// All other schema and rows are copied from the same committed snapshot.
+pub fn recover_real_lists(source: impl AsRef<Path>, destination: impl AsRef<Path>) -> Result<u64> {
+    recover_real_lists_hooked(source.as_ref(), destination.as_ref(), || {})
+}
+
+pub(crate) fn recover_real_lists_hooked(
+    source: &Path,
+    destination: &Path,
+    snapshot_pinned: impl FnOnce(),
+) -> Result<u64> {
+    refuse_existing_destination(destination)?;
+    let source = Source::open(source, false)?;
+    let c = &source.connection;
+    let names = table_names(c)?;
+    if !legacy_tables(&names).is_empty() {
+        return Err(real_refusal(
+            "1.x tables present; use the 1.x migration for a pure 1.x archive",
+        ));
+    }
+    let version: i64 = c.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let app_id: i64 = c.pragma_query_value(None, "application_id", |row| row.get(0))?;
+    if !matches!(version, 0 | 1) || app_id != 0 {
+        return Err(real_refusal("unsupported user_version or application_id"));
+    }
+    let definition: Option<String> = c
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='__beaver_lists__' AND type='table'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    // This is the CREATE TABLE from the released 2.0 RCs. Restrict destructive
+    // reconstruction to this definition, including constraints and collations.
+    let normalized = definition
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if normalized
+        != "createtable__beaver_lists__(list_nametextnotnull,item_orderrealnotnull,item_valuetextnotnull,primarykey(list_name,item_order))"
+    {
+        return Err(real_refusal("expected the released 2.0 RC REAL list table"));
+    }
+
+    snapshot_pinned();
+    let mut converted = 0;
+    publish_copy(destination, &MigrateCancellation::default(), |staging| {
+        // Stale output sidecars can belong to a prior database at this path.
+        check_recovery_sidecars(destination)?;
+        c.backup(
+            rusqlite::MAIN_DB,
+            staging,
+            None::<fn(rusqlite::backup::Progress)>,
+        )?;
+        source.finish()?;
+        let mut output = Connection::open(staging)?;
+        output.pragma_update(None, "journal_mode", "DELETE")?;
+        converted = convert_real_lists(&mut output)?;
+        output.close().map_err(|(_, error)| error)?;
+        check_recovery_sidecars(destination)
+    })?;
+    Ok(converted)
+}
+
+fn check_recovery_sidecars(destination: &Path) -> Result<()> {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        refuse_existing_destination(&sidecar(destination, suffix))?;
+    }
+    Ok(())
+}
+
+fn real_refusal(reason: &str) -> Error {
+    Error::UnsupportedSchema(format!(
+        "__beaver_lists__ recovery: {reason}. Keep the source, make a SQLite backup, \
+         export with the original application or inspect the list rows with SQLite, \
+         then import the verified lists into a fresh database."
+    ))
+}
+
+fn convert_real_lists(output: &mut Connection) -> Result<u64> {
+    let tx = output.transaction()?;
+    let other_schema = |c: &Connection| -> Result<Vec<(String, String, String)>> {
+        let mut stmt = c.prepare(
+            "SELECT name, tbl_name, sql FROM sqlite_schema
+             WHERE name!='__beaver_lists__' AND sql IS NOT NULL ORDER BY name",
+        )?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    };
+    let before = other_schema(&tx)?;
+    let reserved: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema
+                       WHERE name='__beaver_recovery_real_lists__' COLLATE NOCASE)",
+        [],
+        |row| row.get(0),
+    )?;
+    if reserved {
+        return Err(real_refusal("the staging table name is already in use"));
+    }
+    tx.execute_batch("ALTER TABLE __beaver_lists__ RENAME TO __beaver_recovery_real_lists__")
+        .map_err(|error| {
+            real_refusal(&format!("cannot safely replace the list table ({error})"))
+        })?;
+    let mut after = other_schema(&tx)?;
+    after.retain(|(name, _, _)| name != "__beaver_recovery_real_lists__");
+    if before != after {
+        return Err(real_refusal(
+            "a view, foreign key, index or trigger depends on the list table",
+        ));
+    }
+    crate::list_schema::initialize(&tx, true)?;
+    let count = {
+        let mut groups = tx.prepare(
+            "SELECT list_name, count(*) FROM __beaver_recovery_real_lists__ GROUP BY list_name",
+        )?;
+        let mut groups = groups.query([])?;
+        let mut read = tx.prepare(
+            "SELECT rowid, item_order, item_value FROM __beaver_recovery_real_lists__
+             WHERE list_name=? ORDER BY item_order, rowid",
+        )?;
+        let mut write = tx.prepare(
+            "INSERT INTO __beaver_lists__(rowid,list_name,item_order,item_value) VALUES (?1,?2,?3,?4)",
+        )?;
+        let mut count = 0;
+        while let Some(group) = groups.next()? {
+            let name: String = group
+                .get(0)
+                .map_err(|_| real_refusal("invalid list name"))?;
+            let size: u64 = group.get(1)?;
+            let mut rows = read.query([&name])?;
+            for key in list_keys::CompactKeys::new(size) {
+                let row = rows
+                    .next()?
+                    .ok_or_else(|| real_refusal("list count changed"))?;
+                let rowid: i64 = row.get(0)?;
+                if !row.get::<_, f64>(1).is_ok_and(f64::is_finite) {
+                    return Err(real_refusal(&format!(
+                        "invalid REAL position at rowid {rowid}"
+                    )));
+                }
+                let value: String = row
+                    .get(2)
+                    .map_err(|_| real_refusal(&format!("invalid list value at rowid {rowid}")))?;
+                crate::parse_list_json(&value)
+                    .map_err(|_| real_refusal(&format!("invalid list JSON at rowid {rowid}")))?;
+                write.execute(rusqlite::params![rowid, name, key, value])?;
+                count += 1;
+            }
+        }
+        count
+    };
+    tx.execute_batch("DROP TABLE __beaver_recovery_real_lists__")?;
+    tx.commit()?;
+    Ok(count)
+}
+
+fn publish_copy(
+    destination: &Path,
+    cancel: &MigrateCancellation,
+    copy: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
     let directory = destination
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -399,18 +574,9 @@ pub(crate) fn migrate_database_hooked(
         .prefix(".beaver-migrate-")
         .suffix(".db")
         .tempfile_in(directory)?;
-    copy_into(
-        &source.connection,
-        staging.path(),
-        report.clone(),
-        cancel,
-        on_batch,
-    )?;
-    source.finish()?;
+    copy(staging.path())?;
 
-    // Ordering: commit, set the final mode, flush the staging inode and its
-    // metadata, re-check cancellation, link into place atomically, then flush
-    // the directory entry.
+    // Flush the completed inode before the atomic no-clobber publication.
     set_destination_mode(staging.path())?;
     sync_staging(staging.path())?;
     check_cancel(cancel)?;
@@ -420,8 +586,7 @@ pub(crate) fn migrate_database_hooked(
             ErrorKind::AlreadyExists => Error::DestinationExists(display(destination)),
             _ => Error::Io(error.error),
         })?;
-    sync_directory(destination, directory)?;
-    Ok(report)
+    sync_directory(destination, directory)
 }
 
 /// One resolved source: the path the caller named, the canonical path every
@@ -1085,7 +1250,7 @@ fn copy_lists(
             .map_err(|_| Error::Invalid("legacy list row count is negative".into()))?;
         let mut keys = list_keys::CompactKeys::new(count);
         let mut read = source.prepare(
-            "SELECT item_value FROM beaver_lists WHERE list_name = ?1 ORDER BY item_order",
+            "SELECT item_value FROM beaver_lists WHERE list_name = ?1 ORDER BY item_order, rowid",
         )?;
         let mut rows = read.query([name.as_str()])?;
         let mut insert = output.prepare(

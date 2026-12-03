@@ -173,18 +173,33 @@ pub(crate) fn initialize(c: &Connection, write: bool) -> Result<bool> {
     Ok(true)
 }
 
-/// Whether a 2.5 file still carries the LSH side tables this core ignores. The
-/// caller reports it instead of pretending the data is indexed.
-pub(crate) fn legacy_lsh(c: &Connection) -> Result<bool> {
-    for name in ["__beaver_lsh_index__", "__beaver_lsh_config__"] {
-        let sql = format!(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='{name}' COLLATE NOCASE)"
-        );
-        if c.query_row(&sql, [], |row| row.get::<_, bool>(0))? {
-            return Ok(true);
-        }
+/// Released 2.5 retains the projection after clearing a collection. A
+/// projection is legacy state even with no buckets. Bare tables and orphan
+/// buckets do not establish that a collection was configured by 2.5.
+pub(crate) fn legacy_lsh(c: &Connection, collection: &str) -> Result<bool> {
+    let shape: bool = c.query_row(
+        "SELECT (SELECT count(*) FROM sqlite_schema WHERE type='table'
+                    AND name IN ('__beaver_lsh_config__', '__beaver_lsh_index__'))=2
+            AND EXISTS(SELECT 1 FROM pragma_table_xinfo('__beaver_lsh_config__')
+                        WHERE name='collection' AND pk=1)
+            AND EXISTS(SELECT 1 FROM pragma_table_xinfo('__beaver_lsh_config__')
+                        WHERE name='hyperplanes' AND upper(type)='BLOB')
+            AND (SELECT count(*) FROM pragma_table_xinfo('__beaver_lsh_index__')
+                    WHERE (name='collection' AND pk=1) OR (name='bucket_id' AND pk=2)
+                       OR (name='item_id' AND pk=3))=3",
+        [],
+        |row| row.get(0),
+    )?;
+    if !shape {
+        return Ok(false);
     }
-    Ok(false)
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM __beaver_lsh_config__
+            WHERE collection=? AND typeof(hyperplanes)='blob'
+              AND length(hyperplanes)>0 AND length(hyperplanes)%4=0)",
+        [collection],
+        |row| row.get(0),
+    )?)
 }
 
 fn flag(c: &Connection, sql: &str) -> Result<bool> {
