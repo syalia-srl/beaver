@@ -15,6 +15,7 @@ from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel
 
+from .backup import CheckpointResult, _copy, restore_database
 from ._streams import _ImportReader
 from .graphs import AsyncBeaverGraph, Edge
 from .locks import AsyncBeaverLock
@@ -38,6 +39,7 @@ from .queues import AsyncBeaverQueue, QueueItem
 
 from ._native import (
     BeaverIncompatibleSchemaError,
+    AmbiguousSourceError,
     BeaverReadOnlyError,
     CredentialError,
     PublishedNotDurable,
@@ -75,8 +77,10 @@ __all__ = [
     "AsyncLogBatch",
     "AsyncDictBatch",
     "BeaverIncompatibleSchemaError",
+    "AmbiguousSourceError",
     "BeaverReadOnlyError",
     "BlobItem",
+    "CheckpointResult",
     "CredentialError",
     "Dictionary",
     "FieldIndex",
@@ -90,6 +94,7 @@ __all__ = [
     "SnapshotConflictError",
     "TransactionTimeoutError",
     "q",
+    "restore_database",
 ]
 
 
@@ -325,6 +330,23 @@ class AsyncBeaverDB:
     async def synchronous(self) -> int:
         """The SQLite synchronous level: 1 for NORMAL, 2 for FULL."""
         return await self._connected().synchronous()
+
+    def _maintenance_handle(self):
+        if asyncio.current_task() in self._scopes:
+            raise RuntimeError(
+                "finish the active transaction before database maintenance"
+            )
+        return self._connected()
+
+    async def backup(self, destination: str | Path) -> None:
+        """Publish a private copy of the committed database to a new file."""
+        native = self._maintenance_handle()
+        await _copy(lambda token: native.backup(str(destination), token))
+
+    async def checkpoint(self, mode: str = "passive") -> CheckpointResult:
+        """Run a WAL checkpoint and return SQLite's busy flag and frame counts."""
+        busy, log, checkpointed = await self._maintenance_handle().checkpoint(mode)
+        return CheckpointResult(busy, log, checkpointed)
 
     def transaction(self, *, timeout: float | None = None, write: bool = True):
         return _Transaction(self, timeout, write)

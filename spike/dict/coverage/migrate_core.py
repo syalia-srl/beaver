@@ -1,4 +1,4 @@
-"""Measure the native-only migration module from the native coverage lane."""
+"""Measure a native-only module from the native coverage lane."""
 
 from __future__ import annotations
 
@@ -7,8 +7,6 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-
-SOURCE = "src/migrate.rs"
 
 
 def objects(artifacts: Path) -> list[str]:
@@ -30,6 +28,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path, help="the native lane directory")
     parser.add_argument("--llvm-cov", required=True)
+    parser.add_argument("--source", choices=("migrate", "backup"), default="migrate")
+    parser.add_argument("--total-lines", type=int)
+    parser.add_argument("--total-branches", type=int)
     parser.add_argument("--expect-lines", type=int, default=None)
     parser.add_argument("--expect-branches", type=int, default=None)
     parser.add_argument("--json", type=Path, default=None)
@@ -50,8 +51,8 @@ def main() -> int:
     ]
     for obj in rest:
         command.extend(["-object", obj])
-    source = str(Path(SOURCE).resolve())
-    command.append(source)
+    source = Path("src") / f"{args.source}.rs"
+    command.append(str(source.resolve()))
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
         raise SystemExit(result.stderr.strip() or result.stdout.strip())
@@ -62,7 +63,7 @@ def main() -> int:
     lines = totals["lines"]
     branches = totals["branches"]
     print(
-        f"Total {SOURCE}: lines {lines['covered']}/{lines['count']}, "
+        f"Total {source}: lines {lines['covered']}/{lines['count']}, "
         f"branches {branches['covered']}/{branches['count']}"
     )
     if args.json is not None:
@@ -80,6 +81,18 @@ def main() -> int:
                 }
             )
         )
+    if args.total_lines is not None and lines["count"] != args.total_lines:
+        print(
+            f"expected {args.total_lines} total lines, found {lines['count']}",
+            file=sys.stderr,
+        )
+        return 1
+    if args.total_branches is not None and branches["count"] != args.total_branches:
+        print(
+            f"expected {args.total_branches} total branches, found {branches['count']}",
+            file=sys.stderr,
+        )
+        return 1
     if args.expect_lines is not None and lines["covered"] != args.expect_lines:
         print(
             f"expected {args.expect_lines} covered lines, found {lines['covered']}",

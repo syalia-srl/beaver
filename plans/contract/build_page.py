@@ -1056,6 +1056,7 @@ def page_text() -> str:
         "SHARED_PIN": f"{shared['lines']:,}/{shared['lines']:,} lines and "
         f"{shared['branches']:,}/{shared['branches']:,} branches",
         "SHARED_HEAD": shared["head"],
+        "SHARED_RUN": f'<a href="{html.escape(shared["run_url"], quote=True)}">run {shared["run"]}</a>',
     }
     body = template
     for key, value in values.items():

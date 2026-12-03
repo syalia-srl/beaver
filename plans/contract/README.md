@@ -35,10 +35,12 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` includes the graph, lock, channel and events modules.
-The current native plus Node WASM union pin is **9,925/9,925 lines and
-1,498/1,498 branches over 33 modules**, measured on the read-only clients,
-their extended-code journal mapping, legacy sketch reads and automatic-event sources at `ee094b27d37a4e6b23b3186c0fde522d94506709`
-and recorded in `evidence/channel_coverage.txt`. The
+The native plus Node WASM union pin is **10,170/10,170 lines and
+1,540/1,540 branches over 33 modules**, recorded in
+`evidence/channel_coverage.txt`. The same artifact records the separate native
+backup pin of **237/261 lines and 23/32 branches** and the migration pin of
+**845/877 lines and 114/140 branches**. The C9 artifact gate exercises the Python
+boundary on the exact downloaded wheel. The
 earlier owner-policy measurement at `6a17a4a` recorded 8,312/1,292 in
 `evidence/lock_coverage.txt`; that file is historical and must not be quoted
 as the current pin. A WASM build can

@@ -73,11 +73,9 @@ EXCLUDED = {
     "readonly_coverage_tests.rs",
 }
 
-# `migrate.rs` is compiled only for non-WASM targets (`#[cfg(not(wasm32))]`).
-# It is not excluded from measurement: `coverage/migrate_core.py` measures it
-# from the native lane with its own pin. The shared native+WASM union cannot
-# require rows the WASM lane cannot compile.
-NATIVE_ONLY_SOURCES = {"migrate.rs"}
+# These modules compile only on native targets. log_core.sh pins them
+# separately using the native lane objects and profile.
+NATIVE_ONLY_SOURCES = {"backup.rs", "migrate.rs"}
 
 
 def production_sources(root, names=None):

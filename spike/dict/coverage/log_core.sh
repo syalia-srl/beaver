@@ -17,16 +17,18 @@ LIST_COVERAGE_DIR="$output/native-lane" bash coverage/native_core.sh
 LIST_COVERAGE_DIR="$output/wasm-lane" bash coverage/wasm_core.sh
 python3 coverage/core_manifest.py "$output" \
     --native "$output/native-lane" --wasm "$output/wasm-lane" > "$output/manifest.json"
-shared_status=0
-migration_status=0
+gate_status=0
 python3 coverage/whole_core.py "$output/manifest.json" "$output/check" \
     --llvm-cov "$llvm/llvm-cov" --lanes native wasm-probe \
-    --expect-lines 10179 --expect-branches 1536 || shared_status=$?
+    --expect-lines 10170 --expect-branches 1540 || gate_status=1
 python3 coverage/migrate_core.py "$output/native-lane" \
     --llvm-cov "$llvm/llvm-cov" \
-    --expect-lines 981 --expect-branches 124 \
-    --json "$output/migrate.json" || migration_status=$?
-test "$shared_status" -eq 0 && test "$migration_status" -eq 0 || exit 1
+    --expect-lines 845 --expect-branches 114 \
+    --json "$output/migrate.json" || gate_status=1
+python3 coverage/migrate_core.py "$output/native-lane" --source backup \
+    --llvm-cov "$llvm/llvm-cov" \
+    --expect-lines 237 --total-lines 261 --expect-branches 23 --total-branches 32 \
+    --json "$output/backup.json" || gate_status=1
 python3 coverage/write_channel_coverage.py "$output" \
     --out "$output/channel_coverage.txt" \
     --head "$(git rev-parse HEAD)" \
@@ -35,5 +37,6 @@ python3 coverage/write_channel_coverage.py "$output" \
     --server "${GITHUB_SERVER_URL:-https://github.com}" \
     --repository "${GITHUB_REPOSITORY:-syalia-srl/beaver}" \
     --measured-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    --migrate "$output/migrate.json" \
+    --migrate "$output/migrate.json" --backup "$output/backup.json" \
     --rust-version "$(rustc --version), $("$llvm/llvm-cov" --version | head -1)"
+exit "$gate_status"
