@@ -105,3 +105,19 @@ pub(super) fn migrate_legacy_database(
         Err(error) => Err(py_error(error)),
     }
 }
+
+#[pyfunction]
+pub(super) fn recover_real_lists(
+    py: Python<'_>,
+    source: String,
+    destination: String,
+    cancel: &MigrationCancel,
+) -> PyResult<u64> {
+    let cancellation = cancel.cancellation.clone();
+    match py.detach(move || crate::recover_real_lists_with(source, destination, &cancellation)) {
+        Err(Error::Cancelled) => Err(MigrationCancelled::new_err(
+            "recovery canceled before the destination was published",
+        )),
+        result => result.map_err(py_error),
+    }
+}

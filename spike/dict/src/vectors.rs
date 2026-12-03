@@ -281,6 +281,13 @@ impl Vectors {
         })
     }
 
+    fn cache_id(&self) -> Option<u64> {
+        match &self.owner {
+            Owner::Database(db) => Some(db.vector_cache_id),
+            Owner::Session(_) => None,
+        }
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -331,6 +338,7 @@ impl Vectors {
             .into_iter()
             .collect();
         self.operate_notify(notices, move |c, name, _| {
+            require_writable_vectors(c, name)?;
             write_vector(c, name, &options, &id, &vector, metadata.as_deref())?;
             let config = effective_config(c, name, options.metric)?
                 .ok_or_else(|| Error::Missing(format!("vector collection {name:?}")))?;
@@ -345,6 +353,9 @@ impl Vectors {
     pub async fn set_many(&self, rows: Vec<(String, Vec<f32>)>) -> Result<usize> {
         let options = self.options.clone();
         self.operate(true, move |c, name, _| {
+            if !rows.is_empty() {
+                require_writable_vectors(c, name)?;
+            }
             let config = match effective_config(c, name, options.metric)? {
                 Some(config) => config,
                 None => {
@@ -392,10 +403,10 @@ impl Vectors {
                 statement
             };
             let _ = &mut statement;
-            forget(c, name);
-            if indexed {
+            if indexed && !rows.is_empty() {
+                let mut graph = load_graph(c, name, &config)?;
                 for (id, vector) in &rows {
-                    maintain_insert(c, name, &config, id, vector)?;
+                    insert_node(c, name, &mut graph, config.metric, id, vector)?;
                 }
             }
             Ok(rows.len())
@@ -449,11 +460,11 @@ impl Vectors {
         self.operate_notify(notices, move |c, name, _| {
             // 2.5 ran both DELETEs unconditionally and returned; deleting an
             // absent id was a successful no-op that still published `delete`.
+            require_writable_vectors(c, name)?;
             c.execute(DELETE_ITEM, params![name, wanted])?;
             if let Some(config) = effective_config(c, name, fallback)? {
                 retire_item(c, name, &config, &wanted)?;
             }
-            forget(c, name);
             Ok(())
         })
         .await
@@ -474,9 +485,9 @@ impl Vectors {
 
     pub async fn clear(&self) -> Result<()> {
         self.operate(true, |c, name, _| {
+            require_writable_vectors(c, name)?;
             c.execute(CLEAR_VALUES, [name])?;
             c.execute(CLEAR_NODES, [name])?;
-            forget(c, name);
             Ok(())
         })
         .await
@@ -491,8 +502,18 @@ impl Vectors {
         let started = now();
         let options_copy = options.clone();
         let fallback = self.options.metric;
+        let cache_id = self.cache_id();
         self.operate(false, move |c, name, flag| {
-            search(c, name, &query, options_copy, fallback, flag, started)
+            search(
+                c,
+                name,
+                &query,
+                options_copy,
+                fallback,
+                flag,
+                started,
+                cache_id,
+            )
         })
         .await
     }
@@ -555,6 +576,7 @@ impl Vectors {
     pub async fn stats(&self) -> Result<Stats> {
         let name = self.name.clone();
         let fallback = self.options.metric;
+        let cache_id = self.cache_id();
         self.operate(false, move |c, _, _| {
             let config = effective_config(c, &name, fallback)?;
             let (count, indexed, tombstones, arena) = match &config {
@@ -562,7 +584,8 @@ impl Vectors {
                     count(c, &name)?,
                     nodes(c, &name, false)?,
                     nodes(c, &name, true)?,
-                    arena_bytes(c, &name)?,
+                    CachedSnapshot::new(c, &name, cache_id)?
+                        .map_or(0, |snapshot| snapshot.arena_bytes()),
                 ),
                 None => (0, 0, 0, 0),
             };
@@ -599,7 +622,7 @@ impl Vectors {
                 exact_bytes,
                 indexed,
                 tombstones,
-                legacy_lsh: crate::vectors_schema::legacy_lsh(c)?,
+                legacy_lsh: crate::vectors_schema::legacy_lsh(c, &name)?,
                 arena_bytes: arena,
                 calibrated: calibrated_at.is_some(),
                 stale: calibrated_at
@@ -687,7 +710,6 @@ fn build_index(
     }
     write_nodes(c, name, &graph)?;
     save_progress(c, name, &graph, scale)?;
-    put_graph(c, name, graph, scale)?;
     Ok(IndexReport {
         nodes: count(c, name)?,
         levels: 0,
@@ -768,44 +790,30 @@ fn precision_for(count: usize, dim: usize) -> Precision {
     }
 }
 
-fn put_graph(c: &Connection, name: &str, graph: Graph, scale: f32) -> Result<()> {
-    let path = database_path(c)?;
-    if path.is_empty() {
-        return Ok(());
-    }
-    let version = data_version(c)?;
-    let _ = scale;
-    let mut guard = cache().lock().unwrap_or_else(|error| error.into_inner());
-    guard.put_graph(
-        (path, name.to_owned()),
-        Arc::new(Mutex::new(graph)),
-        version,
-        CACHE_BUDGET,
-    );
-    Ok(())
-}
-
-fn graph_for(c: &Connection, name: &str, config: &Config) -> Result<Arc<Mutex<Graph>>> {
-    let path = database_path(c)?;
-    let version = data_version(c)?;
-    if !path.is_empty() {
-        let key = (path.clone(), name.to_owned());
+fn graph_for(
+    c: &Connection,
+    name: &str,
+    config: &Config,
+    cached: Option<(&CachedSnapshot, u64)>,
+) -> Result<Arc<Mutex<Graph>>> {
+    if let Some((snapshot, _)) = cached {
         let guard = cache().lock().unwrap_or_else(|error| error.into_inner());
-        if let Some(graph) = guard.get_graph(&key, version) {
+        if let Some(graph) = guard.get_graph(&snapshot.key, snapshot.version) {
             return Ok(graph);
         }
     }
-    let graph = load_graph(c, name, config)?;
-    if path.is_empty() {
-        return Ok(Arc::new(Mutex::new(graph)));
+    let graph = Arc::new(Mutex::new(load_graph(c, name, config)?));
+    if let Some((snapshot, count)) = cached {
+        let mut guard = cache().lock().unwrap_or_else(|error| error.into_inner());
+        guard.put_graph(
+            snapshot.key.clone(),
+            graph.clone(),
+            snapshot.version,
+            count,
+            CACHE_BUDGET,
+        );
     }
-    let mut guard = cache().lock().unwrap_or_else(|error| error.into_inner());
-    Ok(guard.put_graph(
-        (path, name.to_owned()),
-        Arc::new(Mutex::new(graph)),
-        version,
-        CACHE_BUDGET,
-    ))
+    Ok(graph)
 }
 
 fn load_graph(c: &Connection, name: &str, config: &Config) -> Result<Graph> {
@@ -883,10 +891,20 @@ fn maintain_insert(
     if nodes(c, name, false)? + nodes(c, name, true)? == 0 {
         return Ok(());
     }
-    let graph = graph_for(c, name, config)?;
-    let mut graph = graph.lock().unwrap_or_else(|error| error.into_inner());
-    retire(c, name, &mut graph, id)?;
-    graph.insert(&normalize(config.metric, vector), id.to_owned())?;
+    let mut graph = load_graph(c, name, config)?;
+    insert_node(c, name, &mut graph, config.metric, id, vector)
+}
+
+fn insert_node(
+    c: &Connection,
+    name: &str,
+    graph: &mut Graph,
+    metric: Metric,
+    id: &str,
+    vector: &[f32],
+) -> Result<()> {
+    retire(c, name, graph, id)?;
+    graph.insert(&normalize(metric, vector), id.to_owned())?;
     // The insert rewrote its neighbours' link lists too; a row that is not
     // written now would come back without the reverse edge and strand the node.
     let mut touched = graph.touched().to_vec();
@@ -932,8 +950,7 @@ fn retire_item(c: &Connection, name: &str, config: &Config, id: &str) -> Result<
     if nodes(c, name, false)? == 0 {
         return Ok(());
     }
-    let graph = graph_for(c, name, config)?;
-    let mut graph = graph.lock().unwrap_or_else(|error| error.into_inner());
+    let mut graph = load_graph(c, name, config)?;
     retire(c, name, &mut graph, id)
 }
 
@@ -1009,6 +1026,15 @@ fn score(metric: Metric, query: &[f32], values: &[f32], qnorm: f32) -> f32 {
     }
 }
 
+fn require_writable_vectors(c: &Connection, name: &str) -> Result<()> {
+    if crate::vectors_schema::legacy_lsh(c, name)? {
+        return Err(Error::UnsupportedSchema(format!(
+            "vector collection {name:?} has a Beaver 2.5 LSH projection; use Beaver 2.5 to write it"
+        )));
+    }
+    Ok(())
+}
+
 fn write_vector(
     c: &Connection,
     name: &str,
@@ -1062,7 +1088,6 @@ fn write_vector(
     {
         return Err(Error::Invalid("vector was not stored".into()));
     }
-    forget(c, name);
     Ok(())
 }
 
@@ -1074,6 +1099,7 @@ fn search(
     fallback: Metric,
     flag: &AtomicFlag,
     started: f64,
+    cache_id: Option<u64>,
 ) -> Result<Search> {
     let Some(config) = effective_config(c, name, fallback)? else {
         return Err(Error::Missing(format!("vector collection {name:?}")));
@@ -1086,18 +1112,27 @@ fn search(
         )));
     }
     validate(query, config.metric)?;
-    let total = match cached_len(c, name)? {
+    let snapshot = CachedSnapshot::new(c, name, cache_id)?;
+    let total = match snapshot.as_ref().and_then(CachedSnapshot::len) {
         Some(len) => len,
         None => count(c, name)?,
     };
     let bytes = total as usize * config.dim * 4;
     if !options.exact && bytes > config.exact_bytes {
-        return graph_search(c, name, &config, query, options, started);
+        return graph_search(
+            c,
+            name,
+            &config,
+            query,
+            options,
+            started,
+            snapshot.as_ref().map(|snapshot| (snapshot, total)),
+        );
     }
     if !options.filters.is_empty() {
         return filtered_scan(c, name, &config, query, &options, started);
     }
-    let arena = arena_for(c, name, &config)?;
+    let arena = arena_for(c, name, &config, snapshot.as_ref())?;
     let k = options.k.min(arena.ids.len());
     let qnorm = if config.metric == Metric::Cosine {
         norm(query)
@@ -1180,7 +1215,7 @@ fn calibrate(
     }
     let queries = sample_queries(c, name, &config, samples, flag)?;
     let truth = ground_truth(c, name, &config, &queries, k, flag)?;
-    let graph = graph_for(c, name, &config)?;
+    let graph = graph_for(c, name, &config, None)?;
     let coded: Vec<Vec<f32>> = queries
         .iter()
         .map(|query| normalize(config.metric, query))
@@ -1374,6 +1409,7 @@ fn graph_search(
     query: &[f32],
     options: Near,
     started: f64,
+    cached: Option<(&CachedSnapshot, u64)>,
 ) -> Result<Search> {
     if !options.filters.is_empty() {
         let (matched, share) = selectivity(c, name, &options.filters)?;
@@ -1387,7 +1423,7 @@ fn graph_search(
             return filtered_scan(c, name, config, &query, &options, started);
         }
     }
-    let graph = graph_for(c, name, config)?;
+    let graph = graph_for(c, name, config, cached)?;
     let (ef, estimate, saturated) = width_for(c, name, options.k, options.recall)?;
     let ef = if options.filters.is_empty() {
         ef
@@ -1816,18 +1852,18 @@ struct Arena {
     ids: Vec<String>,
     values: Vec<f32>,
     bytes: usize,
-    version: i64,
 }
 
-type Key = (String, String);
+type Key = (u64, String);
+type Version = (i64, u64);
 
 enum Cached {
     Values(Arc<Arena>),
-    Graph(Arc<Mutex<Graph>>),
+    Graph(Arc<Mutex<Graph>>, u64),
 }
 
 struct Cache {
-    entries: HashMap<Key, (Cached, usize, i64)>,
+    entries: HashMap<Key, (Cached, usize, Version)>,
     order: VecDeque<Key>,
     total: usize,
 }
@@ -1841,24 +1877,31 @@ impl Cache {
         }
     }
 
-    fn get_values(&self, key: &Key, current: i64) -> Option<Arc<Arena>> {
+    fn get_values(&self, key: &Key, current: Version) -> Option<Arc<Arena>> {
         match self.entries.get(key) {
             Some((Cached::Values(arena), _, version)) if *version == current => Some(arena.clone()),
             _ => None,
         }
     }
 
-    fn get_graph(&self, key: &Key, current: i64) -> Option<Arc<Mutex<Graph>>> {
+    fn get_graph(&self, key: &Key, current: Version) -> Option<Arc<Mutex<Graph>>> {
         match self.entries.get(key) {
-            Some((Cached::Graph(graph), _, version)) if *version == current => Some(graph.clone()),
+            Some((Cached::Graph(graph, _), _, version)) if *version == current => {
+                Some(graph.clone())
+            }
             _ => None,
         }
     }
 
-    fn put_values(&mut self, key: Key, arena: Arena, budget: usize) -> Arc<Arena> {
+    fn put_values(
+        &mut self,
+        key: Key,
+        arena: Arena,
+        version: Version,
+        budget: usize,
+    ) -> Arc<Arena> {
         let arena = Arc::new(arena);
         let bytes = arena.bytes;
-        let version = arena.version;
         self.put(key, Cached::Values(arena.clone()), bytes, version, budget);
         arena
     }
@@ -1867,18 +1910,25 @@ impl Cache {
         &mut self,
         key: Key,
         graph: Arc<Mutex<Graph>>,
-        version: i64,
+        version: Version,
+        count: u64,
         budget: usize,
     ) -> Arc<Mutex<Graph>> {
         let bytes = {
             let graph = graph.lock().unwrap_or_else(|error| error.into_inner());
             graph.len() * (graph.dim + 4) + graph.len() * 160
         };
-        self.put(key, Cached::Graph(graph.clone()), bytes, version, budget);
+        self.put(
+            key,
+            Cached::Graph(graph.clone(), count),
+            bytes,
+            version,
+            budget,
+        );
         graph
     }
 
-    fn put(&mut self, key: Key, value: Cached, bytes: usize, version: i64, budget: usize) {
+    fn put(&mut self, key: Key, value: Cached, bytes: usize, version: Version, budget: usize) {
         self.remove(&key);
         self.total += bytes;
         self.order.push_back(key.clone());
@@ -1923,81 +1973,80 @@ fn database_path(c: &Connection) -> Result<String> {
     Ok(path.unwrap_or_default())
 }
 
-fn data_version(c: &Connection) -> Result<i64> {
-    Ok(c.pragma_query_value(None, "data_version", |row| row.get(0))?)
+pub(crate) fn next_cache_id() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Drop a collection's arena after a write. The graph tier keeps its own cache
-/// in a later slice; at this stage the values are all there is.
-fn forget(c: &Connection, name: &str) {
-    let path = database_path(c).unwrap_or_default();
-    if !path.is_empty() {
-        cache()
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .remove(&(path, name.to_owned()));
-    }
+struct CachedSnapshot {
+    key: Key,
+    version: Version,
 }
 
-/// The number of live values, from the arena when it is already in memory. The
-/// alternative is a `count(*)` over the collection, which at a million rows
-/// costs more than the query it guards.
-fn cached_len(c: &Connection, name: &str) -> Result<Option<u64>> {
-    let path = database_path(c)?;
-    if path.is_empty() {
-        return Ok(None);
+impl CachedSnapshot {
+    fn new(c: &Connection, name: &str, connection_id: Option<u64>) -> Result<Option<Self>> {
+        // Only database-owned reads cache results. The caller has already
+        // opened a read snapshot by querying the collection configuration.
+        let Some(id) = connection_id else {
+            return Ok(None);
+        };
+        if database_path(c)?.is_empty() {
+            return Ok(None);
+        }
+        // data_version detects other connections' commits and is comparable
+        // only on this connection. total_changes advances for local writes,
+        // including writes later rolled back, so they cannot reuse old entries.
+        let data_version = c.pragma_query_value(None, "data_version", |row| row.get(0))?;
+        Ok(Some(Self {
+            key: (id, name.to_owned()),
+            version: (data_version, c.total_changes()),
+        }))
     }
-    let version = data_version(c)?;
-    let guard = cache().lock().unwrap_or_else(|error| error.into_inner());
-    let key = (path, name.to_owned());
-    if let Some(arena) = guard.get_values(&key, version) {
-        return Ok(Some(arena.ids.len() as u64));
-    }
-    let Some(graph) = guard.get_graph(&key, version) else {
-        return Ok(None);
-    };
-    let graph = graph.lock().unwrap_or_else(|error| error.into_inner());
-    Ok(Some(graph.len() as u64))
-}
 
-fn arena_bytes(c: &Connection, name: &str) -> Result<usize> {
-    let path = database_path(c)?;
-    if path.is_empty() {
-        return Ok(0);
-    }
-    let version = data_version(c)?;
-    let guard = cache().lock().unwrap_or_else(|error| error.into_inner());
-    if let Some(arena) = guard.get_values(&(path.clone(), name.to_owned()), version) {
-        return Ok(arena.bytes);
-    }
-    let Some(graph) = guard.get_graph(&(path, name.to_owned()), version) else {
-        return Ok(0);
-    };
-    let graph = graph.lock().unwrap_or_else(|error| error.into_inner());
-    Ok(graph.len() * (graph.dim + 4) + graph.len() * 160)
-}
-
-fn arena_for(c: &Connection, name: &str, config: &Config) -> Result<Arc<Arena>> {
-    let path = database_path(c)?;
-    if path.is_empty() {
-        // An in-memory database has no stable identity to key a process-wide
-        // cache by, so it scans straight from the rows.
-        return Ok(Arc::new(load_rows(c, name, config, 0)?));
-    }
-    let version = data_version(c)?;
-    let key = (path, name.to_owned());
-    {
+    fn len(&self) -> Option<u64> {
         let guard = cache().lock().unwrap_or_else(|error| error.into_inner());
-        if let Some(arena) = guard.get_values(&key, version) {
+        match guard.entries.get(&self.key) {
+            Some((value, _, version)) if *version == self.version => Some(match value {
+                Cached::Values(arena) => arena.ids.len() as u64,
+                Cached::Graph(_, count) => *count,
+            }),
+            _ => None,
+        }
+    }
+
+    fn arena_bytes(&self) -> usize {
+        let guard = cache().lock().unwrap_or_else(|error| error.into_inner());
+        match guard.entries.get(&self.key) {
+            Some((_, bytes, version)) if *version == self.version => *bytes,
+            _ => 0,
+        }
+    }
+}
+
+fn arena_for(
+    c: &Connection,
+    name: &str,
+    config: &Config,
+    snapshot: Option<&CachedSnapshot>,
+) -> Result<Arc<Arena>> {
+    if let Some(snapshot) = snapshot {
+        let guard = cache().lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(arena) = guard.get_values(&snapshot.key, snapshot.version) {
             return Ok(arena);
         }
     }
-    let arena = load_rows(c, name, config, version)?;
-    let mut guard = cache().lock().unwrap_or_else(|error| error.into_inner());
-    Ok(guard.put_values(key, arena, CACHE_BUDGET))
+    let arena = load_rows(c, name, config)?;
+    match snapshot {
+        Some(snapshot) => {
+            let mut guard = cache().lock().unwrap_or_else(|error| error.into_inner());
+            Ok(guard.put_values(snapshot.key.clone(), arena, snapshot.version, CACHE_BUDGET))
+        }
+        None => Ok(Arc::new(arena)),
+    }
 }
 
-fn load_rows(c: &Connection, name: &str, config: &Config, version: i64) -> Result<Arena> {
+fn load_rows(c: &Connection, name: &str, config: &Config) -> Result<Arena> {
     let mut statement = c.prepare_cached(ITEMS)?;
     let mut rows = statement.query([name])?;
     let mut ids = Vec::new();
@@ -2025,12 +2074,7 @@ fn load_rows(c: &Connection, name: &str, config: &Config, version: i64) -> Resul
         ids.push(id);
     }
     let bytes = values.len() * 4 + ids.iter().map(String::len).sum::<usize>();
-    Ok(Arena {
-        ids,
-        values,
-        bytes,
-        version,
-    })
+    Ok(Arena { ids, values, bytes })
 }
 
 // --- ranking ----------------------------------------------------------------

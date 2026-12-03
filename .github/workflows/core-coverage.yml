@@ -80,15 +80,15 @@ jobs:
           out="$RUNNER_TEMP/cargo_lib.txt"
           timeout --kill-after=30s 900 cargo test --release --locked --lib 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" \
-            --expect-suites 1 --expect-passed 517 --expect-ignored 1
+            --expect-suites 1 --expect-passed 518 --expect-ignored 1
       - name: Integration suites
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/cargo_tests.txt"
           timeout --kill-after=30s 1200 cargo test --release --locked --tests -- --test-threads=1 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" --tests \
-            --expect-suites 23 --expect-passed 713 --expect-ignored 26 \
-            --library-suites 1 --library-passed 517 --library-ignored 1
+            --expect-suites 24 --expect-passed 718 --expect-ignored 26 \
+            --library-suites 1 --library-passed 518 --library-ignored 1
       - name: Record the Rust lane identity
         run: |
           {
@@ -208,6 +208,11 @@ jobs:
           set -o pipefail
           "$RUNNER_TEMP/wheel/bin/python" -m pytest -q tests/test_*.py \
             | tee "$RUNNER_TEMP/pytest30_full.txt"
+      - name: Released format and recovery evidence
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/wheel/bin/python" -m pytest -q -s tests/test_python_motor_format.py \
+            | tee "$RUNNER_TEMP/motor-format.txt"
       - name: Automatic-event wheel evidence
         env:
           REFERENCE_PYTHON: ${{ runner.temp }}/wheel/bin/python
@@ -255,6 +260,7 @@ jobs:
           path: |
             ${{ runner.temp }}/pytest30.txt
             ${{ runner.temp }}/pytest30_full.txt
+            ${{ runner.temp }}/motor-format.txt
             ${{ runner.temp }}/pytest30_sql_lifecycle.txt
             ${{ runner.temp }}/pubsub_registration.txt
             ${{ runner.temp }}/pytest30_auto_events.txt

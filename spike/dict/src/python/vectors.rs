@@ -179,6 +179,10 @@ fn stats_dict_from(stats: &crate::Stats) -> Vec<(String, f64)> {
             if stats.calibrated { 1.0 } else { 0.0 },
         ),
         ("stale".to_owned(), if stats.stale { 1.0 } else { 0.0 }),
+        (
+            "legacy_lsh".to_owned(),
+            if stats.legacy_lsh { 1.0 } else { 0.0 },
+        ),
     ]
 }
 

@@ -1,9 +1,9 @@
 beaver bounded raw SQL: native Rust coverage
-head: 080201fa10a3db1d1c3f71013f3f24f78a75b23c
-run: 47094064837
+head: b9f8f74d6db24691f640ef8dd3ad339985b51d05
+run: 47111591501
 job: coverage
-run_url: https://github.com/syalia-srl/beaver/actions/runs/47094064837
-job_url: https://github.com/syalia-srl/beaver/actions/runs/47094064837/job/144210270579
+run_url: https://github.com/syalia-srl/beaver/actions/runs/47111591501
+job_url: https://github.com/syalia-srl/beaver/actions/runs/47111591501/job/144271489625
 lane: native
 src/sql.rs: 824/963 lines, 93/136 branches
 source-sha256: src/sql.rs 1a8075d177ff32476b40fc379953ff8b34d484c1cee30ad78472e80e4e95f663

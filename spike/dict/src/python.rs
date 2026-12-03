@@ -1009,6 +1009,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     m.add_function(wrap_pyfunction!(migrate::plan_legacy_migration, m)?)?;
     m.add_function(wrap_pyfunction!(migrate::migrate_legacy_database, m)?)?;
+    m.add_function(wrap_pyfunction!(migrate::recover_real_lists, m)?)?;
     m.add_function(wrap_pyfunction!(validate_list_json, m)?)?;
     let py = m.py();
     for (name, exception) in [

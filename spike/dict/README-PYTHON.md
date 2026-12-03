@@ -294,6 +294,70 @@ A 3.0 read-only handle over an upgraded private 2.5 view retains the old
 payloads in `__beaver_sketches_v2__`; 3.0 can query those archived sketches in
 read-only mode using the legacy format.
 
+
+### Recover a released 2.0 RC list database
+
+`beaver_spike.migrate.recover_real_lists(source, destination)` copies a locked
+SQLite snapshot, including committed WAL data, and returns the number of list
+rows converted. Supply the original single-link database with its sidecars and
+a fresh destination path outside the source's sidecar names. The source
+connection is read-only. SQLite uses its normal WAL shared-memory coordination.
+
+SIGINT on the Python main thread requests cancellation through the staging
+flush. The call waits for cleanup and raises `KeyboardInterrupt` if it stops
+before publication. Once publication starts, it returns the row count or a
+publication error. `PublishedNotDurable` means the complete destination is
+visible and the directory sync failed. A second attempt at a published path
+raises `FileExistsError`. SIGKILL bypasses cleanup and can leave a private
+`.beaver-backup-*` directory or a published file. After the process exits,
+inspect the destination before retrying and remove any abandoned staging.
+Rust callers can use `recover_real_lists_with` and `MigrateCancellation`.
+
+Native vector inserts, replacements, deletions and clears raise
+`BeaverIncompatibleSchemaError` for a collection with a released 2.5 LSH
+projection. Use released 2.5 to write that collection so its projection stays
+usable. Native reads and writes to collections without a projection remain
+available.
+
+For a native-writable copy of one released collection, create a fresh database
+and copy its value rows in one SQLite transaction. This preserves item IDs,
+the original float32 BLOBs, and metadata JSON. The new database starts with
+exact search and can build a native index. Keep using released 2.5 for writes
+to the original collection.
+
+```python
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+from beaver_spike import AsyncBeaverDB
+
+
+async def copy_vectors(source: Path, destination: Path, collection: str):
+    destination.touch(exist_ok=False)
+    async with AsyncBeaverDB(destination):
+        pass
+    with (
+        closing(sqlite3.connect(source.absolute().as_uri() + "?mode=ro", uri=True)) as src,
+        closing(sqlite3.connect(destination)) as dst,
+        dst,
+    ):
+        rows = src.execute(
+            "SELECT collection, item_id, vector, metadata FROM __beaver_vectors__ "
+            "WHERE collection = ?",
+            (collection,),
+        )
+        dst.executemany(
+            "INSERT INTO __beaver_vectors__ (collection, item_id, vector, metadata) "
+            "VALUES (?, ?, ?, ?)",
+            rows,
+        )
+```
+
+Open the destination through `AsyncBeaverDB` after the copy returns. Use a
+destination path under your control. This procedure copies only the named
+collection's vector values. Use backup for a full database snapshot.
+
 ### Raw application SQL
 
 `AsyncBeaverDB.connection` and every manager's `connection` are a bounded view

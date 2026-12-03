@@ -101,9 +101,9 @@ EXPECTED_PLANNED = 261
 # The page's current status claims are read from the committed evidence, then
 # asserted here, so a stale number in prose cannot pass as a measured result.
 EVIDENCE = CONTRACT / "evidence"
-EXPECTED_CARGO_LIB = {"suites": 1, "passed": 517, "failed": 0, "ignored": 1}
-EXPECTED_CARGO_TESTS = {"suites": 23, "passed": 713, "failed": 0, "ignored": 26}
-EXPECTED_SHARED = {"lines": 10301, "branches": 1558, "modules": 33}
+EXPECTED_CARGO_LIB = {"suites": 1, "passed": 518, "failed": 0, "ignored": 1}
+EXPECTED_CARGO_TESTS = {"suites": 24, "passed": 718, "failed": 0, "ignored": 26}
+EXPECTED_SHARED = {"lines": 10343, "branches": 1552, "modules": 33}
 
 # Decisions C14 and C2 partition the 52 undecorated 2.5 operations. The page
 # prints these totals in prose, so they are derived and checked here too.
@@ -1483,7 +1483,10 @@ def _shared_evidence(text: str) -> dict:
     run_url = f"/actions/runs/{fields['run']}"
     if run_url not in fields["run_url"]:
         raise SystemExit("channel_coverage.txt run URL disagrees with the id")
-    if "job_url" in fields and run_url not in fields["job_url"]:
+    job_url = fields.get("job_url")
+    if job_url and not re.fullmatch(
+        re.escape(fields["run_url"]) + r"/job/\d+", job_url
+    ):
         raise SystemExit("channel_coverage.txt job URL disagrees with the run")
     pin = re.search(r"^pin: (\d+)/(\d+) lines, (\d+)/(\d+) branches$", text, re.M)
     if not pin:
@@ -1536,6 +1539,7 @@ def _shared_evidence(text: str) -> dict:
         "run": fields["run"],
         "job": fields["job"],
         "run_url": fields["run_url"],
+        "job_url": job_url,
     }
 
 

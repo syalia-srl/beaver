@@ -1387,3 +1387,67 @@ fn compact_list_keys_are_short_ordered_and_insertable() {
         );
     }
 }
+
+#[tokio::test]
+async fn real_list_recovery_pins_a_snapshot_and_never_publishes_invalid_rows() {
+    // v2.0rc3: beaver/core.py, CREATE TABLE __beaver_lists__.
+    const RELEASED_REAL: &str = "CREATE TABLE __beaver_lists__ (
+        list_name TEXT NOT NULL, item_order REAL NOT NULL, item_value TEXT NOT NULL,
+        PRIMARY KEY (list_name, item_order));";
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("rc3.db");
+    let destination = dir.path().join("recovered.db");
+    let writer = Connection::open(&source).unwrap();
+    writer.execute_batch(RELEASED_REAL).unwrap();
+    writer.execute_batch("PRAGMA journal_mode=WAL;
+        CREATE TABLE application(id INTEGER PRIMARY KEY, label TEXT);
+        INSERT INTO application VALUES (1, 'snapshot');").unwrap();
+    assert_eq!(crate::recover_real_lists(&source, &destination).unwrap(), 0);
+    std::fs::remove_file(&destination).unwrap();
+
+    writer.execute_batch("INSERT INTO __beaver_lists__ VALUES
+        ('a', 1.5, '2'), ('b', -1.5, '3'), ('a', -1.5, '1');").unwrap();
+    let before = std::fs::read(&source).unwrap();
+    let cancel = crate::MigrateCancellation::default();
+    let recovered = crate::migrate::recover_real_lists_hooked(&source, &destination, &cancel, || {
+        writer.execute_batch("INSERT INTO __beaver_lists__ VALUES ('a', 2, '4');
+                              UPDATE application SET label='later'").unwrap();
+    }).unwrap();
+    assert_eq!(recovered, 3);
+    assert_eq!(std::fs::read(&source).unwrap(), before);
+    let copy = Connection::open(&destination).unwrap();
+    let label: String = copy.query_row("SELECT label FROM application", [], |row| row.get(0)).unwrap();
+    assert_eq!(label, "snapshot");
+    let db = crate::Database::open(destination.to_str().unwrap().into()).await.unwrap();
+    assert_eq!(db.list("a").get(0).await.unwrap(), serde_json::json!(1));
+    assert_eq!(db.list("a").get(1).await.unwrap(), serde_json::json!(2));
+    assert_eq!(db.list("a").count().await.unwrap(), 2);
+
+    let raced = dir.path().join("raced.db");
+    let error = crate::migrate::recover_real_lists_hooked(&source, &raced, &cancel, || {
+        std::fs::write(&raced, b"other writer").unwrap();
+    })
+    .unwrap_err();
+    assert!(matches!(error, crate::Error::DestinationExists(_)));
+    assert_eq!(std::fs::read(&raced).unwrap(), b"other writer");
+
+    let dependent = dir.path().join("dependent.db");
+    writer
+        .execute_batch("CREATE VIEW list_view AS SELECT * FROM __beaver_lists__")
+        .unwrap();
+    let error = crate::recover_real_lists(&source, &dependent).unwrap_err();
+    assert!(matches!(error, crate::Error::UnsupportedSchema(_)));
+    assert!(error.to_string().contains("depends on the list table"));
+    assert!(!dependent.exists());
+    writer.execute_batch("DROP VIEW list_view").unwrap();
+
+    let invalid = dir.path().join("invalid.db");
+    writer.execute("INSERT INTO __beaver_lists__ VALUES ('z', 1, 'invalid JSON')", []).unwrap();
+    let error = crate::recover_real_lists(&source, &invalid).unwrap_err();
+    assert!(matches!(error, crate::Error::UnsupportedSchema(_)));
+    assert!(error.to_string().contains("invalid list JSON"));
+    assert!(!invalid.exists());
+    assert!(!std::fs::read_dir(dir.path()).unwrap().any(|entry| {
+        entry.unwrap().file_name().to_string_lossy().starts_with(".beaver-migrate-")
+    }));
+}

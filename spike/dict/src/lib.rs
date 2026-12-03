@@ -56,7 +56,7 @@ pub use log::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use migrate::{
     MigrateCancellation, MigrationReport, migrate_database, migrate_database_with, plan_migration,
-    plan_migration_with,
+    plan_migration_with, recover_real_lists, recover_real_lists_with,
 };
 pub use queue::{Queue, QueueItem};
 pub use sketch::{Sketch, SketchOptions};
@@ -228,6 +228,7 @@ enum ReadOnlyMode {
 #[derive(Clone)]
 pub struct Database {
     connection: Arc<AsyncMutex<Connection>>,
+    vector_cache_id: u64,
     timeout: Option<Duration>,
     read_only: bool,
     #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
@@ -351,6 +352,7 @@ impl Database {
             #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
             memory_subscription_boundary,
             connection: Arc::new(AsyncMutex::new(connection)),
+            vector_cache_id: vectors::next_cache_id(),
             timeout,
             read_only: read_only.is_some(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1038,6 +1040,7 @@ fn initialize(connection: &Connection, write: bool) -> Result<bool> {
     if app_id != 0 {
         return Err(Error::UnsupportedSchema(format!("application_id {app_id}")));
     }
+    let lists_available = list_schema::initialize(&transaction, write)?;
     let table_type: Option<String> = transaction
         .query_row(
             "SELECT type FROM sqlite_schema WHERE name='__beaver_dicts__' COLLATE NOCASE",
@@ -1112,7 +1115,7 @@ fn initialize(connection: &Connection, write: bool) -> Result<bool> {
             "unexpected dictionary index or trigger".into(),
         ));
     }
-    if !list_schema::initialize(&transaction, write)?
+    if !lists_available
         || !queue_schema::initialize(&transaction, write)?
         || !log_schema::initialize(&transaction, write)?
         || !blob_schema::initialize(&transaction, write)?
