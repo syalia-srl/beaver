@@ -201,9 +201,14 @@ class AsyncBeaverConnection:
         self._closed = True
         for operation in tuple(self._operations):
             operation.cancel()
-        await asyncio.gather(
-            *(cursor.close() for cursor in self._cursors), *self._retired
+        results = await asyncio.gather(
+            *(cursor.close() for cursor in self._cursors),
+            *self._retired,
+            return_exceptions=True,
         )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
 
     async def __aenter__(self) -> "AsyncBeaverConnection":
         return self
@@ -335,9 +340,16 @@ class AsyncBeaverCursor:
             rows = []
             while self._native is not None and size != 0:
                 batch_size = 64 if size < 0 else min(size, 64)
-                result = _SqlResult(
-                    *await self._connection._run(self._native.fetch(batch_size))
-                )
+                try:
+                    result = _SqlResult(
+                        *await self._connection._run(self._native.fetch(batch_size))
+                    )
+                except asyncio.CancelledError:
+                    try:
+                        await self.close()
+                    except Exception:
+                        pass
+                    raise
                 self._ensure_open()
                 self._rowcount = result.rowcount
                 rows.extend(self._convert(row) for row in result.rows)
@@ -377,7 +389,11 @@ class AsyncBeaverCursor:
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
-        await self.close()
+        try:
+            await self.close()
+        except Exception:
+            if exc_val is None:
+                raise
 
     @property
     def connection(self) -> AsyncBeaverConnection:

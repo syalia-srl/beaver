@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 mod spool;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use spool::{SLOTS as SPOOL_SLOTS, check_recovery as check_spool_recovery};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn open_flags() -> rusqlite::OpenFlags {
@@ -563,8 +565,11 @@ fn interruptible<T>(
         }),
     )?;
     let result = operation(connection);
-    connection.progress_handler(0, None::<fn() -> bool>)?;
-    result
+    let cleared = connection.progress_handler(0, None::<fn() -> bool>);
+    result.and_then(|value| {
+        cleared?;
+        Ok(value)
+    })
 }
 
 /// An incremental statement on the engine's connection.
@@ -585,6 +590,7 @@ enum CursorOwner {
 struct CursorState {
     statement: Option<OwnedStatement>,
     spool: Option<spool::Spool>,
+    failure: Option<Arc<Error>>,
     pending: Option<Vec<SqlParam>>,
     columns: Vec<String>,
     last_insert_rowid: i64,
@@ -595,11 +601,15 @@ struct CursorState {
 
 /// Track write statements without extending a cursor's lifetime.
 #[derive(Default)]
-pub(crate) struct WriteCursors(Mutex<Vec<Weak<Mutex<CursorState>>>>);
+pub(crate) struct WriteCursors {
+    states: Mutex<Vec<Weak<Mutex<CursorState>>>>,
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) disk_full: AtomicBool,
+}
 
 impl WriteCursors {
     fn register(&self, state: &Arc<Mutex<CursorState>>) {
-        let mut cursors = self.0.lock().unwrap();
+        let mut cursors = self.states.lock().unwrap();
         cursors.retain(|cursor| cursor.strong_count() != 0);
         cursors.push(Arc::downgrade(state));
     }
@@ -609,7 +619,7 @@ impl WriteCursors {
         connection: &mut Connection,
         cancelled: &Arc<AtomicBool>,
     ) -> Result<()> {
-        let mut cursors = self.0.lock().map_err(|_| Error::UnusableConnection)?;
+        let mut cursors = self.states.lock().map_err(|_| Error::UnusableConnection)?;
         let mut drain = cursors.drain(..);
         while let Some(cursor) = drain.next() {
             let Some(state) = cursor.upgrade() else {
@@ -623,14 +633,22 @@ impl WriteCursors {
             // RETURNING side effects have already happened at the first step.
             // Finish that same VM, retaining unread rows in delivery order.
             let result = interruptible(connection, cancelled, None, |connection| {
-                with_authorizer(connection, |connection| state.spool_rows(connection))
+                with_authorizer(connection, |connection| {
+                    let writer = spool::Writer::open()?;
+                    #[cfg(all(test, target_os = "linux"))]
+                    let writer = if self.disk_full.swap(false, Ordering::Relaxed) {
+                        writer.inject_disk_full()?
+                    } else {
+                        writer
+                    };
+                    state.spool_rows(connection, writer)
+                })
             });
             if let Err(error) = result {
-                state.statement = None;
-                state.pending = None;
+                let error = state.fail(error);
                 let remaining: Vec<_> = drain.collect();
                 *cursors = remaining;
-                return Err(error);
+                return Err(Error::SqlDrainFailed(error));
             }
         }
         Ok(())
@@ -798,29 +816,37 @@ impl CursorState {
         }
     }
 
-    fn spool_rows(&mut self, connection: &Connection) -> Result<()> {
-        use std::io::Write;
-
-        let mut file = std::io::BufWriter::new(spool::temporary()?);
+    fn spool_rows(&mut self, connection: &Connection, mut file: spool::Writer) -> Result<()> {
         let mut count = 0;
         while let Some(row) = self.pending.take() {
-            spool::write_row(&mut file, row)?;
+            file.write_row(row)?;
             count += 1;
             self.pending = self.step(connection)?;
         }
-        file.flush()?;
-        self.spool = Some(spool::Spool::new(
-            file.into_inner().map_err(|err| err.into_error())?,
-            count,
-        )?);
+        self.spool = Some(file.finish(count)?);
         Ok(())
+    }
+
+    fn release(&mut self) -> Result<()> {
+        self.statement = None;
+        self.pending = None;
+        if let Some(spool) = self.spool.take() {
+            spool.close()?;
+        }
+        Ok(())
+    }
+
+    fn fail(&mut self, error: Error) -> Arc<Error> {
+        let first = self.failure.get_or_insert_with(|| Arc::new(error)).clone();
+        let _ = self.release();
+        first
     }
 
     fn next_row(&mut self, connection: &Connection) -> Result<Option<Vec<SqlParam>>> {
         if let Some(spool) = &mut self.spool {
             let row = spool.next(self.columns.len())?;
             if !spool.has_rows() {
-                self.spool = None;
+                self.spool.take().unwrap().close()?;
             }
             return Ok(row);
         }
@@ -946,6 +972,13 @@ impl SqlCursor {
 
     /// Fetch at most 64 rows. Larger requests can fetch successive batches.
     pub async fn fetch(&self, size: usize) -> Result<SqlRows> {
+        if let Ok(state) = self.state.try_lock()
+            && let Some(error) = &state.failure
+        {
+            return Err(Error::SqlCursorFailed(error.clone()));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut cancellation = FetchCancellation(Some(self.clone()));
         let state = self.state.clone();
         let closed = self.closed.clone();
         let owner = self
@@ -954,9 +987,12 @@ impl SqlCursor {
             .map_err(|_| Error::UnusableConnection)?
             .clone()
             .ok_or(Error::Cancelled)?;
-        owner
+        let result = owner
             .run(move |connection, cancelled| {
                 let mut state = state.lock().map_err(|_| Error::UnusableConnection)?;
+                if let Some(error) = &state.failure {
+                    return Err(Error::SqlCursorFailed(error.clone()));
+                }
                 crate::check_cancel(&closed)?;
                 let result =
                     interruptible(connection, cancelled, Some(closed.clone()), |connection| {
@@ -976,14 +1012,17 @@ impl SqlCursor {
                             })
                         })
                     });
-                if result.is_err() {
-                    state.statement = None;
-                    state.pending = None;
-                    state.spool = None;
-                }
-                result
+                result.map_err(|error| {
+                    let failure = state.fail(error);
+                    Error::SqlCursorFailed(failure)
+                })
             })
-            .await
+            .await;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            cancellation.0 = None;
+        }
+        result
     }
 
     pub(crate) fn needs_cleanup(&self) -> bool {
@@ -995,15 +1034,36 @@ impl SqlCursor {
     /// Interrupt a running fetch and finalize the cursor.
     pub async fn close(&self) -> Result<()> {
         self.closed.store(true, Ordering::Release);
-        let state = self.state.clone();
-        let owner = self.owner.clone();
-        crate::work(move || {
-            let mut state = state.lock().map_err(|_| Error::UnusableConnection)?;
-            *state = CursorState::default();
-            owner.lock().map_err(|_| Error::UnusableConnection)?.take();
-            Ok(())
-        })
-        .await
+        let cursor = self.clone();
+        crate::work(move || cursor.release()).await
+    }
+
+    fn release(&self) -> Result<()> {
+        let mut state = self.state.lock().map_err(|_| Error::UnusableConnection)?;
+        let cleanup = state.release();
+        self.owner
+            .lock()
+            .map_err(|_| Error::UnusableConnection)?
+            .take();
+        match &state.failure {
+            Some(error) => Err(Error::SqlCursorFailed(error.clone())),
+            None => cleanup.map_err(|error| Error::SqlCursorFailed(state.fail(error))),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct FetchCancellation(Option<SqlCursor>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for FetchCancellation {
+    fn drop(&mut self) {
+        if let Some(cursor) = self.0.take() {
+            cursor.closed.store(true, Ordering::Release);
+            tokio::task::spawn_blocking(move || {
+                let _ = cursor.release();
+            });
+        }
     }
 }
 

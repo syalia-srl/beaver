@@ -234,8 +234,21 @@ returns a list of all remaining rows. Cancelling an operation interrupts SQLite
 at the next progress-handler check.
 Manager operations can run while a `RETURNING` cursor is open. If a manager
 needs a savepoint, Beaver finishes the write statement and keeps its unread
-rows in a temporary file until the cursor consumes them or closes. Close
-cursors promptly to release their resources.
+rows in a temporary file until the cursor consumes them or closes. The spill
+limit is 256 MiB per process of encoded rows across 16 simultaneously live files.
+Only cursors that actually spill count. Exhaustion raises `SqlSpoolLimitError`. A failed
+drain prevents the manager operation from starting. The original cursor reports
+the drain error on fetch and close. A prior autocommit write can still commit
+when its SQLite statement finishes. A managed transaction controls whether its
+writes commit or roll back.
+
+SQLite computes and buffers the entire `RETURNING` result during its first
+step. The file limit bounds Beaver's spill storage. Fetch batches bound the
+number of rows converted at once, and `fetchall()` collects all remaining rows.
+Spilling preserves SQLite's row delivery order. SQLite does not guarantee any
+particular SQL order for `RETURNING`. Native spills contain plaintext, use
+private temporary files (owner-only permissions on Unix), and close when
+consumed, cancelled, or explicitly retired.
 
 `commit()` and `rollback()` are no-ops outside a transaction and refuse
 a managed one.

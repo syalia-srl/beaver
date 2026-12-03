@@ -245,7 +245,21 @@ records. The cursor fetches bounded batches on the same connection. An
 The worker has a five-second SQLite VM progress deadline for each native call.
 Manager operations can run while a `RETURNING` cursor is open. If a manager
 needs a savepoint, Beaver finishes the write statement and keeps its unread
-rows in a temporary file until the cursor consumes them or closes. Close
-cursors promptly to release their resources.
+rows in a temporary file until the cursor consumes them or closes. The spill
+limit is 64 MiB per worker of encoded rows across 16 simultaneously live files.
+Only cursors that actually spill count. Exhaustion raises `SQL_SPOOL_LIMIT`. A failed
+drain prevents the manager operation from starting. The original cursor reports
+the drain error on fetch and close. A prior autocommit write can still commit
+when its SQLite statement finishes. A managed transaction controls whether its
+writes commit or roll back.
+
+SQLite computes and buffers the entire `RETURNING` result during its first
+step. The file limit bounds Beaver's spill storage. Fetch batches bound the
+number of rows converted at once, and `fetchall()` collects all remaining rows.
+Spilling preserves SQLite's row delivery order. SQLite does not guarantee any
+particular SQL order for `RETURNING`. Spills contain plaintext in the origin's
+private OPFS storage. A failed OPFS spool close raises
+`SQL_SPOOL_RECOVERY_REQUIRED`. Close the database and terminate the worker.
+Open the database in a new worker so the OPFS pool can recover temporary files.
 Transaction control, attachments, configuration writes and access that
 modifies Beaver storage are denied. Browser database opens are read-write.

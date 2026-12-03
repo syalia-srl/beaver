@@ -1,4 +1,4 @@
-import init, { inspect_list_input, open_db } from "./pkg/beaver_dict.js";
+import init, { check_sql_spool_recovery, inspect_list_input, open_db } from "./pkg/beaver_dict.js";
 
 let runtime;
 const dictionaries = new WeakMap();
@@ -133,8 +133,8 @@ function encode(value, canonical = false) {
     }
 }
 
-const sqlCursorFinalizer = new FinalizationRegistry(({native, cursors}) => {
-    if (cursors.delete(native)) native.free();
+const sqlCursorFinalizer = new FinalizationRegistry(({native, life}) => {
+    life.retireSqlCursor(native).catch(() => {});
 });
 
 // Every callback scope owns its handles and drains its active calls before
@@ -160,21 +160,40 @@ class Lifetime {
         return handle;
     }
 
-    closeSqlCursors() {
-        for (const cursor of this.sqlCursors) {
-            sqlCursorFinalizer.unregister(cursor);
+    retiring = new Map();
+
+    retireSqlCursor(cursor) {
+        if (this.retiring.has(cursor)) return this.retiring.get(cursor);
+        if (!this.sqlCursors.delete(cursor)) return Promise.resolve();
+        sqlCursorFinalizer.unregister(cursor);
+        const task = cursor.close().finally(() => {
             cursor.free();
-        }
-        this.sqlCursors.clear();
+            this.retiring.delete(cursor);
+        });
+        this.retiring.set(cursor, task);
+        return task;
+    }
+
+    async closeSqlCursors() {
+        const results = await Promise.allSettled([
+            ...this.retiring.values(),
+            ...Array.from(this.sqlCursors, cursor => this.retireSqlCursor(cursor)),
+        ]);
+        const failure = results.find(result => result.status === "rejected");
+        if (failure) throw failure.reason;
     }
 
     async release() {
         this.accepting = false;
         this.controller.abort();
         await Promise.allSettled(this.pending);
-        this.closeSqlCursors();
-        for (const handle of this.handles) handle.free();
-        this.handles.clear();
+        try {
+            await this.closeSqlCursors();
+            check_sql_spool_recovery();
+        } finally {
+            for (const handle of this.handles) handle.free();
+            this.handles.clear();
+        }
     }
 }
 
@@ -218,6 +237,7 @@ class SqlConnection {
 class SqlCursor {
     #context;
     #native;
+    #failure;
     #closed = false;
     #signal = new AbortController();
     #tail = Promise.resolve();
@@ -232,23 +252,32 @@ class SqlCursor {
         return this.columns.length ? this.columns.map(name => [name, null, null, null, null, null, null]) : null;
     }
 
-    #call(signal, operation) {
+    #call(signal, operation, fetching = false) {
         const previous = this.#tail;
         const task = this.#context.life.run(async () => {
             await previous;
+            if (fetching && this.#failure) throw this.#failure;
             if (this.#closed) throw closed();
             const active = combine(this.#context.signal, this.#signal.signal, signal);
-            return abortable(active, cancel => operation(cancel, active));
+            try {
+                return await abortable(active, cancel => operation(cancel, active));
+            } catch (error) {
+                if (fetching) {
+                    if (error.code === "CANCELLED") this.#closed = true;
+                    else this.#failure ??= error;
+                    try { await this.#reset(); } catch {}
+                }
+                throw error;
+            }
         });
         this.#tail = task.catch(() => {});
         return task;
     }
 
-    #reset() {
-        if (!this.#native) return;
-        sqlCursorFinalizer.unregister(this.#native);
-        if (this.#context.life.sqlCursors.delete(this.#native)) this.#native.free();
+    async #reset() {
+        const native = this.#native;
         this.#native = undefined;
+        if (native) await this.#context.life.retireSqlCursor(native);
     }
 
     #adopt([columns, , , lastrowid, rowcount]) {
@@ -260,21 +289,23 @@ class SqlCursor {
 
     async execute(sql, parameters, {signal} = {}) {
         return this.#call(signal, async (cancel, active) => {
-            this.#reset();
+            await this.#reset();
+            this.#failure = undefined;
             this.#native = await this.#context.handle.sql_cursor(
                 string(sql, "SQL"), parameters, cancel, active);
             const cursors = this.#context.life.sqlCursors;
             cursors.add(this.#native);
-            sqlCursorFinalizer.register(this, {native: this.#native, cursors}, this.#native);
+            sqlCursorFinalizer.register(this, {native: this.#native, life: this.#context.life}, this.#native);
             this.#adopt(this.#native.metadata());
-            if (!this.#native.has_rows()) this.#reset();
+            if (!this.#native.has_rows()) await this.#reset();
             return this;
         });
     }
 
     async executemany(sql, parameters, {signal} = {}) {
         return this.#call(signal, async (cancel, active) => {
-            this.#reset();
+            await this.#reset();
+            this.#failure = undefined;
             return this.#adopt(await this.#context.handle.sql_executemany(
                 string(sql, "SQL"), parameters, cancel, active));
         });
@@ -282,7 +313,8 @@ class SqlCursor {
 
     async executescript(sql, {signal} = {}) {
         return this.#call(signal, async (cancel, active) => {
-            this.#reset();
+            await this.#reset();
+            this.#failure = undefined;
             this.#adopt(await this.#context.handle.sql_executescript(string(sql, "SQL"), cancel, active));
             this.rowcount = -1;
             return this;
@@ -295,17 +327,11 @@ class SqlCursor {
             const rows = [];
             while (this.#native && size !== 0) {
                 const count = size < 0 ? 64 : Math.min(size, 64);
-                let batch, rowcount;
-                try {
-                    [, batch, , , rowcount] = await this.#native.fetch(count, cancel, active);
-                } catch (error) {
-                    this.#reset();
-                    throw error;
-                }
+                const [, batch, , , rowcount] = await this.#native.fetch(count, cancel, active);
                 this.rowcount = rowcount ?? -1;
                 rows.push(...batch);
                 if (!this.#native.has_rows()) {
-                    this.#reset();
+                    await this.#reset();
                     break;
                 }
                 if (size > 0) size -= batch.length;
@@ -314,7 +340,7 @@ class SqlCursor {
                 checkAbort(active);
             }
             return rows;
-        });
+        }, true);
     }
 
     async fetchone({signal} = {}) { return (await this.#fetch(1, signal))[0] ?? null; }
@@ -329,7 +355,8 @@ class SqlCursor {
         this.#closed = true;
         this.#signal.abort();
         await this.#tail;
-        this.#reset();
+        await this.#reset();
+        if (this.#failure) throw this.#failure;
     }
 
     async *[Symbol.asyncIterator]() {
@@ -416,12 +443,14 @@ async function transaction(parent, callback, {write = true, timeoutMs, signal} =
             life.accepting = false;
             await beforeAbort(active, () => Promise.all(life.pending));
             checkAbort(active);
-            life.closeSqlCursors();
+            await life.closeSqlCursors();
+            check_sql_spool_recovery();
             committing = true;
             await handle.finish(true);
+            await life.release();
             return result;
         } catch (error) {
-            await life.release();
+            try { await life.release(); } catch {}
             if (!committing) {
                 try { await handle.finish(false); }
                 catch (rollback) {
@@ -432,7 +461,6 @@ async function transaction(parent, callback, {write = true, timeoutMs, signal} =
             }
             throw error;
         } finally {
-            await life.release();
             handle.free();
         }
     });
@@ -479,8 +507,8 @@ export class AsyncBeaverDB {
             const context = this.#context;
             this.#context = undefined;
             if (!context) return;
-            await context.life.release();
-            context.handle.free();
+            try { await context.life.release(); }
+            finally { context.handle.free(); }
         })();
         try { await this.#closing; }
         finally { this.#closing = undefined; }

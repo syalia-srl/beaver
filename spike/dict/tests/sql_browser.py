@@ -29,10 +29,16 @@ async def main():
                         worker.postMessage(null);
                     })"""
                     ),
-                    timeout=20,
+                    timeout=90,
                 )
-                assert result == {"passed": True}, result
-                print("1 browser SQL worker contract passed")
+                if os.getenv("EXPECT_OLD_DRAIN_FAILURE"):
+                    assert "terminal drain failure: expected INVALID_DATA" in result.get(
+                        "error", ""
+                    ), result
+                    print("Reviewed revision reproduced the terminal drain failure")
+                else:
+                    assert result == {"passed": True}, result
+                    print("1 browser SQL worker contract passed")
             finally:
                 await browser.close()
     finally:

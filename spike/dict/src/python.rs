@@ -50,13 +50,20 @@ create_exception!(_native, BeaverIncompatibleSchemaError, PyRuntimeError);
 create_exception!(_native, BeaverReadOnlyError, PyRuntimeError);
 create_exception!(_native, PublishedNotDurable, PyOSError);
 
+create_exception!(_native, SqlSpoolLimitError, PyOSError);
+
 fn error(e: Error) -> PyErr {
+    let kind = match &e {
+        Error::SqlCursorFailed(cause) | Error::SqlDrainFailed(cause) => cause.as_ref(),
+        other => other,
+    };
     let message = e.to_string();
-    match e {
+    match kind {
+        Error::SqlSpoolLimit(_) => SqlSpoolLimitError::new_err(message),
         Error::QueueEmpty => PyIndexError::new_err(message),
         Error::QueueTimeout => PyTimeoutError::new_err(message),
         Error::ListIndex(_) => PyIndexError::new_err(message),
-        Error::Missing(key) => PyKeyError::new_err(key),
+        Error::Missing(key) => PyKeyError::new_err(key.clone()),
         Error::Invalid(_) | Error::InvalidTtl | Error::ReservedNamespace(_) | Error::Json(_) => {
             PyValueError::new_err(message)
         }
@@ -922,6 +929,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
             py.get_type::<BeaverIncompatibleSchemaError>(),
         ),
         ("BeaverReadOnlyError", py.get_type::<BeaverReadOnlyError>()),
+        ("SqlSpoolLimitError", py.get_type::<SqlSpoolLimitError>()),
         ("PublishedNotDurable", py.get_type::<PublishedNotDurable>()),
     ] {
         m.add(name, exception)?;

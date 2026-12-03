@@ -521,3 +521,22 @@ async def test_executemany_stops_at_failure_and_keeps_autocommit_prefix(tmp_path
                 (1,),
                 (3,),
             ]
+
+
+@pytest.mark.asyncio
+async def test_cancel_fetch_waiting_for_lease_closes_retained_cursor(tmp_path):
+    async with AsyncBeaverDB(str(tmp_path / "cancel-spool.db")) as db:
+        conn = db.connection
+        await conn.executescript("CREATE TABLE app(id)")
+        cursor = await conn.execute("INSERT INTO app VALUES (1), (2) RETURNING id")
+        async with db.transaction():
+            reading = asyncio.create_task(cursor.fetchall())
+            await asyncio.sleep(0)
+            assert not reading.done()
+            reading.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(reading, 2)
+            with pytest.raises(sqlite3.ProgrammingError, match="closed cursor"):
+                await cursor.fetchone()
+        async with conn.execute("SELECT id FROM app ORDER BY id") as current:
+            assert [tuple(row) for row in await current.fetchall()] == [(1,), (2,)]

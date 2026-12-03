@@ -1,14 +1,13 @@
 use super::{AsyncMutex, Connection, Database, Duration, Error, Weak, WebResult, error};
 use rsqlite_vfs::VfsFilesManager;
 use sqlite_wasm_vfs::sahpool::{OpfsSAHPoolCfg, OpfsSAHPoolUtil, install};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::{Future, poll_fn};
 use std::task::ready;
 
 static SQLITE: AsyncMutex<()> = AsyncMutex::new(());
 thread_local! {
-    static SQL_CURSORS: Cell<usize> = const { Cell::new(0) };
     static OPEN: RefCell<HashMap<String, Weak<AsyncMutex<Connection>>>> = RefCell::default();
 }
 
@@ -40,40 +39,9 @@ pub(super) async fn install_opfs() -> WebResult<()> {
     pool().await.map(|_| ())
 }
 
-// Reserve an anonymous VFS slot for each live cursor. Only write cursors
-// use one, and only if a manager needs SQLite to finish the write VM early.
-pub(super) struct CursorSlot;
-
-impl Drop for CursorSlot {
-    fn drop(&mut self) {
-        SQL_CURSORS.with(|count| count.set(count.get() - 1));
-    }
-}
-
-pub(super) async fn reserve_cursor_slot() -> WebResult<CursorSlot> {
-    let _guard = SQLITE.lock().await;
-    // The Node coverage consumer uses the in-memory VFS.
-    if js_sys::Reflect::has(&js_sys::global(), &"DedicatedWorkerGlobalScope".into())? {
-        let pool = pool().await?;
-        let files = pool.names().map_err(storage_error)?;
-        let missing_journals = OPEN.with_borrow(|open| {
-            open.iter()
-                .filter(|(name, connection)| {
-                    connection.strong_count() != 0 && !files.contains(&format!("{name}-journal"))
-                })
-                .count()
-        });
-        // A scratch file may already be included in the VFS name list.
-        pool.ensure_capacity(files.len() + missing_journals + SQL_CURSORS.get() + 1)
-            .await
-            .map_err(storage_error)?;
-    }
-    SQL_CURSORS.with(|count| count.set(count.get() + 1));
-    Ok(CursorSlot)
-}
-
 pub(super) async fn open(path: String, timeout: Duration) -> WebResult<Database> {
     let _guard = SQLITE.lock().await;
+    crate::sql::check_spool_recovery().map_err(error)?;
     if path == ":memory:" {
         return Database::open_with_timeout(path, timeout)
             .await
@@ -110,7 +78,7 @@ pub(super) async fn open(path: String, timeout: Duration) -> WebResult<Database>
         .chain(std::iter::once(&path))
         .filter(|name| !files.contains(&format!("{name}-journal")))
         .count();
-    pool.ensure_capacity(files.len() + missing_db + missing_journals + SQL_CURSORS.get())
+    pool.ensure_capacity(files.len() + missing_db + missing_journals + crate::sql::SPOOL_SLOTS)
         .await
         .map_err(storage_error)?;
     let db = Database::open_with_timeout(path.clone(), timeout)

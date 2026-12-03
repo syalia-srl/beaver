@@ -491,3 +491,90 @@ async fn dropping_a_long_sql_future_releases_the_engine_lease() {
     .unwrap();
     assert_eq!(result.rows, [[SqlParam::Integer(1)]]);
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn disk_full_keeps_the_cursor_error_and_committed_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("spill.db").to_string_lossy().into_owned();
+    let db = Database::open(path.clone()).await.unwrap();
+    db.sql_executescript("CREATE TABLE app(id INTEGER PRIMARY KEY)")
+        .await
+        .unwrap();
+
+    let (cursor, _) = db
+        .sql_cursor(
+            "INSERT INTO app VALUES (1), (2) RETURNING id, zeroblob(16384)",
+            ().into(),
+        )
+        .await
+        .unwrap();
+    db.write_cursors
+        .disk_full
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let managed = db.dict("managed");
+    let error = managed.set("failed", json!(1), None).await.unwrap_err();
+    let Error::SqlDrainFailed(cause) = error else {
+        panic!("{error}");
+    };
+    assert!(matches!(cause.as_ref(), Error::Io(error) if error.raw_os_error() == Some(28)));
+    for error in [
+        cursor.fetch(1).await.unwrap_err(),
+        cursor.close().await.unwrap_err(),
+        cursor.fetch(1).await.unwrap_err(),
+    ] {
+        assert!(
+            matches!(error, Error::SqlCursorFailed(ref saved) if std::sync::Arc::ptr_eq(saved, &cause))
+        );
+    }
+    assert!(!cursor.needs_cleanup());
+    let other = Database::open(path).await.unwrap();
+    assert_eq!(
+        other
+            .sql_execute("SELECT count(*) FROM app", ().into())
+            .await
+            .unwrap()
+            .rows,
+        [[SqlParam::Integer(2)]]
+    );
+    assert!(matches!(
+        managed.get("failed").await,
+        Err(Error::Missing(_))
+    ));
+    let (next, _) = db
+        .sql_cursor("INSERT INTO app VALUES (3) RETURNING id", ().into())
+        .await
+        .unwrap();
+    managed.set("next", json!(1), None).await.unwrap();
+    assert_eq!(next.fetch(1).await.unwrap().rows, [[SqlParam::Integer(3)]]);
+}
+
+#[tokio::test]
+async fn dropping_fetch_while_waiting_for_lease_retires_retained_spool() {
+    let db = Database::open(":memory:".into()).await.unwrap();
+    db.sql_executescript("CREATE TABLE app(id)").await.unwrap();
+    let (cursor, _) = db
+        .sql_cursor("INSERT INTO app VALUES (1), (2) RETURNING id", ().into())
+        .await
+        .unwrap();
+    let tx = db.transaction().await.unwrap();
+    assert!(cursor.needs_cleanup());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(30), cursor.fetch(1))
+            .await
+            .is_err()
+    );
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while cursor.needs_cleanup() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), cursor.close())
+        .await
+        .unwrap()
+        .unwrap();
+    tx.finish(false).await.unwrap();
+    assert!(matches!(cursor.fetch(1).await, Err(Error::Cancelled)));
+}

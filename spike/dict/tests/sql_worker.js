@@ -109,6 +109,79 @@ self.onmessage = async () => {
         } catch (error) {
             equal(error.code, "SQL_DENIED");
         }
+        async function rejects(operation, code, label) {
+            try { await operation(); }
+            catch (error) {
+                if (error.code === code) return;
+                throw new Error(label + ": " + error.stack);
+            }
+            throw new Error(label + ": expected " + code);
+        }
+
+        // A bad second row fails after the drain has already written a row.
+        const bad = await conn.execute(`
+            INSERT INTO app VALUES (200, NULL), (201, NULL)
+            RETURNING CASE id WHEN 200 THEN 'ok' ELSE CAST(X'FF' AS TEXT) END`);
+        await rejects(() => db.dict("managed").set("failed", true), "INVALID_DATA", "drain");
+        await rejects(() => bad.fetchone(), "INVALID_DATA", "terminal drain failure");
+        await rejects(() => bad.fetchone(), "INVALID_DATA", "repeated fetch");
+        await rejects(() => bad.close(), "INVALID_DATA", "close preserves cause");
+        equal(await db.dict("managed").contains("failed"), false);
+        equal(await (await conn.execute("SELECT id FROM app WHERE id >= 200 ORDER BY id")).fetchall(),
+            [[200], [201]]);
+
+        // Exactly 64 MiB after the 9-byte encoding overhead on each BLOB.
+        await conn.executescript("CREATE TABLE quota(id INTEGER)");
+        const full = await conn.execute(`
+            WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<64)
+            INSERT INTO quota SELECT i FROM n RETURNING zeroblob(1048567)`);
+        await db.dict("managed").set("exact-quota", true);
+        const overflow = await conn.execute("INSERT INTO quota VALUES (65) RETURNING NULL");
+        await rejects(() => db.dict("managed").set("over-quota", true), "SQL_SPOOL_LIMIT", "byte limit");
+        await rejects(() => overflow.close(), "SQL_SPOOL_LIMIT", "typed close");
+        await full.close();
+
+        const live = [];
+        for (let i = 0; i < 16; i++) {
+            live.push(await conn.execute("INSERT INTO quota VALUES (0) RETURNING id"));
+            await db.dict("managed").set("slot", i);
+        }
+        const readers = [];
+        for (let i = 0; i < 20; i++) readers.push(await conn.execute("SELECT 1"));
+        const extra = await conn.execute("INSERT INTO quota VALUES (0) RETURNING id");
+        await rejects(() => db.dict("managed").set("over-slots", true), "SQL_SPOOL_LIMIT", "slot limit");
+        await rejects(() => extra.close(), "SQL_SPOOL_LIMIT", "slot error retained");
+        await live.pop().close();
+
+        const abortSpool = await conn.execute(`
+            WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<500)
+            INSERT INTO quota SELECT i FROM n RETURNING id`);
+        await db.dict("managed").set("reused-slot", true);
+        const controller = new AbortController();
+        // Queue the abort at the first inter-batch yield.
+        const fetching = abortSpool.fetchall({signal: controller.signal});
+        setTimeout(() => controller.abort(), 0);
+        await rejects(() => fetching, "CANCELLED", "abort spooled fetch");
+        await rejects(() => abortSpool.fetchone(), "SESSION_CLOSED", "retained aborted cursor");
+        const replacement = await conn.execute("INSERT INTO quota VALUES (0) RETURNING id");
+        await db.dict("managed").set("after-abort", true);
+        equal(await replacement.fetchone(), [0]);
+        await db.close();
+        await db.connect();
+        equal(await (await db.connection.execute("SELECT count(*) FROM quota WHERE id=65")).fetchone(), [2]);
+
+        const recovery = await db.connection.execute("INSERT INTO quota VALUES (999) RETURNING id");
+        await db.dict("managed").set("before-recovery", true);
+        const prototype = FileSystemSyncAccessHandle.prototype;
+        const flush = prototype.flush;
+        prototype.flush = () => { throw new DOMException("synthetic close failure", "QuotaExceededError"); };
+        try {
+            await rejects(() => recovery.close(), "SQL_SPOOL_RECOVERY_REQUIRED", "xClose");
+        } finally {
+            prototype.flush = flush;
+        }
+        await rejects(() => db.close(), "SQL_SPOOL_RECOVERY_REQUIRED", "database close recovery");
+        await rejects(() => db.connect(), "SQL_SPOOL_RECOVERY_REQUIRED", "reopen needs a new worker");
         self.postMessage({passed: true});
     } catch (error) {
         self.postMessage({error: error.stack || String(error)});

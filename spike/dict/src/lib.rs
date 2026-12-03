@@ -142,6 +142,18 @@ pub enum Error {
     SessionClosed,
     #[error("event bus is closed")]
     BusClosed,
+    #[error("SQL RETURNING spool limit reached ({0})")]
+    SqlSpoolLimit(&'static str),
+    #[error("SQL RETURNING rows could not be preserved: {0}")]
+    SqlCursorFailed(#[source] Arc<Error>),
+    #[error(
+        "manager operation did not start because an earlier SQL cursor could not be drained: {0}"
+    )]
+    SqlDrainFailed(#[source] Arc<Error>),
+    #[error(
+        "closing an OPFS SQL spool failed; close the database and restart the worker before reusing OPFS: {0}"
+    )]
+    SqlSpoolRecovery(i32),
     #[error("operation canceled")]
     Cancelled,
     #[error("SQLite connection could not be returned to autocommit")]

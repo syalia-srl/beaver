@@ -14,7 +14,13 @@ fn error(e: Error) -> JsValue {
         let _ = js_sys::Reflect::set(&exception, &"code".into(), &"LIST_INDEX".into());
         return exception.into();
     }
-    let code = match &e {
+    let kind = match &e {
+        Error::SqlCursorFailed(cause) | Error::SqlDrainFailed(cause) => cause.as_ref(),
+        other => other,
+    };
+    let code = match kind {
+        Error::SqlSpoolLimit(_) => "SQL_SPOOL_LIMIT",
+        Error::SqlSpoolRecovery(_) => "SQL_SPOOL_RECOVERY_REQUIRED",
         Error::Missing(_) => "MISSING_KEY",
         Error::QueueEmpty => "QUEUE_EMPTY",
         Error::QueueTimeout => "QUEUE_TIMEOUT",

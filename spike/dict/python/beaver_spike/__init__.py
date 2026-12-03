@@ -41,6 +41,7 @@ from ._native import (
     BeaverReadOnlyError,
     CredentialError,
     PublishedNotDurable,
+    SqlSpoolLimitError,
     SessionClosedError,
     SnapshotConflictError,
     TransactionTimeoutError,
@@ -83,6 +84,7 @@ __all__ = [
     "Filter",
     "LogEntry",
     "PublishedNotDurable",
+    "SqlSpoolLimitError",
     "Query",
     "QueryPlan",
     "QueueItem",
@@ -156,17 +158,28 @@ class AsyncBeaverDB:
                 subscription.close()
             self._channel_subscriptions.clear()
             self._handles.clear()
-            if self._connection_view is not None:
-                await self._connection_view.close()
-                self._connection_view = None
-                if not self._read_only:
-                    await self._db.checkpoint_raw_sql()
-            self._db = None
-            self._generation += 1
+            view, self._connection_view = self._connection_view, None
+            failure = None
+            try:
+                if view is not None:
+                    try:
+                        await view.close()
+                    except Exception as error:
+                        failure = error
+                    if not self._read_only:
+                        await self._db.checkpoint_raw_sql()
+            except Exception:
+                if failure is None:
+                    raise
+            finally:
+                self._db = None
+                self._generation += 1
             if self._orphan_rollbacks:
                 await asyncio.gather(
                     *(asyncio.shield(rollback) for rollback in self._orphan_rollbacks)
                 )
+            if failure is not None:
+                raise failure
 
     def _register_channel_subscription(self, subscription):
         self._channel_subscriptions.add(subscription)
@@ -327,7 +340,8 @@ class AsyncBeaverDB:
             current = scope
             while current is not None:
                 await asyncio.gather(
-                    *(cursor.close() for cursor in current.sql_cursors)
+                    *(cursor.close() for cursor in current.sql_cursors),
+                    return_exceptions=True,
                 )
                 current = current.parent
             await root.tx.finish(False)
@@ -385,7 +399,7 @@ class _Transaction:
                         *(cursor.close() for cursor in scope.sql_cursors)
                     )
                     await scope.tx.finish(True)
-                except asyncio.CancelledError:
+                except (Exception, asyncio.CancelledError):
                     try:
                         await _rollback(scope.tx)
                     except SessionClosedError:
@@ -395,7 +409,8 @@ class _Transaction:
             else:
                 try:
                     await asyncio.gather(
-                        *(cursor.close() for cursor in scope.sql_cursors)
+                        *(cursor.close() for cursor in scope.sql_cursors),
+                        return_exceptions=True,
                     )
                 finally:
                     try:

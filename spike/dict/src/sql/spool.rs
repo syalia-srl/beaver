@@ -1,13 +1,107 @@
 //! Temporary storage for unread rows of a write statement that must finish.
-use super::SqlParam;
+use super::{Error, Result, SqlParam};
+use std::sync::Mutex;
+
+pub(crate) const SLOTS: usize = 16;
+#[cfg(not(target_arch = "wasm32"))]
+const BYTES: usize = 256 * 1024 * 1024;
+#[cfg(target_arch = "wasm32")]
+const BYTES: usize = 64 * 1024 * 1024;
+
+static USAGE: Mutex<Usage> = Mutex::new(Usage { slots: 0, bytes: 0 });
+
+struct Usage {
+    slots: usize,
+    bytes: usize,
+}
+
+struct Reservation {
+    usage: &'static Mutex<Usage>,
+    bytes: usize,
+}
+
+impl Reservation {
+    fn open(usage: &'static Mutex<Usage>) -> Result<Self> {
+        let mut current = usage.lock().unwrap();
+        if current.slots == SLOTS {
+            return Err(Error::SqlSpoolLimit("16 live files"));
+        }
+        current.slots += 1;
+        Ok(Self { usage, bytes: 0 })
+    }
+
+    fn add(&mut self, bytes: usize) -> Result<()> {
+        let mut current = self.usage.lock().unwrap();
+        if bytes > BYTES - current.bytes {
+            return Err(Error::SqlSpoolLimit("aggregate encoded bytes"));
+        }
+        current.bytes += bytes;
+        self.bytes += bytes;
+        Ok(())
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        let mut current = self.usage.lock().unwrap();
+        current.bytes -= self.bytes;
+        current.slots -= 1;
+    }
+}
+
+pub(super) struct Writer {
+    file: io::BufWriter<File>,
+    reservation: Reservation,
+}
+
+impl Writer {
+    pub(super) fn open() -> Result<Self> {
+        let reservation = Reservation::open(&USAGE)?;
+        Ok(Self {
+            file: io::BufWriter::new(temporary()?),
+            reservation,
+        })
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn inject_disk_full(mut self) -> Result<Self> {
+        self.file = io::BufWriter::new(File::options().write(true).open("/dev/full")?);
+        Ok(self)
+    }
+
+    pub(super) fn write_row(&mut self, row: Vec<SqlParam>) -> Result<()> {
+        for value in &row {
+            self.reservation.add(match value {
+                SqlParam::Null => 1,
+                SqlParam::Integer(_) | SqlParam::Real(_) => 9,
+                SqlParam::Text(value) => 9 + value.len(),
+                SqlParam::Blob(value) => 9 + value.len(),
+            })?;
+        }
+        write_row(&mut self.file, row)?;
+        Ok(())
+    }
+
+    pub(super) fn finish(self, rows: u64) -> Result<Spool> {
+        let mut file = self.file.into_inner().map_err(|error| error.into_error())?;
+        file.rewind()?;
+        Ok(Spool {
+            reader: io::BufReader::new(file),
+            rows,
+            _reservation: self.reservation,
+        })
+    }
+}
+
 use std::io::{self, Read, Seek, Write};
 
 pub(super) struct Spool {
     reader: io::BufReader<File>,
     rows: u64,
+    _reservation: Reservation,
 }
 
-pub(super) fn write_row(file: &mut impl Write, row: Vec<SqlParam>) -> io::Result<()> {
+fn write_row(file: &mut impl Write, row: Vec<SqlParam>) -> io::Result<()> {
     for value in row {
         let (tag, bytes) = match &value {
             SqlParam::Null => (0, &[][..]),
@@ -26,12 +120,10 @@ pub(super) fn write_row(file: &mut impl Write, row: Vec<SqlParam>) -> io::Result
 }
 
 impl Spool {
-    pub(super) fn new(mut file: File, rows: u64) -> io::Result<Self> {
-        file.rewind()?;
-        Ok(Self {
-            reader: io::BufReader::new(file),
-            rows,
-        })
+    pub(super) fn close(self) -> Result<()> {
+        #[cfg(target_arch = "wasm32")]
+        self.reader.into_inner().close()?;
+        Ok(())
     }
 
     pub(super) fn next(&mut self, columns: usize) -> io::Result<Option<Vec<SqlParam>>> {
@@ -85,10 +177,25 @@ mod native {
 }
 
 #[cfg(target_arch = "wasm32")]
+pub(crate) use wasm::check_recovery;
+#[cfg(target_arch = "wasm32")]
 pub(super) use wasm::{File, temporary};
 
 #[cfg(target_arch = "wasm32")]
 mod wasm {
+    use super::{Error, Result};
+    use std::cell::Cell;
+
+    thread_local! {
+        static CLOSE_FAILURE: Cell<Option<i32>> = const { Cell::new(None) };
+    }
+
+    pub(crate) fn check_recovery() -> Result<()> {
+        CLOSE_FAILURE
+            .get()
+            .map_or(Ok(()), |code| Err(Error::SqlSpoolRecovery(code)))
+    }
+
     use rusqlite::ffi;
     use std::io::{self, Read, Seek, SeekFrom, Write};
 
@@ -115,7 +222,8 @@ mod wasm {
         }
     }
 
-    pub(in crate::sql) fn temporary() -> io::Result<File> {
+    pub(in crate::sql) fn temporary() -> Result<File> {
+        check_recovery()?;
         unsafe {
             let vfs = ffi::sqlite3_vfs_find(std::ptr::null());
             let size = (*vfs).szOsFile as usize;
@@ -196,14 +304,54 @@ mod wasm {
         }
     }
 
-    impl Drop for File {
-        fn drop(&mut self) {
+    impl File {
+        pub(in crate::sql) fn close(&mut self) -> Result<()> {
             let file = self.ptr();
             unsafe {
                 if let Some(methods) = (*file).pMethods.as_ref() {
-                    methods.xClose.unwrap()(file);
+                    let code = methods.xClose.unwrap()(file);
+                    (*file).pMethods = std::ptr::null();
+                    if code != ffi::SQLITE_OK {
+                        CLOSE_FAILURE.with(|failure| failure.set(failure.get().or(Some(code))));
+                        return Err(Error::SqlSpoolRecovery(code));
+                    }
                 }
             }
+            Ok(())
         }
+    }
+
+    impl Drop for File {
+        fn drop(&mut self) {
+            let _ = self.close();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_aggregate_byte_and_slot_limits() {
+        static TEST_USAGE: Mutex<Usage> = Mutex::new(Usage { slots: 0, bytes: 0 });
+        let mut first = Reservation::open(&TEST_USAGE).unwrap();
+        let mut second = Reservation::open(&TEST_USAGE).unwrap();
+        first.add(BYTES - 1).unwrap();
+        second.add(1).unwrap();
+        assert!(matches!(second.add(1), Err(Error::SqlSpoolLimit(_))));
+        let others: Vec<_> = (2..SLOTS)
+            .map(|_| Reservation::open(&TEST_USAGE).unwrap())
+            .collect();
+        assert!(matches!(
+            Reservation::open(&TEST_USAGE),
+            Err(Error::SqlSpoolLimit(_))
+        ));
+        drop(first);
+        let mut replacement = Reservation::open(&TEST_USAGE).unwrap();
+        replacement.add(BYTES - 1).unwrap();
+        drop((second, others, replacement));
+        assert_eq!(TEST_USAGE.lock().unwrap().bytes, 0);
+        assert_eq!(TEST_USAGE.lock().unwrap().slots, 0);
     }
 }

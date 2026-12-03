@@ -98,7 +98,6 @@ fn result(rows: SqlRows) -> Array {
 pub struct WebSqlCursor {
     cursor: SqlCursor,
     metadata: Array,
-    _slot: super::storage::CursorSlot,
 }
 
 #[wasm_bindgen]
@@ -109,6 +108,12 @@ impl WebSqlCursor {
 
     pub fn has_rows(&self) -> bool {
         self.cursor.needs_cleanup()
+    }
+
+    pub async fn close(&self) -> WebResult<()> {
+        super::storage::sqlite(self.cursor.close())
+            .await
+            .map_err(error)
     }
 
     pub async fn fetch(
@@ -135,13 +140,11 @@ macro_rules! sql_methods {
                 signal: JsValue,
             ) -> WebResult<WebSqlCursor> {
                 let arguments = arguments(parameters).map_err(error)?;
-                let slot = super::storage::reserve_cursor_slot().await?;
                 let (cursor, metadata) =
                     cancellable(cancel, signal, self.0.sql_cursor(&sql, arguments)).await?;
                 Ok(WebSqlCursor {
                     cursor,
                     metadata: result(metadata),
-                    _slot: slot,
                 })
             }
 
@@ -198,3 +201,8 @@ macro_rules! sql_methods {
 
 sql_methods!(Db);
 sql_methods!(Tx);
+
+#[wasm_bindgen]
+pub fn check_sql_spool_recovery() -> WebResult<()> {
+    crate::sql::check_spool_recovery().map_err(error)
+}
