@@ -1,0 +1,28 @@
+{
+  "rows": {
+    "a": {"title": "alpha alpha", "note": "alphabet", "meta": {"group": 1, "n": 2, "tag": "O'Reilly ? --", "active": true}},
+    "b": {"title": "alpha", "note": "other words", "meta": {"group": 1, "n": 3, "tag": "ordinary", "active": false}},
+    "c": {"title": "gamma", "note": "alpha", "meta": {"group": 2, "n": 1, "tag": "ordinary", "active": true}},
+    "d": {"title": "alpine", "note": "other", "meta": {"group": 2, "n": 5, "tag": null}}
+  },
+  "queries": {
+    "scan": {"ids": ["a", "b", "c", "d"]},
+    "fts_fields": {"fts": "alpha", "on": ["title"], "ids": ["a", "b"]},
+    "fts_other_field": {"fts": "alpha", "on": ["note"], "ids": ["c"]},
+    "fts_bound_field": {"fts": "alpha", "on": ["title') OR 1=1 --"], "ids": []},
+    "fuzzy": {"fuzzy": "alphabet", "ids": ["a", "b", "c", "d"], "ties": true},
+    "intersection": {"fts": "alpha", "on": ["title"], "fuzzy": "bet", "ids": ["a"]},
+    "fuzzy_short": {"fts": "alpha", "fuzzy": "al", "ids": []},
+    "rank_before_sort": {"fts": "alpha", "on": ["title"], "sort": [["meta.n", "DESC"]], "ids": ["a", "b"]},
+    "bound_value": {"filters": [["meta.tag", "==", "O'Reilly ? --"], ["meta.active", "==", true]], "ids": ["a"]},
+    "null_comparison": {"filters": [["meta.tag", "==", null]], "ids": []},
+    "multi_sort": {"sort": [["meta.group", "ASC"], ["meta.n", "DESC"]], "ids": ["b", "a", "d", "c"]},
+    "unbounded_offset": {"filters": [["meta.n", ">=", 2], ["meta.n", "<", 5]], "sort": [["meta.n", "DESC"]], "limit": -8, "offset": 1, "ids": ["a"]},
+    "negative_offset": {"limit": 1, "offset": -1, "ids": ["a"]},
+    "ignored_offset": {"offset": 2, "ids": ["a", "b", "c", "d"]},
+    "zero_limit": {"limit": 0, "ids": []},
+    "fts_page": {"fts": "alpha", "on": ["title"], "limit": 1, "offset": 1, "ids": ["b"]},
+    "syntax_error": {"fts": "alpha ?", "error": "fts"},
+    "unterminated_phrase": {"fts": "\"", "error": "sqlite"}
+  }
+}

@@ -1157,18 +1157,90 @@ function documentFilters(where) {
 }
 
 function documentSort(sort) {
-    if (sort === undefined || sort === null) return "[]";
+    if (sort === undefined || sort === null) return [];
     if (typeof sort !== "object" || Array.isArray(sort)) {
         throw invalid("sort must be an object of field orders");
     }
-    return JSON.stringify(Object.entries(sort).map(([field, order]) => {
+    return Object.entries(sort).map(([field, order]) => {
         const name = string(field, "sort field");
         if (name.length === 0) throw invalid("sort field must be nonempty");
         if (order !== "ASC" && order !== "DESC") {
             throw invalid("sort order must be ASC or DESC");
         }
         return [name, order];
-    }));
+    });
+}
+
+async function executeDocumentQuery(manager, {fts, on, fuzzy, where, sort, limit, offset}, signal) {
+    const fields = on === undefined || on === null
+        ? []
+        : Array.from(on, field => {
+            const name = string(field, "search field");
+            if (name.length === 0) throw invalid("search fields must be nonempty");
+            return name;
+        });
+    if (limit !== undefined && limit !== null) integer(limit, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, "limit");
+    if (offset !== undefined && offset !== null) integer(offset, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, "offset");
+    const filters = documentFilters(where);
+    const rows = await onDocs(manager, signal, (native, active) =>
+        abortable(active, cancel => native.search(
+            fts == null ? undefined : string(fts, "query"),
+            fields,
+            fuzzy == null ? undefined : string(fuzzy, "query"),
+            filters,
+            JSON.stringify(sort),
+            limit,
+            offset,
+            cancel,
+            active)));
+    return rows.map(row => ({document: documentRecord(row), score: row.score}));
+}
+
+class DocumentQuery {
+    #manager;
+    #clauses = {where: [], sort: []};
+
+    constructor(manager) { this.#manager = manager; }
+
+    fts(query, on) {
+        if (on != null && !Array.isArray(on)) throw invalid("on must be an array of search fields");
+        this.#clauses.fts = query;
+        this.#clauses.on = on;
+        return this;
+    }
+
+    fuzzy(query) {
+        this.#clauses.fuzzy = query;
+        return this;
+    }
+
+    where(...filters) {
+        this.#clauses.where.push(...filters);
+        return this;
+    }
+
+    sort(orders) {
+        this.#clauses.sort.push(...documentSort(orders));
+        return this;
+    }
+
+    limit(value) {
+        this.#clauses.limit = value;
+        return this;
+    }
+
+    offset(value) {
+        this.#clauses.offset = value;
+        return this;
+    }
+
+    execute({signal} = {}) {
+        return executeDocumentQuery(this.#manager, this.#clauses, signal);
+    }
+
+    then(resolve, reject) { return this.execute().then(resolve, reject); }
+
+    async *[Symbol.asyncIterator]() { yield* await this.execute(); }
 }
 
 class BeaverDocs {
@@ -1231,37 +1303,19 @@ class BeaverDocs {
             abortable(active, cancel => native.drop(string(id, "id"), cancel, active)));
     }
 
+    query() { return new DocumentQuery(this); }
+
     async search({query, on, fuzzy = false, where, sort, limit, offset, signal} = {}) {
-        if (fuzzy !== undefined && typeof fuzzy !== "boolean") {
-            throw invalid("fuzzy must be a boolean");
-        }
-        const fields = on === undefined || on === null
-            ? []
-            : Array.from(on, field => {
-                const name = string(field, "search field");
-                if (name.length === 0) throw invalid("search fields must be nonempty");
-                return name;
-            });
-        if (limit !== undefined && limit !== null) integer(limit, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, "limit");
-        if (offset !== undefined && offset !== null) integer(offset, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, "offset");
-        const text = query === undefined || query === null ? undefined : string(query, "query");
-        const filters = documentFilters(where);
-        const orders = documentSort(sort);
-        const rows = await onDocs(this, signal, (native, active) =>
-            abortable(active, cancel => native.search(
-                fuzzy ? undefined : text,
-                fields,
-                fuzzy ? text : undefined,
-                filters,
-                orders,
-                limit,
-                offset,
-                cancel,
-                active)));
-        return rows.map(row => ({
-            document: documentRecord(row),
-            score: row.score,
-        }));
+        if (typeof fuzzy !== "boolean") throw invalid("fuzzy must be a boolean");
+        return executeDocumentQuery(this, {
+            fts: fuzzy ? undefined : query,
+            on,
+            fuzzy: fuzzy ? query : undefined,
+            where,
+            sort: documentSort(sort),
+            limit,
+            offset,
+        }, signal);
     }
 
     async count({signal} = {}) {
