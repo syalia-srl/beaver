@@ -571,6 +571,7 @@ async def test_returning_with_external_internal_lease(tmp_path):
             assert not await manager.contains("conflict")
             assert await (await conn.execute("SELECT id FROM app")).fetchall() == []
             cursor = await conn.execute("INSERT INTO app VALUES (3), (4) RETURNING id")
+            assert await manager.fetch("missing", 42) == 42
             mutation = asyncio.create_task(manager.set("queued", True))
             async with asyncio.timeout(2):
                 while True:

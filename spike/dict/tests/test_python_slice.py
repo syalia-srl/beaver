@@ -35,6 +35,8 @@ async def test_typed_credentials_and_python_defaults(tmp_path):
             await vault.get("absent")
         with pytest.raises(CredentialError):
             await db.dict("vault").count()
+        with pytest.raises(CredentialError):
+            await db.dict("vault").get("absent")
         wrong_secret = secrets.token_urlsafe()
         wrong_handle = db.dict("vault", Item, wrong_secret)
         with pytest.raises(CredentialError) as info:

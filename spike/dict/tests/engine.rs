@@ -373,6 +373,12 @@ async fn encrypted_dictionary_fails_closed() {
         plain.count().await,
         Err(Error::CredentialsRequired)
     ));
+    for key in ["a", "missing"] {
+        assert!(matches!(
+            plain.get(key).await,
+            Err(Error::CredentialsRequired)
+        ));
+    }
     assert!(matches!(
         plain.set("a", json!(0), None).await,
         Err(Error::CredentialsRequired)
