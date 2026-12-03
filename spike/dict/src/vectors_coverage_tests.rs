@@ -377,6 +377,18 @@ async fn a_legacy_2_5_file_opens_and_reports_its_lsh_tables() {
     assert!(v.stats().await.unwrap().legacy_lsh);
     let found = v.near(vec![1.0, 0.0, 0.0], Near::k(1)).await.unwrap();
     assert_eq!(found.hits[0].id, "old");
+
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    let mut c = c;
+    for denied in ["sqlite_master", "__beaver_lsh_config__"] {
+        c.authorizer(Some(move |context: AuthContext<'_>| match context.action {
+            AuthAction::Read { table_name, .. } if table_name == denied
+                || (denied == "sqlite_master" && table_name == "sqlite_schema") => Authorization::Deny,
+            _ => Authorization::Allow,
+        })).unwrap();
+        assert!(matches!(crate::vectors_schema::legacy_lsh(&c, "emb"), Err(Error::Sql(_))));
+    }
+
 }
 
 #[tokio::test]

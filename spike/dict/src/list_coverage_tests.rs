@@ -44,6 +44,13 @@ fn list_schema_propagates_introspection_errors() {
         .unwrap();
     let error = list_schema::initialize(&connection, false).unwrap_err();
     assert!(matches!(error, Error::Sql(_)));
+    connection
+        .create_scalar_function("upper", 1, FunctionFlags::SQLITE_UTF8, |_| {
+            Err::<String, _>(rusqlite::Error::UserFunctionError("order check failed".into()))
+        })
+        .unwrap();
+    let error = list_schema::initialize(&connection, false).unwrap_err();
+    assert!(error.to_string().contains("order check failed"));
     assert!(error.to_string().contains("column check failed"));
 }
 
@@ -362,6 +369,24 @@ fn dictionary_schema_rejects_trigger_with_valid_primary_key() {
     );
     connection.execute_batch("DROP TRIGGER forbidden").unwrap();
     assert!(super::initialize(&connection, false).unwrap());
+
+    let mut connection = connection;
+    connection.authorizer(Some(|context: AuthContext<'_>| match context.action {
+        AuthAction::Pragma { pragma_name: "index_list", pragma_value: Some("__beaver_dicts__") } => Authorization::Deny,
+        _ => Authorization::Allow,
+    })).unwrap();
+    assert!(matches!(super::initialize(&connection, false), Err(Error::Sql(_))));
+
+    let trigger_reads = AtomicUsize::new(0);
+    connection.authorizer(Some(move |context: AuthContext<'_>| match context.action {
+        AuthAction::Read { table_name: "sqlite_master" | "sqlite_schema", column_name: "tbl_name", .. } => {
+            // The first trigger probe validates the list table.
+            if trigger_reads.fetch_add(1, Ordering::Relaxed) == 1 { Authorization::Deny } else { Authorization::Allow }
+        }
+        _ => Authorization::Allow,
+    })).unwrap();
+    assert!(matches!(super::initialize(&connection, false), Err(Error::Sql(_))));
+
 }
 
 #[test]
