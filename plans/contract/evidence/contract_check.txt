@@ -1,1 +1,1 @@
-contract rows verified: 452 stable IDs, 162 executed / 33 enumerated / 257 planned, source path:line, test IDs, statuses and surface counts match
+contract rows verified: 456 stable IDs, 162 executed / 33 enumerated / 261 planned, source path:line, test IDs, statuses and surface counts match

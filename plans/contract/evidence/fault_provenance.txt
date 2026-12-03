@@ -1,7 +1,7 @@
-head=76dd0eea9fe2dee62d40effea1285e11775edeab
+head=59d1d1fc43a7155b42bd445251a928778c8725b7
 wheel=beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
-sha256=e1017da4383e41802fb171ebc54269ee923da8d895dae9208d73ecb5417aba11
+sha256=9e5cf4a5fac599e57c506fea228e6734514a1b4db679f1fbdc0af20949b0ae5e
 lane=faults
-run=47008864355
+run=47015278676
 job=faults
-built_at=2026-12-03T01:10:38Z
+built_at=2026-12-03T01:59:20Z

@@ -59,8 +59,7 @@ The batches are `IDictBatch`, `IListBatch`, `ILogBatch`, `IBlobBatch`,
 an `IBeaverDict`.
 
 Local logs also support index administration through `ILocalBeaverLog` and
-`IAsyncLocalBeaverLog`. The shared log protocols cover methods available on
-remote proxies.
+`IAsyncLocalBeaverLog`. Remote log proxies still satisfy the shared log protocols.
 
 So the function asks for a dictionary of agents, and the caller decides which:
 

@@ -124,13 +124,12 @@ committed.
 ## Locked baseline
 
 `tests/unit` is green on the pair pinned by `uv.lock`: FastAPI 0.120.4 and
-Starlette 0.49.3, measured by `evidence/pytest25-versions.txt`, 376 passed.
-An independent newer environment (FastAPI 0.165.0 / Starlette 1.10.0) produces
-five failures because the tests assert on the private `app.routes` shape; it
-collects the same 376 tests (371 pass + 5 fail). `app.openapi()` still reports
+Starlette 0.49.3, measured by `evidence/pytest25-versions.txt`, 378 passed.
+An earlier independent run on FastAPI 0.165.0 and Starlette 1.10.0 had
+371 passes and five failures in tests that assert on the private
+`app.routes` shape. `app.openapi()` still reports
 the same routes, now recorded by `probe_routes.py`. The dependency ceiling and
 the route assertions are implementation backlog, not contract evidence. The
-two Python coverage lanes are below 100%: 2.5 covers 3,329 of 3,761 statements
-(88.51%; coverage prints 89%), 3.0 covers 1,695 of 1,828 (92.72%; coverage
-prints 93%). Browser and whole-port coverage were not run. See sections 12 and
+two Python coverage lanes are below 100%: 2.5 covers 3,335 of 3,767 statements
+(88.53%, rounded to 89%) and 3.0 covers 1,896 of 2,009 (94.38%, rounded to 94%). Browser and whole-port coverage were not run. See sections 12 and
 15 of the page.

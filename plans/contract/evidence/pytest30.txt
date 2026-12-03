@@ -3,21 +3,21 @@ The event loop scope for asynchronous fixtures will default to the fixture scope
 
   warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
 ........................................................................ [ 36%]
-........................................................................ [ 73%]
-.....................................................                    [100%]
+........................................................................ [ 72%]
+.......................................................                  [100%]
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.16-final-0 _______________
 
 Name                                                                                     Stmts   Miss  Cover
 ------------------------------------------------------------------------------------------------------------
-<SITE>/lib/python/site-packages/beaver_spike/__init__.py     415     26    94%
+<SITE>/lib/python/site-packages/beaver_spike/__init__.py     416     26    94%
 <SITE>/lib/python/site-packages/beaver_spike/_streams.py      11      4    64%
 <SITE>/lib/python/site-packages/beaver_spike/blobs.py        117      1    99%
-<SITE>/lib/python/site-packages/beaver_spike/channels.py     120      5    96%
+<SITE>/lib/python/site-packages/beaver_spike/channels.py     153     10    93%
 <SITE>/lib/python/site-packages/beaver_spike/docs.py         181     11    94%
 <SITE>/lib/python/site-packages/beaver_spike/events.py       160     16    90%
 <SITE>/lib/python/site-packages/beaver_spike/graphs.py        62      0   100%
-<SITE>/lib/python/site-packages/beaver_spike/indexing.py       2      0   100%
+<SITE>/lib/python/site-packages/beaver_spike/indexing.py       3      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/lists.py        147      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/locks.py         76      0   100%
 <SITE>/lib/python/site-packages/beaver_spike/logs.py         148      0   100%
@@ -28,5 +28,5 @@ Name                                                                            
 <SITE>/lib/python/site-packages/beaver_spike/sketches.py      90      4    96%
 <SITE>/lib/python/site-packages/beaver_spike/vectors.py       72      3    96%
 ------------------------------------------------------------------------------------------------------------
-TOTAL                                                                                     1974    108    95%
-197 passed in 42.25s
+TOTAL                                                                                     2009    113    94%
+199 passed in 43.03s
