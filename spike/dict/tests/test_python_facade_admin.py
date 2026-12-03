@@ -238,3 +238,23 @@ async def test_old_read_only_channel_keeps_history_and_refuses_live(tmp_path, se
         with pytest.raises(BeaverIncompatibleSchemaError, match=message):
             await anext(channel.listen())
     assert path.read_bytes() == before
+
+
+@pytest.mark.asyncio
+async def test_sync_registration_reads_committed_boundary_during_write_lease(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "lease-boundary.db") as db:
+        channel = db.channel("audit")
+        engine = await db.pubsub_engine()
+        await channel.publish("before")
+
+        async def register():
+            return engine.subscribe("audit")
+
+        async with db.transaction():
+            await channel.publish("pending")
+            queue = await asyncio.create_task(register())
+            assert queue.empty()
+
+        message = await asyncio.wait_for(queue.get(), 2)
+        assert json.loads(message.payload) == "pending"
+        assert queue.empty()
