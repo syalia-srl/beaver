@@ -47,9 +47,11 @@ async def test_mixed_writers(tmp_path):
     async with AsyncBeaverDB(source, connection_timeout=2) as db:
         with closing(sqlite3.connect(source, isolation_level=None)) as sqlite:
             sqlite.execute("PRAGMA wal_autocheckpoint=0")
-            sqlite.execute("""CREATE TABLE app AS WITH RECURSIVE n(i) AS (
+            sqlite.execute(
+                """CREATE TABLE app AS WITH RECURSIVE n(i) AS (
                     SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i < 127
-                ) SELECT i AS id, 0 AS generation FROM n""")
+                ) SELECT i AS id, 0 AS generation FROM n"""
+            )
             sqlite.execute("CREATE TABLE mirror AS SELECT * FROM app")
             sqlite.execute("CREATE TABLE payload AS SELECT zeroblob(33554432) AS data")
             await db.dict("secure", secret="test password").set("k", {"token": 7})
