@@ -242,7 +242,9 @@ async def test_two_processes_flush_the_exact_union(tmp_path):
     async with AsyncBeaverDB(path) as reopened:
         for i, options in enumerate(_forms()):
             oracle = reopened.sketch(f"oracle-{i}", **options)
-            await oracle.add_many([_item(options, label) for label in ("parent", "child")])
+            await oracle.add_many(
+                [_item(options, label) for label in ("parent", "child")]
+            )
             actual = reopened.sketch(f"seen-{i}", **options)
             assert await actual.to_bytes() == await oracle.to_bytes(), options
 
@@ -290,11 +292,13 @@ async def test_close_retries_only_the_uncommitted_sketch(tmp_path):
     for sketch in sketches.values():
         await sketch.add("before-close")
     with sqlite3.connect(path) as sql:
-        sql.execute("""
+        sql.execute(
+            """
             CREATE TRIGGER reject_second BEFORE INSERT ON __beaver_sketches__
             WHEN EXISTS (SELECT 1 FROM __beaver_sketches__)
             BEGIN SELECT RAISE(ABORT, 'second sketch failed'); END
-        """)
+        """
+        )
         with pytest.raises(Exception, match="second sketch failed"):
             await db.close()
         [(committed,)] = sql.execute("SELECT name FROM __beaver_sketches__")
@@ -317,7 +321,9 @@ async def test_close_retries_only_the_uncommitted_sketch(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_close_drains_an_add_already_using_the_native_handle(tmp_path, monkeypatch):
+async def test_close_drains_an_add_already_using_the_native_handle(
+    tmp_path, monkeypatch
+):
     import asyncio
 
     from beaver_spike import SessionClosedError

@@ -304,7 +304,9 @@ async def test_a_25_archive_reads_read_only_without_modification(tmp_path):
 
     def payload(table):
         with sqlite3.connect(path) as raw:
-            return raw.execute(f"SELECT data FROM {table} WHERE name='seen'").fetchone()[0]
+            return raw.execute(
+                f"SELECT data FROM {table} WHERE name='seen'"
+            ).fetchone()[0]
 
     archived = payload("__beaver_sketches__")
     async with AsyncBeaverDB(path) as writer:
@@ -314,7 +316,6 @@ async def test_a_25_archive_reads_read_only_without_modification(tmp_path):
     assert payload("__beaver_sketches_v2__") == archived
     async with AsyncBeaverDB(path, read_only=True) as db:
         assert await db.sketch("seen").contains("native")
-
 
 
 @pytest.mark.asyncio
