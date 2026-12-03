@@ -71,8 +71,8 @@ records before export and the exact union total guards the rows.
 `cargo test --release --locked --lib` runs one library harness. `cargo test
 --release --locked --tests -- --test-threads=1` selects every target whose
 manifest sets `test = true`, and that includes the library target: its result
-line comes first and its 518 tests are part of the 721 total. The committed
-summary therefore reads `24 suites (1 library + 23 integration), 721 passed, 0
+line comes first and its 518 tests are part of the 722 total. The committed
+summary therefore reads `24 suites (1 library + 23 integration), 722 passed, 0
 failed, 26 ignored`; the 1 suite is the library harness, not an integration
 suite. `cargo_summary.py --self-test` proves the checker rejects a hand-edited
 final total, a second appended summary, a missing summary and a removed suite
