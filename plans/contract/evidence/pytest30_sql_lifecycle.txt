@@ -92,4 +92,4 @@ tests/test_python_lifecycle_differential.py::test_installed_25_process_and_wheel
 tests/test_python_lifecycle_differential.py::test_installed_25_process_and_wheel_share_manager_locks[queue] PASSED [ 98%]
 tests/test_python_lifecycle_differential.py::test_installed_25_process_and_wheel_share_manager_locks[expired_dict] PASSED [100%]
 
-============================== 81 passed in 9.40s ==============================
+============================== 81 passed in 8.95s ==============================

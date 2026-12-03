@@ -92,7 +92,7 @@ beaver/queues.py            103      7    93%
 beaver/security.py           67      9    87%
 beaver/server.py            103      3    97%
 beaver/sketches.py          172      8    95%
-beaver/vectors.py           183     26    86%
+beaver/vectors.py           183     25    86%
 ---------------------------------------------
-TOTAL                      3767    433    89%
-378 passed, 12 warnings in 23.64s
+TOTAL                      3767    432    89%
+378 passed, 12 warnings in 15.91s
