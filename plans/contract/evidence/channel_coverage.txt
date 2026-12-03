@@ -1,19 +1,19 @@
 beaver shared core: native + Node WASM union gate
-head: ee094b27d37a4e6b23b3186c0fde522d94506709
-run: 46954915289
+head: 76dd0eea9fe2dee62d40effea1285e11775edeab
+run: 47008864355
 job: coverage
-run_url: https://github.com/syalia-srl/beaver/actions/runs/46954915289
-measured_at: 2026-12-02T19:46:36Z
-final_head: ee094b27d37a4e6b23b3186c0fde522d94506709
+run_url: https://github.com/syalia-srl/beaver/actions/runs/47008864355
+measured_at: 2026-12-03T01:12:35Z
+final_head: 76dd0eea9fe2dee62d40effea1285e11775edeab
 modules: 33
-pin: 9925/9925 lines, 1498/1498 branches
-native lane: 9889/9892 lines, 1494/1496 branches
-wasm-probe lane: 4717/9504 lines, 517/1424 branches
-combined: 9925/9925 lines, 1498/1498 branches
+pin: 9958/9958 lines, 1502/1502 branches
+native lane: 9922/9925 lines, 1498/1500 branches
+wasm-probe lane: 4721/9508 lines, 518/1426 branches
+combined: 9958/9958 lines, 1502/1502 branches
 migration lane: 835/864 lines, 114/136 branches
 blob.rs: combined 385/385 lines, 36/36 branches
 blob_schema.rs: combined 63/63 lines, 8/8 branches
-channel.rs: combined 304/304 lines, 30/30 branches
+channel.rs: combined 307/307 lines, 30/30 branches
 channel_schema.rs: combined 59/59 lines, 12/12 branches
 dictionary.rs: combined 428/428 lines, 44/44 branches
 docs.rs: combined 526/526 lines, 82/82 branches
@@ -31,7 +31,7 @@ list.rs: combined 382/382 lines, 40/40 branches
 list_schema.rs: combined 81/81 lines, 18/18 branches
 lock.rs: combined 303/303 lines, 40/40 branches
 lock_schema.rs: combined 54/54 lines, 12/12 branches
-log.rs: combined 789/789 lines, 136/136 branches
+log.rs: combined 819/819 lines, 140/140 branches
 log_schema.rs: combined 142/142 lines, 28/28 branches
 operation.rs: combined 102/102 lines, 24/24 branches
 queue.rs: combined 367/367 lines, 48/48 branches
@@ -49,7 +49,7 @@ measurement_scope: the counters belong to head; a later commit that changes only
 source digests: 33 files
 source-sha256: blob.rs a1cca5834ea6a013af1ce84b947702179efe3d14fb351b03bcaf99d41e61c052
 source-sha256: blob_schema.rs 68255690083d3dfbd714784e6aa45d88afd5b9c11c1acbec35410ec7a6bbdb9a
-source-sha256: channel.rs 2324343f74deab665e361a578a9a08ee6ec569771e818e7eb367f45923bc772c
+source-sha256: channel.rs 16c01a172933fa6e2bead0ab300bff43732066d3faa182ad30fb9cc1d45c3ae1
 source-sha256: channel_schema.rs a04076ccb00779bf9267c56a14fe5b78ff50d1188ea00202b7072b5cab61a765
 source-sha256: dictionary.rs 82130aac2e7e588895458d9041438ac3a5d0ea9b62d1d62cae5a1a1c11f2b7b4
 source-sha256: docs.rs 2c7576776d006ea7184135f8650d42bd56dd0f83e73cbdd936e1ecb3d478f247
@@ -67,7 +67,7 @@ source-sha256: list.rs 929f0a509f6e5c56c65dbc79012371c1429c77e12c082b92152e628df
 source-sha256: list_schema.rs 20d1d54f75f64c31d183e8cf89bb5eb8d8bb6f3246230734f44a110b3b1cc9f5
 source-sha256: lock.rs 89236d0b92633a68c0be12c2d8741a782dee7f5e342f3f6600c47961d4ded26e
 source-sha256: lock_schema.rs 5ce0c5318648ab08ee0363481173dc8dfde9c41f198c12671e3d4f9f59e558b2
-source-sha256: log.rs 9604ceb01201c629f13d20e18e23a2ce3e2e1713226e3f4e6e11bcf0385515e0
+source-sha256: log.rs a63b2b552a2074a005ff337068a7ca01acb4dbb709cbc677abe919d3e8d73f58
 source-sha256: log_schema.rs 82039d495b7a7629a158261f0afba294ae3668d90bcc512c23dc17d7d5185c49
 source-sha256: operation.rs 9ee9c0b9cacd628f820fe98608f9b4f68c77363a472cdcb8a9d654999722bc66
 source-sha256: queue.rs be9b38f048fb684736e63375f64cd9d04cacb2f648be2a00832f986aafc20b46

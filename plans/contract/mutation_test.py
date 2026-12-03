@@ -322,7 +322,14 @@ def main() -> int:
             print("expected a rebuild failure after a C14 drift", file=sys.stderr)
             return 1
 
-        page.write_text(original_page.replace("9,925/9,925", "8,355/8,355"))
+        line_pin = re.search(
+            r'<td data-label="Denominator">([\d,]+/[\d,]+) lines /',
+            original_page,
+        )
+        if line_pin is None:
+            print("expected the shared-core line pin in the page", file=sys.stderr)
+            return 1
+        page.write_text(original_page.replace(line_pin[1], "0/0"))
         stale_pin = run_check(work, page)
         print(f"stale shared-core line pin: exit {stale_pin.returncode}")
         print((stale_pin.stdout or stale_pin.stderr).strip().splitlines()[-3:])

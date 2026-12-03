@@ -112,6 +112,8 @@
   "AsyncBeaverGraph",
   "AsyncBeaverLock",
   "AsyncBeaverSketch",
+  "AsyncBeaverVectors",
+  "AsyncSketchBatch",
   "Edge",
   "Event",
   "EventHandler",
@@ -134,7 +136,10 @@
   "LogEntry",
   "PublishedNotDurable",
   "Query",
+  "PubSubEngine",
   "QueryPlan",
+  "Secret",
+  "VectorHit",
   "QueueItem",
   "SessionClosedError",
   "SnapshotConflictError",
@@ -142,14 +147,8 @@
   "q"
  ],
  "file": "<SITE>/lib/python/site-packages/beaver_spike/__init__.py",
- "missing_from_all": [
-  "AsyncBeaverVectors",
-  "AsyncSketchBatch",
-  "VectorHit"
- ],
- "not_imported": [
-  "AsyncSketchBatch"
- ],
+ "missing_from_all": [],
+ "not_imported": [],
  "package": "beaver_spike",
  "public_classes": [
   "AsyncBeaverBlob",
@@ -170,6 +169,7 @@
   "AsyncDocumentsBatch",
   "AsyncListBatch",
   "AsyncLogBatch",
+  "AsyncSketchBatch",
   "BlobItem",
   "ChannelMessage",
   "Dictionary",
@@ -181,10 +181,12 @@
   "FieldIndex",
   "Filter",
   "LogEntry",
+  "PubSubEngine",
   "Query",
   "QueryPlan",
   "QueueItem",
   "ScoredDocument",
+  "Secret",
   "VectorHit"
  ],
  "star": [
@@ -200,11 +202,13 @@
   "AsyncBeaverLog",
   "AsyncBeaverQueue",
   "AsyncBeaverSketch",
+  "AsyncBeaverVectors",
   "AsyncBlobBatch",
   "AsyncDictBatch",
   "AsyncDocumentsBatch",
   "AsyncListBatch",
   "AsyncLogBatch",
+  "AsyncSketchBatch",
   "BeaverIncompatibleSchemaError",
   "BeaverReadOnlyError",
   "BlobItem",
@@ -219,24 +223,27 @@
   "FieldIndex",
   "Filter",
   "LogEntry",
+  "PubSubEngine",
   "PublishedNotDurable",
   "Query",
   "QueryPlan",
   "QueueItem",
   "ScoredDocument",
+  "Secret",
   "SessionClosedError",
   "SnapshotConflictError",
   "TransactionTimeoutError",
+  "VectorHit",
   "q"
  ],
  "star_missing_from_all": [],
  "version": "0.1.0"
 }
-5 / 6 export checks passed
+6 / 6 export checks passed
 ok   installed_client_has_no_secret
 ok   main_client_has_secret
 ok   installed_exports_13
 ok   main_exports_13
 ok   star_matches_all
-FAIL wheel_exports_three
-export_exit=1
+ok   wheel_exports_three
+export_exit=0

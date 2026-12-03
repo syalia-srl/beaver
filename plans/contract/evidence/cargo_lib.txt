@@ -1,60 +1,60 @@
    Compiling generic-array v0.14.7
    Compiling typenum v1.20.1
-   Compiling cfg-if v1.0.5
-   Compiling syn v3.0.10
    Compiling libc v0.2.191
-   Compiling foldhash v0.2.0
-   Compiling subtle v2.6.1
+   Compiling syn v3.0.10
+   Compiling cfg-if v1.0.5
    Compiling pin-project-lite v0.2.18
+   Compiling subtle v2.6.1
+   Compiling foldhash v0.2.0
    Compiling hashbrown v0.17.2
-   Compiling pkg-config v0.3.34
+   Compiling vcpkg v0.2.15
    Compiling crypto-common v0.1.7
    Compiling block-buffer v0.10.4
    Compiling block-padding v0.3.3
    Compiling digest v0.10.7
    Compiling inout v0.1.4
+   Compiling pkg-config v0.3.34
    Compiling parking v2.2.1
-   Compiling vcpkg v0.2.15
    Compiling cipher v0.4.4
    Compiling serde_core v1.0.229
+   Compiling getrandom v0.4.3
    Compiling bitflags v2.13.2
    Compiling rustix v1.1.6
-   Compiling cpufeatures v0.2.17
-   Compiling getrandom v0.4.3
-   Compiling zmij v1.0.23
-   Compiling hmac v0.12.1
    Compiling libsqlite3-sys v0.40.0
+   Compiling cpufeatures v0.2.17
+   Compiling zmij v1.0.23
    Compiling event-listener v5.4.2
+   Compiling hmac v0.12.1
    Compiling linux-raw-sys v0.12.1
    Compiling fastrand v2.5.0
    Compiling equivalent v1.0.2
-   Compiling serde_json v1.0.154
    Compiling indexmap v2.14.0
-   Compiling event-listener-strategy v0.5.4
+   Compiling serde_json v1.0.154
    Compiling thiserror v2.0.21
    Compiling serde v1.0.229
+   Compiling event-listener-strategy v0.5.4
    Compiling thiserror-impl v2.0.21
-   Compiling serde_derive v1.0.229
    Compiling tokio-macros v2.7.2
+   Compiling serde_derive v1.0.229
    Compiling zeroize v1.9.2
-   Compiling sha2 v0.10.9
    Compiling aes v0.8.4
+   Compiling sha2 v0.10.9
    Compiling cbc v0.1.2
    Compiling getrandom v0.2.17
    Compiling hashlink v0.12.2
-   Compiling smallvec v1.16.6
-   Compiling itoa v1.0.19
    Compiling futures-core v0.3.34
    Compiling base64 v0.22.1
-   Compiling byteorder v1.5.0
+   Compiling fallible-iterator v0.3.0
+   Compiling smallvec v1.16.6
    Compiling futures-io v0.3.34
+   Compiling byteorder v1.5.0
    Compiling memchr v2.8.3
    Compiling once_cell v1.21.4
-   Compiling fallible-iterator v0.3.0
+   Compiling itoa v1.0.19
    Compiling fallible-streaming-iterator v0.1.9
+   Compiling rusqlite v0.43.0
    Compiling tempfile v3.27.0
    Compiling fernet v0.2.2
-   Compiling rusqlite v0.43.0
    Compiling futures-lite v2.6.1
    Compiling tokio v1.54.1
    Compiling async-lock v3.5.0
@@ -98,15 +98,15 @@ help: use `let _ = ...` to ignore the resulting value
     |     +++++++
 
 warning: `beaver-dict-spike` (lib test) generated 3 warnings (run `cargo fix --lib -p beaver-dict-spike --tests` to apply 1 suggestion)
-    Finished `release` profile [optimized] target(s) in 48.20s
+    Finished `release` profile [optimized] target(s) in 1m 03s
      Running unittests src/lib.rs (<target>/release/deps/beaver_dict-493fa67967c8b5a2)
 
 running 484 tests
 test blob::coverage_tests::a_cancelled_reader_checks_the_flag_on_every_record ... ok
 test blob::coverage_tests::entries_are_validated_before_decoding ... ok
+test blob::coverage_tests::read_errors_surface_from_every_query ... ok
 test blob::coverage_tests::a_failing_reader_stops_the_load ... ok
 test blob::coverage_tests::delete_and_dump_report_denied_statements ... ok
-test blob::coverage_tests::read_errors_surface_from_every_query ... ok
 test blob::coverage_tests::dumps_report_sink_and_metadata_failures ... ok
 test blob::coverage_tests::schema_column_check_propagates_function_error ... ok
 test blob::coverage_tests::schema_index_check_propagates_authorizer_error ... ok
@@ -116,17 +116,17 @@ test blob::coverage_tests::schema_rejects_a_primary_key_out_of_order ... ok
 test channel::coverage_tests::a_wake_that_lands_before_the_sleep_is_not_lost ... ok
 test channel::coverage_tests::an_idle_hub_resets_its_mark_for_the_next_first_subscriber ... ok
 test channel::coverage_tests::history_keeps_a_hand_edited_payload_for_the_host_to_parse ... ok
-test blob::coverage_tests::schema_read_only_missing_table_and_creation_failure ... ok
 test channel::coverage_tests::insert_does_not_retry_a_trigger_failure_as_a_collision ... ok
-test channel::coverage_tests::insert_reports_a_missing_table ... ok
 test channel::coverage_tests::insert_nudges_timestamp_collisions_and_then_reports_them ... ok
-test channel::coverage_tests::insert_reports_a_non_constraint_write_error ... ok
+test channel::coverage_tests::insert_reports_a_missing_table ... ok
+test blob::coverage_tests::schema_read_only_missing_table_and_creation_failure ... ok
+test blob::coverage_tests::rejected_inserts_and_deletes_are_reported ... ok
 test channel::coverage_tests::now_is_after_the_epoch ... ok
 test channel::coverage_tests::only_lock_timeouts_are_recoverable ... ok
-test blob::coverage_tests::rejected_inserts_and_deletes_are_reported ... ok
+test channel::coverage_tests::insert_reports_a_non_constraint_write_error ... ok
 test channel::coverage_tests::schema_creates_the_released_shape_and_accepts_it_again ... ok
-test channel::coverage_tests::a_closed_subscription_reports_closed ... ok
 test channel::coverage_tests::schema_refuses_a_foreign_table_a_view_and_a_trigger ... ok
+test channel::coverage_tests::a_closed_subscription_reports_closed ... ok
 test channel::coverage_tests::schema_refuses_a_wrong_or_misnamed_index ... ok
 test channel::coverage_tests::schema_refuses_wrong_columns_and_key ... ok
 test channel::coverage_tests::the_registry_reports_missing_ids_without_panicking ... ok
@@ -138,8 +138,8 @@ test docs::coverage_tests::a_dump_without_items_imports_nothing ... ok
 test docs::coverage_tests::compile_covers_every_builder_branch ... ok
 test docs::coverage_tests::a_limit_without_an_offset_is_a_valid_page ... ok
 test docs::coverage_tests::batched_writes_can_be_cancelled_and_skip_bad_arguments ... ok
-test docs::coverage_tests::delete_uses_the_match_index_only_for_tokenized_ids ... ok
 test docs::coverage_tests::denied_index_writes_surface_as_sql_errors ... ok
+test docs::coverage_tests::delete_uses_the_match_index_only_for_tokenized_ids ... ok
 test docs::coverage_tests::double_quoted_porter_is_accepted ... ok
 test docs::coverage_tests::entry_requires_id_and_body ... ok
 test docs::coverage_tests::filter_values_map_to_sql_scalars ... ok
@@ -149,15 +149,15 @@ test docs::coverage_tests::denied_statements_surface_as_sql_errors ... ok
 test docs::coverage_tests::invalid_json_bodies_are_reported ... ok
 test docs::coverage_tests::numbers_outside_the_f64_range_are_refused ... ok
 test docs::coverage_tests::read_items_skips_blank_lines_and_stops_on_cancel ... ok
-test docs::coverage_tests::an_older_database_gains_the_document_tables ... ok
-test docs::coverage_tests::schema_refuses_a_wide_or_untokenized_index ... ok
-test docs::coverage_tests::schema_refuses_views_and_bad_indexes ... ok
 test docs::coverage_tests::dump_propagates_a_failing_sink ... ok
-test docs::coverage_tests::trigrams_cover_short_and_unicode_text ... ok
+test docs::coverage_tests::an_older_database_gains_the_document_tables ... ok
+test docs::coverage_tests::schema_refuses_views_and_bad_indexes ... ok
 test docs::coverage_tests::indexes_can_be_skipped_per_document ... ok
-test docs::coverage_tests::wrong_trigram_columns_are_refused ... ok
-test durability_tests::a_rollback_journal_keeps_the_default_synchronous_level ... ok
+test docs::coverage_tests::trigrams_cover_short_and_unicode_text ... ok
 test docs::coverage_tests::rejected_rows_and_clears_are_reported ... ok
+test docs::coverage_tests::schema_refuses_a_wide_or_untokenized_index ... ok
+test durability_tests::a_rollback_journal_keeps_the_default_synchronous_level ... ok
+test docs::coverage_tests::wrong_trigram_columns_are_refused ... ok
 test docs::coverage_tests::schema_reports_missing_tables_without_writing ... ok
 test durability_tests::default_connection_commits_at_normal_durability ... ok
 test durability_tests::explicit_normal_matches_the_default ... ok
@@ -173,9 +173,9 @@ test events::coverage_tests::a_session_bus_emits_and_refuses_after_close ... ok
 test events::coverage_tests::a_subscription_receives_new_events_and_not_history ... ok
 test events::coverage_tests::an_envelope_keeps_the_released_field_order_and_types ... ok
 test events::coverage_tests::a_transaction_fault_is_not_an_event_only_failure ... ok
-test events::coverage_tests::an_envelope_without_id_or_timestamp_is_still_readable ... ok
 test events::coverage_tests::an_event_id_is_a_uuid4_hex_string ... ok
 test events::coverage_tests::channel_name_uses_the_released_prefix_and_refuses_an_empty_topic ... ok
+test events::coverage_tests::an_envelope_without_id_or_timestamp_is_still_readable ... ok
 test events::coverage_tests::closing_a_stream_unregisters_it_and_next_reports_closed ... ok
 test events::coverage_tests::dispatch_returns_when_the_last_handle_is_dropped ... ok
 test events::coverage_tests::dispatching_a_transaction_bus_inside_one_is_refused ... ok
@@ -183,114 +183,114 @@ test events::coverage_tests::dropping_a_driver_after_its_bus_is_gone_is_safe ...
 test events::coverage_tests::emit_publishes_one_envelope_with_the_released_fields ... ok
 test events::coverage_tests::emit_refuses_a_non_object_a_missing_event_and_a_missing_payload ... ok
 test events::coverage_tests::payload_as_decodes_and_reports_a_mismatch ... ok
+test events::coverage_tests::a_second_driver_is_refused_and_cancelling_one_closes_the_bus ... ok
 test events::coverage_tests::removing_an_unknown_registration_is_a_no_op ... ok
 test events::coverage_tests::session_emit_joins_the_transaction_and_rollback_removes_it ... ok
 test events::coverage_tests::subscribe_inside_a_transaction_is_refused ... ok
-test events::coverage_tests::the_callback_lifecycle_and_its_accessors ... ok
-test events::coverage_tests::a_second_driver_is_refused_and_cancelling_one_closes_the_bus ... ok
 test events::coverage_tests::the_topic_gate_follows_the_bus_activation_boundary ... ok
+test events::coverage_tests::closing_the_bus_while_the_driver_waits_to_subscribe_returns_ok ... ok
 test field_index::coverage_tests::a_table_where_an_index_belongs_is_rejected ... ok
-test events::coverage_tests::two_streams_each_get_every_event_in_order ... ok
 test field_index::coverage_tests::build_rows_skips_absent_fields_and_index_item_replaces ... ok
-test field_index::coverage_tests::downgrade_fields_clears_only_the_named_fields ... ok
+test events::coverage_tests::the_callback_lifecycle_and_its_accessors ... ok
 test field_index::coverage_tests::column_probe_propagates_pragma_authorization_error ... ok
 test field_index::coverage_tests::extract_walks_objects_and_stops_at_non_objects ... ok
+test field_index::coverage_tests::downgrade_fields_clears_only_the_named_fields ... ok
 test field_index::coverage_tests::filter_numbers_outside_the_f64_range_are_rejected ... ok
 test field_index::coverage_tests::field_indexes_report_counts_and_completeness ... ok
 test field_index::coverage_tests::indexed_items_propagates_authorization_error ... ok
+test events::coverage_tests::two_streams_each_get_every_event_in_order ... ok
 test field_index::coverage_tests::initialize_is_idempotent_and_handles_read_mode ... ok
+test field_index::coverage_tests::manifest_declare_complete_and_downgrade ... ok
 test field_index::coverage_tests::manifest_column_probe_propagates_pragma_authorization_error ... ok
 test field_index::coverage_tests::initialize_rejects_incompatible_objects ... ok
-test field_index::coverage_tests::manifest_declare_complete_and_downgrade ... ok
-test field_index::coverage_tests::missing_indexes_are_reported_in_read_mode ... ok
 test field_index::coverage_tests::normalize_covers_every_scalar_and_rejects_composites ... ok
+test field_index::coverage_tests::missing_indexes_are_reported_in_read_mode ... ok
 test field_index::coverage_tests::normalize_keeps_unsigned_integers_beyond_i64 ... ok
 test field_index::coverage_tests::numbers_beyond_the_finite_f64_range_are_rejected ... ok
 test field_index::coverage_tests::numeric_bool_false_and_float_text ... ok
-test field_index::coverage_tests::manifest_layout_failures_are_rejected ... ok
 test field_index::coverage_tests::operators_parse_and_render ... ok
 test field_index::coverage_tests::plan_filters_covers_every_operator_and_value_kind ... ok
 test field_index::coverage_tests::sql_values_cover_scalars_and_reject_composites ... ok
-test field_index::coverage_tests::numeric_lookup_with_wrong_columns_is_rejected ... ok
+test field_index::coverage_tests::manifest_layout_failures_are_rejected ... ok
 test fracdex::tests::rejects_reversed_and_equal_bounds ... ok
+test field_index::coverage_tests::numeric_lookup_with_wrong_columns_is_rejected ... ok
 test graph::coverage_tests::a_foreign_table_is_refused_by_name ... ok
 test field_index::coverage_tests::wrong_primary_key_and_no_primary_key_are_rejected ... ok
 test graph::coverage_tests::a_foreign_table_without_an_index_is_refused_before_any_repair ... ok
-test events::coverage_tests::closing_the_bus_while_the_driver_waits_to_subscribe_returns_ok ... ok
 test graph::coverage_tests::a_nocase_primary_key_is_refused ... ok
 test graph::coverage_tests::a_partial_reverse_index_is_refused_without_mutation ... ok
 test graph::coverage_tests::a_name_must_be_nonempty ... ok
-test graph::coverage_tests::a_manager_can_be_reopened_from_a_file ... ok
 test graph::coverage_tests::a_transaction_scopes_writes_and_a_rollback_discards_them ... ok
 test graph::coverage_tests::a_trigger_that_drops_the_row_is_loud ... ok
-test graph::coverage_tests::a_view_is_refused ... ok
 test graph::coverage_tests::a_trigger_without_an_index_is_refused_before_repair ... ok
+test graph::coverage_tests::a_view_is_refused ... ok
 test graph::coverage_tests::a_wrong_primary_key_is_refused ... ok
 test graph::coverage_tests::a_wrong_reverse_index_is_refused ... ok
+test graph::coverage_tests::a_manager_can_be_reopened_from_a_file ... ok
 test graph::coverage_tests::an_extra_trigger_is_refused ... ok
 test graph::coverage_tests::an_index_name_on_a_table_is_refused ... ok
 test graph::coverage_tests::a_read_only_caller_cannot_add_missing_graph_storage ... ok
 test graph::coverage_tests::the_released_schema_is_created_and_reread ... ok
-test graph::coverage_tests::linking_the_same_key_replaces_and_labels_stay_separate ... ok
-test legacy_hash::tests::the_textbook_vectors_match ... ok
 test graph::coverage_tests::metadata_text_is_raw_and_a_missing_edge_names_the_triple ... ok
-test graph::coverage_tests::unordered_writes_read_back_in_primary_key_order ... ok
-test list_coverage_tests::dictionary_json_parser_keeps_last_duplicate_property ... ok
+test legacy_hash::tests::the_textbook_vectors_match ... ok
+test graph::coverage_tests::linking_the_same_key_replaces_and_labels_stay_separate ... ok
 test list_coverage_tests::credential_creation_propagates_namespace_lookup_denial ... ok
-test list_coverage_tests::dictionary_keyset_pages_and_cursor_exhaustion ... ok
+test list_coverage_tests::dictionary_json_parser_keeps_last_duplicate_property ... ok
+test graph::coverage_tests::unordered_writes_read_back_in_primary_key_order ... ok
 test list_coverage_tests::dictionary_scan_propagates_output_failure_without_consuming_rows ... ok
-test list_coverage_tests::dictionary_index_and_trigger_introspection_propagates_denials ... ok
+test list_coverage_tests::dictionary_keyset_pages_and_cursor_exhaustion ... ok
 test list_coverage_tests::dictionary_schema_rejects_mismatched_column_attributes ... ok
-test list_coverage_tests::dictionary_schema_rejects_trigger_with_valid_primary_key ... ok
+test list_coverage_tests::dictionary_index_and_trigger_introspection_propagates_denials ... ok
 test list_coverage_tests::dictionary_schema_checks_incomplete_and_extra_columns_and_version ... ok
+test list_coverage_tests::dictionary_schema_rejects_trigger_with_valid_primary_key ... ok
 test list_coverage_tests::dictionary_sqlite_denials_propagate_and_release_the_lease ... ok
 test list_coverage_tests::exhausted_sqlite_retry_budget_stops_immediately ... ok
 test list_coverage_tests::dropping_transaction_outside_tokio_rolls_back ... ok
 test list_coverage_tests::fractional_key_rejects_non_base62_bounds ... ok
-test list_coverage_tests::expired_dictionary_cleanup_propagates_write_denial ... ok
+test list_coverage_tests::dictionary_security_rejects_empty_secret_bad_metadata_and_stale_handles ... ok
 test list_coverage_tests::json_deserializer_accepts_serde_numeric_visitors_without_losing_precision ... ok
 test list_coverage_tests::json_deserializer_reports_unsupported_serde_input ... ok
+test list_coverage_tests::expired_dictionary_cleanup_propagates_write_denial ... ok
 test list_coverage_tests::invalidated_sqlite_transaction_cannot_run_or_finish_as_autocommit ... ok
-test list_coverage_tests::dictionary_security_rejects_empty_secret_bad_metadata_and_stale_handles ... ok
-test list_coverage_tests::list_schema_creation_propagates_read_only_error ... ok
 test list_coverage_tests::lease_rejects_connection_already_in_transaction ... ok
-test list_coverage_tests::list_schema_propagates_introspection_errors ... ok
+test list_coverage_tests::list_schema_creation_propagates_read_only_error ... ok
 test list_coverage_tests::list_schema_propagates_authorizer_errors ... ok
+test list_coverage_tests::list_schema_propagates_introspection_errors ... ok
 test list_coverage_tests::native_busy_callback_sees_cancellation_on_first_attempt ... ok
-test list_coverage_tests::list_json_dump_propagates_sqlite_clock_error ... ok
+test events::coverage_tests::a_damaged_pubsub_table_is_reported_and_stops_the_driver ... ok
 test list_coverage_tests::native_open_rejects_non_database_bytes ... ok
+test list_coverage_tests::list_json_dump_propagates_sqlite_clock_error ... ok
 test list_coverage_tests::native_acquire_surfaces_sqlite_transaction_authorization_error ... ok
 test list_coverage_tests::native_open_rejects_immutable_rollback_journal_database ... ok
-test list_coverage_tests::rejected_security_metadata_insert_is_atomic ... ok
 test list_coverage_tests::rejected_transactions_leave_connection_usable ... ok
 test list_coverage_tests::rollback_journal_reader_cannot_promote_past_reserved_writer ... ok
-test events::coverage_tests::a_damaged_pubsub_table_is_reported_and_stops_the_driver ... ok
-test list_coverage_tests::native_open_retries_wal_upgrade_with_a_reserved_writer ... ok
+test list_coverage_tests::rejected_security_metadata_insert_is_atomic ... ok
+test lock::coverage_tests::a_clear_while_waiting_reports_false ... ok
 test list_coverage_tests::native_open_retries_while_a_rollback_journal_reader_is_active ... ok
-test lock::coverage_tests::a_committed_transaction_keeps_the_row_and_the_same_handle_renews_and_releases ... ok
+test list_coverage_tests::native_open_retries_wal_upgrade_with_a_reserved_writer ... ok
 test lock::coverage_tests::a_fourth_collision_is_returned_instead_of_looping_forever ... ok
 test lock::coverage_tests::a_missing_index_is_repaired_only_when_writing ... ok
-test lock::coverage_tests::a_clear_while_waiting_reports_false ... ok
+test lock::coverage_tests::a_committed_transaction_keeps_the_row_and_the_same_handle_renews_and_releases ... ok
 test lock::coverage_tests::a_primary_key_collision_is_nudged_and_a_trigger_is_loud ... ok
+test lock::coverage_tests::a_busy_writer_turns_into_a_lock_timeout_without_a_row ... ok
 test lock::coverage_tests::a_poll_that_fails_removes_its_row_and_reports_the_error ... ok
 test lock::coverage_tests::a_rolled_back_acquire_reclaims_the_same_identity ... ok
 test lock::coverage_tests::a_rolled_back_release_leaves_the_row_for_the_same_handle ... ok
 test lock::coverage_tests::a_public_rescope_keeps_the_owner_and_refuses_another_database ... ok
-test lock::coverage_tests::a_busy_writer_turns_into_a_lock_timeout_without_a_row ... ok
 test lock::coverage_tests::acquire_is_reentrant_and_release_is_a_noop_when_idle ... ok
 test lock::coverage_tests::a_transaction_scopes_its_lock_rows_and_refuses_a_blocking_wait ... ok
 test lock::coverage_tests::an_empty_name_is_refused_before_any_row ... ok
 test lock::coverage_tests::acquire_outside_release_inside_a_committing_transaction ... ok
-test lock::coverage_tests::clear_deletes_every_row_and_flips_only_the_caller ... ok
 test lock::coverage_tests::dropping_an_armed_registration_outside_a_runtime_is_silent ... ok
+test lock::coverage_tests::clear_deletes_every_row_and_flips_only_the_caller ... ok
 test lock::coverage_tests::jitter_stays_within_ten_percent_of_the_interval ... ok
 test lock::coverage_tests::manager_names_and_internal_settings_are_ordinary_locks ... ok
-test lock::coverage_tests::missing_lock_storage_is_refused_read_only_and_upgraded_on_a_native_open ... ok
-test lock::coverage_tests::probe_reports_front_missing_and_waiting_with_expiry ... ok
 test lock::coverage_tests::a_dropped_acquire_removes_its_waiter ... ok
+test lock::coverage_tests::probe_reports_front_missing_and_waiting_with_expiry ... ok
+test lock::coverage_tests::missing_lock_storage_is_refused_read_only_and_upgraded_on_a_native_open ... ok
 test lock::coverage_tests::the_schema_is_created_and_foreign_shapes_are_refused ... ok
-test lock::coverage_tests::two_handles_exclude_and_nonblocking_leaves_the_first_in_place ... ok
 test lock::coverage_tests::a_timeout_returns_false_and_removes_the_waiter ... ok
+test lock::coverage_tests::two_handles_exclude_and_nonblocking_leaves_the_first_in_place ... ok
 test log::coverage_tests::append_batch_typed_and_append_typed_paths ... ok
 test log::coverage_tests::append_propagates_free_slot_probe_authorization_error ... ok
 test log::coverage_tests::append_propagates_insert_prepare_authorization_error ... ok
@@ -299,13 +299,13 @@ test log::coverage_tests::append_raw_if_empty_batch_and_empty_reindex_are_noops 
 test log::coverage_tests::batch_append_propagates_max_timestamp_authorization_error ... ok
 test log::coverage_tests::bump_advances_normal_large_negative_and_exhausted_values ... ok
 test log::coverage_tests::cancel_token_latches ... ok
+test lock::coverage_tests::waiters_acquire_in_insertion_order ... ok
 test log::coverage_tests::count_propagates_select_authorization_error ... ok
 test log::coverage_tests::cursor_typed_and_parse_errors ... ok
-test log::coverage_tests::cursor_typed_some_value_and_negative_large_collision ... ok
 test log::coverage_tests::duplicate_detection_accepts_primary_and_unique_constraints ... ok
 test log::coverage_tests::duplicate_helper_rejects_non_sqlite_errors ... ok
-test lock::coverage_tests::waiters_acquire_in_insertion_order ... ok
 test log::coverage_tests::duplicate_rejects_sqlite_failures_that_are_not_constraints ... ok
+test log::coverage_tests::cursor_typed_some_value_and_negative_large_collision ... ok
 test log::coverage_tests::duplicate_retry_steps_over_our_row_and_keeps_foreign_errors ... ok
 test log::coverage_tests::explain_and_range_reject_composite_filter_values ... ok
 test log::coverage_tests::first_append_does_not_trust_a_residual_payload_row ... ok
@@ -314,50 +314,54 @@ test log::coverage_tests::json_dump_propagates_metadata_serialization_error ... 
 test log::coverage_tests::json_lines_dump_propagates_read_authorization_error ... ok
 test log::coverage_tests::live_since_propagates_read_authorization_error ... ok
 test log::coverage_tests::load_raw_overwrite_with_no_entries_clears ... ok
-test log::coverage_tests::nonportable_export_and_names ... ok
-test log::coverage_tests::occupied_propagates_a_denied_prepare ... ok
-test log::coverage_tests::order_and_range_builder_cover_both_directions ... ok
 test log::coverage_tests::live_none_boundary_and_zero_interval_make_progress ... ok
+test log::coverage_tests::nonportable_export_and_names ... ok
+test log::coverage_tests::order_and_range_builder_cover_both_directions ... ok
+test lock::coverage_tests::expiry_steals_a_crashed_holder_and_release_stays_owner_scoped ... ok
+test log::coverage_tests::occupied_propagates_a_denied_prepare ... ok
 test log::coverage_tests::range_limit_and_offset_reject_unrepresentable_values ... ok
 test log::coverage_tests::raw_invalid_payload_degrades_complete_instead_of_failing ... ok
 test log::coverage_tests::reindex_accepts_an_explicit_subset ... ok
-test log::coverage_tests::reindex_propagates_payload_read_authorization_error ... ok
 test log::coverage_tests::timestamp_validation_and_clock ... ok
-test log::coverage_tests::trigger_abort_is_propagated_without_a_retry ... ok
+test log::coverage_tests::reindex_propagates_payload_read_authorization_error ... ok
 test log::coverage_tests::stored_nonfinite_timestamp_blocks_batches_and_dumps ... ok
-test log::coverage_tests::trigger_written_row_rolls_back_with_the_failing_statement ... ok
+test log::coverage_tests::trigger_abort_is_propagated_without_a_retry ... ok
 test log_schema::coverage_tests::accepts_the_released_index_layout ... ok
+test log::coverage_tests::trigger_written_row_rolls_back_with_the_failing_statement ... ok
 test log_schema::coverage_tests::column_probe_propagates_pragma_authorization_error ... ok
-test log::coverage_tests::unrelated_unique_violation_is_returned_without_a_bump ... ok
 test log_schema::coverage_tests::coverage_stamp_that_is_not_a_table_is_rejected ... ok
-test log_schema::coverage_tests::coverage_column_probe_propagates_pragma_authorization_error ... ok
 test log_schema::coverage_tests::coverage_stamp_with_unexpected_columns_is_rejected ... ok
-test log_schema::coverage_tests::create_order_index_propagates_a_read_only_error ... ok
-test log_schema::coverage_tests::create_table_propagates_a_read_only_error ... ok
-test lock::coverage_tests::expiry_steals_a_crashed_holder_and_release_stays_owner_scoped ... ok
+test log_schema::coverage_tests::coverage_column_probe_propagates_pragma_authorization_error ... ok
 test log_schema::coverage_tests::create_read_and_idempotent_paths ... ok
+test log::coverage_tests::unrelated_unique_violation_is_returned_without_a_bump ... ok
+test log_schema::coverage_tests::create_table_propagates_a_read_only_error ... ok
 test log_schema::coverage_tests::missing_coverage_stamp_is_reported_only_in_read_mode ... ok
-test log_schema::coverage_tests::missing_order_index_is_repaired_only_in_write_mode ... ok
 test log_schema::coverage_tests::missing_field_tables_are_reported_and_created ... ok
+test log_schema::coverage_tests::missing_order_index_is_repaired_only_in_write_mode ... ok
 test log_schema::coverage_tests::missing_trigger_is_reported_only_in_read_mode ... ok
 test log_schema::coverage_tests::object_that_is_not_a_trigger_is_rejected ... ok
+test log_schema::coverage_tests::create_order_index_propagates_a_read_only_error ... ok
 test log_schema::coverage_tests::order_index_existence_probe_propagates_authorization_error ... ok
+test log_schema::coverage_tests::rejects_views_and_wrong_columns ... ok
 test log_schema::coverage_tests::partial_order_index_is_rejected ... ok
 test log_schema::coverage_tests::order_index_lookup_propagates_pragma_authorization_error ... ok
-test log_schema::coverage_tests::rejects_views_and_wrong_columns ... ok
 test log_schema::coverage_tests::rejects_wrong_primary_key_and_order_index ... ok
-test log_schema::coverage_tests::trigger_probe_propagates_authorization_error ... ok
 test log_schema::coverage_tests::trigger_with_a_different_body_is_rejected ... ok
+test log_schema::coverage_tests::trigger_probe_propagates_authorization_error ... ok
+test lock::coverage_tests::renew_extends_only_the_owner_row ... ok
+test migrate_coverage_tests::compact_list_keys_are_short_ordered_and_insertable ... ok
 test migrate_coverage_tests::a_mid_copy_type_error_leaves_no_destination_or_staging ... ok
 test migrate_coverage_tests::a_writer_opened_before_chmod_can_still_commit_visible_rows ... ok
 test migrate_coverage_tests::cancellation_before_publish_leaves_no_destination_or_staging ... ok
-test migrate_coverage_tests::compact_list_keys_are_short_ordered_and_insertable ... ok
-test lock::coverage_tests::renew_extends_only_the_owner_row ... ok
-test migrate_coverage_tests::helper_predicates_and_serialization_are_consistent ... ok
+test migrate_coverage_tests::concurrent_migrations_publish_exactly_one_destination ... ok
 test migrate_coverage_tests::hot_journal_child ... ok
 test migrate_coverage_tests::migrate_child_with_constrained_tmpdir ... ok
+test migrate_coverage_tests::helper_predicates_and_serialization_are_consistent ... ok
 test migrate_coverage_tests::dry_run_writes_nothing_beside_the_source_or_destination ... ok
-test migrate_coverage_tests::concurrent_migrations_publish_exactly_one_destination ... ok
+test migrate_coverage_tests::migrates_a_source_without_a_trigram_table ... ok
+test migrate_coverage_tests::plan_child_with_constrained_tmpdir ... ok
+test migrate_coverage_tests::opens_a_clean_sealed_source_only_through_the_explicit_contract ... ok
+test migrate_coverage_tests::copies_multi_chunk_tables_without_loss_or_reordering ... ok
 
 running 1 test
 test migrate_coverage_tests::plan_child_with_constrained_tmpdir ... planned 17 rows
@@ -365,20 +369,16 @@ ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 483 filtered out; finished in 0.00s
 
-test migrate_coverage_tests::migrates_a_source_without_a_trigram_table ... ok
-test migrate_coverage_tests::plan_child_with_constrained_tmpdir ... ok
 
 running 1 test
-test migrate_coverage_tests::migrate_child_with_constrained_tmpdir ... test migrate_coverage_tests::opens_a_clean_sealed_source_only_through_the_explicit_contract ... ok
-test migrate_coverage_tests::copies_multi_chunk_tables_without_loss_or_reordering ... ok
-migrated
+test migrate_coverage_tests::migrate_child_with_constrained_tmpdir ... migrated
 ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 483 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 483 filtered out; finished in 0.02s
 
 test migrate_coverage_tests::plan_and_migrate_use_no_system_temporary_space ... ok
-test migrate_coverage_tests::reads_the_legacy_version_stamp_or_reports_unknown ... ok
 test migrate_coverage_tests::reads_a_live_wal_by_snapshot_without_changing_the_source ... ok
+test migrate_coverage_tests::reads_the_legacy_version_stamp_or_reports_unknown ... ok
 test migrate_coverage_tests::reads_a_symlinked_source_through_its_canonical_wal ... ok
 test migrate_coverage_tests::refuses_a_partial_legacy_archive_without_its_anchor_tables ... ok
 test migrate_coverage_tests::refuses_a_source_without_legacy_tables ... ok
@@ -390,29 +390,29 @@ test migrate_coverage_tests::refuses_an_existing_destination_and_a_retry_succeed
 test migrate_coverage_tests::refuses_an_unreadable_wal ... ok
 test migrate_coverage_tests::refuses_empty_paths ... ok
 test migrate_coverage_tests::refuses_unexpected_legacy_columns_before_writing ... ok
-test migrate_coverage_tests::preserves_order_past_the_float_midpoint_limit ... ok
 test migrate_coverage_tests::refuses_split_brain_and_describes_both_sides_on_a_dry_run ... ok
 test migrate_coverage_tests::rejects_a_legacy_column_order_that_does_not_match ... ok
+test migrate_coverage_tests::preserves_order_past_the_float_midpoint_limit ... ok
+test migrate_coverage_tests::refuses_a_hot_rollback_journal_from_a_crashed_writer ... ok
 test migrate_coverage_tests::reports_a_published_destination_when_directory_sync_fails ... ok
-test migrate_coverage_tests::reports_a_split_brain_with_a_foreign_modern_table_shape ... ok
 test queue::coverage_tests::blocked_get_propagates_has_item_authorization_error ... ok
+test migrate_coverage_tests::reports_a_split_brain_with_a_foreign_modern_table_shape ... ok
 test migrate_coverage_tests::reports_and_copies_every_supported_modality ... ok
 test queue::coverage_tests::count_propagates_read_authorization_error ... ok
-test queue::coverage_tests::expired_deadline_after_decoding_preserves_the_item ... ok
-test queue::coverage_tests::json_dump_propagates_clock_query_error ... ok
+
+running 1 test
+test migrate_coverage_tests::hot_journal_child ... test queue::coverage_tests::expired_deadline_after_decoding_preserves_the_item ... ok
 test queue::coverage_tests::schema_column_check_propagates_function_error ... ok
 test queue::coverage_tests::schema_index_check_propagates_authorizer_error ... ok
 test queue::coverage_tests::json_dump_propagates_metadata_write_error ... ok
 test queue::coverage_tests::schema_index_lookup_propagates_authorization_error ... ok
 test queue::coverage_tests::schema_read_only_missing_table_and_creation_failure ... ok
 test readonly_coverage_tests::a_denied_legacy_table_count_is_an_error ... ok
-test readonly_coverage_tests::a_denied_upgraded_table_count_is_an_error ... ok
+test queue::coverage_tests::json_dump_propagates_clock_query_error ... ok
 test readonly_coverage_tests::a_read_only_sql_failure_is_typed_the_same_way ... ok
+test readonly_coverage_tests::a_denied_upgraded_table_count_is_an_error ... ok
 test readonly_coverage_tests::a_snapshot_that_cannot_be_reopened_is_an_error ... ok
 test queue::coverage_tests::schema_index_creation_propagates_read_only_error ... ok
-
-running 1 test
-test migrate_coverage_tests::hot_journal_child ... test readonly_coverage_tests::a_two_five_archive_reads_its_legacy_sketches_read_only ... ok
 test readonly_coverage_tests::read_only_errors_name_the_failure_and_the_escape_hatch ... ok
 test readonly_coverage_tests::read_only_memory_opens_are_refused_before_sqlite ... ok
 test readonly_coverage_tests::read_only_open_failures_keep_their_typed_shape ... ok
@@ -420,17 +420,17 @@ test readonly_coverage_tests::the_sealed_uri_escapes_only_uri_structure ... ok
 test sketch_coverage_tests::a_bare_two_five_payload_must_match_the_columns ... ok
 test sketch_coverage_tests::a_bare_two_five_payload_uses_sha1_registers_and_md5_probes ... ok
 test sketch_coverage_tests::a_full_counter_stops_using_linear_counting ... ok
-test migrate_coverage_tests::refuses_a_hot_rollback_journal_from_a_crashed_writer ... ok
 test readonly_coverage_tests::an_encrypted_dictionary_with_metadata_refuses_an_empty_secret ... ok
 test sketch_coverage_tests::a_legacy_payload_truncates_while_a_native_sketch_rounds ... ok
 test sketch_coverage_tests::a_merge_of_a_filter_and_a_counter_names_both_sides ... ok
-test sketch_coverage_tests::a_sketch_can_carry_one_part_and_refuses_the_other_question ... ok
 test sketch_coverage_tests::a_payload_that_does_not_match_its_shape_is_refused ... ok
+test sketch_coverage_tests::a_sketch_can_carry_one_part_and_refuses_the_other_question ... ok
 test sketch_coverage_tests::a_sketch_reports_which_parts_it_carries ... ok
 test sketch_coverage_tests::a_small_count_uses_linear_counting ... ok
 test sketch_coverage_tests::a_zero_tail_takes_the_cap_the_word_allows ... ok
-test sketch_coverage_tests::merging_is_refused_across_shapes_and_encodings ... ok
 test sketch_coverage_tests::default_shape_is_the_documented_size ... ok
+test sketch_coverage_tests::merging_is_refused_across_shapes_and_encodings ... ok
+test readonly_coverage_tests::a_two_five_archive_reads_its_legacy_sketches_read_only ... ok
 test sketch_coverage_tests::saturation_is_reported_not_hidden ... ok
 test sketch_coverage_tests::schema::a_case_insensitive_primary_key_is_refused ... ok
 test sketch_coverage_tests::schema::a_denied_columns_probe_is_an_error ... ok
@@ -440,40 +440,40 @@ test sketch_coverage_tests::schema::a_denied_legacy_probe_is_an_error ... ok
 test sketch_coverage_tests::schema::a_denied_pending_probe_is_an_error ... ok
 test sketch_coverage_tests::schema::a_denied_state_probe_is_an_error ... ok
 test sketch_coverage_tests::schema::a_denied_trigger_probe_is_an_error ... ok
-test sketch_coverage_tests::schema::a_foreign_state_table_is_refused ... ok
 test sketch_coverage_tests::a_full_filter_never_misses_and_lies_about_one_in_a_hundred ... ok
 test sketch_coverage_tests::schema::a_foreign_table_is_refused_instead_of_read ... ok
+test sketch_coverage_tests::schema::a_foreign_state_table_is_refused ... ok
 test sketch_coverage_tests::schema::a_malformed_live_table_is_reported ... ok
 test sketch_coverage_tests::schema::a_malformed_state_table_is_reported ... ok
-test sketch_coverage_tests::schema::a_read_only_open_reports_missing_tables_without_writing ... ok
 test sketch_coverage_tests::schema::a_payload_that_was_not_moved_is_refused_by_name ... ok
-test sketch_coverage_tests::schema::a_side_table_that_rejects_the_move_is_an_error ... ok
-test sketch_coverage_tests::schema::a_trigger_on_the_live_table_is_refused ... ok
+test sketch_coverage_tests::schema::a_read_only_open_reports_missing_tables_without_writing ... ok
 test sketch_coverage_tests::merging_two_halves_is_the_whole ... ok
+test sketch_coverage_tests::schema::a_side_table_that_rejects_the_move_is_an_error ... ok
 test sketch_coverage_tests::schema::a_stored_sketch_loads_back ... ok
-test sketch_coverage_tests::schema::a_view_in_place_of_the_state_table_is_refused ... ok
-test sketch_coverage_tests::schema::a_view_in_place_of_the_table_is_refused ... ok
+test sketch_coverage_tests::schema::a_trigger_on_the_live_table_is_refused ... ok
 test sketch_coverage_tests::schema::a_two_five_payload_is_moved_aside_not_read ... ok
+test sketch_coverage_tests::schema::a_view_in_place_of_the_table_is_refused ... ok
+test sketch_coverage_tests::schema::a_view_in_place_of_the_state_table_is_refused ... ok
 test sketch_coverage_tests::schema::opening_a_file_creates_both_tables ... ok
 test sketch_coverage_tests::store::a_clear_that_cannot_delete_its_revision_reports_the_error ... ok
+test migrate_coverage_tests::the_explicit_immutable_contract_refuses_a_hot_journal ... ok
+test sketch_coverage_tests::store::a_corrupt_stored_payload_is_refused_on_refresh ... ok
 test sketch_coverage_tests::store::a_count_only_shape_is_accepted_when_the_options_agree ... ok
 test sketch_coverage_tests::store::a_different_shape_cannot_be_merged ... ok
-test sketch_coverage_tests::store::a_corrupt_stored_payload_is_refused_on_refresh ... ok
-test migrate_coverage_tests::the_explicit_immutable_contract_refuses_a_hot_journal ... ok
 test sketch_coverage_tests::store::a_failed_flush_keeps_the_addends_for_the_next_try ... ok
+test sketch_coverage_tests::store::a_flush_with_nothing_pending_writes_nothing ... ok
 test sketch_coverage_tests::store::a_flush_that_cannot_write_the_blob_is_an_error ... ok
 test sketch_coverage_tests::store::a_failed_flush_with_nothing_pending_keeps_the_window ... ok
-test sketch_coverage_tests::store::a_flush_with_nothing_pending_writes_nothing ... ok
 test sketch_coverage_tests::store::a_flush_whose_revision_cannot_be_read_is_an_error ... ok
 test sketch_coverage_tests::store::a_full_shape_is_refused_against_a_filter_only_one ... ok
-test sketch_coverage_tests::store::a_member_arriving_while_pending_is_not_lost ... ok
-test sketch_coverage_tests::store::a_late_write_is_picked_up_on_the_next_read ... ok
 test sketch_coverage_tests::store::a_merge_into_a_fresh_sketch_opens_its_window ... ok
+test sketch_coverage_tests::store::a_member_arriving_while_pending_is_not_lost ... ok
 test sketch_coverage_tests::store::a_name_must_not_be_empty ... ok
+test sketch_coverage_tests::store::a_late_write_is_picked_up_on_the_next_read ... ok
 test sketch_coverage_tests::store::a_new_manager_refuses_a_stored_shape_that_differs ... ok
 test sketch_coverage_tests::store::a_second_process_sees_a_flush ... ok
-test sketch_coverage_tests::store::a_second_writer_keeps_both_sides_of_a_union ... ok
 test sketch_coverage_tests::store::a_store_reports_its_name_and_options ... ok
+test sketch_coverage_tests::store::a_second_writer_keeps_both_sides_of_a_union ... ok
 test sketch_coverage_tests::store::add_many_keeps_an_open_window ... ok
 test sketch_coverage_tests::store::an_add_does_not_touch_the_file_until_a_flush ... ok
 test sketch_coverage_tests::store::clear_deletes_the_row_and_the_arena ... ok
@@ -482,18 +482,18 @@ test sketch_coverage_tests::store::explicit_options_that_agree_are_accepted ... 
 test sketch_coverage_tests::store::every_part_of_the_shape_is_compared ... ok
 test sketch_coverage_tests::store::explicit_options_that_differ_are_refused ... ok
 test sketch_coverage_tests::store::flush_every_writes_without_an_explicit_flush ... ok
-test sketch_coverage_tests::store::flush_sketches_writes_every_arena ... ok
 test sketch_coverage_tests::store::merge_through_the_manager_is_the_union ... ok
+test sketch_coverage_tests::store::flush_sketches_writes_every_arena ... ok
 test sketch_coverage_tests::the_bytes_do_not_depend_on_the_order_items_arrived ... ok
 test sketch_coverage_tests::store::two_managers_share_one_arena ... ok
 test sketch_coverage_tests::the_header_refuses_the_shape_fields_by_name ... ok
-test sketch_coverage_tests::the_header_refuses_what_does_not_parse ... ok
+test sketch_coverage_tests::the_count_lands_within_its_dial ... ok
 test sketch_coverage_tests::the_legacy_shape_rebuilds_the_two_five_columns ... ok
 test sketch_coverage_tests::the_legacy_shape_refuses_columns_two_five_could_not_write ... ok
 test sketch_coverage_tests::the_sizing_formulas_hold_their_bounds ... ok
 test sketch_coverage_tests::the_sizing_refuses_impossible_budgets ... ok
 test sketch_coverage_tests::the_small_register_counts_use_their_own_alpha ... ok
-test sketch_coverage_tests::the_count_lands_within_its_dial ... ok
+test sketch_coverage_tests::the_header_refuses_what_does_not_parse ... ok
 test sketch_coverage_tests::transactions::a_commit_keeps_pending_addends_for_the_next_flush ... ok
 test sketch_coverage_tests::transactions::a_flush_inside_a_committed_transaction_is_visible ... ok
 test sketch_coverage_tests::transactions::a_rolled_back_add_never_appears ... ok
@@ -504,27 +504,27 @@ test sketch_coverage_tests::transactions::a_session_with_a_timeout_opens_and_clo
 test sketch_coverage_tests::transactions::a_transaction_cannot_merge_a_sketch_from_outside ... ok
 test vector_graph_tests::a_deleted_node_is_skipped_but_keeps_its_edges ... ok
 test vector_graph_tests::a_link_above_a_nodes_level_is_ignored ... ok
-test sketch_coverage_tests::transactions::flushing_every_sketch_writes_the_pending_addends ... ok
-test vector_graph_tests::a_prepared_query_measures_against_the_store ... ok
 test vector_graph_tests::a_node_inserted_after_a_build_is_findable ... ok
+test vector_graph_tests::a_prepared_query_measures_against_the_store ... ok
 test vector_graph_tests::a_search_from_a_deleted_entry_falls_back_to_a_live_node ... ok
-test vector_graph_tests::a_visit_stamp_that_wraps_clears_the_marks ... ok
 test vector_graph_tests::a_search_layer_skips_a_repeated_entry_and_trims_the_beam ... ok
+test vector_graph_tests::a_visit_stamp_that_wraps_clears_the_marks ... ok
 test vector_graph_tests::an_insert_with_the_wrong_dimension_is_refused ... ok
 test vector_graph_tests::an_int8_store_counts_its_rows_and_reads_its_values_back ... ok
 test vector_graph_tests::both_precisions_rank_the_same_neighbours ... ok
 test vector_graph_tests::cosine_against_a_zero_vector_is_maximal ... ok
-test vector_graph_tests::deleting_every_candidate_falls_back_to_a_live_node ... ok
 test vector_graph_tests::deleting_an_unknown_node_is_refused ... ok
+test vector_graph_tests::deleting_every_candidate_falls_back_to_a_live_node ... ok
 test vector_graph_tests::every_metric_costs_the_codes_the_same_way ... ok
-test vector_graph_tests::links_round_trip_through_the_packed_form ... ok
 test vector_graph_tests::levels_are_reproducible_from_the_seed ... ok
+test vector_graph_tests::links_round_trip_through_the_packed_form ... ok
 test vector_graph_tests::parameters_are_refused_when_they_cannot_work ... ok
 test vector_graph_tests::quantize_saturates_at_the_code_range ... ok
 test vector_graph_tests::the_dimension_cap_is_checked ... ok
 test vector_graph_tests::the_first_insert_becomes_the_entry_point ... ok
 test vector_graph_tests::the_ladder_reaches_high_recall_on_clustered_data ... ignored, release-only measurement
 test vector_graph_tests::the_walk_stops_at_its_visit_budget ... ok
+test sketch_coverage_tests::transactions::flushing_every_sketch_writes_the_pending_addends ... ok
 test vectors::coverage_tests::a_build_above_the_arena_budget_codes_the_values_and_refuses_a_short_row ... ok
 test vectors::coverage_tests::a_calibration_primary_key_with_the_wrong_collation_is_refused ... ok
 test vectors::coverage_tests::a_calibration_table_with_the_wrong_columns_is_refused ... ok
@@ -558,8 +558,8 @@ test vectors::coverage_tests::a_trigger_on_the_values_table_is_refused ... ok
 test vectors::coverage_tests::a_values_primary_key_with_the_wrong_collation_is_refused ... ok
 test vectors::coverage_tests::a_vector_written_after_the_index_is_searchable ... ok
 test vectors::coverage_tests::a_view_in_place_of_a_table_is_refused ... ok
-test vectors::coverage_tests::a_broad_filter_walks_and_a_selective_one_scans ... ok
-test vectors::coverage_tests::a_walk_that_keeps_too_few_falls_back_to_the_scan ... ok
+test sketch_coverage_tests::store::a_second_of_pending_work_is_flushed_on_the_next_add ... ok
+test sketch_coverage_tests::store::add_many_handles_an_empty_list_and_closes_the_window ... ok
 test vectors::coverage_tests::a_write_adopts_a_legacy_collection_with_a_configuration ... ok
 test vectors::coverage_tests::a_write_the_table_ignores_is_reported ... ok
 test vectors::coverage_tests::above_the_budget_asks_for_an_index ... ok
@@ -568,21 +568,21 @@ test vectors::coverage_tests::an_arena_row_with_the_wrong_length_is_refused ... 
 test vectors::coverage_tests::an_empty_collection_answers_with_nothing ... ok
 test vectors::coverage_tests::an_empty_query_is_refused ... ok
 test vectors::coverage_tests::an_index_without_values_or_a_dimension_names_the_gap ... ok
-test vectors::coverage_tests::an_unreachable_target_reports_saturation_instead_of_pretending ... ok
+test vectors::coverage_tests::a_walk_that_keeps_too_few_falls_back_to_the_scan ... ok
 test vectors::coverage_tests::bytes_set_matches_float_set ... ok
 test vectors::coverage_tests::calibrating_a_collection_that_is_not_there_names_it ... ok
 test vectors::coverage_tests::calibrating_the_exact_tier_is_refused ... ok
 test vectors::coverage_tests::calibrating_with_k_above_the_row_count_is_refused ... ok
-test vectors::coverage_tests::a_walk_outside_the_filter_falls_back_to_the_scan_above_the_byte_rule ... ok
+test vectors::coverage_tests::an_unreachable_target_reports_saturation_instead_of_pretending ... ok
 test vectors::coverage_tests::cosine_and_inner_product_rank_as_documented ... ok
 test vectors::coverage_tests::delete_count_and_clear ... ok
+test vectors::coverage_tests::a_broad_filter_walks_and_a_selective_one_scans ... ok
 test vectors::coverage_tests::delete_empties_a_legacy_collection_one_row_at_a_time ... ok
 test vectors::coverage_tests::dimension_is_fixed_by_the_first_write ... ok
-test vectors::coverage_tests::euclidean_scan_returns_true_neighbours ... ok
 test vectors::coverage_tests::k_is_clamped_and_ties_break_by_id ... ok
 test vectors::coverage_tests::metric_names_parse_and_refuse_unknown_ones ... ok
+test vectors::coverage_tests::euclidean_scan_returns_true_neighbours ... ok
 test vectors::coverage_tests::names_must_be_nonempty ... ok
-test vectors::coverage_tests::calibration_measures_the_graph_and_near_honours_it ... ok
 test vectors::coverage_tests::normalisation_keeps_a_zero_vector_and_decoding_refuses_partial_floats ... ok
 test vectors::coverage_tests::near_reports_its_cost_and_metadata ... ok
 test vectors::coverage_tests::opened_dimension_is_enforced ... ok
@@ -597,14 +597,14 @@ test vectors::coverage_tests::stats_reports_the_scan_tier_and_an_empty_collectio
 test vectors::coverage_tests::the_arena_precision_follows_the_float32_budget ... ok
 test vectors::coverage_tests::the_cache_evicts_the_oldest_entry_over_its_budget ... ok
 test vectors::coverage_tests::the_code_scale_follows_the_values_or_defaults_when_empty ... ok
-test sketch_coverage_tests::store::a_second_of_pending_work_is_flushed_on_the_next_add ... ok
-test vectors::coverage_tests::the_helpers_survive_a_connection_without_the_vector_tables ... ok
-test sketch_coverage_tests::store::add_many_handles_an_empty_list_and_closes_the_window ... ok
-test vectors::coverage_tests::ties_in_the_top_k_are_broken_by_id ... ok
 test vectors::coverage_tests::the_graph_answers_with_exact_distances ... ok
+test vectors::coverage_tests::the_helpers_survive_a_connection_without_the_vector_tables ... ok
 test vectors::coverage_tests::the_index_survives_a_reopen_without_rebuilding ... ok
+test vectors::coverage_tests::ties_in_the_top_k_are_broken_by_id ... ok
+test vectors::coverage_tests::calibration_measures_the_graph_and_near_honours_it ... ok
+test vectors::coverage_tests::a_walk_outside_the_filter_falls_back_to_the_scan_above_the_byte_rule ... ok
 test vectors::coverage_tests::recall_meets_the_default_width ... ok
 
-test result: ok. 483 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.24s
+test result: ok. 483 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.54s
 
 1 suite, 483 passed, 0 failed, 1 ignored
