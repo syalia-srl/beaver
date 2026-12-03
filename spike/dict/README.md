@@ -537,10 +537,16 @@ Threads can share a handle. A transaction and its reentrant nested scopes belong
 to the thread that entered it. As with 2.5, the outer scope controls
 commit or rollback. An exception that leaves the outer scope rolls back
 the entire transaction, including nested writes. A caught inner
-exception leaves those writes in the outer scope. Use the same thread for the entire scope,
-including iterators or SQL cursors opened in it. A different thread's
-operation uses a separate task and a separate lock owner and follows native connection contention
-and timeout rules. Finish active transactions before closing the database.
+exception leaves those writes in the outer scope. Use the same thread for the
+entire scope, including iterators or SQL cursors opened in it. Other callers
+have separate tasks and lock owners and follow native contention and timeout
+rules. The reactor retires workers when their caller threads exit. The native
+engine closes the abandoned transaction's SQL cursors and rolls back its root
+scope, allowing a different caller to transact while the database stays open.
+Closing still refuses a transaction held by a live caller.
+
+`BeaverBridge(async_db, running_loop)` keeps the transaction on one task of
+that loop until scope exit. The loop stays owned by the application.
 
 As with 2.5, calls can run on a thread that already has an asyncio loop,
 but they block that thread. To keep an application loop responsive, use
@@ -548,6 +554,11 @@ but they block that thread. To keep an application loop responsive, use
 Event callbacks run on the reactor. A blocking call back into the same
 handle from one of those callbacks raises `RuntimeError`. Both
 `db.events(name).attach(...).off()` and `manager.on(...).off()` are blocking.
+`db.events(name).on(event, callback)` and `.off(event, callback)` address the
+`events:<name>` topic, as in 2.5. Use `attach` and `detach` for the bus's own
+topic. The installed 2.5 bridge exposes generic `(*args, **kwargs)` wrappers
+and returns a handler with an async `off()` from `on()`. The native bridge
+exposes `(event, callback)` and wraps the handler's `off()` as a blocking call.
 Document query builders remain fluent and `execute()` returns their rows
 synchronously.
 
@@ -562,9 +573,21 @@ sealed=True`.
 
 Native manager behavior also applies to the blocking API, including its
 error classes, bounded raw-SQL interface and file format restrictions.
+Connection and cursor properties use the native SQL implementation. For
+example, `connection.row_factory` is inherited by new cursors, and
+`cursor.arraysize` controls the default size of `fetchmany()`.
+
 Sketches use native raw or JSON encoding, with JSON selected by default
-when a legacy `model` argument is supplied. The native sketch format and
-hashing differ from 2.5. Blocking vector search returns a list of vector
+when a legacy `model` argument is supplied. The installed 2.5.0 probe writes
+one archived string, `"old"`. Both native Python clients recover count `1`,
+but find the archived member using the bytes `b'"old"'`. Both native encodings
+pass strings as UTF-8 bytes, so choosing `encoding="json"` still misses the
+archived string. The probe checks live and sealed read-only access and verifies
+that the database bytes stay identical. Restoring transparent archived
+membership requires a shared encoding decision and fixtures for strings, bytes
+and models across fresh and archived collections.
+
+Blocking vector search returns a list of vector
 items. It accepts `method="auto"` and `method="exact"` with the collection
 metric. Legacy LSH forcing and per-query Python metric callbacks are
 unsupported. The native async vector API returns hits and search statistics.
@@ -574,5 +597,9 @@ native migration boundaries.
 Run `bash spike/dict/tests/verify_python_sync.sh /tmp/beaver-sync-check` from
 the repository root to build the wheel, install it and released 2.5.0 into
 separate environments, compare 103 manager operation assertions, run the
-existing sync consumer smoke and check reactor behavior. The output
-directory contains per-operation results and the verified wheel identity.
+existing sync consumer smoke and check reactor behavior. The 103 assertions
+cover the inventory's direct manager operations. The review probe separately
+measures event routing, signatures and archived membership. The output
+directory contains both reports and the verified wheel identity. Constructor
+options, vector callback metrics and LSH, and the full released SQL and
+manager signatures still need separate parity work.

@@ -9,6 +9,8 @@ from concurrent.futures import Future
 from functools import wraps
 
 from . import AsyncBeaverDB, DocumentQuery, EventHandler, SessionClosedError, VectorItem
+from .events import AsyncBeaverEvents
+from .sql import AsyncBeaverConnection, AsyncBeaverCursor
 
 
 async def _invoke(call):
@@ -23,15 +25,70 @@ async def _invoke(call):
         return False, error
 
 
-class _Reactor:
+class _Callers:
+    """Loop-owned worker tasks keyed by Thread objects, whose IDs can be reused."""
+
+    def __init__(self, loop, keep_worker):
+        self.loop = loop
+        self.keep_worker = keep_worker
+        self.workers = {}
+        self.retiring = set()
+        self.reaper = None
+
+    def _reap(self):
+        for owner, (_, task) in tuple(self.workers.items()):
+            if not owner.is_alive():
+                del self.workers[owner]
+                self.retiring.add(task)
+                task.add_done_callback(self.retiring.discard)
+                task.cancel()
+        if self.workers and self.reaper is None:
+            self.reaper = self.loop.call_later(0.05, self._reap_idle)
+
+    def _reap_idle(self):
+        self.reaper = None
+        self._reap()
+
+    def _dispatch(self, owner, operation, future):
+        self._reap()
+        worker = self.workers.get(owner)
+        if worker is None:
+            queue = asyncio.Queue()
+            worker = self.workers[owner] = (
+                queue,
+                self.loop.create_task(self._worker(owner, queue)),
+            )
+            if self.reaper is None:
+                self.reaper = self.loop.call_later(0.05, self._reap_idle)
+        worker[0].put_nowait((operation, future))
+
+    async def _worker(self, owner, queue):
+        while owner in self.workers:
+            operation, future = await queue.get()
+            result = await _invoke(operation)
+            if owner in self.workers and queue.empty() and not self.keep_worker():
+                del self.workers[owner]
+                if not self.workers and self.reaper is not None:
+                    self.reaper.cancel()
+                    self.reaper = None
+            future.set_result(result)
+
+    @staticmethod
+    def _result(future):
+        ok, value = future.result()
+        if not ok:
+            raise value
+        return value
+
+
+class _Reactor(_Callers):
     def __init__(self):
-        self.loop = asyncio.new_event_loop()
+        super().__init__(asyncio.new_event_loop(), lambda: not self.closed)
         self.thread = threading.Thread(
             target=self._serve, name="BeaverDB-Reactor", daemon=True
         )
         self.state = threading.Lock()
         self.closing = self.closed = False
-        self.workers = {}
         self.pending = set()
         self.thread.start()
 
@@ -39,6 +96,9 @@ class _Reactor:
         asyncio.set_event_loop(self.loop)
         try:
             self.loop.run_forever()
+            self.workers.clear()
+            if self.reaper is not None:
+                self.reaper.cancel()
             tasks = asyncio.all_tasks(self.loop)
             for task in tasks:
                 task.cancel()
@@ -74,33 +134,15 @@ class _Reactor:
             with self.state:
                 self.pending.discard(future)
 
-    @staticmethod
-    def _result(future):
-        ok, value = future.result()
-        if not ok:
-            raise value
-        return value
-
-    def _dispatch(self, owner, operation, future):
-        queue = self.workers.get(owner)
-        if queue is None:
-            queue = asyncio.Queue()
-            self.workers[owner] = queue
-            asyncio.create_task(self._worker(queue))
-        queue.put_nowait((operation, future))
-
-    async def _worker(self, queue):
-        # The async engine associates transactions, locks and some iterators
-        # with current_task(). One task per calling thread keeps that identity
-        # across blocking calls and stops different threads sharing ownership.
-        while not self.closed:
-            operation, future = await queue.get()
-            future.set_result(await _invoke(operation))
-
     def close(self, db):
         self._check_thread()
 
         async def shutdown():
+            self._reap()
+            if self.retiring:
+                # Completion invokes the engine's orphan callback, which
+                # removes the scope and starts rollback. db.close awaits it.
+                await asyncio.gather(*self.retiring, return_exceptions=True)
             result = await _invoke(db.close)
             return db._db is None, result
 
@@ -134,9 +176,13 @@ class _Reactor:
                     )
 
 
-class _ExternalLoop:
-    def __init__(self, loop):
-        self.loop = loop
+class _ExternalLoop(_Callers):
+    def __init__(self, loop, target):
+        # Outside a transaction the borrowed loop does not need an idle task.
+        db = target if isinstance(target, AsyncBeaverDB) else None
+        super().__init__(
+            loop, lambda: db is not None and asyncio.current_task() in db._scopes
+        )
 
     def call(self, operation):
         try:
@@ -149,8 +195,11 @@ class _ExternalLoop:
             )
         if not self.loop.is_running():
             raise SessionClosedError("bridge event loop is not running")
-        future = asyncio.run_coroutine_threadsafe(_invoke(operation), self.loop)
-        return _Reactor._result(future)
+        future = Future()
+        self.loop.call_soon_threadsafe(
+            self._dispatch, threading.current_thread(), operation, future
+        )
+        return self._result(future)
 
 
 class _SyncIteratorBridge:
@@ -186,15 +235,21 @@ class BeaverBridge:
     builder methods run on the reactor too, and only handles cross wrapped.
     """
 
+    __slots__ = ("_async_obj", "_reactor")
+
     def __init__(self, async_obj, loop):
         self._async_obj = async_obj
         self._reactor = (
-            _ExternalLoop(loop) if isinstance(loop, asyncio.AbstractEventLoop) else loop
+            _ExternalLoop(loop, async_obj)
+            if isinstance(loop, asyncio.AbstractEventLoop)
+            else loop
         )
 
     def _wrap(self, value):
         if value is self._async_obj:
             return self
+        if isinstance(value, AsyncBeaverEvents):
+            return _SyncEvents(value, self._reactor)
         if (
             isinstance(value, (DocumentQuery, EventHandler))
             or hasattr(value, "__aenter__")
@@ -210,10 +265,25 @@ class BeaverBridge:
     def _run(self, operation):
         return self._wrap(self._reactor.call(operation))
 
+    def _sql_property(self, name):
+        if isinstance(self._async_obj, (AsyncBeaverConnection, AsyncBeaverCursor)):
+            return isinstance(getattr(type(self._async_obj), name, None), property)
+        return False
+
+    def __setattr__(self, name, value):
+        if name in BeaverBridge.__slots__:
+            object.__setattr__(self, name, value)
+        elif self._sql_property(name):
+            self._reactor.call(lambda: setattr(self._async_obj, name, value))
+        else:
+            raise AttributeError(name)
+
     def __getattr__(self, name):
         if name.startswith("_"):
             raise AttributeError(name)
         attr = self._reactor.call(lambda: getattr(self._async_obj, name))
+        if self._sql_property(name):
+            return attr
         if not (inspect.ismethod(attr) or inspect.isfunction(attr)):
             return self._wrap(attr)
 
@@ -286,7 +356,26 @@ class BeaverBridge:
         )
 
 
+class _SyncEvents(BeaverBridge):
+    __slots__ = ()
+
+    def _event_portal(self):
+        bus = self._async_obj
+        # 2.5 inherits these methods from a manager with topic events:<name>.
+        return self._wrap(
+            self._reactor.call(lambda: bus._db.events(f"events:{bus.name}", bus._model))
+        )
+
+    def on(self, event, callback):
+        return self._event_portal().attach(event, callback)
+
+    def off(self, event, callback):
+        return self._event_portal().detach(event, callback)
+
+
 class _SyncVectors(BeaverBridge):
+    __slots__ = ()
+
     def near(
         self, vector, k=10, candidate_ids=None, filters=None, metric=None, method="auto"
     ):

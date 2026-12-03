@@ -26,6 +26,7 @@ cd "$output"
     rustc --version
     uv --version
     sha256sum "$wheel"
+    "$output/released/bin/python" -I -c 'import importlib.metadata as m; print("reference=beaver-db==" + m.version("beaver-db"))'
     "$output/native/bin/python" -I - "$wheel" <<'PY'
 import importlib.metadata
 import pathlib
@@ -55,6 +56,8 @@ cat identity.txt
 timeout 90 "$output/released/bin/python" -I "$root/plans/contract/probe_sync.py" released released.json
 timeout 90 "$output/native/bin/python" -I "$root/plans/contract/probe_sync.py" native native.json
 "$output/native/bin/python" -I "$root/plans/contract/probe_sync.py" --compare released.json native.json
+timeout 20 "$output/released/bin/python" -I "$root/plans/contract/probe_sync_review.py" released archived.db released-review.json
+timeout 20 "$output/native/bin/python" -I "$root/plans/contract/probe_sync_review.py" native archived.db native-review.json
 "$output/native/bin/python" -I -m pytest -o asyncio_default_fixture_loop_scope=function --timeout=15 --import-mode=importlib -q \
     "$root/spike/dict/tests/test_python_sync.py" \
     "$root/spike/dict/tests/test_python_slice.py" \

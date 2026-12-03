@@ -1,6 +1,9 @@
 import asyncio
+import gc
 import importlib.util
+import sqlite3
 import threading
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -223,3 +226,165 @@ async def test_sync_calls_from_an_event_loop():
         manager = db.dict("shared")
         await asyncio.to_thread(manager.set, "thread", 1)
         assert manager["thread"] == 1
+
+
+def test_joined_callers_retire_while_database_is_open():
+    with BeaverDB(":memory:") as db:
+        reactor = db._reactor
+        entries = db.dict("callers")
+        refs = []
+        for i in range(24):
+            caller = threading.Thread(target=entries.set, args=(str(i), i), daemon=True)
+            refs.append(weakref.ref(caller))
+            caller.start()
+            caller.join(2)
+            assert not caller.is_alive()
+        del caller
+
+        async def retired():
+            async with asyncio.timeout(2):
+                while len(reactor.workers) != 1 or len(asyncio.all_tasks()) != 2:
+                    await asyncio.sleep(0.01)
+
+        asyncio.run_coroutine_threadsafe(retired(), reactor.loop).result(3)
+        gc.collect()
+        assert all(ref() is None for ref in refs)
+        assert entries.count() == len(refs)
+
+
+@pytest.mark.parametrize("recover_by_closing", [False, True])
+def test_abandoned_nested_scopes_rollback(tmp_path, recover_by_closing):
+    path = tmp_path / "abandoned.db"
+    db = BeaverDB(path, connection_timeout=0.1)
+    reactor = db._reactor
+    entries = db.dict("entries")
+    scopes = [db.transaction(), db.transaction()]
+    published = []
+
+    def abandon():
+        scopes[0].__enter__()
+        entries["outer"] = 1
+        scopes[1].__enter__()
+        entries["inner"] = 2
+        published.append(db.connection.execute("select 1 union all select 2"))
+
+    caller = threading.Thread(target=abandon, daemon=True)
+    caller.start()
+    caller.join(2)
+    assert not caller.is_alive() and len(published) == 1
+    try:
+        if not recover_by_closing:
+            with db.transaction(timeout=1):
+                assert not list(entries.items())
+                entries["recovered"] = 3
+            with pytest.raises(sqlite3.ProgrammingError, match="closed cursor"):
+                published[0].fetchone()
+            with pytest.raises(SessionClosedError):
+                scopes[1].__exit__(None, None, None)
+            assert entries["recovered"] == 3
+        db.close()
+        assert reactor.loop.is_closed() and not reactor.thread.is_alive()
+    finally:
+        # Clean up the intentionally abandoned scope even on the red wheel.
+        if reactor.thread.is_alive():
+
+            async def finish_orphans():
+                owners = tuple(db._async_db._scopes)
+                for owner in owners:
+                    owner.cancel()
+                await asyncio.gather(*owners, return_exceptions=True)
+
+            asyncio.run_coroutine_threadsafe(finish_orphans(), reactor.loop).result(2)
+            db.close()
+
+    with BeaverDB(path) as reopened:
+        assert dict(reopened.dict("entries").items()) == (
+            {} if recover_by_closing else {"recovered": 3}
+        )
+
+
+def test_sql_properties_affect_rows_and_validate():
+    with BeaverDB(":memory:") as db:
+        connection = db.connection
+        original = connection.execute("select 1 as one")
+
+        def factory(_, row):
+            assert threading.current_thread() is db._reactor.thread
+            return ("connection", *row)
+
+        connection.row_factory = factory
+        assert original.fetchone()["one"] == 1
+        original.close()
+        assert callable(connection.row_factory)
+        with pytest.raises(TypeError):
+            connection.row_factory = 42
+        with connection.execute(
+            "select 1 union all select 2 union all select 3"
+        ) as cursor:
+            assert cursor.row_factory is connection.row_factory
+            cursor.arraysize = 2
+            with pytest.raises(ValueError):
+                cursor.arraysize = -1
+            assert cursor.arraysize == 2
+            assert cursor.fetchmany() == [("connection", 1), ("connection", 2)]
+            cursor.row_factory = None
+            with pytest.raises(TypeError):
+                cursor.row_factory = 42
+            with pytest.raises(AttributeError):
+                cursor.description = None
+            assert cursor.fetchone() == (3,)
+        with pytest.raises(sqlite3.ProgrammingError, match="closed cursor"):
+            cursor.fetchone()
+        with connection.execute("select 4") as another:
+            iterator = iter(another)
+            assert next(iterator) == ("connection", 4)
+            assert list(iterator) == list(iterator) == []
+            another.execute("select 5")
+            assert list(iterator) == []
+            assert list(another) == [("connection", 5)]
+    with pytest.raises(SessionClosedError):
+        connection.row_factory = None
+    with pytest.raises(SessionClosedError):
+        cursor.arraysize = 1
+
+
+def test_external_loop_transaction_keeps_task_and_leaves_loop_running():
+    loop = asyncio.new_event_loop()
+    ready = threading.Event()
+    loop.call_soon(ready.set)
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    assert ready.wait(2)
+
+    def run(coro):
+        return asyncio.run_coroutine_threadsafe(coro, loop).result(2)
+
+    db = run(AsyncBeaverDB(":memory:").connect())
+    bridge = BeaverBridge(db, loop)
+
+    async def verify_loop():
+        with pytest.raises(RuntimeError, match="own reactor"):
+            bridge.dict("reentry")
+        assert asyncio.all_tasks() == {asyncio.current_task()}
+
+    try:
+        entries = bridge.dict("entries")
+        context = bridge.transaction(timeout=0.1)
+        with context:
+            entries["commit"] = 1
+            with bridge.transaction():
+                entries["nested"] = 2
+        with pytest.raises(LookupError, match="rollback"):
+            with context:
+                entries["discard"] = 3
+                raise LookupError("rollback")
+        assert dict(entries.items()) == {"commit": 1, "nested": 2}
+        bridge.close()
+        run(verify_loop())
+        assert not loop.is_closed() and thread.is_alive()
+    finally:
+        run(db.close())
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(2)
+        assert not thread.is_alive()
+        loop.close()

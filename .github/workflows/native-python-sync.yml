@@ -7,6 +7,7 @@ on:
       - "spike/dict/**"
       - "plans/contract/probe_25.py"
       - "plans/contract/probe_sync.py"
+      - "plans/contract/probe_sync_review.py"
       - "tests/integration/test_sync.py"
 
 jobs:
@@ -34,4 +35,5 @@ jobs:
             ${{ runner.temp }}/native-sync/identity.txt
             ${{ runner.temp }}/native-sync/released.json
             ${{ runner.temp }}/native-sync/native.json
+            ${{ runner.temp }}/native-sync/*-review.json
             ${{ runner.temp }}/native-sync/dist/*.whl
