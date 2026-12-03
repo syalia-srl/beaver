@@ -35,14 +35,14 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` includes the graph, lock, channel and events modules.
-The integrated native plus Node WASM union pin is **10,294/10,294 lines and
+The integrated native plus Node WASM union pin is **10,296/10,296 lines and
 1,558/1,558 branches over 33 modules**, recorded with the source digests in
 `evidence/channel_coverage.txt`. Separate native SQL coverage is recorded in
 `evidence/sql_coverage.txt`. The installed-wheel SQL and manager lifecycle
 cases and explicit Chromium results are in `evidence/pytest30_sql_lifecycle.txt`
-and `evidence/sql_chromium.txt`. The installed-wheel registration check used a
-separate Beaver 2.5.0 producer at measured revision `4327270`. Its output is in
-`evidence/pubsub_registration.txt`. The
+and `evidence/sql_chromium.txt`. The registration check at `080201f` ran the in-memory comparison against
+installed Beaver 2.5.0 and used a separate 2.5.0 producer for the file-backed
+check. Its output is in `evidence/pubsub_registration.txt`. The
 earlier owner-policy measurement at `6a17a4a` recorded 8,312/1,292 in
 `evidence/lock_coverage.txt`; that file is historical and must not be quoted
 as the current pin. A WASM build can

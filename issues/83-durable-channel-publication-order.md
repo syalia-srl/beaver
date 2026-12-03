@@ -76,15 +76,22 @@ before the wheel evidence upload. Use the combined wheel interpreter for
 "$PY30" spike/dict/tests/check_durable_pubsub_adapter.py "$PY25"
 ```
 
-The #102-only wheel timed out. The combined wheel from `4327270` passed in
-[Installed wheel CI](https://github.com/syalia-srl/beaver/actions/runs/47042217533/job/144033135825).
-The separate 2.5.0 producer held a transaction open, committed after synchronous
-registration returned, and produced three ordered deliveries and one marker
-on each subscription. The installed suite also passed registration while a
-Python task held the same handle's write lease, and verified that locked and
-sealed pre-order archives preserve history and raise the typed schema error
-on live registration. Repeat the check against a wheel built from the
-resulting main revision when the combined histories land.
+The wheel for `01316dd` raised `TransactionTimeoutError` in `:memory:`
+when one task registered while another held an open write transaction.
+Installed 2.5.0 registered synchronously and delivered the pending publication
+once the scope committed. The repaired wheel from `080201f` passed both the
+in-memory comparison and the independent 2.5.0 file-backed producer check in
+[Installed wheel CI](https://github.com/syalia-srl/beaver/actions/runs/47094064837/job/144210270922).
+
+For an independent recheck, run the same probe with `--memory-wheel` under the
+old and repaired wheels, and with `--memory-reference` under installed 2.5.0.
+The memory cases exercise pending commit, pending rollback after a clear,
+committed clear and publish, retained history, multiple subscribers, and
+independent database lifetimes. The file-backed case commits after synchronous
+registration and delivers three ordered messages plus a marker on each
+subscription. Locked and sealed pre-order archives preserve history and raise
+the typed schema error on live registration. Repeat the check against a wheel
+built from the resulting main revision when the combined histories land.
 
 For #104, copy the complete SQLite snapshot, including the publication order
 table, its unique index, both triggers, and its `sqlite_sequence` entry. On
