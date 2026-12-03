@@ -33,17 +33,20 @@ async def sample(path, iterations, holds):
             for i in range(iterations):
                 await write(i)
             elapsed = time.perf_counter_ns() - start
+            async def timed_write(i):
+                await write(i)
+                return time.perf_counter_ns()
+
             latencies = []
             completed_under_lease = 0
             lock = peer.lock(f"__internal_lock__{case.split('.')[0]}__cold")
             for i in range(holds):
                 async with lock:
                     begin = time.perf_counter_ns()
-                    pending = asyncio.create_task(write(iterations + i))
+                    pending = asyncio.create_task(timed_write(iterations + i))
                     await asyncio.sleep(0.02)
                     completed_under_lease += pending.done()
-                await pending
-                latencies.append((time.perf_counter_ns() - begin) / 1e6)
+                latencies.append((await pending - begin) / 1e6)
             results[case] = {
                 "writes_per_second": iterations * 1e9 / elapsed,
                 "hold_ms": 20,
@@ -95,6 +98,16 @@ def paired(output, sides, rounds=6, iterations=4000, holds=8):
                 "completed_under_lease": sum(row["completed_under_lease"] for row in samples),
                 "contested_operations": holds * rounds,
             }
+    for case in summary:
+        per_round = {}
+        for run in runs:
+            per_round.setdefault(run["round"], {})[run["side"]] = run[case]["writes_per_second"]
+        summary[case]["paired_head_over_main"] = statistics.median(
+            rates["head"] / rates["main"] for rates in per_round.values()
+        )
+        summary[case]["paired_head_over_wrapped"] = statistics.median(
+            rates["head"] / rates["wrapped"] for rates in per_round.values()
+        )
     Path(output).write_text(json.dumps({
         "provenance": provenance, "rounds": rounds, "iterations": iterations,
         "contested_per_round": holds, "runs": runs, "summary": summary,
