@@ -154,6 +154,7 @@ class AsyncBeaverDB:
         self._pubsub_engine: PubSubEngine | None = None
         self._orphan_rollbacks = set()
         self._connection_view: AsyncBeaverConnection | None = None
+        self._used_sketches = False
 
     async def connect(self):
         async with self._lifecycle:
@@ -174,12 +175,16 @@ class AsyncBeaverDB:
         async with self._lifecycle:
             if self._scopes:
                 raise RuntimeError("cannot close a database with active transactions")
-            native = self._db
-            if native is not None and not self._read_only:
-                # Keep the connection and pending arenas available if flushing
-                # fails or the caller cancels a close behind another writer.
-                await native.flush_sketches()
-            self._db = None
+            native, self._db = self._db, None
+            if native is not None and self._used_sketches and not self._read_only:
+                try:
+                    await native.flush_sketches()
+                except BaseException:
+                    # A failed or cancelled flush leaves the open connection
+                    # and its pending arenas available to retry.
+                    self._db = native
+                    raise
+            self._used_sketches = False
             self._generation += 1
             engine, self._pubsub_engine = self._pubsub_engine, None
             managers = list(self._manager_cache.values())

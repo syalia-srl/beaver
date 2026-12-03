@@ -1111,6 +1111,15 @@ impl Lease {
             .as_deref_mut()
             .expect("live lease owns its guard")
     }
+
+    fn open_connection(&mut self) -> Result<&mut Connection> {
+        let transaction = self.transaction;
+        let connection = self.connection();
+        if transaction && connection.is_autocommit() {
+            return Err(Error::SessionClosed);
+        }
+        Ok(connection)
+    }
 }
 
 impl Drop for Lease {
@@ -1225,9 +1234,7 @@ impl Session {
         let lease = self.shared()?;
         let mut locked = lease.lock().map_err(|_| Error::UnusableConnection)?;
         let lease = locked.as_mut().ok_or(Error::SessionClosed)?;
-        if lease.transaction && lease.connection().is_autocommit() {
-            return Err(Error::SessionClosed);
-        }
+        lease.open_connection()?;
         Ok(operation())
     }
 
@@ -1261,6 +1268,7 @@ impl Session {
             return Ok(());
         }
         let inner = self.shared()?;
+        let journal = self.journal.clone();
         let cancellation = Cancellation::new();
         let flag = cancellation.flag();
         work(move || {
@@ -1292,12 +1300,11 @@ impl Session {
                 #[cfg(target_arch = "wasm32")]
                 connection.execute_batch(sql)?;
             }
-            if let Some(journal) = lease.sketch_journal.take() {
-                if commit {
-                    journal.clear();
-                } else {
-                    journal.restore();
-                }
+            lease.sketch_journal = None;
+            if commit {
+                journal.clear();
+            } else {
+                journal.restore();
             }
             Ok(())
         })
@@ -1322,10 +1329,7 @@ impl Session {
                 timeout: lease.timeout,
                 cancelled: flag.clone(),
             };
-            let connection = lease.connection();
-            if transaction && connection.is_autocommit() {
-                return Err(Error::SessionClosed);
-            }
+            let connection = lease.open_connection()?;
             #[cfg(not(target_arch = "wasm32"))]
             let result = wait.run(|| operation(connection, &flag));
             #[cfg(target_arch = "wasm32")]

@@ -140,6 +140,7 @@ class AsyncBeaverSketch(_EventsMixin):
 
     def _handle(self):
         native = self._db._connected()
+        self._db._used_sketches = True
         scope = self._db._scopes.get(asyncio.current_task())
         return (native if scope is None else scope.tx).sketch(
             self._name, **self._options

@@ -362,7 +362,7 @@ impl SketchStore {
         let name = self.name.clone();
         self.write(arena, move |c, state| {
             if state.delta.is_none() && other.is_none() {
-                return Ok(None);
+                return Ok(state.clone());
             }
             let mut value =
                 sketch_schema::load(c, &name)?.unwrap_or_else(|| state.value.empty_like());
@@ -385,14 +385,14 @@ impl SketchStore {
                     value.to_bytes()
                 ],
             )?;
-            Ok(Some(State {
+            Ok(State {
                 value,
                 delta: None,
                 pending: 0,
                 first_pending: None,
                 revision: bump_revision(c, &name)?,
                 exists: true,
-            }))
+            })
         })
         .await
     }
@@ -406,14 +406,14 @@ impl SketchStore {
         let options = self.options;
         self.write(arena, move |c, _| {
             c.execute("DELETE FROM __beaver_sketches__ WHERE name = ?1", [&name])?;
-            Ok(Some(State {
+            Ok(State {
                 value: Sketch::new(options)?,
                 delta: None,
                 pending: 0,
                 first_pending: None,
                 revision: bump_revision(c, &name)?,
                 exists: false,
-            }))
+            })
         })
         .await
     }
@@ -425,7 +425,7 @@ impl SketchStore {
     async fn write(
         &self,
         arena: Arc<Arena>,
-        operation: impl FnOnce(&rusqlite::Connection, &State) -> Result<Option<State>> + Send + 'static,
+        operation: impl FnOnce(&rusqlite::Connection, &State) -> Result<State> + Send + 'static,
     ) -> Result<()> {
         self.ensure_writable()?;
         let cursors = self.db.write_cursors.clone();
@@ -438,9 +438,7 @@ impl SketchStore {
                         let updated = operation(c, &state)?;
                         crate::check_cancel(&wait.cancelled)?;
                         c.execute_batch("COMMIT")?;
-                        if let Some(updated) = updated {
-                            *state = updated;
-                        }
+                        *state = updated;
                         Ok(())
                     };
                     #[cfg(not(target_arch = "wasm32"))]
@@ -462,10 +460,8 @@ impl SketchStore {
                         let updated = operation(&savepoint, &state)?;
                         crate::check_cancel(flag)?;
                         savepoint.commit()?;
-                        if let Some(updated) = updated {
-                            journal.record(&arena, &state);
-                            *state = updated;
-                        }
+                        journal.record(&arena, &state);
+                        *state = updated;
                         Ok(())
                     })
                     .await
@@ -545,7 +541,6 @@ impl SketchStore {
     /// Refresh the committed base and reapply only this arena's pending delta.
     async fn refresh(&self, arena: &Arc<Arena>) -> Result<()> {
         let arena = arena.clone();
-        let options = self.options;
         self.run(false, move |c, _| {
             let mut state = arena.lock();
             let revision = revision(c, &arena.name)?;
@@ -554,8 +549,7 @@ impl SketchStore {
                 let exists = stored.is_some();
                 let mut value = match stored {
                     Some(value) => value,
-                    None if state.delta.is_some() => state.value.empty_like(),
-                    None => Sketch::new(options)?,
+                    None => state.value.empty_like(),
                 };
                 if let Some(delta) = &state.delta {
                     value.merge(delta)?;
