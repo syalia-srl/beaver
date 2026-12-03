@@ -74,7 +74,13 @@ jobs:
         with:
           toolchain: ${{ env.RUST_VERSION }}
       - working-directory: spike/dict
-        run: cargo test --locked --features rusqlite/bundled --test backup windows_refuses_a_multiply_linked_source_before_sqlite_opens_it
+        run: |
+          git rev-parse HEAD
+          fsutil fsinfo volumeinfo (Get-Item $env:RUNNER_TEMP).PSDrive.Root
+          cargo test --locked --features rusqlite/bundled --test backup -- --nocapture
+          $backup = $LASTEXITCODE
+          cargo test --locked --features rusqlite/bundled --test migrate
+          if ($LASTEXITCODE -ne 0 -or $backup -ne 0) { exit 1 }
 
   wheel:
     name: Build candidate wheel

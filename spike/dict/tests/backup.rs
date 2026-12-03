@@ -240,3 +240,28 @@ async fn windows_refuses_a_multiply_linked_source_before_sqlite_opens_it() {
     assert!(!target.exists());
     assert_eq!(dir.path().read_dir().unwrap().count(), 2);
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_reserves_absent_sidecars_under_case_aliases() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("live.db");
+    let connection = Connection::open(&source).unwrap();
+    connection
+        .execute_batch("CREATE TABLE app AS SELECT 42 AS value")
+        .unwrap();
+    let before = std::fs::read(&source).unwrap();
+    let target = dir.path().join(".").join("LIVE.DB-JOURNAL");
+    let lower = dir.path().join("live.db-journal");
+    assert!(!lower.exists());
+    let result = restore_database(&source, &target);
+    eprintln!(
+        "case-variant restore: {result:?}; target exists: {}; SQLite spelling exists: {}",
+        target.exists(),
+        lower.exists()
+    );
+    assert_eq!(std::fs::read(&source).unwrap(), before);
+    integrity(&source);
+    assert!(matches!(result, Err(Error::Invalid(_))));
+    assert!(!lower.exists());
+}
