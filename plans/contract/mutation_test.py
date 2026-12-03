@@ -25,6 +25,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from inventory import EXPECTED_CARGO_LIB, EXPECTED_SHARED
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PAGE = ROOT / "plans/2026-11-30-beaver-3.0-contract-inventory.html"
@@ -296,10 +298,13 @@ def main() -> int:
         # A stale suite summary must fail even though every structural row is
         # intact; the check reads the numbers from the committed evidence.
         page_text = page.read_text()
-        if page_text.count("483 passed, 1 ignored") < 2:
+        passed = EXPECTED_CARGO_LIB["passed"]
+        ignored = EXPECTED_CARGO_LIB["ignored"]
+        library_summary = f"{passed} passed, {ignored} ignored"
+        if page_text.count(library_summary) < 2:
             raise SystemExit("cannot find the Rust library summary in the page")
         page.write_text(
-            page_text.replace("483 passed, 1 ignored", "389 passed, 1 ignored", 1)
+            page_text.replace(library_summary, f"{passed - 1} passed, {ignored} ignored", 1)
         )
         stale = run_check(work, page)
         print(f"stale Rust library summary: exit {stale.returncode}")
@@ -322,7 +327,10 @@ def main() -> int:
             print("expected a rebuild failure after a C14 drift", file=sys.stderr)
             return 1
 
-        page.write_text(original_page.replace("9,925/9,925", "8,355/8,355"))
+        lines = EXPECTED_SHARED["lines"]
+        page.write_text(
+            original_page.replace(f"{lines:,}/{lines:,}", f"{lines - 1:,}/{lines - 1:,}")
+        )
         stale_pin = run_check(work, page)
         print(f"stale shared-core line pin: exit {stale_pin.returncode}")
         print((stale_pin.stdout or stale_pin.stderr).strip().splitlines()[-3:])

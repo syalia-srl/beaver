@@ -53,8 +53,8 @@
    },
    "orders": 1,
    "secret": {
-    "hash": "PHOIy8XPp23YCDViuIIu3bSw6+3qR+R07C2BjbjdhuM=",
-    "salt": "OCwvYXQ7lTNoSIff8iEmEg=="
+    "hash": "SSh4pQ5pi9iKhGSb+pGMQ0f8Hq7EeZOpzYGPE5YkrEc=",
+    "salt": "1f7EF6yDqXw1l66C6zsuWw=="
    },
    "shim_rows": 1
   },
@@ -71,8 +71,8 @@
     "__beaver_lsh_index__",
     "__beaver_manager_versions__"
    ],
-   "after": 28,
-   "before": 25
+   "after": 30,
+   "before": 27
   }
  },
  "phase_30": {
@@ -85,8 +85,8 @@
    },
    "orders": 1,
    "secret": {
-    "hash": "PHOIy8XPp23YCDViuIIu3bSw6+3qR+R07C2BjbjdhuM=",
-    "salt": "OCwvYXQ7lTNoSIff8iEmEg=="
+    "hash": "SSh4pQ5pi9iKhGSb+pGMQ0f8Hq7EeZOpzYGPE5YkrEc=",
+    "salt": "1f7EF6yDqXw1l66C6zsuWw=="
    },
    "shim_rows": 1
   },
@@ -112,8 +112,8 @@
    "log": 1,
    "queue": 1,
    "secret": {
-    "hash": "+9YuHsTfK8+grNY2Gay9lzknGTbHBVL4aS/qcwxZ3pQ=",
-    "salt": "5NixGqvHO7fCp8Br6fpw4g=="
+    "hash": "jviTeTek/zfZYl2Ckf4MFjz92yGN/IXIJQHEdm49fQA=",
+    "salt": "vm9TL3TPY0wM3C3iwOLd1Q=="
    },
    "sketch": 0,
    "vector_get": [
@@ -136,7 +136,7 @@
    "bytes": 17647,
    "count": 2
   },
-  "tables_after_30_open": 29,
+  "tables_after_30_open": 31,
   "tables_before_30_open": 23,
   "vectors30": {
    "count": 2,

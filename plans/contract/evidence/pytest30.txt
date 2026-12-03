@@ -27,4 +27,4 @@ Name                                                                            
 <SITE>/lib/python/site-packages/beaver_spike/vectors.py       72      3    96%
 ------------------------------------------------------------------------------------------------------------
 TOTAL                                                                                     1842     95    95%
-193 passed in 27.76s
+193 passed in 29.94s
