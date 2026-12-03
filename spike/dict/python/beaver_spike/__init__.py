@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from ._streams import _ImportReader
 from .graphs import AsyncBeaverGraph, Edge
 from .locks import AsyncBeaverLock
+from .lifecycle import _locked_mutation, _mutation_lock
 from .blobs import AsyncBeaverBlob, AsyncBlobBatch, BlobItem
 from .channels import AsyncBeaverChannel, ChannelMessage
 from .events import AsyncBeaverEvents, Event, EventHandler, _EventsMixin
@@ -101,14 +102,15 @@ class _Scope:
 
 
 def _freeze(value):
-    """A hashable shape of a factory argument, as in 2.5 ``main``."""
+    """Snapshot factory arguments without merging different Python types."""
+    kind = type(value)
     if isinstance(value, dict):
-        return tuple(sorted((k, _freeze(v)) for k, v in value.items()))
+        return kind, frozenset((_freeze(k), _freeze(v)) for k, v in value.items())
     if isinstance(value, (list, tuple)):
-        return tuple(_freeze(v) for v in value)
+        return kind, tuple(_freeze(v) for v in value)
     if isinstance(value, (set, frozenset)):
-        return tuple(sorted(_freeze(v) for v in value))
-    return value
+        return kind, frozenset(_freeze(v) for v in value)
+    return kind, value
 
 
 class AsyncBeaverDB:
@@ -487,6 +489,7 @@ class AsyncBeaverDict[T: BaseModel](_EventsMixin):
             return self._model.model_validate_json(raw)
         return json.loads(raw)
 
+    @_locked_mutation
     async def set(self, key: str, value: T, ttl_seconds: float | None = None) -> None:
         key = _key(key)
         raw = self._serialize(value)
@@ -504,6 +507,7 @@ class AsyncBeaverDict[T: BaseModel](_EventsMixin):
             return default
         return self._deserialize(raw)
 
+    @_locked_mutation
     async def pop(self, key: str, default: Any = None) -> T | Any:
         key = _key(key)
         # Validate the stored value before deleting it. A Python default can be
@@ -518,6 +522,7 @@ class AsyncBeaverDict[T: BaseModel](_EventsMixin):
             await handle.delete(key)
             return value
 
+    @_locked_mutation
     async def delete(self, key: str) -> None:
         key = _key(key)
         await (await self._handle()).delete(key)
@@ -529,6 +534,7 @@ class AsyncBeaverDict[T: BaseModel](_EventsMixin):
     async def count(self) -> int:
         return await (await self._handle()).count()
 
+    @_locked_mutation
     async def clear(self) -> None:
         await (await self._handle()).clear()
 
@@ -698,7 +704,8 @@ class AsyncDictBatch[T: BaseModel]:
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         entries, self._entries = self._entries, []
         if exc_type is None and entries:
-            await (await self._manager._handle()).set_batch(entries)
+            async with _mutation_lock(self._manager):
+                await (await self._manager._handle()).set_batch(entries)
 
 
 Dictionary = AsyncBeaverDict

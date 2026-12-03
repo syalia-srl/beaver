@@ -16,6 +16,7 @@ from pydantic import BaseModel
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
 from .events import _EventsMixin
+from .lifecycle import _locked_mutation
 
 
 class Edge[T](BaseModel):
@@ -69,12 +70,14 @@ class AsyncBeaverGraph[T: BaseModel](_EventsMixin):
             return self._model.model_validate_json(raw)
         return json.loads(raw)
 
+    @_locked_mutation
     async def link(
         self, source: str, target: str, label: str, metadata: T | None = None
     ) -> None:
         """Create or replace one directed edge."""
         await self._handle().link(source, target, label, self._serialize(metadata))
 
+    @_locked_mutation
     async def unlink(self, source: str, target: str, label: str) -> None:
         """Remove one edge; a missing edge is a no-op."""
         await self._handle().unlink(source, target, label)
@@ -125,6 +128,7 @@ class AsyncBeaverGraph[T: BaseModel](_EventsMixin):
         """Every edge in this collection."""
         return await self._handle().count()
 
+    @_locked_mutation
     async def clear(self) -> None:
         """Remove every edge in this collection."""
         await self._handle().clear()

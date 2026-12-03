@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from pydantic import BaseModel, Field
 
 from ._native import SessionClosedError
-from .lifecycle import _LifecycleMixin
+from .lifecycle import _LifecycleMixin, _locked_mutation
 
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
@@ -226,6 +226,7 @@ class AsyncBeaverEvents[T: BaseModel](_LifecycleMixin):
         if handlers and callback in handlers:
             handlers.remove(callback)
 
+    @_locked_mutation
     async def emit(self, event: str, payload: T) -> None:
         """Publish one envelope. Inside a transaction it joins that transaction.
 

@@ -29,6 +29,7 @@ def _index(value):
 
 
 from .events import _EventsMixin
+from .lifecycle import _locked_mutation, _mutation_lock
 
 
 class AsyncBeaverList[T: BaseModel](_EventsMixin):
@@ -79,24 +80,30 @@ class AsyncBeaverList[T: BaseModel](_EventsMixin):
             return [self._deserialize(raw) for raw in rows]
         return self._deserialize(await handle.get(_index(index)))
 
+    @_locked_mutation
     async def set(self, index: int, value: T) -> None:
         await self._handle().set(_index(index), self._serialize(value))
 
+    @_locked_mutation
     async def delete(self, index: int) -> None:
         await self._handle().delete(_index(index))
 
+    @_locked_mutation
     async def push(self, value: T) -> None:
         await self._handle().push(self._serialize(value))
 
+    @_locked_mutation
     async def prepend(self, value: T) -> None:
         await self._handle().prepend(self._serialize(value))
 
+    @_locked_mutation
     async def insert(self, index: int, value: T) -> None:
         await self._handle().insert(_index(index), self._serialize(value))
 
     async def contains(self, value: T) -> bool:
         return await self._handle().contains(self._serialize(value))
 
+    @_locked_mutation
     async def clear(self) -> None:
         await self._handle().clear()
 
@@ -118,9 +125,11 @@ class AsyncBeaverList[T: BaseModel](_EventsMixin):
             await handle.delete(index)
             return value
 
+    @_locked_mutation
     async def pop(self) -> T | None:
         return await self._remove(True)
 
+    @_locked_mutation
     async def deque(self) -> T | None:
         return await self._remove(False)
 
@@ -218,7 +227,8 @@ class AsyncListBatch[T: BaseModel]:
         prepends, self._prepends = self._prepends, []
         if exc_type is None and (pushes or prepends):
             manager = self._manager
-            await manager._handle().write_batch(
-                [manager._serialize(value) for value in pushes],
-                [manager._serialize(value) for value in prepends],
-            )
+            async with _mutation_lock(manager):
+                await manager._handle().write_batch(
+                    [manager._serialize(value) for value in pushes],
+                    [manager._serialize(value) for value in prepends],
+                )

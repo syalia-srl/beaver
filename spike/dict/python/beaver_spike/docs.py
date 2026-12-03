@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 T = TypeVar("T")
 from .events import _EventsMixin
+from .lifecycle import _locked_mutation, _mutation_lock
 
 
 class Document(BaseModel, Generic[T]):
@@ -124,9 +125,13 @@ class AsyncDocumentsBatch(Generic[T]):
         if exc_type is not None or not self._pending:
             return
         pending, self._pending = self._pending, []
-        await self._manager._handle().index_many_raw(
-            [(doc.id, _serialize(doc.body), fts, fuzzy) for doc, fts, fuzzy in pending]
-        )
+        async with _mutation_lock(self._manager):
+            await self._manager._handle().index_many_raw(
+                [
+                    (doc.id, _serialize(doc.body), fts, fuzzy)
+                    for doc, fts, fuzzy in pending
+                ]
+            )
 
 
 class AsyncBeaverDocuments(Generic[T], _EventsMixin):
@@ -162,6 +167,7 @@ class AsyncBeaverDocuments(Generic[T], _EventsMixin):
             return self._document(id or uuid.uuid4().hex, body)
         raise ValueError("Must provide either 'document' or 'body'.")
 
+    @_locked_mutation
     async def index(
         self,
         document: Document[T] | None = None,
@@ -185,6 +191,7 @@ class AsyncBeaverDocuments(Generic[T], _EventsMixin):
         rows = await self._handle().get_many_raw(list(ids))
         return [self._document(id, json.loads(text)) for id, text in rows]
 
+    @_locked_mutation
     async def drop(self, id_or_document: str | Document[T]):
         """Remove a document and both of its index entries."""
         id = (
@@ -252,6 +259,7 @@ class AsyncBeaverDocuments(Generic[T], _EventsMixin):
     async def count(self) -> int:
         return await self._handle().count()
 
+    @_locked_mutation
     async def clear(self):
         await self._handle().clear()
 

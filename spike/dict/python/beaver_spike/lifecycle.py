@@ -16,6 +16,9 @@ tasks that share one manager therefore contend instead of sharing one row.
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
+from functools import wraps
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -79,3 +82,31 @@ class _LifecycleMixin:
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
         await self.release()
+
+
+@asynccontextmanager
+async def _mutation_lock(manager):
+    """Use the 2.5 internal waiter name around a native atomic write."""
+    lock = manager._internal_lock
+    if lock._acquired:
+        yield
+        return
+
+    task = asyncio.current_task()
+    try:
+        async with lock:
+            yield
+    finally:
+        # This lease starts and ends with the write, including within a
+        # transaction. Keeping its native handle would pin the open database.
+        task.remove_done_callback(lock._forget)
+        lock._forget(task)
+
+
+def _locked_mutation(method):
+    @wraps(method)
+    async def wrapper(self, *args, **kwargs):
+        async with _mutation_lock(self):
+            return await method(self, *args, **kwargs)
+
+    return wrapper

@@ -35,7 +35,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -77,7 +77,7 @@ pub struct Lock {
     name: String,
     waiter_id: String,
     options: LockOptions,
-    acquired: Arc<AtomicBool>,
+    expires_at: Arc<AtomicU64>,
 }
 
 struct Scoped {
@@ -120,12 +120,14 @@ const REMOVE: &str = "DELETE FROM __beaver_lock_waiters__
 const CLEAR: &str = "DELETE FROM __beaver_lock_waiters__ WHERE lock_name=?";
 const EXPIRE: &str = "DELETE FROM __beaver_lock_waiters__
                       WHERE lock_name=? AND expires_at < ?";
-const FRONT: &str = "SELECT waiter_id FROM __beaver_lock_waiters__
-                     WHERE lock_name=? ORDER BY rowid ASC LIMIT 1";
+const FRONT: &str = "SELECT expires_at FROM (
+                         SELECT waiter_id, expires_at FROM __beaver_lock_waiters__
+                         WHERE lock_name=? ORDER BY rowid ASC LIMIT 1
+                     ) WHERE waiter_id=?";
 const PRESENT: &str = "SELECT EXISTS(SELECT 1 FROM __beaver_lock_waiters__
                        WHERE lock_name=? AND waiter_id=?)";
 const RENEW: &str = "UPDATE __beaver_lock_waiters__ SET expires_at=?
-                     WHERE lock_name=? AND waiter_id=?";
+                     WHERE lock_name=? AND waiter_id=? AND expires_at >= ?";
 
 impl Lock {
     fn new(owner: Owner, fallback: Database, name: &str, options: LockOptions) -> Result<Self> {
@@ -138,14 +140,14 @@ impl Lock {
             name: name.into(),
             waiter_id: waiter_id(),
             options,
-            acquired: Arc::new(AtomicBool::new(false)),
+            expires_at: Arc::new(AtomicU64::new(0)),
         })
     }
 
-    /// Whether this handle believes it holds the lock. A `clear()` from
-    /// another handle does not flip this flag, exactly as in 2.5.
+    /// Whether this handle has a locally known, unexpired lease. An external
+    /// clear or a transaction rollback may invalidate it before its deadline.
     pub fn acquired(&self) -> bool {
-        self.acquired.load(Ordering::Acquire)
+        now().is_ok_and(|now| f64::from_bits(self.expires_at.load(Ordering::Acquire)) > now)
     }
 
     /// Join `session` for the next operation while keeping this handle's waiter
@@ -229,32 +231,37 @@ impl Lock {
 
         // 2.5 checks the deadline after the poll, so a free lock is taken even
         // with `timeout=0`; only a waiter reaches the checks below.
-        if self.claim(&owner, requested_at, expires_at).await? {
-            self.acquired.store(true, Ordering::Release);
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut registration = Registration::new(owner.clone(), &self.name, &self.waiter_id);
+        if let Some(expiry) = self.claim(&owner, requested_at, expires_at).await? {
+            self.expires_at.store(expiry.to_bits(), Ordering::Release);
+            #[cfg(not(target_arch = "wasm32"))]
+            registration.disarm();
             return Ok(true);
         }
 
         if !block {
             self.remove(&owner).await?;
+            #[cfg(not(target_arch = "wasm32"))]
+            registration.disarm();
             return Ok(false);
         }
         if let Some(timeout) = options.timeout
             && start.elapsed() > timeout
         {
             self.remove(&owner).await?;
+            #[cfg(not(target_arch = "wasm32"))]
+            registration.disarm();
             return Ok(false);
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut registration = Registration::new(owner.clone(), &self.name, &self.waiter_id);
-
         match self.wait(&owner, options, start).await {
-            Ok(true) => {
-                self.acquired.store(true, Ordering::Release);
+            Ok(Some(expiry)) => {
+                self.expires_at.store(expiry.to_bits(), Ordering::Release);
                 #[cfg(not(target_arch = "wasm32"))]
                 registration.disarm();
                 Ok(true)
             }
-            Ok(false) => {
+            Ok(None) => {
                 self.remove(&owner).await?;
                 #[cfg(not(target_arch = "wasm32"))]
                 registration.disarm();
@@ -269,6 +276,30 @@ impl Lock {
         }
     }
 
+    /// Run one manager write under this fresh handle. Cancellation during
+    /// acquisition, the write or release still schedules waiter cleanup.
+    pub(crate) async fn run<T>(
+        &self,
+        block: bool,
+        operation: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut registration = {
+            let (owner, _) = self.begin();
+            Registration::new(owner, &self.name, &self.waiter_id)
+        };
+        if !self.acquire(block).await? {
+            #[cfg(not(target_arch = "wasm32"))]
+            registration.disarm();
+            return Err(Error::LockTimeout);
+        }
+        let result = operation.await;
+        self.release().await?;
+        #[cfg(not(target_arch = "wasm32"))]
+        registration.disarm();
+        result
+    }
+
     /// Extend this handle's lease. `None` keeps the factory's `lock_ttl`.
     /// Returns `false` when the row is gone, even if the local flag was set by
     /// a transaction that later rolled back.
@@ -280,12 +311,18 @@ impl Lock {
         let waiter_id = self.waiter_id.clone();
         let renewed = owner
             .operate(true, move |c, _| {
-                Ok(c.prepare_cached(RENEW)?
-                    .execute(params![expires_at, name, waiter_id])?
-                    > 0)
+                Ok(c.prepare_cached(RENEW)?.execute(params![
+                    expires_at,
+                    name,
+                    waiter_id,
+                    now()?
+                ])? > 0)
             })
             .await?;
-        self.acquired.store(renewed, Ordering::Release);
+        self.expires_at.store(
+            if renewed { expires_at.to_bits() } else { 0 },
+            Ordering::Release,
+        );
         Ok(renewed)
     }
 
@@ -295,7 +332,7 @@ impl Lock {
     pub async fn release(&self) -> Result<()> {
         let (owner, _in_flight) = self.begin();
         remove(&owner, &self.name, &self.waiter_id).await?;
-        self.acquired.store(false, Ordering::Release);
+        self.expires_at.store(0, Ordering::Release);
         Ok(())
     }
 
@@ -307,22 +344,27 @@ impl Lock {
         let count = owner
             .operate(true, move |c, _| Ok(c.execute(CLEAR, [name])?))
             .await?;
-        self.acquired.store(false, Ordering::Release);
+        self.expires_at.store(0, Ordering::Release);
         Ok(count > 0)
     }
 
-    async fn wait(&self, owner: &Owner, options: LockOptions, start: Instant) -> Result<bool> {
+    async fn wait(
+        &self,
+        owner: &Owner,
+        options: LockOptions,
+        start: Instant,
+    ) -> Result<Option<f64>> {
         loop {
             match self.probe(owner).await? {
-                Probe::Front => return Ok(true),
-                Probe::Gone => return Ok(false),
+                Probe::Front(expiry) => return Ok(Some(expiry)),
+                Probe::Gone => return Ok(None),
                 Probe::Waiting => {}
             }
             // 2.5 checks the deadline after the poll.
             if let Some(timeout) = options.timeout
                 && start.elapsed() > timeout
             {
-                return Ok(false);
+                return Ok(None);
             }
             // A blocking wait inside an open transaction would hold its writer
             // across the sleep and stop the holder from releasing it. The
@@ -340,7 +382,12 @@ impl Lock {
     /// Whether the first poll put this handle at the front. Joining never
     /// leaves the queue empty-handed: a missing row is inserted in the same
     /// transaction that answers the question.
-    async fn claim(&self, owner: &Owner, requested_at: f64, expires_at: f64) -> Result<bool> {
+    async fn claim(
+        &self,
+        owner: &Owner,
+        requested_at: f64,
+        expires_at: f64,
+    ) -> Result<Option<f64>> {
         let name = self.name.clone();
         let waiter_id = self.waiter_id.clone();
         owner
@@ -402,7 +449,7 @@ impl Drop for InFlight {
 }
 
 enum Probe {
-    Front,
+    Front(f64),
     Gone,
     Waiting,
 }
@@ -413,8 +460,8 @@ fn probe(c: &Connection, name: &str, waiter_id: &str) -> Result<Probe> {
     if !present(c, name, waiter_id)? {
         return Ok(Probe::Gone);
     }
-    if front(c, name)?.as_deref() == Some(waiter_id) {
-        Ok(Probe::Front)
+    if let Some(expiry) = front_expiry(c, name, waiter_id)? {
+        Ok(Probe::Front(expiry))
     } else {
         Ok(Probe::Waiting)
     }
@@ -429,12 +476,12 @@ fn claim(
     waiter_id: &str,
     requested_at: f64,
     expires_at: f64,
-) -> Result<bool> {
+) -> Result<Option<f64>> {
     expire(c, name)?;
     if !present(c, name, waiter_id)? {
         insert(c, name, waiter_id, requested_at, expires_at)?;
     }
-    Ok(front(c, name)?.as_deref() == Some(waiter_id))
+    front_expiry(c, name, waiter_id)
 }
 
 fn expire(c: &Connection, name: &str) -> Result<()> {
@@ -447,9 +494,9 @@ fn present(c: &Connection, name: &str, waiter_id: &str) -> Result<bool> {
         .query_row(params![name, waiter_id], |row| row.get(0))?)
 }
 
-fn front(c: &Connection, name: &str) -> Result<Option<String>> {
+fn front_expiry(c: &Connection, name: &str, waiter_id: &str) -> Result<Option<f64>> {
     Ok(c.prepare_cached(FRONT)?
-        .query_row([name], |row| row.get(0))
+        .query_row(params![name, waiter_id], |row| row.get(0))
         .optional()?)
 }
 

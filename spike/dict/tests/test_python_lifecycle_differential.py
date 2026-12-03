@@ -16,6 +16,7 @@ that exact release skips instead of silently comparing against a different one.
 
 import asyncio
 import sqlite3
+import sys
 
 import pytest
 
@@ -161,3 +162,53 @@ async def test_factory_cache_is_the_documented_difference(tmp_path):
     finally:
         await old.close()
         await new.close()
+
+
+@pytest.mark.asyncio
+async def test_installed_25_process_and_wheel_share_manager_locks(tmp_path):
+    path = tmp_path / "shared.db"
+    child = """
+import asyncio
+import sys
+import beaver
+
+async def main():
+    async with beaver.AsyncBeaverDB(sys.argv[1]) as db:
+        manager = db.dict("shared")
+        async with manager, manager._internal_lock:
+            print("ready", flush=True)
+            await asyncio.wait_for(asyncio.to_thread(sys.stdin.readline), 10)
+
+asyncio.run(main())
+"""
+    async with beaver_spike.AsyncBeaverDB(path) as db:
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            child,
+            str(path),
+            cwd=tmp_path,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+        )
+        manager = db.dict("shared")
+        mutation = None
+        try:
+            assert await asyncio.wait_for(process.stdout.readline(), 5) == b"ready\n"
+            assert not await manager.acquire(block=False)
+            assert not await manager.renew()
+            mutation = asyncio.create_task(manager.set("key", 1))
+            internal = "__internal_lock__dict__shared"
+            async with asyncio.timeout(2):
+                while waiter_rows(path, internal) != 2:
+                    assert not mutation.done()
+                    await asyncio.sleep(0.01)
+            assert await manager.count() == 0
+        finally:
+            process.stdin.close()
+            assert await asyncio.wait_for(process.wait(), 12) == 0
+            if mutation is not None:
+                await asyncio.wait_for(mutation, 2)
+        assert await manager.get("key") == 1
+        assert await manager.acquire(block=False)
+        await manager.release()

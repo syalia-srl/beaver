@@ -165,9 +165,9 @@ async fn expiry_steals_a_crashed_holder_and_release_stays_owner_scoped() {
     assert!(next.acquire(false).await.unwrap());
     assert_eq!(rows(&path), 1);
 
-    // The crashed handle still believes it holds the lock, but releasing it
-    // cannot delete the new owner's row.
-    assert!(crashed.acquired());
+    // The expired holder cannot renew or delete the new owner's row.
+    assert!(!crashed.acquired());
+    assert!(!crashed.renew(None).await.unwrap());
     crashed.release().await.unwrap();
     assert!(!crashed.acquired());
     assert_eq!(rows(&path), 1);
@@ -497,7 +497,7 @@ fn probe_reports_front_missing_and_waiting_with_expiry() {
     insert(&connection, "x", "b", 11.0, f64::MAX).unwrap();
     assert!(matches!(
         probe(&connection, "x", "a").unwrap(),
-        Probe::Front
+        Probe::Front(_)
     ));
     assert!(matches!(
         probe(&connection, "x", "b").unwrap(),
@@ -513,7 +513,7 @@ fn probe_reports_front_missing_and_waiting_with_expiry() {
         .unwrap();
     assert!(matches!(
         probe(&connection, "x", "b").unwrap(),
-        Probe::Front
+        Probe::Front(_)
     ));
     assert!(matches!(probe(&connection, "x", "a").unwrap(), Probe::Gone));
 }
@@ -610,7 +610,7 @@ fn dropping_an_armed_registration_outside_a_runtime_is_silent() {
         "drop",
         "probe",
     ));
-    assert!(!lock.acquired.load(Ordering::Acquire));
+    assert!(!lock.acquired());
 }
 
 #[test]

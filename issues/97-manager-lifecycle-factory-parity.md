@@ -44,6 +44,10 @@ still keys only `(cls, name)`, so it is the negative control, not the target.
   Rust lock, with the released names and defaults:
   `__lock__<kind>__<name>` (no timeout, 60 s TTL, 0.1 s poll) and
   `__internal_lock__<kind>__<name>` (5 s timeout/TTL, 0.005 s poll).
+  Wheel operations that took the internal lock in 2.5 take the same named
+  lease around their native writes. Blocking queue reads take the lease only
+  during each dequeue attempt, so producers can write while the queue is empty.
+  The public lease remains explicit and independent of the internal lease.
 - `spike/dict/python/beaver_spike/__init__.py`: `AsyncBeaverDB.singleton`,
   the `_freeze` key, every factory routed through it, `cache()` and the
   `dict.is_system` shim. `close()` clears the manager cache.
@@ -68,6 +72,10 @@ still keys only `(cls, name)`, so it is the negative control, not the target.
   share one manager contend instead of sharing one row as they did in 2.5.
   This is the lock slice's recorded owner policy; the base methods delegate to
   it rather than reimplementing 2.5's `_acquired` flag.
+- The native lock tracks the last known lease deadline. Expired ownership
+  reports false and renewal cannot revive an expired row. External
+  administrative clears and transaction rollback can invalidate the local
+  status sooner, so acquire, release and renewal consult the shared table.
 - The reserved dictionary names are refused on every operation. 2.5 allowed
   writes to `__metadata__`, `__security__` and `__beaver_event_registry__`;
   `is_system` still reports them exactly as 2.5 did.

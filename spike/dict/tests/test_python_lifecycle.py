@@ -301,3 +301,84 @@ async def test_reserved_names_never_bypass_the_engine_guards(tmp_path):
                 await dictionary.clear()
         await db.dict("plain").set("key", 1)
         assert await db.dict("plain").get("key") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("family", "operation", "args"),
+    [
+        ("dict", "set", ("key", 1)),
+        ("list", "push", (1,)),
+        ("queue", "put", (1, 0)),
+        ("queue", "get", (False,)),
+        ("log", "log", (1,)),
+        ("blob", "set", ("key", b"value")),
+        ("docs", "clear", ()),
+        ("vectors", "clear", ()),
+        ("sketch", "add", (b"value",)),
+        ("graph", "link", ("a", "b", "edge")),
+        ("channel", "publish", (1,)),
+        ("events", "emit", ("event", 1)),
+    ],
+)
+async def test_mutation_waits_for_peer_internal_lease(
+    tmp_path, family, operation, args
+):
+    path = tmp_path / "mutation.db"
+    async with AsyncBeaverDB(path) as first, AsyncBeaverDB(path) as second:
+        manager = FACTORIES[family](second, "shared")
+        name = f"__internal_lock__{KINDS[family]}__shared"
+        if operation == "get":
+            await manager.put(1, 0)
+        async with first.lock(name):
+            mutation = asyncio.create_task(getattr(manager, operation)(*args))
+            try:
+                # The writer must join the same queue, not merely take a
+                # SQLite transaction with unrelated ownership.
+                await wait_for(lambda: waiter_rows(path, name) == 2, timeout=1)
+                assert not mutation.done()
+            finally:
+                if not mutation.done() and waiter_rows(path, name) != 2:
+                    mutation.cancel()
+                    await asyncio.gather(mutation, return_exceptions=True)
+        await asyncio.wait_for(mutation, timeout=2)
+        assert waiter_rows(path, name) == 0
+
+
+@pytest.mark.asyncio
+async def test_expired_manager_lease_cannot_be_renewed(tmp_path):
+    path = tmp_path / "expired.db"
+    async with AsyncBeaverDB(path) as first, AsyncBeaverDB(path) as second:
+        holder = first.dict("shared")
+        peer = second.dict("shared")
+        assert await holder.acquire(lock_ttl=0.03)
+        await wait_for(lambda: not holder.locked, timeout=1)
+        assert await holder.renew() is False
+        assert await peer.acquire(block=False)
+        await holder.release()
+        assert await peer.renew()
+        await peer.release()
+
+
+def test_singleton_keys_preserve_types_and_snapshot_nested_options(tmp_path):
+    class Manager:
+        def __init__(self, *, db, name, options):
+            pass
+
+    db = AsyncBeaverDB(tmp_path / "factory.db")
+    options = {"list": [True], "set": {1, "a"}}
+    original = db.singleton(Manager, "name", options=options)
+    assert (
+        db.singleton(Manager, "name", options={"set": {"a", 1}, "list": [True]})
+        is original
+    )
+    assert (
+        db.singleton(Manager, "name", options={"list": [1], "set": {1, "a"}})
+        is not original
+    )
+    assert (
+        db.singleton(Manager, "name", options={"list": (True,), "set": {1, "a"}})
+        is not original
+    )
+    options["list"].append(False)
+    assert db.singleton(Manager, "name", options=options) is not original

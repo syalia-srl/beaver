@@ -10,6 +10,7 @@ from typing import IO, TYPE_CHECKING, NamedTuple
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
 from .events import _EventsMixin
+from .lifecycle import _locked_mutation, _mutation_lock
 
 
 class BlobItem(NamedTuple):
@@ -75,7 +76,8 @@ class AsyncBlobBatch:
         if exc_type is not None or not self._pending:
             return
         pending, self._pending = self._pending, []
-        await self._manager._handle().write_batch_raw(pending)
+        async with _mutation_lock(self._manager):
+            await self._manager._handle().write_batch_raw(pending)
 
 
 class AsyncBeaverBlob(_EventsMixin):
@@ -95,6 +97,7 @@ class AsyncBeaverBlob(_EventsMixin):
         scope = self._db._scopes.get(asyncio.current_task())
         return (native if scope is None else scope.tx).blob(self._name)
 
+    @_locked_mutation
     async def put(self, key: str, data: bytes, metadata: dict | None = None) -> None:
         """Store bytes under a key, replacing any previous value."""
         if not isinstance(data, bytes):
@@ -110,12 +113,14 @@ class AsyncBeaverBlob(_EventsMixin):
         """Return just the bytes. Raises KeyError if missing."""
         return await self._handle().get(key)
 
+    @_locked_mutation
     async def set(self, key: str, data: bytes) -> None:
         """Store bytes without metadata."""
         if not isinstance(data, bytes):
             raise TypeError("Blob data must be bytes.")
         await self._handle().set_raw(key, data)
 
+    @_locked_mutation
     async def delete(self, key: str) -> None:
         """Remove one blob. Raises KeyError if missing."""
         await self._handle().delete(key)
@@ -128,6 +133,7 @@ class AsyncBeaverBlob(_EventsMixin):
         """Say whether a key exists."""
         return await self._handle().contains(key)
 
+    @_locked_mutation
     async def clear(self) -> None:
         """Remove every blob in this store."""
         await self._handle().clear()
