@@ -87,6 +87,8 @@ async def test_secret_values_round_trip_across_installed_versions():
     assert current.model_validate_json(old.model_dump_json()).password.verify(candidate)
     assert released.model_validate_json(new.model_dump_json()).password == candidate
     assert not new.password.verify(incorrect)
+    assert (old.password == "\ud800") is False
+    assert (new.password == "\ud800") is False
     assert not Secret(hash="?", salt="?").verify(candidate)
     assert set(new.password.model_dump()) == {"hash", "salt"}
     assert str(new.password) == "********"
@@ -108,3 +110,85 @@ def test_c12_star_exports():
     assert namespace["AsyncBeaverVectors"] is AsyncBeaverVectors
     assert namespace["AsyncSketchBatch"] is AsyncSketchBatch
     assert namespace["VectorHit"] is VectorHit
+
+
+@pytest.mark.asyncio
+async def test_failed_first_projection_rolls_back_on_both_installed_versions(tmp_path):
+    released = pytest.importorskip("beaver")
+    from beaver.indexing import UnindexableFieldError as ReleasedError
+    from beaver_spike.indexing import UnindexableFieldError
+
+    for version, database, error in (
+        ("released", released.AsyncBeaverDB, ReleasedError),
+        ("candidate", AsyncBeaverDB, UnindexableFieldError),
+    ):
+        path = tmp_path / f"{version}.db"
+        async with database(path) as db:
+            audit = db.log("audit", indexed=["details.actor"])
+            with pytest.raises(error) as failure:
+                await audit.log({"details": {"actor": []}}, timestamp=2.0)
+            assert isinstance(failure.value, TypeError)
+            if version == "candidate":
+                assert failure.value.kind == "log"
+                assert failure.value.name == "audit"
+                assert float(failure.value.item_key) == 2.0
+                assert failure.value.field == "details.actor"
+                assert failure.value.value_type == "list"
+            assert await audit.count() == 0
+        async with database(path, read_only=True) as db:
+            assert await db.indexes() == {}
+
+
+@pytest.mark.asyncio
+async def test_pubsub_restart_and_close_with_peer_publish(tmp_path):
+    from beaver_spike import SessionClosedError
+
+    path = tmp_path / "restart.db"
+    async with AsyncBeaverDB(path) as peer:
+        db = await AsyncBeaverDB(path).connect()
+        channel = peer.channel("audit")
+        engine = await db.pubsub_engine()
+        left, right = (engine.subscribe("audit") for _ in range(2))
+
+        await engine.stop()
+        await channel.publish("while stopped")
+        await engine.start()
+        stopping = asyncio.create_task(engine.stop())
+        starting = asyncio.create_task(engine.start())
+        await asyncio.gather(stopping, starting)
+        for value in ("resumed", "restart barrier"):
+            await channel.publish(value)
+            for queue in (left, right):
+                assert (
+                    json.loads((await asyncio.wait_for(queue.get(), 5)).payload)
+                    == value
+                )
+
+        closing = asyncio.create_task(db.close())
+        # Scheduled behind close, while it is joining the delivery tasks.
+        await asyncio.sleep(0)
+        assert not closing.done()
+        with pytest.raises(SessionClosedError):
+            await db.pubsub_engine()
+        with pytest.raises(SessionClosedError):
+            await engine.start()
+        with pytest.raises(SessionClosedError):
+            engine.subscribe("audit")
+        await channel.publish("during close")
+        await closing
+
+        async with db:
+            reopened = await db.pubsub_engine()
+            assert reopened is not engine
+            with pytest.raises(SessionClosedError):
+                engine.subscribe("audit")
+            queues = [reopened.subscribe("audit") for _ in range(2)]
+            for value in ("after reopen", "fanout barrier"):
+                await channel.publish(value)
+                for queue in queues:
+                    assert (
+                        json.loads((await asyncio.wait_for(queue.get(), 5)).payload)
+                        == value
+                    )
+            assert left.empty()
+            assert right.empty()

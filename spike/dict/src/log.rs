@@ -271,7 +271,7 @@ impl Log {
 
     /// Store host-serialized text verbatim. The host owns payload validity.
     pub async fn append_raw(&self, data: String, timestamp: Option<f64>) -> Result<()> {
-        self.ensure_declared().await?;
+        let indexed = self.indexed.clone();
         let topic = self.topic();
         // 2.5 always had a Python value to put in the envelope. A raw append
         // that is not JSON has no faithful event payload, so it stores the row
@@ -283,6 +283,7 @@ impl Log {
             Some(json!({"data": value}))
         });
         self.operate_notify(notice.into_iter().collect(), move |c, name, flag| {
+            field_index::declare(c, KIND, name, &indexed)?;
             let fields = field_index::declared_fields(c, KIND, name)?;
             append_one(c, &name, &data, timestamp, &fields, flag)
         })
@@ -320,8 +321,9 @@ impl Log {
         if entries.is_empty() {
             return Ok(());
         }
-        self.ensure_declared().await?;
+        let indexed = self.indexed.clone();
         self.operate(true, move |c, name, flag| {
+            field_index::declare(c, KIND, name, &indexed)?;
             let fields = field_index::declared_fields(c, KIND, name)?;
             let mut last = max_timestamp(c, name)?.unwrap_or(0.0);
             if !last.is_finite() {
@@ -613,7 +615,7 @@ impl Log {
                 LoadStrategy::Append => Ok(()),
             };
         }
-        self.ensure_declared().await?;
+        let indexed = self.indexed.clone();
         let topic = self.topic();
         let mut notices = Vec::new();
         if topic.active() {
@@ -632,6 +634,7 @@ impl Log {
             if strategy == LoadStrategy::Overwrite {
                 clear_rows(c, name)?;
             }
+            field_index::declare(c, KIND, name, &indexed)?;
             let fields = field_index::declared_fields(c, KIND, name)?;
             for (timestamp, data) in entries {
                 check_cancel(flag)?;

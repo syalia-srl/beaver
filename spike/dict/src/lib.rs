@@ -88,6 +88,17 @@ pub enum Error {
     ListIndex(i64),
     #[error("{0}")]
     Invalid(String),
+    #[error(
+        "cannot index {kind} {name:?}, item {item_key:?}, field {field:?} of type {value_type}: {reason}"
+    )]
+    UnindexableField {
+        kind: String,
+        name: String,
+        item_key: String,
+        field: String,
+        value_type: &'static str,
+        reason: &'static str,
+    },
     #[error("ttl_seconds must be finite and positive")]
     InvalidTtl,
     #[error("reserved dictionary namespace: {0}")]

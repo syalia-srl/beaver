@@ -26,7 +26,7 @@ use pyo3::{
     create_exception,
     exceptions::{
         PyFileExistsError, PyFileNotFoundError, PyIndexError, PyKeyError, PyOSError,
-        PyPermissionError, PyRuntimeError, PyTimeoutError, PyValueError,
+        PyPermissionError, PyRuntimeError, PyTimeoutError, PyTypeError, PyValueError,
     },
     prelude::*,
     types::PyBytes,
@@ -44,6 +44,7 @@ create_exception!(_native, SessionClosedError, PyRuntimeError);
 create_exception!(_native, BeaverIncompatibleSchemaError, PyRuntimeError);
 create_exception!(_native, BeaverReadOnlyError, PyRuntimeError);
 create_exception!(_native, PublishedNotDurable, PyOSError);
+create_exception!(_native, UnindexableFieldError, PyTypeError);
 
 fn error(e: Error) -> PyErr {
     let message = e.to_string();
@@ -55,6 +56,29 @@ fn error(e: Error) -> PyErr {
         Error::Invalid(_) | Error::InvalidTtl | Error::ReservedNamespace(_) | Error::Json(_) => {
             PyValueError::new_err(message)
         }
+        Error::UnindexableField {
+            kind,
+            name,
+            item_key,
+            field,
+            value_type,
+            ..
+        } => Python::attach(|py| {
+            let err = UnindexableFieldError::new_err(message);
+            let instance = err.value(py);
+            for (attr, value) in [
+                ("kind", kind.as_str()),
+                ("name", name.as_str()),
+                ("item_key", item_key.as_str()),
+                ("field", field.as_str()),
+                ("value_type", value_type),
+            ] {
+                if let Err(error) = instance.setattr(attr, value) {
+                    return error;
+                }
+            }
+            err
+        }),
         Error::CredentialsRequired
         | Error::IncorrectCredentials
         | Error::SecurityMetadata
@@ -651,6 +675,10 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         ),
         ("BeaverReadOnlyError", py.get_type::<BeaverReadOnlyError>()),
         ("PublishedNotDurable", py.get_type::<PublishedNotDurable>()),
+        (
+            "UnindexableFieldError",
+            py.get_type::<UnindexableFieldError>(),
+        ),
     ] {
         m.add(name, exception)?;
     }

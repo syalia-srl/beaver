@@ -295,7 +295,9 @@ fn extract<'a>(item: &'a Value, path: &str) -> Option<&'a Value> {
     Some(current)
 }
 
-fn normalize(value: &Value) -> Result<(Option<String>, Option<f64>)> {
+fn normalize(
+    value: &Value,
+) -> std::result::Result<(Option<String>, Option<f64>), (&'static str, &'static str)> {
     match value {
         Value::Null => Ok((None, None)),
         Value::Bool(value) => Ok((
@@ -305,7 +307,7 @@ fn normalize(value: &Value) -> Result<(Option<String>, Option<f64>)> {
         Value::Number(number) => {
             let numeric = number
                 .as_f64()
-                .ok_or_else(|| Error::Invalid("indexed number is outside the f64 range".into()))?;
+                .ok_or(("number", "indexed number is outside the f64 range"))?;
             let text = if let Some(value) = number.as_i64() {
                 value.to_string()
             } else if let Some(value) = number.as_u64() {
@@ -316,12 +318,8 @@ fn normalize(value: &Value) -> Result<(Option<String>, Option<f64>)> {
             Ok((Some(text), Some(numeric)))
         }
         Value::String(value) => Ok((Some(value.clone()), None)),
-        Value::Array(_) | Value::Object(_) => {
-            let kind = if matches!(value, Value::Array(_)) { "array" } else { "object" };
-            Err(Error::Invalid(format!(
-                "cannot index a value of type {kind}; only str, int, float, bool and None are indexable"
-            )))
-        }
+        Value::Array(_) => Err(("list", "only str, int, float, bool and None are indexable")),
+        Value::Object(_) => Err(("dict", "only str, int, float, bool and None are indexable")),
     }
 }
 
@@ -337,7 +335,15 @@ pub(crate) fn build_rows(
         let Some(raw) = extract(item, field) else {
             continue;
         };
-        let (value, value_num) = normalize(raw)?;
+        let (value, value_num) =
+            normalize(raw).map_err(|(value_type, reason)| Error::UnindexableField {
+                kind: kind.to_owned(),
+                name: name.to_owned(),
+                item_key: item_key.to_owned(),
+                field: field.clone(),
+                value_type,
+                reason,
+            })?;
         rows.push((
             kind.to_owned(),
             name.to_owned(),
@@ -423,7 +429,12 @@ pub(crate) fn clear_index(c: &Connection, kind: &str, name: &str) -> Result<()> 
 /// Python writer (`1.0` where this engine writes `1`). Other fields and the
 /// coverage markers are untouched, so a subset rebuild can replace a single
 /// field without weakening the rest of the index.
-pub(crate) fn clear_fields(c: &Connection, kind: &str, name: &str, fields: &[String]) -> Result<()> {
+pub(crate) fn clear_fields(
+    c: &Connection,
+    kind: &str,
+    name: &str,
+    fields: &[String],
+) -> Result<()> {
     let mut statement = c.prepare_cached(&format!(
         "DELETE FROM {TABLE} WHERE kind=? AND name=? AND field=?"
     ))?;

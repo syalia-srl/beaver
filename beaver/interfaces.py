@@ -2,7 +2,6 @@ import uuid
 import time
 from typing import (
     Any,
-    TYPE_CHECKING,
     Callable,
     Iterator,
     AsyncIterator,
@@ -17,9 +16,8 @@ from typing import (
 )
 from pydantic import BaseModel, Field
 
-if TYPE_CHECKING:
-    from .indexing import FieldIndex, QueryPlan
-    from .queries import Filter
+from .indexing import FieldIndex, QueryPlan
+from .queries import Filter
 
 # --- Data Models ---
 
@@ -514,9 +512,6 @@ class IBeaverLock(Protocol):
 
 @runtime_checkable
 class IAsyncBeaverLog[T: BaseModel](Protocol):
-    async def indexes(self) -> list["FieldIndex"]: ...
-    async def explain(self, where: list["Filter"]) -> "QueryPlan": ...
-    async def reindex(self, fields: list[str] | None = None) -> int: ...
     async def log(self, data: T, timestamp: float | None = None) -> None: ...
     async def range(
         self,
@@ -539,9 +534,6 @@ class IAsyncBeaverLog[T: BaseModel](Protocol):
 
 @runtime_checkable
 class IBeaverLog[T: BaseModel](Protocol):
-    def indexes(self) -> list["FieldIndex"]: ...
-    def explain(self, where: list["Filter"]) -> "QueryPlan": ...
-    def reindex(self, fields: list[str] | None = None) -> int: ...
     def log(self, data: T, timestamp: float | None = None) -> None: ...
     def range(
         self,
@@ -559,6 +551,18 @@ class IBeaverLog[T: BaseModel](Protocol):
         format: str = "json",
         strategy: str = "overwrite",
     ) -> None: ...
+
+
+class IAsyncLocalBeaverLog[T: BaseModel](IAsyncBeaverLog[T], Protocol):
+    async def indexes(self) -> list[FieldIndex]: ...
+    async def explain(self, where: list[Filter]) -> QueryPlan: ...
+    async def reindex(self, fields: list[str] | None = None) -> int: ...
+
+
+class ILocalBeaverLog[T: BaseModel](IBeaverLog[T], Protocol):
+    def indexes(self) -> list[FieldIndex]: ...
+    def explain(self, where: list[Filter]) -> QueryPlan: ...
+    def reindex(self, fields: list[str] | None = None) -> int: ...
 
 
 # --- 10. Queues ---

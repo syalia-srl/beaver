@@ -132,7 +132,7 @@ class Secret(BaseModel):
         )
         try:
             kdf.verify(value.encode(), expected)
-        except InvalidKey:
+        except (InvalidKey, UnicodeEncodeError):
             return False
         return True
 

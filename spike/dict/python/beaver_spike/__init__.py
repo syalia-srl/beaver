@@ -150,18 +150,20 @@ class AsyncBeaverDB:
         async with self._lifecycle:
             if self._scopes:
                 raise RuntimeError("cannot close a database with active transactions")
-            for bus in list(self._event_buses.values()):
-                await bus.close()
+            # Invalidate this generation before the first teardown await.
+            self._generation += 1
+            self._db = None
+            engine, self._pubsub_engine = self._pubsub_engine, None
+            buses = list(self._event_buses.values())
             self._event_buses.clear()
-            if self._pubsub_engine is not None:
-                await self._pubsub_engine.stop()
-                self._pubsub_engine = None
-            for subscription in list(self._channel_subscriptions):
+            for subscription in self._channel_subscriptions:
                 subscription.close()
             self._channel_subscriptions.clear()
             self._handles.clear()
-            self._db = None
-            self._generation += 1
+            if engine is not None:
+                await engine._close()
+            for bus in buses:
+                await bus.close()
             if self._orphan_rollbacks:
                 await asyncio.gather(
                     *(asyncio.shield(rollback) for rollback in self._orphan_rollbacks)

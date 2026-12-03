@@ -64,13 +64,10 @@ fn normalize_covers_every_scalar_and_rejects_composites() {
         normalize(&json!("text")).unwrap(),
         (Some("text".into()), None)
     );
-    assert!(matches!(normalize(&json!([1])), Err(Error::Invalid(_))));
-    assert!(matches!(
-        normalize(&json!({"a": 1})),
-        Err(Error::Invalid(_))
-    ));
+    assert!(matches!(normalize(&json!([1])), Err(("list", _))));
+    assert!(matches!(normalize(&json!({"a": 1})), Err(("dict", _))));
     let huge: Value = serde_json::from_str("1e400").unwrap();
-    assert!(matches!(normalize(&huge), Err(Error::Invalid(_))));
+    assert!(matches!(normalize(&huge), Err(("number", _))));
 }
 
 #[test]
@@ -497,10 +494,7 @@ fn normalize_keeps_unsigned_integers_beyond_i64() {
     let value: Value = serde_json::from_str("18446744073709551615").unwrap();
     assert_eq!(
         normalize(&value).unwrap(),
-        (
-            Some("18446744073709551615".into()),
-            Some(u64::MAX as f64)
-        )
+        (Some("18446744073709551615".into()), Some(u64::MAX as f64))
     );
 }
 
@@ -588,7 +582,7 @@ fn numbers_beyond_the_finite_f64_range_are_rejected() {
     let value = crate::parse_json("1e999").unwrap();
     assert!(matches!(
         normalize(&value),
-        Err(Error::Invalid(message)) if message.contains("outside the f64 range")
+        Err(("number", message)) if message.contains("outside the f64 range")
     ));
     assert!(matches!(
         sql_value(&value),

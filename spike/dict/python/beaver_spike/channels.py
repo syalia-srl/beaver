@@ -53,51 +53,89 @@ class PubSubEngine:
         self._running = False
         self._listeners = {}
 
-    async def start(self) -> None:
-        self.db._connected()
+    def _check_open(self) -> None:
         if self._generation != self.db._generation:
             raise SessionClosedError("pubsub engine belongs to a closed database")
+
+    async def start(self) -> None:
+        self._check_open()
+        self.db._connected()
+        if self._running:
+            return
+
+        try:
+            for key in self._listeners:
+                self._attach(key)
+        except Exception:
+            await self.stop()
+            raise
         self._running = True
 
     async def stop(self) -> None:
         self._running = False
-        tasks = [task for _, task in self._listeners.values()]
-        for channel, queue in list(self._listeners):
-            self.unsubscribe(channel, queue)
+        tasks = []
+        for key, listener in self._listeners.items():
+            if listener is not None:
+                self._listeners[key] = None
+                tasks.append(self._detach(listener))
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _close(self) -> None:
+        self._running = False
+        listeners = self._listeners
+        self._listeners = {}
+        tasks = [self._detach(listener) for listener in listeners.values() if listener]
         await asyncio.gather(*tasks, return_exceptions=True)
 
     def subscribe(self, channel: str) -> asyncio.Queue[ChannelMessage[str]]:
-        if not self._running:
-            raise SessionClosedError("pubsub engine is stopped")
+        self._check_open()
+        self.db._connected()
         if self.db._scopes.get(asyncio.current_task()) is not None:
             raise RuntimeError(
                 "cannot listen for channel messages inside an open transaction"
             )
-        native = self.db._connected().subscribe(channel)
+        if not isinstance(channel, str) or not channel:
+            raise TypeError("Channel name must be a non-empty string.")
         queue = asyncio.Queue()
-        task = asyncio.create_task(self._deliver(native, queue))
         key = (channel, queue)
+        if self._running:
+            self._attach(key)
+        else:
+            self._listeners[key] = None
+        return queue
+
+    def _attach(self, key) -> None:
+        channel, queue = key
+        native = self.db._connected().subscribe(channel)
+        task = asyncio.create_task(self._deliver(native, queue))
         self._listeners[key] = (native, task)
         task.add_done_callback(lambda finished: self._finished(key, finished))
-        return queue
 
     def unsubscribe(self, channel: str, queue: asyncio.Queue) -> None:
         listener = self._listeners.pop((channel, queue), None)
         if listener is not None:
-            native, task = listener
-            native.close()
-            task.cancel()
+            self._detach(listener)
+
+    @staticmethod
+    def _detach(listener):
+        native, task = listener
+        native.close()
+        task.cancel()
+        return task
 
     def _finished(self, key, task):
-        listener = self._listeners.pop(key, None)
-        if listener is not None:
+        listener = self._listeners.get(key)
+        if listener is not None and listener[1] is task:
+            self._listeners.pop(key)
             listener[0].close()
         if not task.cancelled():
             task.result()
 
     async def _deliver(self, subscription, queue):
-        while True:
+        while self._running and self._generation == self.db._generation:
             timestamp, channel, raw = await subscription.next()
+            if self._generation != self.db._generation:
+                return
             queue.put_nowait(
                 ChannelMessage(channel=channel, payload=raw, timestamp=timestamp)
             )
@@ -191,8 +229,9 @@ class AsyncBeaverChannel[T: BaseModel](_EventsMixin):
         generation = self._db._generation
         subscription = await self._handle().listen()
         self._listeners += 1
-        self._db._register_channel_subscription(subscription)
         try:
+            self._check_generation(generation)
+            self._db._register_channel_subscription(subscription)
             while True:
                 self._check_generation(generation)
                 self._refuse_inside_transaction()

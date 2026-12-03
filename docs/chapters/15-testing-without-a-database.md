@@ -58,6 +58,10 @@ The batches are `IDictBatch`, `IListBatch`, `ILogBatch`, `IBlobBatch`,
 `BeaverDB` methods are annotated with them: `db.dict()` is declared to return
 an `IBeaverDict`.
 
+Local logs also support index administration through `ILocalBeaverLog` and
+`IAsyncLocalBeaverLog`. The shared log protocols cover methods available on
+remote proxies.
+
 So the function asks for a dictionary of agents, and the caller decides which:
 
 ```{python continue}
