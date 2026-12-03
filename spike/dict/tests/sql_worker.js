@@ -36,15 +36,19 @@ self.onmessage = async () => {
         }
         await stream.close();
 
+        let phase = "begin";
         try {
             await db.transaction(async scope => {
-                await scope.connection.execute("INSERT INTO app VALUES (1, NULL) RETURNING id");
+                phase = "manager write";
                 await scope.dict("managed").set("key", "value");
+                phase = "raw write";
+                await scope.connection.execute("INSERT INTO app VALUES (1, NULL) RETURNING id");
                 throw new Error("roll back");
             });
         } catch (error) {
-            equal(error.message, "roll back");
+            if (error.message !== "roll back") throw new Error(phase + ": " + error.stack);
         }
+        equal(await db.dict("managed").contains("key"), false);
         const count = await conn.execute("SELECT count(*) FROM app");
         equal(await count.fetchone(), [1]);
         await count.close();

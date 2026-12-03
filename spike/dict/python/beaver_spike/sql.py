@@ -133,6 +133,7 @@ class AsyncBeaverConnection:
         self._closed = False
         self._cursors = WeakSet()
         self._operations = set()
+        self._retired = set()
         self._row_factory: Callable | type | None = sqlite3.Row
 
     def _ensure_open(self) -> None:
@@ -200,7 +201,9 @@ class AsyncBeaverConnection:
         self._closed = True
         for operation in tuple(self._operations):
             operation.cancel()
-        await asyncio.gather(*(cursor.close() for cursor in self._cursors))
+        await asyncio.gather(
+            *(cursor.close() for cursor in self._cursors), *self._retired
+        )
 
     async def __aenter__(self) -> "AsyncBeaverConnection":
         return self
@@ -233,6 +236,18 @@ class AsyncBeaverCursor:
         self._closed = False
         self._arraysize = 1
         self._row_factory = connection.row_factory
+
+    def __del__(self):
+        if self._native is None:
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        cleanup = self._native.close()
+        retired = self._connection._retired
+        retired.add(cleanup)
+        cleanup.add_done_callback(retired.discard)
 
     def _adopt(self, result: _SqlResult) -> None:
         self._columns = result.columns
@@ -284,6 +299,8 @@ class AsyncBeaverCursor:
                 self._ensure_open()
             result = _SqlResult(*result)
             self._adopt(result)
+            if not self._columns:
+                await self._reset()
             if method == "sql_cursor":
                 self._lastrowid = result.lastrowid
             return self

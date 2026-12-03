@@ -21,12 +21,14 @@ async def main():
                 page = await browser.new_page()
                 await page.goto(f"http://127.0.0.1:{server.server_port}")
                 result = await asyncio.wait_for(
-                    page.evaluate("""() => new Promise((resolve, reject) => {
+                    page.evaluate(
+                        """() => new Promise((resolve, reject) => {
                         const worker = new Worker('/tests/sql_worker.js', {type: 'module'});
                         worker.onmessage = event => { worker.terminate(); resolve(event.data); };
                         worker.onerror = event => { worker.terminate(); reject(Error(event.message)); };
                         worker.postMessage(null);
-                    })"""),
+                    })"""
+                    ),
                     timeout=20,
                 )
                 assert result == {"passed": True}, result

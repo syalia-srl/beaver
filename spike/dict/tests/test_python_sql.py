@@ -42,7 +42,8 @@ async def test_connection_round_trips_values_and_cursor_lifecycle(tmp_path):
         assert connection is db.connection
         assert db.dict("managed").connection is connection
 
-        await connection.executescript("""
+        await connection.executescript(
+            """
             CREATE TABLE app(
                 id INTEGER PRIMARY KEY,
                 label TEXT,
@@ -50,7 +51,8 @@ async def test_connection_round_trips_values_and_cursor_lifecycle(tmp_path):
                 note TEXT,
                 data BLOB
             );
-            """)
+            """
+        )
         cursor = await connection.execute(
             "INSERT INTO app(label, amount, note, data) VALUES (?, ?, ?, ?)",
             ("one", 1.5, None, b"\x00\x01\xff"),
@@ -344,9 +346,9 @@ async def test_parameter_errors_are_typed(tmp_path):
 @pytest.mark.parametrize("release", [False, True], ids=["wheel", "released-2.5"])
 async def test_released_raw_sql_consumer_pattern(tmp_path, release):
     if release:
-        from beaver import AsyncBeaverDB as ReleasedDB
-
-    factory = ReleasedDB if release else AsyncBeaverDB
+        factory = pytest.importorskip("beaver").AsyncBeaverDB
+    else:
+        factory = AsyncBeaverDB
     async with factory(str(tmp_path / "consumer.db")) as db:
         conn = db.connection
         async with conn.executescript("create table app(key text, value blob)") as cur:

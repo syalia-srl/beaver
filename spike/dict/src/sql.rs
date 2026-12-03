@@ -304,6 +304,9 @@ fn raw_error(error: Error) -> Error {
     if let Error::Sql(sqlite) = &error {
         if let rusqlite::Error::SqliteFailure(code, message) = sqlite {
             let detail = message.clone().unwrap_or_else(|| format!("{code:?}"));
+            if detail.starts_with("not authorized to use function: ") {
+                return Error::SqlDenied(detail);
+            }
             match code.code {
                 ErrorCode::ReadOnly => return Error::ReadOnly,
                 ErrorCode::AuthorizationForStatementDenied => {
@@ -562,7 +565,7 @@ fn interruptible<T>(
 /// An incremental statement on the engine's connection.
 #[derive(Clone)]
 pub struct SqlCursor {
-    owner: CursorOwner,
+    owner: Arc<Mutex<Option<CursorOwner>>>,
     state: Arc<Mutex<CursorState>>,
     closed: Arc<AtomicBool>,
 }
@@ -844,7 +847,7 @@ impl SqlCursor {
             .await?;
         let metadata = state.metadata();
         let cursor = Self {
-            owner,
+            owner: Arc::new(Mutex::new(Some(owner))),
             state: Arc::new(Mutex::new(state)),
             closed: Arc::new(AtomicBool::new(false)),
         };
@@ -855,7 +858,13 @@ impl SqlCursor {
     pub async fn fetch(&self, size: usize) -> Result<SqlRows> {
         let state = self.state.clone();
         let closed = self.closed.clone();
-        self.owner
+        let owner = self
+            .owner
+            .lock()
+            .map_err(|_| Error::UnusableConnection)?
+            .clone()
+            .ok_or(Error::Cancelled)?;
+        owner
             .run(move |connection, cancelled| {
                 let mut state = state.lock().map_err(|_| Error::UnusableConnection)?;
                 crate::check_cancel(&closed)?;
@@ -887,13 +896,22 @@ impl SqlCursor {
             .await
     }
 
+    #[cfg(feature = "python")]
+    pub(crate) fn needs_cleanup(&self) -> bool {
+        self.state
+            .try_lock()
+            .map_or(true, |state| state.statement.is_some())
+    }
+
     /// Interrupt a running fetch and finalize the cursor.
     pub async fn close(&self) -> Result<()> {
         self.closed.store(true, Ordering::Release);
         let state = self.state.clone();
+        let owner = self.owner.clone();
         crate::work(move || {
             let mut state = state.lock().map_err(|_| Error::UnusableConnection)?;
             *state = CursorState::default();
+            owner.lock().map_err(|_| Error::UnusableConnection)?.take();
             Ok(())
         })
         .await

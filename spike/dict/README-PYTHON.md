@@ -232,6 +232,9 @@ or await the same call and close the cursor explicitly. Fetch and iteration step
 incrementally and release the engine lease between batches. `fetchall()` still
 returns a list of all remaining rows. Cancelling an operation interrupts SQLite
 at the next progress-handler check.
+Consume or close a write's `RETURNING` cursor before starting another manager
+operation in the transaction. SQLite refuses a new savepoint while a write
+statement is active.
 
 `commit()` and `rollback()` are no-ops outside a transaction and refuse
 a managed one.

@@ -116,10 +116,12 @@ struct PySqlCursor(SqlCursor);
 
 impl Drop for PySqlCursor {
     fn drop(&mut self) {
-        let cursor = self.0.clone();
-        pyo3_async_runtimes::tokio::get_runtime().spawn(async move {
-            let _ = cursor.close().await;
-        });
+        if self.0.needs_cleanup() {
+            let cursor = self.0.clone();
+            pyo3_async_runtimes::tokio::get_runtime().spawn(async move {
+                let _ = cursor.close().await;
+            });
+        }
     }
 }
 
