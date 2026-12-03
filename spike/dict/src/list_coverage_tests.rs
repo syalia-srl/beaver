@@ -44,6 +44,7 @@ fn list_schema_propagates_introspection_errors() {
         .unwrap();
     let error = list_schema::initialize(&connection, false).unwrap_err();
     assert!(matches!(error, Error::Sql(_)));
+    assert!(error.to_string().contains("column check failed"));
     connection
         .create_scalar_function("upper", 1, FunctionFlags::SQLITE_UTF8, |_| {
             Err::<String, _>(rusqlite::Error::UserFunctionError("order check failed".into()))
@@ -51,7 +52,6 @@ fn list_schema_propagates_introspection_errors() {
         .unwrap();
     let error = list_schema::initialize(&connection, false).unwrap_err();
     assert!(error.to_string().contains("order check failed"));
-    assert!(error.to_string().contains("column check failed"));
 }
 
 #[test]

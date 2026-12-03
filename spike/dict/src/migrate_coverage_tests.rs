@@ -1358,6 +1358,24 @@ async fn real_list_recovery_pins_a_snapshot_and_never_publishes_invalid_rows() {
     assert_eq!(db.list("a").get(1).await.unwrap(), serde_json::json!(2));
     assert_eq!(db.list("a").count().await.unwrap(), 2);
 
+    let raced = dir.path().join("raced.db");
+    let error = crate::migrate::recover_real_lists_hooked(&source, &raced, || {
+        std::fs::write(&raced, b"other writer").unwrap();
+    })
+    .unwrap_err();
+    assert!(matches!(error, crate::Error::DestinationExists(_)));
+    assert_eq!(std::fs::read(&raced).unwrap(), b"other writer");
+
+    let dependent = dir.path().join("dependent.db");
+    writer
+        .execute_batch("CREATE VIEW list_view AS SELECT * FROM __beaver_lists__")
+        .unwrap();
+    let error = crate::recover_real_lists(&source, &dependent).unwrap_err();
+    assert!(matches!(error, crate::Error::UnsupportedSchema(_)));
+    assert!(error.to_string().contains("depends on the list table"));
+    assert!(!dependent.exists());
+    writer.execute_batch("DROP VIEW list_view").unwrap();
+
     let invalid = dir.path().join("invalid.db");
     writer.execute("INSERT INTO __beaver_lists__ VALUES ('z', 1, 'invalid JSON')", []).unwrap();
     let error = crate::recover_real_lists(&source, &invalid).unwrap_err();
