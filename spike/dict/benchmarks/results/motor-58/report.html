@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beaver #58 · MOTOR performance closeout</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.5 system-ui,sans-serif}
+body{max-width:70rem;margin:2.5rem auto;padding:0 1.1rem 2rem} h1{line-height:1.15}
+h2{margin-top:2rem} p,li{max-width:85ch} td,th{text-align:left;padding:.45rem .65rem;border-bottom:1px solid #80808055}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;white-space:nowrap} .scroll,pre{overflow:auto}
+pre{padding:1rem;background:#80808020} code{overflow-wrap:anywhere} table code{white-space:nowrap}
+</style>
+<main>
+<h1>MOTOR performance closeout</h1>
+<p>In 108 matched release trials, the candidate completed 11,337 hot point reads/s against 10,302/s for the parent.
+With two readers and two writers, batches of 32 rose from 9,149 to 89,454 committed rows/s and batch p95 fell from 12.517 to 1.098 ms.
+Mixed point writes measured 0.396 ms p95 against 0.404 ms for the parent, with similar throughput.
+All three controls completed 48,600 operations and verified 197,100 committed row writes or increments in total, with zero errors.</p>
+<h2>Matched releases</h2>
+<p>Parent <code>c93d484bd03e23ce88c1686427c7b07902decc94</code>, measured candidate <code>e39096d5cfa3af6ef0c938e8c7bef29da4cd6766</code>.
+The two installed wheels, public Rust examples and Python sqlite3 used the same system SQLite 3.45.1.
+Six rounds balanced the three controls across trial order. Each worker made 150 calls on its own connection after a process barrier.
+Each trial used a fresh database on the same runner-local ext4 volume and verified WAL, FULL, acknowledged keys and values, the counter and SQLite integrity.
+The earlier VPS trial quoted in the task used a different machine and storage. Its absolute timings cannot be compared to these runner timings.</p>
+<p>The table reports medians of six trials. The ± values give population standard deviation across those trials.
+Rates count reads/s for the point-read case and verified mutations/s for writer cases. Latencies are milliseconds for the named operation.
+Writer share is the least productive writer’s fraction of completions during the time all writers were active, summarized by the median across trials.</p>
+<div class="scroll"><table><thead><tr><th>Operation</th><th>Workers</th><th>Control</th><th>Rate ± SD</th><th>p50</th><th>p95 ± SD</th><th>p99</th><th>Writer share</th><th>Committed</th></tr></thead><tbody>
+<tr><td>Batch of 32</td><td>2R/2W</td><td>Candidate</td><td>89,454.0 ± 2,332.1</td><td>0.360</td><td>1.098 ± 1.240</td><td>8.349</td><td>44.9%</td><td>57,600</td></tr>
+<tr><td>Batch of 32</td><td>2R/2W</td><td>Parent</td><td>9,149.0 ± 926.9</td><td>7.244</td><td>12.517 ± 1.084</td><td>14.825</td><td>48.5%</td><td>57,600</td></tr>
+<tr><td>Batch of 32</td><td>2R/2W</td><td>SQLite</td><td>146,184.0 ± 22,457.2</td><td>0.209</td><td>0.255 ± 0.022</td><td>0.444</td><td>0.0%</td><td>57,600</td></tr>
+<tr><td>Counter</td><td>2R/4W</td><td>Candidate</td><td>1,543.0 ± 36.5</td><td>0.629</td><td>13.215 ± 1.790</td><td>35.180</td><td>17.4%</td><td>3,600</td></tr>
+<tr><td>Counter</td><td>2R/4W</td><td>Parent</td><td>1,550.5 ± 16.9</td><td>0.633</td><td>10.109 ± 1.864</td><td>39.666</td><td>17.1%</td><td>3,600</td></tr>
+<tr><td>Counter</td><td>2R/4W</td><td>SQLite</td><td>5,106.5 ± 377.7</td><td>0.134</td><td>0.176 ± 0.021</td><td>0.317</td><td>0.0%</td><td>3,600</td></tr>
+<tr><td>Point read</td><td>1R/0W</td><td>Candidate</td><td>11,336.5 ± 690.7</td><td>0.084</td><td>0.115 ± 0.014</td><td>0.173</td><td>—</td><td>0</td></tr>
+<tr><td>Point read</td><td>1R/0W</td><td>Parent</td><td>10,301.5 ± 1,128.6</td><td>0.093</td><td>0.128 ± 0.015</td><td>0.196</td><td>—</td><td>0</td></tr>
+<tr><td>Point read</td><td>1R/0W</td><td>SQLite</td><td>210,503.5 ± 3,713.9</td><td>0.003</td><td>0.005 ± 0.000</td><td>0.048</td><td>—</td><td>0</td></tr>
+<tr><td>Point write</td><td>0R/1W</td><td>Candidate</td><td>3,733.0 ± 287.1</td><td>0.256</td><td>0.320 ± 0.026</td><td>0.443</td><td>—</td><td>900</td></tr>
+<tr><td>Point write</td><td>0R/1W</td><td>Parent</td><td>3,745.5 ± 299.5</td><td>0.257</td><td>0.327 ± 0.030</td><td>0.501</td><td>—</td><td>900</td></tr>
+<tr><td>Point write</td><td>0R/1W</td><td>SQLite</td><td>6,429.5 ± 590.2</td><td>0.148</td><td>0.179 ± 0.022</td><td>0.236</td><td>—</td><td>900</td></tr>
+<tr><td>Point write</td><td>0R/2W</td><td>Candidate</td><td>3,709.5 ± 141.1</td><td>0.253</td><td>0.347 ± 0.026</td><td>6.569</td><td>36.9%</td><td>1,800</td></tr>
+<tr><td>Point write</td><td>0R/2W</td><td>Parent</td><td>3,634.0 ± 156.7</td><td>0.263</td><td>0.361 ± 0.046</td><td>6.589</td><td>41.9%</td><td>1,800</td></tr>
+<tr><td>Point write</td><td>0R/2W</td><td>SQLite</td><td>5,558.0 ± 127.6</td><td>0.129</td><td>0.172 ± 0.026</td><td>0.265</td><td>0.0%</td><td>1,800</td></tr>
+<tr><td>Point write</td><td>2R/2W</td><td>Candidate</td><td>3,677.0 ± 86.9</td><td>0.252</td><td>0.396 ± 0.245</td><td>6.777</td><td>43.7%</td><td>1,800</td></tr>
+<tr><td>Point write</td><td>2R/2W</td><td>Parent</td><td>3,577.5 ± 76.9</td><td>0.262</td><td>0.404 ± 0.027</td><td>8.378</td><td>43.7%</td><td>1,800</td></tr>
+<tr><td>Point write</td><td>2R/2W</td><td>SQLite</td><td>5,379.0 ± 323.3</td><td>0.134</td><td>0.174 ± 0.036</td><td>0.308</td><td>0.0%</td><td>1,800</td></tr>
+</tbody></table></div>
+<h2>Read costs</h2>
+<ul>
+<li>The parent native probe recorded 1.28 µs p50 for prepared SQL plus JSON, 1.41 µs with a statement-cache lookup, and 3.30 µs with a new prepare on each call.
+Adding a savepoint took the cached case to 2.14 µs. A separate unencrypted credential lookup took it to 2.46 µs.</li>
+<li>The TTL clock sample was 45 ns, an uncontended async connection mutex was 60 ns, and an empty native blocking-worker round trip was 6.17 µs on the parent and 5.06 µs on the candidate.
+Native public p50 was 32.14 µs parent and 12.15 µs candidate. The round medians overlapped (7.73–32.75 and 7.27–31.61 µs).
+The public live-TTL and encrypted cases are in the raw probes. The spread prevents attributing the full median difference to the SQL change.</li>
+<li>Python’s event-loop future took about 0.29 µs to create. The native binding’s synchronous call, including future creation and dispatch setup, took 4.95 µs parent and 5.09 µs candidate.
+Awaiting the native handle and decoding JSON cost 91.41 and 86.78 µs p50. The public manager took 95.42 and 89.19 µs p50.
+Synchronous sqlite3 with JSON decoding took about 2.95 µs on the candidate run. The wheel still crosses the Python event loop, the Rust executor and the SQLite blocking worker, and checks credentials and TTL.
+These independent controls describe components and distributions. Their medians cannot be added into an exact per-call trace.</li>
+</ul>
+<p>Point reads now fetch credential metadata and the value in one SQLite statement. Missing keys still check credentials, and expired rows still use conditional removal under the namespace lease.
+The engine keeps scoped transactions, active SQL cursor handling, cancellation and event behavior.</p>
+<h2>Writer latency and fairness</h2>
+<p>The initial writer-admission change let SQLite use its longer busy callback for BEGIN IMMEDIATE. In that run, mixed point-write p95 rose from 0.416 to 0.509 ms at similar throughput. The counter p95 improved, but writer progress skew worsened.
+The final candidate keeps parent writer admission. The discarded candidate’s raw trials and provenance are archived with the results.</p>
+<p>An ordinary standalone batch can use SQLite’s writer lock for its whole mutation. It checks for a live namespace waiter before writing and falls back to the existing lease path whenever one is present.
+Explicit lease ownership, active Python transactions and encrypted batches use the existing path.
+This removes the separate lease acquisition and release commits from the uncontended case and preserves atomicity and batch event silence.</p>
+<p>For mixed batches, the median lowest writer share fell from 48.5% to 44.9%, and the median longest run of consecutive completions rose from 13.5 to 48.
+Direct SQLite recorded 0% lowest share and a 150-completion run. Its short write p95 includes many calls by the writer that won admission, while the other can spend much longer waiting once.
+Neither throughput nor aggregate p95 establishes FIFO admission. The remaining batch gap to SQLite includes Python serialization and dispatch, SQLite writer admission, and the namespace and credential lookups.</p>
+<h2>Reproduce or inspect</h2>
+<pre><code>bash spike/dict/benchmarks/dict_closeout.sh /path/on/local/volume/run c93d484bd03e23ce88c1686427c7b07902decc94
+gzip -dc spike/dict/benchmarks/results/motor-58/processes.jsonl.gz &gt; /tmp/beaver-trials.jsonl
+python3 spike/dict/benchmarks/dict_closeout_summary.py /tmp/beaver-trials.jsonl</code></pre>
+<p>Raw trial files record each worker’s attempts, role, start and finish, latency, success counts and errors. The summary records p50/p95/p99, standard deviations, ranges and fairness.
+Provenance records the measured commits, toolchains, wheel and binary hashes, and SQLite linkage.
+The short fixed-work trials are sensitive to runner scheduling, and faster readers can finish while writers are still active.</p>
+<p><a target="_blank" rel="noopener" href="https://github.com/syalia-srl/beaver/actions/runs/47201062641">Matched release run</a> ·
+<a target="_blank" rel="noopener" href="https://github.com/syalia-srl/beaver/actions/runs/47198375994">Rejected writer experiment</a> ·
+<a target="_blank" rel="noopener" href="https://github.com/syalia-srl/beaver/pull/117">PR #117 and exact-head verification</a></p>
+</main></html>

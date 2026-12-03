@@ -1,0 +1,44 @@
+e39096d5cfa3af6ef0c938e8c7bef29da4cd6766
+parent=c93d484bd03e23ce88c1686427c7b07902decc94
+cargo 1.96.0 (30a34c682 2026-05-25)
+rustc 1.96.0 (ac68faa20 2026-05-25)
+Python 3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]
+Linux 7.0.0-1018-aws x86_64
+Filesystem           Type 1K-blocks     Used Available Use% Mounted on
+/dev/mapper/cow-root ext4 151263856 59540520  91706952  40% /
+4
+3.45.1
+1.12 0.41 0.15 1/297 2768
+354851ee9954d07c962afe22ddca9877ab26a67487c4a21363cb85fa90112f07  parent/beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
+c8361565c2fc791e8bfdeeb44eb666fe68c707579ded97e54626299ffa5d0689  parent/dict_read_cost
+cpython sqlite: 3.45.1
+/home/runner/work/_temp/dict-closeout/parent/venv/lib/python3.12/site-packages/beaver_spike/_native.cpython-312-x86_64-linux-gnu.so
+	linux-vdso.so.1 (0x00007fbe90c1a000)
+	libsqlite3.so.0 => /lib/x86_64-linux-gnu/libsqlite3.so.0 (0x00007fbe8f898000)
+	libgcc_s.so.1 => /lib/x86_64-linux-gnu/libgcc_s.so.1 (0x00007fbe90bda000)
+	libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x00007fbe90af1000)
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007fbe8f600000)
+	/lib64/ld-linux-x86-64.so.2 (0x00007fbe90c1c000)
+/usr/lib/python3.12/lib-dynload/_sqlite3.cpython-312-x86_64-linux-gnu.so
+	linux-vdso.so.1 (0x00007fd3ac545000)
+	libsqlite3.so.0 => /lib/x86_64-linux-gnu/libsqlite3.so.0 (0x00007fd3ac3a8000)
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007fd3ac000000)
+	libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x00007fd3ac2bf000)
+	/lib64/ld-linux-x86-64.so.2 (0x00007fd3ac547000)
+819c468763de121087fa1dda08f064abb81e7d5d84af188473b74c4755974ca8  head/beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
+e180ec81d61243550a75cddeec8ff7d5aab137aa125a7789b736ccabbef4c267  head/dict_read_cost
+cpython sqlite: 3.45.1
+/home/runner/work/_temp/dict-closeout/head/venv/lib/python3.12/site-packages/beaver_spike/_native.cpython-312-x86_64-linux-gnu.so
+	linux-vdso.so.1 (0x00007f8603c9b000)
+	libsqlite3.so.0 => /lib/x86_64-linux-gnu/libsqlite3.so.0 (0x00007f8603b21000)
+	libgcc_s.so.1 => /lib/x86_64-linux-gnu/libgcc_s.so.1 (0x00007f8603af3000)
+	libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x00007f8602917000)
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f8602600000)
+	/lib64/ld-linux-x86-64.so.2 (0x00007f8603c9d000)
+/usr/lib/python3.12/lib-dynload/_sqlite3.cpython-312-x86_64-linux-gnu.so
+	linux-vdso.so.1 (0x00007fbf7c23a000)
+	libsqlite3.so.0 => /lib/x86_64-linux-gnu/libsqlite3.so.0 (0x00007fbf7c09d000)
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007fbf7be00000)
+	libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x00007fbf7bd17000)
+	/lib64/ld-linux-x86-64.so.2 (0x00007fbf7c23c000)
+1.92 1.69 0.96 1/280 9886
