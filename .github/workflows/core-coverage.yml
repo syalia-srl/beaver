@@ -20,7 +20,7 @@ on:
       lanes:
         description: Which shared-core lane to run
         type: choice
-        options: [wheel, rust, reference, browser, evidence, coverage, faults, migration, all]
+        options: [wheel, rust, reference, browser, evidence, coverage, faults, migration, dict-benchmark, all]
         default: wheel
       benchmark:
         description: Run the 256 KiB cold-path parent/head benchmark
@@ -856,6 +856,37 @@ jobs:
             ${{ runner.temp }}/list_migration_cost.md
             ${{ runner.temp }}/list_migration_cost.txt
             ${{ runner.temp }}/migration_provenance.txt
+
+  dict-benchmark:
+    name: Dictionary WAL/FULL parent and head
+    if: github.event_name == 'workflow_dispatch' && inputs.lanes == 'dict-benchmark'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      DICT_PARENT: c93d484bd03e23ce88c1686427c7b07902decc94
+      CARGO_BUILD_JOBS: "2"
+      DICT_PYTHON: /usr/bin/python3.12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - name: Install SQLite headers
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: Run matched release workloads
+        run: bash spike/dict/benchmarks/dict_closeout.sh "$RUNNER_TEMP/dict-closeout" "$DICT_PARENT"
+      - name: Upload raw trials and provenance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dict-closeout-${{ github.sha }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/dict-closeout/results/
 
   cold-path:
     name: Cold-path 256 KiB parent/head benchmark

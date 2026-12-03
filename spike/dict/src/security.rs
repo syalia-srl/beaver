@@ -124,7 +124,14 @@ impl Credential {
     }
 
     pub(crate) fn authorize(c: &Connection, name: &str, credential: Option<&Self>) -> Result<()> {
-        match (metadata(c, name)?, credential) {
+        Self::authorize_metadata(metadata(c, name)?.as_deref(), credential)
+    }
+
+    pub(crate) fn authorize_metadata(
+        current: Option<&str>,
+        credential: Option<&Self>,
+    ) -> Result<()> {
+        match (current, credential) {
             (None, None) => Ok(()),
             (Some(_), None) => Err(Error::CredentialsRequired),
             (Some(current), Some(credential)) if current == credential.metadata => Ok(()),

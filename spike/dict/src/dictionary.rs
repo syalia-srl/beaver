@@ -5,7 +5,7 @@ use crate::{
     operation::Owner,
     security::{Credential, now},
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::sync::{Arc, atomic::AtomicBool};
@@ -273,37 +273,62 @@ impl Dictionary {
         held: Option<crate::Lock>,
     ) -> Result<Option<Value>> {
         let lookup_key = key.to_owned();
-        let write = pop;
-        let (value, expired_at) = self.operate(write, move |c, name, credential, _| {
-            let row: Option<(String, Option<f64>)> = c
-                .prepare_cached(
-                    "SELECT value,expires_at FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=? AND key COLLATE BINARY=?",
-                )?
-                .query_row(params![name, lookup_key], |row| Ok((row.get(0)?, row.get(1)?)))
-                .optional()?;
-            let Some((raw, expires)) = row else {
+        let name = self.name.clone();
+        let credential = self.credential.clone();
+        validate_namespace(&name)?;
+        let operation = move |c: &Connection, _: &AtomicBool| {
+            // The one-row seed keeps credential checks active even when the
+            // requested key is absent. Both lookups use the same snapshot.
+            let mut statement = c.prepare_cached(
+                "SELECT security.key, security.value, item.key, item.value, item.expires_at
+                 FROM (SELECT 1) AS seed
+                 LEFT JOIN __beaver_dicts__ AS security
+                   ON security.dict_name COLLATE BINARY='__security__'
+                  AND security.key COLLATE BINARY=?1
+                 LEFT JOIN __beaver_dicts__ AS item
+                   ON item.dict_name COLLATE BINARY=?1 AND item.key COLLATE BINARY=?2",
+            )?;
+            let mut rows = statement.query(params![name, lookup_key])?;
+            let row = rows.next()?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+            let metadata: Option<String> =
+                if row.get_ref(0)?.data_type() == rusqlite::types::Type::Null {
+                    None
+                } else {
+                    Some(row.get(1)?)
+                };
+            Credential::authorize_metadata(metadata.as_deref(), credential.as_deref())?;
+            if row.get_ref(2)?.data_type() == rusqlite::types::Type::Null {
                 return Ok((None, None));
-            };
-            let cutoff = expires.map(|_| now());
-            let expired_at = cutoff.filter(|cutoff| expires.is_some_and(|expiry| expiry < *cutoff));
+            }
+            let raw: String = row.get(3)?;
+            let expires: Option<f64> = row.get(4)?;
+            drop(rows);
+            drop(statement);
+            let expired_at = expires.and_then(|expiry| {
+                let cutoff = now();
+                (expiry < cutoff).then_some(cutoff)
+            });
             let value = if expired_at.is_some() {
                 None
             } else {
-                Some(Credential::decode(credential, &raw)?)
+                Some(Credential::decode(credential.as_deref(), &raw)?)
             };
             if pop {
-                delete(c, name, &lookup_key)?;
-                // 2.5's pop reached delete() only for a live row; an expired
-                // row was deleted by the read path without an event.
+                delete(c, &name, &lookup_key)?;
+                // Expired rows are removed without emitting a delete event.
                 if expired_at.is_none() {
                     events::write(c, notice.as_ref())?;
                 }
             }
             Ok((value, expired_at.map(|cutoff| (raw, expires, cutoff))))
-        })
-        .await?;
+        };
+        let (value, expired_at) = if pop {
+            self.owner.operate(true, operation).await?
+        } else {
+            self.owner.read_statement(operation).await?
+        };
         if let Some((raw, expiry, cutoff)) =
-            expired_at.filter(|_| !write && !self.owner.database().read_only())
+            expired_at.filter(|_| !pop && !self.owner.database().read_only())
         {
             let key = key.to_owned();
             let name = self.name.clone();
@@ -404,11 +429,19 @@ impl Dictionary {
 
     pub async fn set_batch(&self, entries: Vec<SetEntry>) -> Result<()> {
         self.operate(true, move |c, name, credential, flag| {
-            for (key, value, ttl) in entries {
-                check_cancel(flag)?;
-                set(c, name, credential, &key, &value, ttl)?;
-            }
-            Ok(())
+            write_batch(c, name, credential, flag, entries)
+        })
+        .await
+    }
+
+    #[cfg(feature = "python")]
+    pub(crate) async fn try_unleased_batch(&self, entries: Vec<SetEntry>) -> Result<bool> {
+        validate_namespace(&self.name)?;
+        let name = self.name.clone();
+        let credential = self.credential.clone();
+        crate::lock::internal_try_write(&self.owner, "dict", &self.name, move |c, flag| {
+            Credential::authorize(c, &name, credential.as_deref())?;
+            write_batch(c, &name, credential.as_deref(), flag, entries)
         })
         .await
     }
@@ -524,6 +557,20 @@ fn to_json<T: Serialize>(value: T) -> Result<Value> {
     Ok(crate::parse_json(&serde_json::to_string(&value)?)?)
 }
 
+fn write_batch(
+    c: &Connection,
+    name: &str,
+    credential: Option<&Credential>,
+    flag: &AtomicBool,
+    entries: Vec<SetEntry>,
+) -> Result<()> {
+    for (key, value, ttl) in entries {
+        check_cancel(flag)?;
+        set(c, name, credential, &key, &value, ttl)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn set(
     c: &Connection,
     name: &str,
@@ -547,7 +594,8 @@ pub(crate) fn set(
          ON CONFLICT(dict_name COLLATE BINARY,key COLLATE BINARY) DO UPDATE
          SET value=excluded.value, expires_at=excluded.expires_at";
     let raw = Credential::encode(credential, value)?;
-    c.prepare_cached(UPSERT)?.execute(params![name, key, raw, expiry])?;
+    c.prepare_cached(UPSERT)?
+        .execute(params![name, key, raw, expiry])?;
     Ok(())
 }
 

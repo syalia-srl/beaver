@@ -84,6 +84,27 @@ impl Owner {
         Ok(result)
     }
 
+    /// One statement supplies its own snapshot. An owning session already
+    /// provides the snapshot, so keep its normal operation and lease rules.
+    pub(crate) async fn read_statement<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&Connection, &AtomicBool) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Owner::Database(db) = self {
+            let write_cursors = db.write_cursors.clone();
+            return db
+                .operate(false, move |c, flag| {
+                    write_cursors.finish_statements(c, flag)?;
+                    let value = operation(c, flag)?;
+                    check_cancel(flag)?;
+                    Ok(value)
+                })
+                .await;
+        }
+        self.operate(false, operation).await
+    }
+
     /// Run one write and wake same-process subscribers afterwards. The event
     /// rows themselves are written by the closure, inside the transaction, so
     /// no callback can run while the SQLite lock is held.

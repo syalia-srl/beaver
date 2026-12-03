@@ -3,10 +3,13 @@
 import argparse
 import asyncio
 import collections
+import itertools
 import json
 import math
 import multiprocessing as mp
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -21,14 +24,18 @@ UPSERT = f"INSERT OR REPLACE INTO {TABLE} (dict_name,key,value,expires_at) VALUE
 
 async def run_worker(path, backend, role, index, operations, batch_size, gate, timeout):
     if backend == "beaver":
-        db = AsyncBeaverDB(path, connection_timeout=timeout)
+        db = AsyncBeaverDB(path, connection_timeout=timeout, pragma_synchronous=True)
         await db.connect()
+        assert await db.synchronous() == 2
         d = db.dict("bench")
     else:
         conn = sqlite3.connect(path, timeout=timeout, isolation_level=None)
+        conn.execute("PRAGMA synchronous=FULL")
+        assert conn.execute("PRAGMA synchronous").fetchone() == (2,)
     # Process start, imports, connection setup and schema discovery precede the barrier.
     gate.wait(timeout=90)
     elapsed = []
+    attempts = []
     failures = collections.Counter()
     rejected = set()
     started = time.monotonic_ns()
@@ -73,12 +80,20 @@ async def run_worker(path, backend, role, index, operations, batch_size, gate, t
             rejected.add(i)
             if backend == "sqlite" and conn.in_transaction:
                 conn.rollback()
+        finally:
+            attempts.append(
+                {
+                    "start_ns": start,
+                    "duration_ns": time.perf_counter_ns() - start,
+                    "ok": i not in rejected,
+                }
+            )
     finished = time.monotonic_ns()
     if backend == "beaver":
         await db.close()
     else:
         conn.close()
-    return role, started, finished, elapsed, failures, rejected
+    return role, started, finished, elapsed, failures, rejected, attempts
 
 
 def worker(*args):
@@ -86,7 +101,9 @@ def worker(*args):
 
 
 async def initialize(path, timeout):
-    async with AsyncBeaverDB(path, connection_timeout=timeout) as db:
+    async with AsyncBeaverDB(
+        path, connection_timeout=timeout, pragma_synchronous=True
+    ) as db:
         d = db.dict("bench")
         await d.set("counter", 0)
         await d.set("sentinel", {"alive": True})
@@ -115,6 +132,7 @@ def trial(
         asyncio.run(initialize(path, timeout))
         with sqlite3.connect(path) as conn:
             effective = conn.execute("PRAGMA journal_mode").fetchone()[0]
+        assert effective == "wal"
         roles = [label] * writers + ["reader"] * readers
         context = mp.get_context("spawn")
         with (
@@ -185,6 +203,32 @@ def trial(
             writers=writers,
             readers=readers,
             journal=effective,
+            synchronous=2,
+            sqlite_version=sqlite3.sqlite_version,
+            confirmed_counter=verified_writes if label == "counter" else 0,
+            confirmed_mutation_rows=len(rows),
+            integrity_check="ok",
+            workers=[
+                dict(
+                    index=index,
+                    role=role,
+                    started_ns=start,
+                    finished_ns=finish,
+                    acknowledged=len(elapsed),
+                    errors=dict(errors),
+                    attempts=attempts,
+                )
+                for index, (
+                    role,
+                    start,
+                    finish,
+                    elapsed,
+                    errors,
+                    _,
+                    attempts,
+                ) in enumerate(results)
+            ],
+            operations_by_role=ok_by_role,
             seconds=round(seconds, 4),
             acknowledged=tx_ok,
             failures=dict(errors),
@@ -218,22 +262,18 @@ def main():
         default=["sqlite", "beaver"],
     )
     p.add_argument("--mixed-only", action="store_true")
+    p.add_argument(
+        "--parent-python",
+        type=Path,
+        help="Interpreter with the unchanged release wheel",
+    )
+    p.add_argument("--trial", help=argparse.SUPPRESS)
     args = p.parse_args()
-    scenarios = [
-        ("write", 1, 0),
-        ("reader", 0, 1),
-        ("write", 2, 0),
-        ("write", 2, 2),
-        ("counter", 4, 2),
-        ("batch", 2, 2),
-    ]
-    failures = 0
-    for repeat in range(args.repeats):
-        for label, writers, readers in scenarios:
-            if args.mixed_only and writers + readers < 2:
-                continue
-            for backend in args.backends[:: 1 if repeat % 2 == 0 else -1]:
-                result = trial(
+    if args.trial:
+        backend, label, writers, readers = json.loads(args.trial)
+        print(
+            json.dumps(
+                trial(
                     args.directory,
                     backend,
                     label,
@@ -243,6 +283,62 @@ def main():
                     args.batch_size,
                     args.timeout,
                 )
+            )
+        )
+        return
+    scenarios = [
+        ("write", 1, 0),
+        ("reader", 0, 1),
+        ("write", 2, 0),
+        ("write", 2, 2),
+        ("counter", 4, 2),
+        ("batch", 2, 2),
+    ]
+    controls = {backend: (sys.executable, backend) for backend in args.backends}
+    if args.parent_python:
+        controls["parent"] = (str(args.parent_python.absolute()), "beaver")
+    orders = list(itertools.permutations(controls))
+    # Rotate all positions for three controls, then repeat in reverse order.
+    if len(controls) == 3:
+        orders = [orders[i] for i in (0, 3, 4, 5, 2, 1)]
+    failures = 0
+    for repeat in range(args.repeats):
+        for label, writers, readers in scenarios:
+            if args.mixed_only and writers + readers < 2:
+                continue
+            for position, backend in enumerate(orders[repeat % len(orders)], 1):
+                interpreter, client = controls[backend]
+                if args.parent_python:
+                    result = json.loads(
+                        subprocess.check_output(
+                            [
+                                interpreter,
+                                __file__,
+                                str(args.directory),
+                                "--trial",
+                                json.dumps([client, label, writers, readers]),
+                                "--operations",
+                                str(args.operations),
+                                "--batch-size",
+                                str(args.batch_size),
+                                "--timeout",
+                                str(args.timeout),
+                            ],
+                            timeout=240,
+                        )
+                    )
+                else:
+                    result = trial(
+                        args.directory,
+                        client,
+                        label,
+                        writers,
+                        readers,
+                        args.operations,
+                        args.batch_size,
+                        args.timeout,
+                    )
+                result.update(backend=backend, position=position)
                 failures += sum(result["failures"].values())
                 print(json.dumps(dict(repeat=repeat + 1, **result)), flush=True)
     if failures:

@@ -537,6 +537,26 @@ enum WriteAttempt<T, F> {
     Waiting(F),
 }
 
+/// Use the SQLite writer as the internal lease only when nobody is queued.
+#[cfg(feature = "python")]
+pub(crate) async fn internal_try_write(
+    owner: &Owner,
+    kind: &str,
+    namespace: &str,
+    operation: impl FnOnce(&Connection, &std::sync::atomic::AtomicBool) -> Result<()> + Send + 'static,
+) -> Result<bool> {
+    let name = format!("__internal_lock__{kind}__{namespace}");
+    owner
+        .operate(true, move |c, flag| {
+            if live_front(c, &name, now()?)?.is_some() {
+                return Ok(false);
+            }
+            operation(c, flag)?;
+            Ok(true)
+        })
+        .await
+}
+
 /// A single write can use SQLite's writer as its lease while the released
 /// queue is empty. On contention, register in that same transaction and wait
 /// outside it. Run the operation only while first in line under the writer.
