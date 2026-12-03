@@ -1041,9 +1041,10 @@ def page_text() -> str:
         "HEAD": _link(
             server, repository, identity["head"][:8], f"commit/{identity['head']}"
         ),
+        "RUST_HEAD": identity.get("rust_head", identity["head"]),
         "RUST_RUN": run_link(identity["rust_run"], identity["rust_job"]),
         "WHEEL_RUN": run_link(identity["wheel_run"], identity["wheel_job"]),
-        "COV_RUN": run_link(identity["coverage_run"], identity["coverage_job"]),
+        "COV_RUN": run_link(shared["run"], shared["job"]),
         "RED_RUST_RUN": run_link(identity["red_rust_run"], identity["red_rust_job"]),
         "RED_WHEEL_RUN": run_link(identity["red_wheel_run"], identity["red_wheel_job"]),
         "WHEEL_N": str(identity["wheel_passed"]),

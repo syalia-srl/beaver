@@ -25,6 +25,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from inventory import EXPECTED_SHARED
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PAGE = ROOT / "plans/2026-11-30-beaver-3.0-contract-inventory.html"
@@ -322,7 +324,13 @@ def main() -> int:
             print("expected a rebuild failure after a C14 drift", file=sys.stderr)
             return 1
 
-        page.write_text(original_page.replace("9,935/9,935", "8,355/8,355"))
+        expected_lines = EXPECTED_SHARED["lines"]
+        current_pin = f"{expected_lines:,}/{expected_lines:,}"
+        stale_lines = expected_lines - 1
+        stale_pin_text = f"{stale_lines:,}/{stale_lines:,}"
+        if current_pin not in original_page:
+            raise SystemExit("cannot find the shared-core line pin in the page")
+        page.write_text(original_page.replace(current_pin, stale_pin_text))
         stale_pin = run_check(work, page)
         print(f"stale shared-core line pin: exit {stale_pin.returncode}")
         print((stale_pin.stdout or stale_pin.stderr).strip().splitlines()[-3:])

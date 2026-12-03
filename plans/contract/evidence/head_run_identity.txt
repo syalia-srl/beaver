@@ -1,7 +1,8 @@
 head=f1e3be06906d60420c76eb1c8431748baa7a7d6d
 repository=syalia-srl/beaver
 server=https://github.com
-rust_run=46977882809
+rust_head=231feed967aeca0165c6864df0a4ebc5008d6a02
+rust_run=47010409237
 rust_job=rust
 wheel_run=46977882809
 wheel_job=wheel
