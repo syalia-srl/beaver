@@ -296,7 +296,7 @@ def main():
     ]
     controls = {backend: (sys.executable, backend) for backend in args.backends}
     if args.parent_python:
-        controls["parent"] = (str(args.parent_python.resolve()), "beaver")
+        controls["parent"] = (str(args.parent_python.absolute()), "beaver")
     orders = list(itertools.permutations(controls))
     # Rotate all positions for three controls, then repeat in reverse order.
     if len(controls) == 3:
