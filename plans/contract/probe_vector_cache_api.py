@@ -28,7 +28,9 @@ async def probe(path, released):
             ("near", [1.0, 0.0], "red"),
         ]:
             metadata = Metadata(tag=tag)
-            await vectors.set(item, vector, metadata if released else metadata.model_dump())
+            await vectors.set(
+                item, vector, metadata if released else metadata.model_dump()
+            )
 
         async def near(**kwargs):
             result = await vectors.near([1.0, 0.0], k=10, **kwargs)
@@ -61,13 +63,15 @@ async def probe(path, released):
             "discarded_get": discarded_get,
             "get_type": type(get).__name__,
             "get_fields": [
-                field for field in ("id", "vector", "metadata", "score")
+                field
+                for field in ("id", "vector", "metadata", "score")
                 if hasattr(get, field)
             ],
             "get_score": get.score if released else None,
             "get_vector": get.vector if released else get,
             "near_hit_fields": [
-                field for field in ("id", "vector", "metadata", "score", "distance")
+                field
+                for field in ("id", "vector", "metadata", "score", "distance")
                 if hasattr(hit, field)
             ],
             "near_hit_vector": hit.vector if released else None,
@@ -79,9 +83,13 @@ async def probe(path, released):
         if "candidate_ids" in parameters:
             ids = ["kept"]
             result["candidate_ids"] = [hit.id for hit in await near(candidate_ids=ids)]
-            result["empty_candidate_ids"] = [hit.id for hit in await near(candidate_ids=[])]
+            result["empty_candidate_ids"] = [
+                hit.id for hit in await near(candidate_ids=[])
+            ]
         if "filters" in parameters and released:
-            result["filters"] = [hit.id for hit in await near(filters=[q().tag == "blue"])]
+            result["filters"] = [
+                hit.id for hit in await near(filters=[q().tag == "blue"])
+            ]
     print(json.dumps(result, indent=2))
     assert "discarded" in inside
     assert discarded_get == "KeyError" and result["count"] == 2
@@ -90,7 +98,9 @@ async def probe(path, released):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--released", action="store_true", help="use installed Beaver 2.5")
+    parser.add_argument(
+        "--released", action="store_true", help="use installed Beaver 2.5"
+    )
     args = parser.parse_args()
     with TemporaryDirectory() as root:
         asyncio.run(probe(Path(root) / "probe.db", args.released))

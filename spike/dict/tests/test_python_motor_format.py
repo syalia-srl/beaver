@@ -154,7 +154,9 @@ async def test_released_lsh_writes_refused_without_losing_candidates(tmp_path):
         shared = db.vectors("shared", Metadata)
         await shared.set("b", query, Metadata(label="second"))
         for method in ("exact", "lsh"):
-            assert {hit.id for hit in await shared.near(query, k=10, method=method)} == {
+            assert {
+                hit.id for hit in await shared.near(query, k=10, method=method)
+            } == {
                 "a",
                 "b",
             }
