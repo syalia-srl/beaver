@@ -114,6 +114,9 @@ async fn channel_worker() {
                     .publish(&json!({"from": "child", "index": index}))
                     .await
                     .unwrap();
+                if index == 0 {
+                    wait_for(|| dir.join("continue").exists());
+                }
             }
         }
         other => panic!("unknown role: {other}"),
@@ -127,26 +130,33 @@ async fn a_child_process_delivers_to_the_parent_listener() {
     let db = Database::open(path.to_string_lossy().into_owned())
         .await
         .unwrap();
-    let subscription = db.channel("shared").unwrap().listen().await.unwrap();
+    let channel = db.channel("shared").unwrap();
+    let subscription = channel.listen().await.unwrap();
 
     let child = Worker::start(directory.path(), "publish");
     std::fs::write(directory.path().join("start"), "go").unwrap();
 
     let mut received = Vec::new();
-    for _ in 0..COUNT {
+    for index in 0..=COUNT {
         let message = tokio::time::timeout(LIMIT, subscription.next())
             .await
             .expect("the child did not publish")
             .unwrap();
         received.push(serde_json::from_str::<Value>(&message.payload).unwrap());
+        if index == 0 {
+            channel
+                .publish(&json!("parent between child commits"))
+                .await
+                .unwrap();
+            std::fs::write(directory.path().join("continue"), "go").unwrap();
+        }
     }
     child.finish();
-    assert_eq!(
-        received,
-        (0..COUNT)
-            .map(|index| json!({"from": "child", "index": index}))
-            .collect::<Vec<_>>()
-    );
+    let mut expected = (0..COUNT)
+        .map(|index| json!({"from": "child", "index": index}))
+        .collect::<Vec<_>>();
+    expected.insert(1, json!("parent between child commits"));
+    assert_eq!(received, expected);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

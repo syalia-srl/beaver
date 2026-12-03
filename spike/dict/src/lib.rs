@@ -224,6 +224,8 @@ pub struct Database {
     connection: Arc<AsyncMutex<Connection>>,
     timeout: Option<Duration>,
     read_only: bool,
+    #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+    subscription_file: Option<(std::path::PathBuf, Option<ReadOnlyMode>)>,
     /// The private consistent snapshot a legacy 2.5 file was upgraded into.
     /// Dropping it removes the copy; the source is never touched.
     #[cfg(not(target_arch = "wasm32"))]
@@ -328,7 +330,14 @@ impl Database {
             })
             .await?
         };
+        #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+        let subscription_file = connection
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(|path| (std::path::PathBuf::from(path), read_only));
         Ok(Self {
+            #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+            subscription_file,
             connection: Arc::new(AsyncMutex::new(connection)),
             timeout,
             read_only: read_only.is_some(),

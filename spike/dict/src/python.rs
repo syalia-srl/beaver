@@ -370,10 +370,8 @@ impl Db {
         })
     }
 
-    fn subscribe(&self, name: &str) -> PyResult<channels::PySubscription> {
-        self.0
-            .channel(name)
-            .and_then(|channel| channel.subscribe_now())
+    fn subscribe(&self, py: Python<'_>, name: &str) -> PyResult<channels::PySubscription> {
+        py.detach(|| self.0.channel(name)?.subscribe_now())
             .map(|subscription| channels::PySubscription(std::sync::Arc::new(subscription)))
             .map_err(error)
     }

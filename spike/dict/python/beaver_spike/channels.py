@@ -3,17 +3,10 @@
 A channel is an append-only log in the released ``__beaver_pubsub_log__``
 table. ``publish`` appends a message, ``history`` reads the newest N and
 ``count``/``clear`` work on one channel's rows. ``listen`` is a live,
-local-only subscription: messages published after it starts are delivered in
-timestamp order, messages published before it are not replayed while the wall
-clock is well behaved, every subscriber gets its own copy, and dropping or
-cancelling the iterator unregisters it. The registration boundary is a
-wall-clock timestamp, so a backward step can make the rule fail in either
-direction: a row committed after registration but stamped behind that instant
-is missed, and a row committed before registration but stamped ahead of it is
-replayed. External writers are judged by their timestamps too. Within one
-clock domain the post-registration boundary is deterministic; the writer lock
-does not remove clock skew. Two database handles or two processes on one file
-each own a hub, and a listener reads the other's rows once they commit.
+local-only subscription. The engine takes a committed SQLite sequence boundary
+at registration and delivers each retained later publication once in insertion
+order. History still sorts by wall-clock timestamp. Each handle or process has
+its own hub and sees the other's committed writes on the same file.
 
 The queue is unbounded, as the 2.5 ``asyncio.Queue`` was: a slow consumer grows
 memory and never blocks a publisher. A channel cannot be awaited from inside an
@@ -216,12 +209,9 @@ class AsyncBeaverChannel[T: BaseModel](_EventsMixin):
     async def listen(self) -> AsyncIterator[ChannelMessage[T]]:
         """Yield messages published after this subscription starts.
 
-        The registration boundary is a wall-clock timestamp. A row committed
-        after registration but stamped behind that instant is missed; a row
-        committed before registration but stamped ahead of it is replayed.
-        External writers are judged by their timestamps too. Within one clock
-        domain the post-registration boundary is deterministic; a backward
-        clock step breaks it in either direction.
+        The boundary is a committed SQLite snapshot. Delivery follows the
+        publication sequence even if timestamps jump. Clear and delete remove
+        unread rows from storage. Buffered messages still arrive.
 
         Cancelling the consumer, breaking the loop or closing the generator
         unregisters the subscription. Closing the database also closes every
