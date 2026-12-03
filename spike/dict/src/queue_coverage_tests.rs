@@ -14,6 +14,30 @@ async fn database() -> Database {
 }
 
 #[tokio::test]
+async fn managed_dequeue_respects_peer_lease_and_transaction_scope() {
+    let db = database().await;
+    let mut queue = db.queue("managed").unwrap();
+    queue.use_manager_lock = true;
+    queue.put(json!(1), 0.0).await.unwrap();
+
+    let peer = db.lock("__internal_lock__queue__managed").unwrap();
+    assert!(peer.acquire(false).await.unwrap());
+    let result = queue.get(true, Some(Duration::ZERO)).await;
+    assert!(matches!(result, Err(Error::QueueTimeout)));
+    assert_eq!(queue.count().await.unwrap(), 1);
+    peer.release().await.unwrap();
+    assert_eq!(queue.get(false, None).await.unwrap().data, json!(1));
+
+    queue.put(json!(2), 0.0).await.unwrap();
+    let tx = db.transaction().await.unwrap();
+    let mut scoped = tx.queue("managed").unwrap();
+    scoped.use_manager_lock = true;
+    assert_eq!(scoped.get(false, None).await.unwrap().data, json!(2));
+    tx.finish(false).await.unwrap();
+    assert_eq!(queue.get(false, None).await.unwrap().data, json!(2));
+}
+
+#[tokio::test]
 async fn expired_deadline_after_decoding_preserves_the_item() {
     let db = database().await;
     let queue = db.queue("deadline").unwrap();

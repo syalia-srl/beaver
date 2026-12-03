@@ -76,11 +76,11 @@ EXPECTED_CLI = 35
 EXPECTED_ROWS = 452
 # The 3.0 wheel is counted from the executed probe, not from prose. The wheel
 # total must reconcile with the 2.5 manifest: total = 103 - absent + new.
-EXPECTED_PY30_TOTAL = 117
-EXPECTED_PY30_ABSENT = 1
+EXPECTED_PY30_TOTAL = 118
+EXPECTED_PY30_ABSENT = 0
 EXPECTED_PY30_NEW = 15
 EXPECTED_PY30_PER_MANAGER = {
-    "dict": 14,
+    "dict": 15,
     "list": 15,
     "queue": 8,
     "log": 11,
@@ -101,9 +101,9 @@ EXPECTED_PLANNED = 257
 # The page's current status claims are read from the committed evidence, then
 # asserted here, so a stale number in prose cannot pass as a measured result.
 EVIDENCE = CONTRACT / "evidence"
-EXPECTED_CARGO_LIB = {"suites": 1, "passed": 497, "failed": 0, "ignored": 1}
-EXPECTED_CARGO_TESTS = {"suites": 22, "passed": 685, "failed": 0, "ignored": 26}
-EXPECTED_SHARED = {"lines": 9934, "branches": 1502, "modules": 33}
+EXPECTED_CARGO_LIB = {"suites": 1, "passed": 511, "failed": 0, "ignored": 1}
+EXPECTED_CARGO_TESTS = {"suites": 22, "passed": 699, "failed": 0, "ignored": 26}
+EXPECTED_SHARED = {"lines": 10175, "branches": 1544, "modules": 33}
 
 # Decisions C14 and C2 partition the 52 undecorated 2.5 operations. The page
 # prints these totals in prose, so they are derived and checked here too.
@@ -131,7 +131,7 @@ EXPECTED_JS_SYMBOL_ITERATORS = 3
 # are the count of 2.5 operation names that have a named Rust implementation,
 # not the number of public Rust methods (that is EXPECTED_RUST above).
 EXPECTED_RUST_MAPPING = {
-    "dict": 12,
+    "dict": 13,
     "list": 14,
     "queue": 7,
     "log": 11,
@@ -148,12 +148,12 @@ EXPECTED_RUST_MAPPING = {
 # Rust: public (bare ``pub``) functions only. Scope is the nearest top-level
 # impl block; cfg-gated functions are counted in their own column.
 EXPECTED_RUST = {
-    "manager": 175,
+    "manager": 176,
     "factory": 31,
     "helper": 44,
-    "free": 1,
+    "free": 2,
     "nested": 0,
-    "total": 251,
+    "total": 253,
     "cfg": 2,
 }
 

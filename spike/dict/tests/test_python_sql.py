@@ -16,6 +16,7 @@ from beaver_spike import (
     BeaverReadOnlyError,
     Row,
     SessionClosedError,
+    SqlSpoolLimitError,
 )
 
 
@@ -540,3 +541,83 @@ async def test_cancel_fetch_waiting_for_lease_closes_retained_cursor(tmp_path):
                 await cursor.fetchone()
         async with conn.execute("SELECT id FROM app ORDER BY id") as current:
             assert [tuple(row) for row in await current.fetchall()] == [(1,), (2,)]
+
+
+@pytest.mark.asyncio
+async def test_returning_with_external_internal_lease(tmp_path):
+    path = tmp_path / "external-lease.db"
+    name = "__internal_lock__dict__managed"
+    async with AsyncBeaverDB(path) as db, AsyncBeaverDB(path) as peer:
+        conn = db.dict("managed").connection
+        await conn.executescript("CREATE TABLE app(id INTEGER PRIMARY KEY)")
+        manager = db.dict("managed")
+        async with peer.lock(name):
+            with pytest.raises(ValueError, match="cannot wait for a lock inside"):
+                async with db.transaction():
+                    cursor = await conn.execute(
+                        "INSERT INTO app VALUES (1), (2) RETURNING id"
+                    )
+                    try:
+                        await manager.set("conflict", True)
+                    except ValueError:
+                        assert [tuple(row) for row in await cursor.fetchall()] == [
+                            (1,),
+                            (2,),
+                        ]
+                        raise
+            assert not await manager.contains("conflict")
+            assert await (await conn.execute("SELECT id FROM app")).fetchall() == []
+            cursor = await conn.execute("INSERT INTO app VALUES (3), (4) RETURNING id")
+            mutation = asyncio.create_task(manager.set("queued", True))
+            async with asyncio.timeout(2):
+                while True:
+                    with contextlib.closing(sqlite3.connect(path)) as other:
+                        count = other.execute(
+                            "SELECT count(*) FROM __beaver_lock_waiters__ WHERE lock_name=?",
+                            (name,),
+                        ).fetchone()[0]
+                    if count == 2:
+                        break
+                    assert not mutation.done()
+                    await asyncio.sleep(0.005)
+            assert [tuple(row) for row in await cursor.fetchall()] == [(3,), (4,)]
+        await asyncio.wait_for(mutation, 2)
+        assert await manager.get("queued") is True
+
+
+@pytest.mark.asyncio
+async def test_native_sql_spool_quotas_and_plain_reads(tmp_path):
+    async with AsyncBeaverDB(tmp_path / "native-quota.db") as db:
+        conn = db.connection
+        manager = db.dict("spool")
+        await conn.executescript("CREATE TABLE app(id)")
+        # Each BLOB contributes nine encoding bytes to the actual spool.
+        full = await conn.execute(
+            """
+            WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<256)
+            INSERT INTO app SELECT i FROM n RETURNING zeroblob(1048567)
+        """
+        )
+        await manager.set("full", True)
+        overflow = await conn.execute("INSERT INTO app VALUES (0) RETURNING NULL")
+        with pytest.raises(SqlSpoolLimitError, match="aggregate encoded bytes"):
+            await manager.set("overflow", True)
+        with pytest.raises(SqlSpoolLimitError, match="aggregate encoded bytes"):
+            await overflow.close()
+        await full.close()
+        readers = [await conn.execute("SELECT 1") for _ in range(20)]
+        live = []
+        for i in range(16):
+            live.append(await conn.execute("INSERT INTO app VALUES (0) RETURNING id"))
+            await manager.set("slots", i)
+        extra = await conn.execute("INSERT INTO app VALUES (0) RETURNING id")
+        with pytest.raises(SqlSpoolLimitError, match="16 live files"):
+            await manager.set("extra", True)
+        with pytest.raises(SqlSpoolLimitError, match="16 live files"):
+            await extra.close()
+        assert {tuple(await reader.fetchone()) for reader in readers} == {(1,)}
+        await live.pop().close()
+        replacement = await conn.execute("INSERT INTO app VALUES (0) RETURNING id")
+        await manager.set("replacement", True)
+        assert tuple(await replacement.fetchone()) == (0,)
+        await asyncio.gather(*(cursor.close() for cursor in (*live, *readers)))

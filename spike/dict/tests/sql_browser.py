@@ -20,17 +20,13 @@ async def main():
             try:
                 page = await browser.new_page()
                 await page.goto(f"http://127.0.0.1:{server.server_port}")
-                result = await asyncio.wait_for(
-                    page.evaluate(
-                        """() => new Promise((resolve, reject) => {
+                run_worker = """mode => new Promise((resolve, reject) => {
                         const worker = new Worker('/tests/sql_worker.js', {type: 'module'});
                         worker.onmessage = event => { worker.terminate(); resolve(event.data); };
                         worker.onerror = event => { worker.terminate(); reject(Error(event.message)); };
-                        worker.postMessage(null);
+                        worker.postMessage(mode);
                     })"""
-                    ),
-                    timeout=90,
-                )
+                result = await asyncio.wait_for(page.evaluate(run_worker, None), 90)
                 if os.getenv("EXPECT_OLD_DRAIN_FAILURE"):
                     assert (
                         "terminal drain failure: expected INVALID_DATA"
@@ -39,7 +35,13 @@ async def main():
                     print("Reviewed revision reproduced the terminal drain failure")
                 else:
                     assert result == {"passed": True}, result
-                    print("1 browser SQL worker contract passed")
+                    restarted = await asyncio.wait_for(
+                        page.evaluate(run_worker, "restart"), 30
+                    )
+                    assert restarted == {"passed": True}, restarted
+                    print(
+                        "1 browser SQL worker contract and 1 fresh-worker OPFS recovery passed"
+                    )
             finally:
                 await browser.close()
     finally:

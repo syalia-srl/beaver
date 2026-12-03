@@ -1,6 +1,6 @@
 {
  "fail": 0,
- "ok": 117,
+ "ok": 118,
  "results": {
   "blob.batched": [
    "E",
@@ -103,6 +103,10 @@
    "ok"
   ],
   "dict.get": [
+   "E",
+   "ok"
+  ],
+  "dict.is_system": [
    "E",
    "ok"
   ],
@@ -471,5 +475,5 @@
    "ok"
   ]
  },
- "total": 117
+ "total": 118
 }

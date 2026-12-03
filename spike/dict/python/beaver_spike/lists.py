@@ -29,6 +29,7 @@ def _index(value):
 
 
 from .events import _EventsMixin
+from .lifecycle import _locked_mutation
 
 
 class AsyncBeaverList[T: BaseModel](_EventsMixin):
@@ -38,6 +39,7 @@ class AsyncBeaverList[T: BaseModel](_EventsMixin):
         self._name = name
         self._db = db
         self._model = model
+        self._init_lifecycle()
 
     def _handle(self):
         native = self._db._connected()
@@ -78,9 +80,11 @@ class AsyncBeaverList[T: BaseModel](_EventsMixin):
             return [self._deserialize(raw) for raw in rows]
         return self._deserialize(await handle.get(_index(index)))
 
+    @_locked_mutation
     async def set(self, index: int, value: T) -> None:
         await self._handle().set(_index(index), self._serialize(value))
 
+    @_locked_mutation
     async def delete(self, index: int) -> None:
         await self._handle().delete(_index(index))
 
@@ -90,12 +94,14 @@ class AsyncBeaverList[T: BaseModel](_EventsMixin):
     async def prepend(self, value: T) -> None:
         await self._handle().prepend(self._serialize(value))
 
+    @_locked_mutation
     async def insert(self, index: int, value: T) -> None:
         await self._handle().insert(_index(index), self._serialize(value))
 
     async def contains(self, value: T) -> bool:
         return await self._handle().contains(self._serialize(value))
 
+    @_locked_mutation
     async def clear(self) -> None:
         await self._handle().clear()
 
@@ -117,9 +123,11 @@ class AsyncBeaverList[T: BaseModel](_EventsMixin):
             await handle.delete(index)
             return value
 
+    @_locked_mutation
     async def pop(self) -> T | None:
         return await self._remove(True)
 
+    @_locked_mutation
     async def deque(self) -> T | None:
         return await self._remove(False)
 

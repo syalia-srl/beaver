@@ -25,7 +25,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from inventory import EXPECTED_SHARED
+from inventory import EXPECTED_CARGO_LIB, EXPECTED_SHARED
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -298,10 +298,13 @@ def main() -> int:
         # A stale suite summary must fail even though every structural row is
         # intact; the check reads the numbers from the committed evidence.
         page_text = page.read_text()
-        if page_text.count("497 passed, 1 ignored") < 2:
+        passed = EXPECTED_CARGO_LIB["passed"]
+        ignored = EXPECTED_CARGO_LIB["ignored"]
+        summary = f"{passed} passed, {ignored} ignored"
+        if page_text.count(summary) < 2:
             raise SystemExit("cannot find the Rust library summary in the page")
         page.write_text(
-            page_text.replace("497 passed, 1 ignored", "389 passed, 1 ignored", 1)
+            page_text.replace(summary, f"{passed - 1} passed, {ignored} ignored", 1)
         )
         stale = run_check(work, page)
         print(f"stale Rust library summary: exit {stale.returncode}")
@@ -324,11 +327,13 @@ def main() -> int:
             print("expected a rebuild failure after a C14 drift", file=sys.stderr)
             return 1
 
-        lines = EXPECTED_SHARED["lines"]
-        pin = f"{lines:,}/{lines:,}"
-        if pin not in original_page:
+        expected_lines = EXPECTED_SHARED["lines"]
+        current_pin = f"{expected_lines:,}/{expected_lines:,}"
+        stale_lines = expected_lines - 1
+        stale_pin_text = f"{stale_lines:,}/{stale_lines:,}"
+        if current_pin not in original_page:
             raise SystemExit("cannot find the shared-core line pin in the page")
-        page.write_text(original_page.replace(pin, f"{lines - 1:,}/{lines:,}"))
+        page.write_text(original_page.replace(current_pin, stale_pin_text))
         stale_pin = run_check(work, page)
         print(f"stale shared-core line pin: exit {stale_pin.returncode}")
         print((stale_pin.stdout or stale_pin.stderr).strip().splitlines()[-3:])

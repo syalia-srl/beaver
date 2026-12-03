@@ -65,6 +65,7 @@ def _stats(pairs) -> dict:
 
 
 from .events import _EventsMixin
+from .lifecycle import _locked_mutation, _mutation_lock
 
 
 class AsyncSketchBatch:
@@ -87,7 +88,8 @@ class AsyncSketchBatch:
         if exc_type is not None or not self._pending:
             return
         pending, self._pending = self._pending, []
-        await self._manager.add_many(pending)
+        async with _mutation_lock(self._manager):
+            await self._manager.add_many(pending)
 
 
 class AsyncBeaverSketch(_EventsMixin):
@@ -130,6 +132,7 @@ class AsyncBeaverSketch(_EventsMixin):
             encoding=encoding,
             flush_every=flush_every,
         )
+        self._init_lifecycle()
 
     @property
     def name(self) -> str:
@@ -156,6 +159,7 @@ class AsyncBeaverSketch(_EventsMixin):
             f"to add {type(item).__name__}"
         )
 
+    @_locked_mutation
     async def add(self, item) -> None:
         await self._handle().add(self._encode(item))
 

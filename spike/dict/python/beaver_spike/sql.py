@@ -391,9 +391,10 @@ class AsyncBeaverCursor:
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
         try:
             await self.close()
-        except Exception:
+        except Exception as error:
             if exc_val is None:
                 raise
+            exc_val.add_note(f"SQL cursor close also failed: {error}")
 
     @property
     def connection(self) -> AsyncBeaverConnection:

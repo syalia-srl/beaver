@@ -6,10 +6,20 @@ function equal(actual, expected) {
     }
 }
 
-self.onmessage = async () => {
+self.onmessage = async ({data}) => {
     const db = await new AsyncBeaverDB("sql-contract.db").connect();
     try {
         const conn = db.connection;
+        if (data === "restart") {
+            equal(await db.dict("managed").get("before-recovery"), true);
+            equal(await (await conn.execute("SELECT id FROM quota WHERE id=999")).fetchall(), [[999]]);
+            const cursor = await conn.execute("INSERT INTO quota VALUES (1000) RETURNING id");
+            await db.dict("managed").set("after-recovery", true);
+            equal(await cursor.fetchall(), [[1000]]);
+            await db.close();
+            self.postMessage({passed: true});
+            return;
+        }
         await conn.executescript("CREATE TABLE app(id INTEGER PRIMARY KEY, payload BLOB)");
         const inserted = await conn.execute("INSERT INTO app VALUES (:id, :payload) RETURNING id",
             {id: 9007199254740993n, payload: new Uint8Array([0, 255])});

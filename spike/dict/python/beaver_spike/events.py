@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from pydantic import BaseModel, Field
 
 from ._native import SessionClosedError
+from .lifecycle import _LifecycleMixin, _locked_mutation
 
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
@@ -74,7 +75,7 @@ class EventHandler:
         self._closed = True
 
 
-class AsyncBeaverEvents[T: BaseModel]:
+class AsyncBeaverEvents[T: BaseModel](_LifecycleMixin):
     """One event bus for a standalone name or a manager's ``<kind>:<name>``."""
 
     def __init__(
@@ -92,9 +93,10 @@ class AsyncBeaverEvents[T: BaseModel]:
         self._callbacks: dict[str, list[Callable[[Event[T]], Any]]] = {}
         self._task: asyncio.Task | None = None
         self._stream = None
-        self._lock = asyncio.Lock()
+        self._bus_lock = asyncio.Lock()
         self._closed = False
         self._generation = db._generation
+        self._init_lifecycle()
 
     @property
     def name(self) -> str:
@@ -119,7 +121,7 @@ class AsyncBeaverEvents[T: BaseModel]:
         return Event[self._model] if self._model is not None else Event
 
     async def _ensure_listener(self) -> None:
-        async with self._lock:
+        async with self._bus_lock:
             if self._closed:
                 raise SessionClosedError("event bus is closed")
             if self._task is not None and not self._task.done():
@@ -224,6 +226,7 @@ class AsyncBeaverEvents[T: BaseModel]:
         if handlers and callback in handlers:
             handlers.remove(callback)
 
+    @_locked_mutation
     async def emit(self, event: str, payload: T) -> None:
         """Publish one envelope. Inside a transaction it joins that transaction.
 
@@ -232,7 +235,7 @@ class AsyncBeaverEvents[T: BaseModel]:
         bus lock is held across the write, so ``close`` cannot return while an
         emit is still landing and an emit cannot start after it.
         """
-        async with self._lock:
+        async with self._bus_lock:
             if self._closed:
                 raise SessionClosedError("event bus is closed")
             envelope = Event(event=event, payload=payload).model_dump_json()
@@ -240,7 +243,7 @@ class AsyncBeaverEvents[T: BaseModel]:
 
     async def close(self) -> None:
         """Stop the dispatch task and close the subscription. Idempotent."""
-        async with self._lock:
+        async with self._bus_lock:
             self._closed = True
             task, stream = self._task, self._stream
             self._task = self._stream = None
@@ -253,7 +256,7 @@ class AsyncBeaverEvents[T: BaseModel]:
             await asyncio.gather(task, return_exceptions=True)
 
 
-class _EventsMixin:
+class _EventsPortalMixin:
     """The ``events``/``on``/``off`` portal every ported manager inherits.
 
     2.5 gives each manager a bus named ``<kind>:<name>`` so two dictionaries
@@ -297,3 +300,7 @@ class _EventsMixin:
     async def off(self, event: str, callback: Callable[[Event[Any]], Any]) -> None:
         """Unsubscribe; shorthand for ``events.detach``."""
         await self.events.detach(event, callback)
+
+
+class _EventsMixin(_EventsPortalMixin, _LifecycleMixin):
+    """The portal plus the 2.5 data-manager lifecycle (not used by lock)."""

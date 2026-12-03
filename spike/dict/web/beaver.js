@@ -450,14 +450,22 @@ async function transaction(parent, callback, {write = true, timeoutMs, signal} =
             await life.release();
             return result;
         } catch (error) {
-            try { await life.release(); } catch {}
+            const failures = [error];
+            try { await life.release(); }
+            catch (cleanup) {
+                if (cleanup !== error &&
+                    !(cleanup.code === "SQL_SPOOL_RECOVERY_REQUIRED" && cleanup.code === error?.code)) failures.push(cleanup);
+            }
             if (!committing) {
                 try { await handle.finish(false); }
                 catch (rollback) {
                     if (rollback.code !== "SESSION_CLOSED") {
-                        throw new AggregateError([error, rollback], "transaction rollback failed");
+                        failures.push(rollback);
                     }
                 }
+            }
+            if (failures.length > 1) {
+                throw new AggregateError(failures, "transaction cleanup failed", {cause: error});
             }
             throw error;
         } finally {
