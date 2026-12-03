@@ -35,7 +35,7 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` includes the graph, lock, channel and events modules.
-The #102/#105 candidate native plus Node WASM union pin is **10,294/10,294 lines and
+The combined native plus Node WASM union pin is **10,299/10,299 lines and
 1,558/1,558 branches over 33 modules**, recorded with the source digests in
 `evidence/channel_coverage.txt`. The C9 lane validates the exact CI-built wheel. The shared coverage workflow
 also collects separate native backup and migration reports. Separate native SQL

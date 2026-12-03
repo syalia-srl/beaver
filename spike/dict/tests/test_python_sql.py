@@ -287,6 +287,9 @@ async def test_live_writer_read_only_and_sealed_application_tables(tmp_path):
     )
     assert external.execute("SELECT count(*) FROM app").fetchone() == (4,)
     external.close()
+    await cursor.close()
+    checkpoint = await writer.checkpoint("truncate")
+    assert not checkpoint.busy and checkpoint.log_frames == 0
     await writer.close()
 
     before = digest(path)

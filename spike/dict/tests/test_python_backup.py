@@ -110,7 +110,9 @@ async def test_hot_wal_preserves_channel_ordering(tmp_path):
         ) ORDER BY name
     """
     order_query = "SELECT seq, timestamp FROM __beaver_pubsub_order__ ORDER BY seq"
-    sequence_query = "SELECT seq FROM sqlite_sequence WHERE name='__beaver_pubsub_order__'"
+    sequence_query = (
+        "SELECT seq FROM sqlite_sequence WHERE name='__beaver_pubsub_order__'"
+    )
     insert = "INSERT INTO __beaver_pubsub_log__ VALUES (?, 'ordered', ?)"
     delete = "DELETE FROM __beaver_pubsub_log__ WHERE timestamp = ?"
 
@@ -118,11 +120,18 @@ async def test_hot_wal_preserves_channel_ordering(tmp_path):
         await db.checkpoint("truncate")
         with closing(sqlite3.connect(source, isolation_level=None)) as writer:
             writer.execute("PRAGMA wal_autocheckpoint=0")
-            writer.executemany(insert, [(1, '"keep"'), (2, '"delete"'), (3, '"delete"')])
+            writer.executemany(
+                insert, [(1, '"keep"'), (2, '"delete"'), (3, '"delete"')]
+            )
             writer.executemany(delete, [(2,), (3,)])
             assert source.with_suffix(".db-wal").stat().st_size > 32
             schema = writer.execute(schema_query).fetchall()
-            assert sorted(row[0] for row in schema) == ["index", "table", "trigger", "trigger"]
+            assert sorted(row[0] for row in schema) == [
+                "index",
+                "table",
+                "trigger",
+                "trigger",
+            ]
             assert writer.execute(order_query).fetchall() == [(1, 1.0)]
             assert writer.execute(sequence_query).fetchone() == (3,)
             await db.backup(backup)
@@ -145,7 +154,10 @@ async def test_hot_wal_preserves_channel_ordering(tmp_path):
                     await asyncio.sleep(0)
                 with closing(sqlite3.connect(restored, isolation_level=None)) as writer:
                     writer.execute(insert, (4, '"live"'))
-                    assert writer.execute(order_query).fetchall() == [(1, 1.0), (4, 4.0)]
+                    assert writer.execute(order_query).fetchall() == [
+                        (1, 1.0),
+                        (4, 4.0),
+                    ]
                     assert writer.execute(sequence_query).fetchone() == (4,)
                     assert (await message).payload == "live"
                     writer.execute(delete, (4,))
