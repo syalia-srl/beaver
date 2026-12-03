@@ -507,20 +507,10 @@ impl Vectors {
             return Err(Error::Invalid("query vector must be nonempty".into()));
         }
         let started = now();
-        let options_copy = options.clone();
         let fallback = self.options.metric;
         let cache_id = self.cache_id();
         self.operate(false, move |c, name, flag| {
-            search(
-                c,
-                name,
-                &query,
-                options_copy,
-                fallback,
-                flag,
-                started,
-                cache_id,
-            )
+            search(c, name, &query, options, fallback, flag, started, cache_id)
         })
         .await
     }

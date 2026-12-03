@@ -95,10 +95,9 @@ async fn rejects_vectors_that_cannot_be_ranked() {
         cosine.set("empty", Vec::new()).await,
         Err(Error::Invalid(_))
     ));
-    assert!(matches!(
-        cosine.near(vec![1.0], Near::k(1)).await,
-        Err(Error::Missing(_))
-    ));
+    let empty = cosine.near(vec![1.0], Near::k(1)).await.unwrap();
+    assert!(empty.hits.is_empty());
+    assert!(empty.stats.exact);
     cosine.set("ok", vec![1.0, 1.0]).await.unwrap();
     assert!(matches!(
         cosine.near(vec![0.0, 0.0], Near::k(1)).await,
@@ -381,6 +380,47 @@ async fn a_legacy_2_5_file_opens_and_reports_its_lsh_tables() {
             .unwrap()
             .legacy_lsh
     );
+    let native_graph = db
+        .vectors_with(
+            "graph",
+            VectorOptions {
+                exact_bytes: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    native_graph.set("old", vec![1.0, 0.0, 0.0]).await.unwrap();
+    native_graph.create_index().await.unwrap();
+    let graph = native_graph
+        .near(vec![1.0, 0.0, 0.0], Near::k(1))
+        .await
+        .unwrap();
+    assert!(!graph.stats.exact);
+    let zero = native_graph
+        .near(vec![1.0, 0.0, 0.0], Near::k(0))
+        .await
+        .unwrap();
+    assert!(zero.hits.is_empty());
+    c.execute_batch(
+        "INSERT INTO __beaver_lsh_config__ VALUES ('graph', zeroblob(36));
+         INSERT INTO __beaver_vectors__
+         SELECT 'graph', 'released', vector, metadata FROM __beaver_vectors__
+         WHERE collection='emb' AND item_id='old';",
+    )
+    .unwrap();
+    let fallback = native_graph
+        .near(vec![1.0, 0.0, 0.0], Near::k(2))
+        .await
+        .unwrap();
+    assert!(fallback.stats.exact);
+    assert_eq!(
+        fallback
+            .hits
+            .iter()
+            .map(|hit| hit.id.as_str())
+            .collect::<Vec<_>>(),
+        ["old", "released"]
+    );
     c.execute(
         "INSERT INTO __beaver_lsh_config__ VALUES ('emb', zeroblob(36))",
         [],
@@ -389,6 +429,7 @@ async fn a_legacy_2_5_file_opens_and_reports_its_lsh_tables() {
     assert!(v.stats().await.unwrap().legacy_lsh);
     let found = v.near(vec![1.0, 0.0, 0.0], Near::k(1)).await.unwrap();
     assert_eq!(found.hits[0].id, "old");
+    assert!(found.stats.exact);
 
     let values = vec![1.0, 0.0, 0.0];
     for result in [

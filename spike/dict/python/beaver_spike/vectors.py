@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, NamedTuple, Sequence
 
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
-from pydantic import BaseModel
+from pydantic import BaseModel, SerializeAsAny
 
 from .queries import Filter, _encode_filters
 from .events import _EventsMixin
@@ -26,7 +26,7 @@ class VectorItem(BaseModel):
 
     id: str
     vector: list[float]
-    metadata: BaseModel | dict | None = None
+    metadata: SerializeAsAny[BaseModel] | dict | None = None
     score: float = 0.0
 
 
