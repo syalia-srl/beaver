@@ -226,6 +226,8 @@ pub struct Database {
     read_only: bool,
     #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
     subscription_file: Option<(std::path::PathBuf, Option<ReadOnlyMode>)>,
+    #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+    memory_subscription_boundary: Option<Arc<std::sync::atomic::AtomicI64>>,
     /// The private consistent snapshot a legacy 2.5 file was upgraded into.
     /// Dropping it removes the copy; the source is never touched.
     #[cfg(not(target_arch = "wasm32"))]
@@ -310,6 +312,8 @@ impl Database {
         synchronous: bool,
         read_only: Option<ReadOnlyMode>,
     ) -> Result<Self> {
+        #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+        let memory_subscription_boundary = (path == ":memory:").then(Arc::default);
         #[cfg(not(target_arch = "wasm32"))]
         let (connection, snapshot) = open_native(path, timeout, synchronous, read_only).await?;
         #[cfg(target_arch = "wasm32")]
@@ -338,6 +342,8 @@ impl Database {
         Ok(Self {
             #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
             subscription_file,
+            #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+            memory_subscription_boundary,
             connection: Arc::new(AsyncMutex::new(connection)),
             timeout,
             read_only: read_only.is_some(),
@@ -421,6 +427,8 @@ impl Database {
         write: bool,
         operation: impl FnOnce(&mut Connection, &Arc<AtomicBool>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
+        #[cfg(feature = "python")]
+        let db = self.clone();
         self.acquire(
             write.then_some(true),
             self.timeout,
@@ -438,6 +446,9 @@ impl Database {
                         // so the next caller finds an idle connection instead of
                         // a lock held by the deferred rollback.
                         match &result {
+                            #[cfg(feature = "python")]
+                            Ok(_) => db.finish_sql(connection, "COMMIT")?,
+                            #[cfg(not(feature = "python"))]
                             Ok(_) => connection.execute_batch("COMMIT")?,
                             Err(_) => {
                                 let _ = connection.execute_batch("ROLLBACK");
@@ -449,6 +460,23 @@ impl Database {
             },
         )
         .await
+    }
+
+    #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+    fn finish_sql(&self, connection: &Connection, sql: &str) -> Result<()> {
+        if sql == "COMMIT"
+            && let Some(committed) = &self.memory_subscription_boundary
+        {
+            // Read the candidate boundary inside the transaction. Only publish
+            // it after a successful commit, while still holding the lease.
+            // This store orders synchronous registration against the commit:
+            // readers cannot see the new rows until the lease is released.
+            let boundary = channel_schema::boundary(connection)?;
+            connection.execute_batch("COMMIT")?;
+            committed.store(boundary, Ordering::Release);
+            return Ok(());
+        }
+        Ok(connection.execute_batch(sql)?)
     }
 
     async fn acquire<T: Send + 'static, F>(
@@ -1239,6 +1267,8 @@ impl Session {
         let inner = self.shared()?;
         let cancellation = Cancellation::new();
         let flag = cancellation.flag();
+        #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+        let db = self.db.clone();
         let rolled_back = work(move || {
             let mut lease = inner
                 .lock()
@@ -1264,7 +1294,9 @@ impl Session {
             if !connection.is_autocommit() {
                 check_cancel(&flag)?;
                 let sql = if commit { "COMMIT" } else { "ROLLBACK" };
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
+                wait.run(|| db.finish_sql(connection, sql))?;
+                #[cfg(all(not(feature = "python"), not(target_arch = "wasm32")))]
                 wait.run(|| Ok(connection.execute_batch(sql)?))?;
                 #[cfg(target_arch = "wasm32")]
                 connection.execute_batch(sql)?;
