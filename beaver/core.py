@@ -18,7 +18,7 @@ from .interfaces import (
     IBeaverGraph,
     IBeaverList,
     IBeaverLock,
-    IBeaverLog,
+    ILocalBeaverLog,
     IBeaverQueue,
     IBeaverSketch,
     IBeaverVectors,
@@ -1203,7 +1203,7 @@ class BeaverDB:
 
     def log[T: BaseModel](
         self, name: str, model: type[T] | None = None
-    ) -> IBeaverLog[T]:
+    ) -> ILocalBeaverLog[T]:
         return self._get_manager("log", name, model)
 
     def lock(

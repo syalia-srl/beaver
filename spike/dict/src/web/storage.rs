@@ -41,6 +41,7 @@ pub(super) async fn install_opfs() -> WebResult<()> {
 
 pub(super) async fn open(path: String, timeout: Duration) -> WebResult<Database> {
     let _guard = SQLITE.lock().await;
+    crate::sql::check_spool_recovery().map_err(error)?;
     if path == ":memory:" {
         return Database::open_with_timeout(path, timeout)
             .await
@@ -77,7 +78,7 @@ pub(super) async fn open(path: String, timeout: Duration) -> WebResult<Database>
         .chain(std::iter::once(&path))
         .filter(|name| !files.contains(&format!("{name}-journal")))
         .count();
-    pool.ensure_capacity(files.len() + missing_db + missing_journals)
+    pool.ensure_capacity(files.len() + missing_db + missing_journals + crate::sql::SPOOL_SLOTS)
         .await
         .map_err(storage_error)?;
     let db = Database::open_with_timeout(path.clone(), timeout)

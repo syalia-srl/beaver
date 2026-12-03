@@ -137,7 +137,26 @@ async fn a_child_process_emits_to_the_parent_listener() {
     let db = Database::open(path.to_string_lossy().into_owned())
         .await
         .unwrap();
+    let sqlite = rusqlite::Connection::open(&path).unwrap();
+    let insert = |stamp, payload| {
+        sqlite
+            .execute(
+                "INSERT INTO __beaver_pubsub_log__ VALUES (?, '__events_shared__', ?)",
+                rusqlite::params![stamp, envelope(payload)],
+            )
+            .unwrap();
+    };
+    insert(4_000_000_000.0, json!("before registration"));
     let stream = db.events("shared").unwrap().subscribe().await.unwrap();
+    insert(4_000_000_001.0, json!("after registration"));
+    assert_eq!(
+        tokio::time::timeout(LIMIT, stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .payload,
+        json!("after registration"),
+    );
 
     let child = Worker::start(directory.path(), "publish");
     std::fs::write(directory.path().join("start"), "go").unwrap();

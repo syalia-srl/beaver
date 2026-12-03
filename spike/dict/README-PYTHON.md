@@ -127,17 +127,12 @@ raises `ValueError`.
 `__beaver_pubsub_log__` table. `publish` appends one message, `history(limit)`
 returns the newest N oldest-first (`0` is empty, a negative limit is all),
 `count` and `clear` act on one channel, and `listen()` is an async iterator.
-A subscription receives messages published after it starts, in timestamp
-order, once per subscriber; older history is not replayed while the wall clock
-is well behaved. The boundary is a wall-clock timestamp, so a clock step can
-break that sentence in either direction. A row committed after registration
-but stamped behind the subscription's registration instant is filtered out and
-missed. A row committed before registration but stamped ahead of that instant
-is replayed. External writers on the same file are judged by their timestamps
-too. Within one clock domain the post-registration boundary is deterministic;
-the writer lock removes the concurrent-commit race, not clock skew. History,
-count and clear always see the committed rows. Breaking the loop,
-closing the generator or cancelling the task unregisters it. The queue is
+A subscription takes a committed SQLite snapshot when it registers. It gets
+one copy of each retained publication after that boundary in insertion order,
+including publications in the same transaction. Earlier rows never replay,
+even when clocks differ or jump. The stored wall clock still orders
+`history`; timestamps can go back or forward in a live stream. Breaking the
+loop, closing the generator or cancelling the task unregisters it. The queue is
 unbounded, so a slow consumer grows memory and never blocks a publisher.
 Delivery is local: another handle or process on the same file must read the
 committed rows itself. A channel created from a transaction joins it for
@@ -145,6 +140,37 @@ publish, history, count and clear, and a rollback discards those rows; calling
 `listen()` inside an open transaction raises `RuntimeError` instead of
 deadlocking on the held connection. A duplicate wall-clock timestamp is nudged
 by one ULP rather than raising the 2.5 integrity error.
+
+The released table and `user_version` stay unchanged. Writable 3.0 open
+adds a sequence table and insert/delete triggers. They track ordinary 2.5 and
+SQLite inserts with numeric timestamps and compatible payloads, and they remove
+sequence entries on delete. Clear or delete removes undelivered rows from
+storage, while a copy already buffered by a subscription is still delivered.
+Reusing a timestamp after delete gives the new publication a new identity.
+The sequence and the row commit or roll back together. The same rules apply to
+explicit and automatic mutation events. 2.5 listeners still poll by timestamp,
+so the ordering fix applies only to 3.0 listeners.
+
+Rows in the file before installation remain available as history. A read-only
+handle to an older 3.0 file needs a writable open on that file before it can
+subscribe. External in-place updates, trigger bypass, and writes to the
+sequence table or SQLite's sequence state are outside the delivery contract.
+
+In the [native comparison](https://github.com/syalia-srl/beaver/actions/runs/47022695660/job/143970153885),
+single-row channel and event writes fell about 45% in throughput. This cost
+was accepted to prevent missed publications and replay across clock changes.
+The independent SQLite probe wrote 13,161 versus 25,774 WAL bytes per row for
+4,000 single-row commits with 80-byte payloads and auto-checkpoint off. See
+[issue #83](../../issues/83-durable-channel-publication-order.md) for latency,
+storage and clear measurements and the installed-wheel check to run once the
+synchronous adapter from #102 is integrated.
+
+Whole-file snapshots must retain the order table, unique index, triggers, and
+its entry in `sqlite_sequence`. See [PR #104](https://github.com/syalia-srl/beaver/pull/104)
+for backup and restore integration.
+
+Use ordinary INSERT and DELETE on the released table. A subscription is live
+and in-memory, with no replay or acknowledgement after closing it.
 
 Native on-disk databases use WAL with FULL synchronous commits. Separate
 processes can read committed snapshots during a write. Writers wait their
@@ -267,3 +293,67 @@ Path restore preserves the original 2.5 sketch format in its original table.
 A 3.0 read-only handle over an upgraded private 2.5 view retains the old
 payloads in `__beaver_sketches_v2__`; 3.0 can query those archived sketches in
 read-only mode using the legacy format.
+
+### Raw application SQL
+
+`AsyncBeaverDB.connection` and every manager's `connection` are a bounded view
+of the engine's one SQLite connection, for application tables stored beside
+beaver's managers. It mirrors the aiosqlite lifecycle applications use:
+
+```python
+async with AsyncBeaverDB(path) as db:
+    conn = db.connection
+    await conn.executescript("CREATE TABLE app(id INTEGER PRIMARY KEY, data BLOB)")
+    await conn.execute("INSERT INTO app(data) VALUES (?)", (b"\x00\x01",))
+    async with await conn.execute("SELECT id, data FROM app") as cursor:
+        row = await cursor.fetchone()
+        assert row["data"] == b"\x00\x01"
+```
+
+`execute`, `executemany` and `executescript` return an `AsyncBeaverCursor` with
+`fetchone`, `fetchmany`, `fetchall`, async iteration, `rowcount`, `lastrowid`,
+`description`, `arraysize` and an async context manager. `row_factory` defaults
+to `sqlite3.Row` (the wheel's `Row` equivalent), accepts `None` for tuples, or a
+callable that receives `(cursor, tuple)`. Parameters may be positional
+sequences or mappings; `None`, `bool`, `int`, `float`, `str`, `bytes`,
+`bytearray` and `memoryview` are accepted, and rows preserve null and blob
+values. As in 2.5, the connection is in SQLite autocommit mode outside
+`db.transaction()`. Use `async with db.connection.execute(sql, parameters) as cursor:`
+or await the same call and close the cursor explicitly. Fetch and iteration step
+incrementally and release the engine lease between batches. `fetchall()` still
+returns a list of all remaining rows. Cancelling an operation interrupts SQLite
+at the next progress-handler check.
+Manager operations can run while a `RETURNING` cursor is open. If a manager
+needs a savepoint, Beaver finishes the write statement and keeps its unread
+rows in a temporary file until the cursor consumes them or closes. The spill
+limit is 256 MiB per process of encoded rows across 16 simultaneously live files.
+Only cursors that actually spill count. Exhaustion raises `SqlSpoolLimitError`. A failed
+drain prevents the manager operation from starting. The original cursor reports
+the drain error on fetch and close. A prior autocommit write can still commit
+when its SQLite statement finishes. A managed transaction controls whether its
+writes commit or roll back.
+
+SQLite computes and buffers the entire `RETURNING` result during its first
+step. The file limit bounds Beaver's spill storage. Fetch batches bound the
+number of rows converted at once, and `fetchall()` collects all remaining rows.
+Spilling preserves SQLite's row delivery order. SQLite does not guarantee any
+particular SQL order for `RETURNING`. Native spills contain plaintext, use
+private temporary files (owner-only permissions on Unix), and close when
+consumed, cancelled, or explicitly retired.
+
+`commit()` and `rollback()` are no-ops outside a transaction and refuse
+a managed one.
+
+Inside `async with db.transaction()` the same task's raw statements join that
+session. A nested scope shares the root transaction, an exception or
+cancellation rolls it back, and `executescript` never issues an implicit
+`COMMIT`; a script inside the transaction rolls back with it. Outside a
+transaction every statement autocommits. Another task waits for the active
+lease, so there is no second writer.
+
+The raw view is local only: no server route or remote client exposes it. It
+denies `BEGIN`/`COMMIT`/`ROLLBACK`, savepoints, `ATTACH`/`DETACH`, pragmas with
+a value and writes or DDL that name a `__beaver_*` table. Read-only and sealed
+opens keep SQLite's enforcement and raise `BeaverReadOnlyError` for raw writes.
+`connection.close()` retires that view, not the database; after `db.close()`
+old views and cursors raise `SessionClosedError`.

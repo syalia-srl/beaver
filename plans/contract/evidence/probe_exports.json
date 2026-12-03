@@ -5,7 +5,7 @@
   "main_client_has_secret": true,
   "main_exports_13": true,
   "star_matches_all": true,
-  "wheel_exports_three": false
+  "wheel_exports_three": true
  },
  "installed": {
   "all": [
@@ -45,10 +45,12 @@
   "client_dict_has_secret": true,
   "version": "2.5.0"
  },
- "ok": false,
+ "ok": true,
  "wheel": {
   "all": [
    "AsyncBeaverDB",
+   "AsyncBeaverConnection",
+   "AsyncBeaverCursor",
    "AsyncBeaverDict",
    "AsyncBeaverList",
    "AsyncBeaverLog",
@@ -60,6 +62,8 @@
    "AsyncBeaverGraph",
    "AsyncBeaverLock",
    "AsyncBeaverSketch",
+   "AsyncBeaverVectors",
+   "AsyncSketchBatch",
    "Edge",
    "Event",
    "EventHandler",
@@ -81,22 +85,21 @@
    "Filter",
    "LogEntry",
    "PublishedNotDurable",
+   "SqlSpoolLimitError",
    "Query",
+   "PubSubEngine",
    "QueryPlan",
+   "Secret",
+   "VectorHit",
    "QueueItem",
+   "Row",
    "SessionClosedError",
    "SnapshotConflictError",
    "TransactionTimeoutError",
    "q"
   ],
-  "missing_from_all": [
-   "AsyncBeaverVectors",
-   "AsyncSketchBatch",
-   "VectorHit"
-  ],
-  "not_imported": [
-   "AsyncSketchBatch"
-  ],
+  "missing_from_all": [],
+  "not_imported": [],
   "star_missing_from_all": [],
   "version": "0.1.0"
  }

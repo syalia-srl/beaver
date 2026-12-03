@@ -434,6 +434,58 @@ async fn a_sealed_file_reads_every_modality_in_both_read_only_modes() {
 }
 
 #[tokio::test]
+async fn read_only_pre_order_files_keep_history_and_explain_subscription_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pre-order.db");
+    let text = path.to_string_lossy().into_owned();
+    {
+        let writer = Database::open(text.clone()).await.unwrap();
+        writer
+            .channel("c")
+            .unwrap()
+            .publish(&json!("old"))
+            .await
+            .unwrap();
+    }
+    {
+        let sqlite = Connection::open(&path).unwrap();
+        sqlite
+            .execute_batch(
+                "DROP TRIGGER beaver_pubsub_order_insert;
+                 DROP TRIGGER beaver_pubsub_order_delete;
+                 DROP TABLE __beaver_pubsub_order__;
+                 PRAGMA wal_checkpoint(TRUNCATE);",
+            )
+            .unwrap();
+    }
+    for reader in [
+        Database::open_read_only(text.clone()).await.unwrap(),
+        Database::open_sealed_read_only(text.clone()).await.unwrap(),
+    ] {
+        let channel = reader.channel("c").unwrap();
+        assert_eq!(channel.count().await.unwrap(), 1);
+        assert!(matches!(
+            channel.listen().await,
+            Err(Error::UnsupportedSchema(detail)) if detail.contains("open the file writable")
+        ));
+    }
+    let writer = Database::open(text.clone()).await.unwrap();
+    let reader = Database::open_read_only(text).await.unwrap();
+    let listener = reader.channel("c").unwrap().listen().await.unwrap();
+    writer
+        .channel("c")
+        .unwrap()
+        .publish(&json!("new"))
+        .await
+        .unwrap();
+    let message = tokio::time::timeout(std::time::Duration::from_secs(2), listener.next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(message.payload, r#""new""#);
+}
+
+#[tokio::test]
 async fn an_expired_ttl_is_absent_without_a_cleanup_write() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("ttl.db");

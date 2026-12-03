@@ -79,6 +79,58 @@ modifying the source, including archived sketches. See the
 [validation](READ-ONLY-VALIDATION.html). The browser has no read-only open in
 this slice.
 
+## Raw application SQL
+
+Raw SQL is a view over the one engine connection, not a second handle. It is
+for the application's own tables in the same `.db` as beaver's managers.
+
+```rust
+let db = beaver_dict::Database::open(path).await?;
+db.sql_execute(
+    "CREATE TABLE app(id INTEGER PRIMARY KEY, label TEXT, data BLOB)",
+    beaver_dict::SqlArguments::default(),
+).await?;
+db.sql_execute(
+    "INSERT INTO app(label, data) VALUES (?1, ?2)",
+    beaver_dict::SqlArguments::positional(vec![
+        beaver_dict::SqlParam::Text("one".into()),
+        beaver_dict::SqlParam::Blob(vec![0, 1, 2]),
+    ]),
+).await?;
+let rows = db
+    .sql_execute("SELECT label, data FROM app", beaver_dict::SqlArguments::default())
+    .await?;
+```
+
+Python exposes the same surface through `db.connection` and every manager's
+`connection`:
+
+```python
+async with AsyncBeaverDB(path) as db:
+    conn = db.connection
+    await conn.executescript("CREATE TABLE app(id INTEGER PRIMARY KEY, data BLOB)")
+    await conn.execute("INSERT INTO app(data) VALUES (?)", (b"\x00\x01",))
+    cursor = await conn.execute("SELECT id, data FROM app")
+    row = await cursor.fetchone()
+    assert row["data"] == b"\x00\x01"
+```
+
+`sql_execute`, `sql_executemany` and `sql_executescript` on `Database` and
+`Session` take the same connection lease as every manager. Inside
+`db.transaction()` they join that session; an exception or cancellation rolls
+it back and a script does not issue an implicit `COMMIT`. Outside a
+transaction, each statement keeps SQLite's autocommit behaviour. Parameters and
+rows cover `None`, integers, reals, text and blobs; Python accepts positional
+sequences or named mappings.
+
+The bounded surface denies transaction control, savepoints, `ATTACH`/`DETACH`,
+pragmas with a value and writes or DDL that name a `__beaver_*` table. It is
+local only: no `@expose` route, server endpoint or remote client method carries
+it. A read-only or sealed open keeps SQLite's read-only enforcement and raises
+`Error::ReadOnly` / `BeaverReadOnlyError`. Closing the Python connection view
+retires the view, not the database; after `db.close()` outstanding views and
+cursors raise `SessionClosedError`.
+
 ## JavaScript
 
 ```javascript
@@ -352,8 +404,10 @@ purpose**: it carries the automatic mutation payloads (`{"key": key}`,
 Validating them against `_model` killed a typed manager's listener on 2.5; a
 typed payload belongs on `db.events(name, model=User)` instead.
 Delivery is committed-only and local-only; an event published before `attach`
-is history, not delivery. The wall-clock registration boundary carries the
-channel's clock-rollback limits (#83).
+is available in history. Live events use the channel's committed publication
+sequence, including explicit emits and automatic mutation events. Envelope
+and history timestamps stay wall-clock metadata. See the channel section in
+[the Python guide](README-PYTHON.md) for SQLite interchange and delete rules.
 
 Automatic mutation events (`@emits` in 2.5) now live in the shared manager
 paths. A `manager.set(...)` appends its `set` envelope in the same transaction

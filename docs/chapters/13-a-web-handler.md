@@ -205,7 +205,10 @@ entry then writes those fields' values to a side table. Old entries are not
 indexed until `reindex()` backfills them, and until then the index is
 declared but not complete, and queries keep scanning, so the answer is never
 a partial one. `indexes()` reports each field as a `FieldIndex`, and
-`explain()` returns the `QueryPlan`.
+`explain()` returns the `QueryPlan`. Use `await db.indexes()` to report every
+persisted declaration, keyed by `(kind, name)`. In the 3.0 wheel the report
+uses the current transaction when called inside one, including declarations
+that will disappear on rollback.
 
 ```{python continue}
 async def main():

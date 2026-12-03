@@ -16,6 +16,9 @@ from typing import (
 )
 from pydantic import BaseModel, Field
 
+from .indexing import FieldIndex, QueryPlan
+from .queries import Filter
+
 # --- Data Models ---
 
 
@@ -230,6 +233,7 @@ class IBeaverChannel[T: BaseModel](Protocol):
 
 @runtime_checkable
 class IAsyncBeaverDict[T: BaseModel](Protocol):
+    def is_system(self) -> bool: ...
     async def set(
         self, key: str, value: T, ttl_seconds: float | None = None
     ) -> None: ...
@@ -256,6 +260,7 @@ class IAsyncBeaverDict[T: BaseModel](Protocol):
 
 @runtime_checkable
 class IBeaverDict[T: BaseModel](Protocol):
+    def is_system(self) -> bool: ...
     def get(self, key: str) -> T: ...
     def set(self, key: str, value: T, ttl_seconds: float | None = None) -> None: ...
     def delete(self, key: str) -> None: ...
@@ -546,6 +551,18 @@ class IBeaverLog[T: BaseModel](Protocol):
         format: str = "json",
         strategy: str = "overwrite",
     ) -> None: ...
+
+
+class IAsyncLocalBeaverLog[T: BaseModel](IAsyncBeaverLog[T], Protocol):
+    async def indexes(self) -> list[FieldIndex]: ...
+    async def explain(self, where: list[Filter]) -> QueryPlan: ...
+    async def reindex(self, fields: list[str] | None = None) -> int: ...
+
+
+class ILocalBeaverLog[T: BaseModel](IBeaverLog[T], Protocol):
+    def indexes(self) -> list[FieldIndex]: ...
+    def explain(self, where: list[Filter]) -> QueryPlan: ...
+    def reindex(self, fields: list[str] | None = None) -> int: ...
 
 
 # --- 10. Queues ---

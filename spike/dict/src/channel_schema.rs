@@ -23,8 +23,11 @@ const CHANNEL_INDEX: &str = "idx_pubsub_channel_timestamp";
 /// whether the channel storage exists; a read-only caller meeting a file
 /// without it gets `false` instead of a write.
 pub(crate) fn initialize(c: &Connection, write: bool) -> Result<bool> {
-    match schema_kind(c, TABLE)?.as_deref() {
-        Some("table") => validate_table(c)?,
+    let recreated = match schema_kind(c, TABLE)?.as_deref() {
+        Some("table") => {
+            validate_table(c)?;
+            false
+        }
         None if !write => return Ok(false),
         None => {
             c.execute_batch(&format!(
@@ -35,17 +38,10 @@ pub(crate) fn initialize(c: &Connection, write: bool) -> Result<bool> {
                 )"
             ))?;
             validate_table(c)?;
+            true
         }
         _ => return Err(incompatible("expected a table")),
-    }
-
-    let triggers_sql = format!(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema
-             WHERE type='trigger' AND tbl_name='{TABLE}' COLLATE NOCASE)"
-    );
-    if flag(c, &triggers_sql)? {
-        return Err(incompatible("unexpected triggers"));
-    }
+    };
 
     match schema_kind(c, CHANNEL_INDEX)?.as_deref() {
         Some("index") => validate_index(c)?,
@@ -58,7 +54,86 @@ pub(crate) fn initialize(c: &Connection, write: bool) -> Result<bool> {
         }
         _ => return Err(incompatible("expected an index")),
     }
-    Ok(true)
+    initialize_order(c, write, recreated)
+}
+
+// Keep the released columns and timestamp key. A side index gives each
+// successful insert a new identity, including inserts from the 2.5 wheel.
+// AUTOINCREMENT prevents reuse after deleting the newest row or clearing all
+// channels. Both triggers run inside the original writer's transaction.
+const ORDER_TABLE: &str = "CREATE TABLE __beaver_pubsub_order__ (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp REAL NOT NULL UNIQUE
+)";
+const INSERT_TRIGGER: &str = "CREATE TRIGGER beaver_pubsub_order_insert
+AFTER INSERT ON __beaver_pubsub_log__
+WHEN typeof(NEW.timestamp) IN ('real', 'integer')
+BEGIN
+    INSERT INTO __beaver_pubsub_order__ (timestamp) VALUES (NEW.timestamp);
+END";
+const DELETE_TRIGGER: &str = "CREATE TRIGGER beaver_pubsub_order_delete
+AFTER DELETE ON __beaver_pubsub_log__
+BEGIN
+    DELETE FROM __beaver_pubsub_order__ WHERE timestamp = OLD.timestamp;
+END";
+
+fn initialize_order(c: &Connection, write: bool, recreated: bool) -> Result<bool> {
+    let order: Option<String> = c
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='__beaver_pubsub_order__' COLLATE NOCASE",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let mut statement = c.prepare(
+        "SELECT sql FROM sqlite_schema WHERE type='trigger'
+         AND tbl_name='__beaver_pubsub_log__' COLLATE NOCASE ORDER BY name",
+    )?;
+    let triggers = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    match (order.as_deref(), triggers.as_slice()) {
+        (Some(ORDER_TABLE), [delete, insert])
+            if delete == DELETE_TRIGGER && insert == INSERT_TRIGGER =>
+        {
+            Ok(true)
+        }
+        (None, []) if write => {
+            c.execute_batch(&format!(
+                "{ORDER_TABLE}; {INSERT_TRIGGER}; {DELETE_TRIGGER};"
+            ))?;
+            Ok(true)
+        }
+        (Some(ORDER_TABLE), []) if recreated => {
+            // Dropping the released table also dropped its triggers, so
+            // discard orphan mappings while preserving SQLite's sequence.
+            c.execute_batch(&format!(
+                "DELETE FROM __beaver_pubsub_order__; {INSERT_TRIGGER}; {DELETE_TRIGGER};"
+            ))?;
+            Ok(true)
+        }
+        // A legacy read-only file can still expose history. A subscription
+        // requires a writer to install the sequence on the live file first.
+        (None, []) => Ok(c.is_readonly("main")?),
+        _ => Err(incompatible(
+            "unexpected publication order table or triggers",
+        )),
+    }
+}
+
+/// Read the live delivery boundary. Older read-only files still support
+/// history, but a writer must install the ordering triggers before a live
+/// subscription can track new rows on the file.
+pub(crate) fn boundary(c: &Connection) -> Result<i64> {
+    if c.is_readonly("main")? && schema_kind(c, "__beaver_pubsub_order__")?.is_none() {
+        return Err(Error::UnsupportedSchema(
+            "live subscriptions require publication ordering; open the file writable first".into(),
+        ));
+    }
+    Ok(
+        c.prepare_cached("SELECT coalesce(max(seq), 0) FROM __beaver_pubsub_order__")?
+            .query_row([], |row| row.get(0))?,
+    )
 }
 
 fn schema_kind(c: &Connection, name: &str) -> Result<Option<String>> {

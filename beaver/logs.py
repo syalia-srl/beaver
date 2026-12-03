@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from . import indexing
 from .api import expose, local_only
 from .manager import AsyncBeaverBase, atomic, emits
-from .interfaces import LogEntry, IAsyncBeaverLog
+from .interfaces import LogEntry, IAsyncLocalBeaverLog
 
 
 class AsyncLogBatch[T: BaseModel]:
@@ -79,7 +79,7 @@ class AsyncLogBatch[T: BaseModel]:
         self._pending_items.clear()
 
 
-class AsyncBeaverLog[T: BaseModel](AsyncBeaverBase[T], IAsyncBeaverLog[T]):
+class AsyncBeaverLog[T: BaseModel](AsyncBeaverBase[T], IAsyncLocalBeaverLog[T]):
     """
     A wrapper providing a Pythonic interface to a time-indexed log.
     Refactored for Async-First architecture (v2.0).

@@ -65,15 +65,15 @@ EXPECTED_EXPORTS = 13
 EXPECTED_ASYNC_DB = 22
 EXPECTED_SYNC_DB = 13
 EXPECTED_CLIENT = 60
-EXPECTED_PROTOCOLS = 34
-EXPECTED_PROTOCOL_MEMBERS = 232
-EXPECTED_NESTED = 70
+EXPECTED_PROTOCOLS = 36
+EXPECTED_PROTOCOL_MEMBERS = 240
+EXPECTED_NESTED = 72
 EXPECTED_HELPERS = 34
 EXPECTED_CONSTANTS = 2
 EXPECTED_WIRE = 33
 EXPECTED_WIRE_PATHS = 29
 EXPECTED_CLI = 35
-EXPECTED_ROWS = 452
+EXPECTED_ROWS = 456
 # The 3.0 wheel is counted from the executed probe, not from prose. The wheel
 # total must reconcile with the 2.5 manifest: total = 103 - absent + new.
 EXPECTED_PY30_TOTAL = 118
@@ -96,14 +96,14 @@ EXPECTED_PY30_PER_MANAGER = {
 # The status split is asserted, so a status change cannot silently pass.
 EXPECTED_EXECUTED = 162
 EXPECTED_ENUMERATED = 33
-EXPECTED_PLANNED = 257
+EXPECTED_PLANNED = 261
 
 # The page's current status claims are read from the committed evidence, then
 # asserted here, so a stale number in prose cannot pass as a measured result.
 EVIDENCE = CONTRACT / "evidence"
-EXPECTED_CARGO_LIB = {"suites": 1, "passed": 494, "failed": 0, "ignored": 1}
-EXPECTED_CARGO_TESTS = {"suites": 22, "passed": 682, "failed": 0, "ignored": 26}
-EXPECTED_SHARED = {"lines": 10170, "branches": 1540, "modules": 33}
+EXPECTED_CARGO_LIB = {"suites": 1, "passed": 514, "failed": 0, "ignored": 1}
+EXPECTED_CARGO_TESTS = {"suites": 22, "passed": 704, "failed": 0, "ignored": 26}
+EXPECTED_SHARED = {"lines": 10294, "branches": 1558, "modules": 33}
 
 # Decisions C14 and C2 partition the 52 undecorated 2.5 operations. The page
 # prints these totals in prose, so they are derived and checked here too.
@@ -115,16 +115,16 @@ EXPECTED_C2 = 21
 # Browser counts are named public methods at class-body depth. Calls such as
 # ``checkAbort(signal);`` are not methods; ``getSlice`` and ``writeBatch`` are.
 EXPECTED_JS_PER_MANAGER = {
-    "dict": 15,
-    "list": 17,
-    "queue": 8,
-    "log": 11,
-    "blob": 13,
-    "docs": 11,
-    "vectors": 11,
-    "sketch": 11,
+    "dict": 16,
+    "list": 18,
+    "queue": 9,
+    "log": 12,
+    "blob": 14,
+    "docs": 12,
+    "vectors": 12,
+    "sketch": 12,
 }
-EXPECTED_JS_TOTAL = 97
+EXPECTED_JS_TOTAL = 105
 EXPECTED_JS_SYMBOL_ITERATORS = 3
 
 # The visible reachability table is a census of the same inventory. Rust values
@@ -149,12 +149,12 @@ EXPECTED_RUST_MAPPING = {
 # impl block; cfg-gated functions are counted in their own column.
 EXPECTED_RUST = {
     "manager": 176,
-    "factory": 31,
+    "factory": 33,
     "helper": 44,
     "free": 2,
     "nested": 0,
-    "total": 253,
-    "cfg": 2,
+    "total": 255,
+    "cfg": 4,
 }
 
 EXECUTED_DB = {

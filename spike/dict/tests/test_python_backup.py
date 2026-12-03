@@ -99,6 +99,63 @@ async def test_mixed_writers(tmp_path):
         assert await db.checkpoint("truncate") == CheckpointResult(False, 0, 0)
 
 
+async def test_hot_wal_preserves_channel_ordering(tmp_path):
+    source, backup, restored = (
+        tmp_path / f"{name}.db" for name in ("live", "backup", "restore")
+    )
+    schema_query = """
+        SELECT type, name, sql FROM sqlite_schema WHERE name IN (
+            '__beaver_pubsub_order__', 'beaver_pubsub_order_insert',
+            'beaver_pubsub_order_delete', 'idx_pubsub_channel_timestamp'
+        ) ORDER BY name
+    """
+    order_query = "SELECT seq, timestamp FROM __beaver_pubsub_order__ ORDER BY seq"
+    sequence_query = "SELECT seq FROM sqlite_sequence WHERE name='__beaver_pubsub_order__'"
+    insert = "INSERT INTO __beaver_pubsub_log__ VALUES (?, 'ordered', ?)"
+    delete = "DELETE FROM __beaver_pubsub_log__ WHERE timestamp = ?"
+
+    async with AsyncBeaverDB(source) as db:
+        await db.checkpoint("truncate")
+        with closing(sqlite3.connect(source, isolation_level=None)) as writer:
+            writer.execute("PRAGMA wal_autocheckpoint=0")
+            writer.executemany(insert, [(1, '"keep"'), (2, '"delete"'), (3, '"delete"')])
+            writer.executemany(delete, [(2,), (3,)])
+            assert source.with_suffix(".db-wal").stat().st_size > 32
+            schema = writer.execute(schema_query).fetchall()
+            assert sorted(row[0] for row in schema) == ["index", "table", "trigger", "trigger"]
+            assert writer.execute(order_query).fetchall() == [(1, 1.0)]
+            assert writer.execute(sequence_query).fetchone() == (3,)
+            await db.backup(backup)
+            await restore_database(backup, restored, sealed=True)
+
+    for path in (backup, restored):
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as copy:
+            assert copy.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+            assert copy.execute(schema_query).fetchall() == schema
+            assert copy.execute(order_query).fetchall() == [(1, 1.0)]
+            assert copy.execute(sequence_query).fetchone() == (3,)
+
+    async with AsyncBeaverDB(restored) as db:
+        channel = db.channel("ordered")
+        async with asyncio.timeout(5):
+            subscription = channel.listen()
+            message = asyncio.create_task(anext(subscription))
+            try:
+                while channel._listener_count < 1:
+                    await asyncio.sleep(0)
+                with closing(sqlite3.connect(restored, isolation_level=None)) as writer:
+                    writer.execute(insert, (4, '"live"'))
+                    assert writer.execute(order_query).fetchall() == [(1, 1.0), (4, 4.0)]
+                    assert writer.execute(sequence_query).fetchone() == (4,)
+                    assert (await message).payload == "live"
+                    writer.execute(delete, (4,))
+                    assert writer.execute(order_query).fetchall() == [(1, 1.0)]
+            finally:
+                message.cancel()
+                await asyncio.gather(message, return_exceptions=True)
+                await subscription.aclose()
+
+
 async def test_checkpoint_faults_and_cancellation(tmp_path):
     source = tmp_path / "source.db"
     target = tmp_path / "target.db"
