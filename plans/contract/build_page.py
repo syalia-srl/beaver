@@ -227,8 +227,7 @@ DIFF = {
     "log.load": "diff: atomic import with timestamps preserved; 2.5 is row by row",
     "blob.load": "diff: atomic import; every record must carry a payload",
     "docs.load": "diff: atomic import; every record needs id and body",
-    "vectors.get": "diff: 3.0 Python returns list[float]; 2.5 returns VectorItem",
-    "vectors.near": "diff: 3.0 returns (list[VectorHit], dict); 2.5 returns list[VectorItem]; browser returns hits",
+    "vectors.near": "diff: 3.0 preserves native distance and search statistics alongside the 2.5 fields",
     "docs.query": "part: browser has search() but no fluent query()",
     "sketch.contains": "same name; 3.0 adds cached= keyword",
     "graph.get": "diff: 3.0 returns metadata=None for a NULL row; 2.5 raised TypeError without a model and ValidationError with one",
@@ -238,7 +237,7 @@ DIFF = {
 PROBE_NOTE = {
     "dict.get": "KeyError (missing)",
     "vectors.get": "KeyError (missing)",
-    "vectors.near": "2.5 returns [] for an unknown collection, ValueError on a wrong dimension; 3.0 raises KeyError for an unknown collection",
+    "vectors.near": "Empty hits for an unknown collection; ValueError on a wrong dimension in a populated collection",
     "sketch.count": "0 on missing/empty",
     "sketch.clear": "None on missing/empty",
     "graph.get": "KeyError (missing); 3.0 returns metadata=None for a NULL row (2.5: TypeError without a model, ValidationError with one)",

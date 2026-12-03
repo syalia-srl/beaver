@@ -25,7 +25,7 @@ from .channels import AsyncBeaverChannel, ChannelMessage, PubSubEngine
 from .events import AsyncBeaverEvents, Event, EventHandler, _EventsMixin
 from .sketches import AsyncBeaverSketch, AsyncSketchBatch
 from .security import Secret
-from .vectors import AsyncBeaverVectors, VectorHit
+from .vectors import AsyncBeaverVectors, VectorHit, VectorItem
 from .docs import (
     AsyncBeaverDocuments,
     AsyncDocumentsBatch,
@@ -100,6 +100,7 @@ __all__ = [
     "QueryPlan",
     "Secret",
     "VectorHit",
+    "VectorItem",
     "QueueItem",
     "Row",
     "SessionClosedError",
@@ -371,6 +372,7 @@ class AsyncBeaverDB:
     def vectors(
         self,
         name: str,
+        model: type[BaseModel] | None = None,
         *,
         dim: int | None = None,
         metric: str | None = None,
@@ -379,6 +381,7 @@ class AsyncBeaverDB:
         return self.singleton(
             AsyncBeaverVectors,
             name,
+            model=model,
             dim=dim,
             metric=metric,
             exact_bytes=exact_bytes,

@@ -1,7 +1,7 @@
 //! Slice tests for vector collections: the value table, the dimension and
 //! metric rules, and the exact tier over the float32 arena.
 
-use crate::vectors::MAX_DIMENSION;
+use crate::vectors::{CALIBRATION_PREFIX, MAX_DIMENSION};
 use crate::{Database, Error, Metric, Near, VectorOptions};
 use rusqlite::Connection;
 
@@ -95,10 +95,9 @@ async fn rejects_vectors_that_cannot_be_ranked() {
         cosine.set("empty", Vec::new()).await,
         Err(Error::Invalid(_))
     ));
-    assert!(matches!(
-        cosine.near(vec![1.0], Near::k(1)).await,
-        Err(Error::Missing(_))
-    ));
+    let empty = cosine.near(vec![1.0], Near::k(1)).await.unwrap();
+    assert!(empty.hits.is_empty());
+    assert!(empty.stats.exact);
     cosine.set("ok", vec![1.0, 1.0]).await.unwrap();
     assert!(matches!(
         cosine.near(vec![0.0, 0.0], Near::k(1)).await,
@@ -370,18 +369,74 @@ async fn a_legacy_2_5_file_opens_and_reports_its_lsh_tables() {
     c.execute_batch(
         "INSERT INTO __beaver_lsh_config__ VALUES ('other', zeroblob(36));
          INSERT INTO __beaver_lsh_index__ VALUES ('emb', 1, 'old');",
-    ).unwrap();
+    )
+    .unwrap();
     assert!(!v.stats().await.unwrap().legacy_lsh);
-    assert!(db.vectors("other").unwrap().stats().await.unwrap().legacy_lsh);
-    c.execute("INSERT INTO __beaver_lsh_config__ VALUES ('emb', zeroblob(36))", []).unwrap();
+    assert!(
+        db.vectors("other")
+            .unwrap()
+            .stats()
+            .await
+            .unwrap()
+            .legacy_lsh
+    );
+    let native_graph = db
+        .vectors_with(
+            "graph",
+            VectorOptions {
+                exact_bytes: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    native_graph.set("old", vec![1.0, 0.0, 0.0]).await.unwrap();
+    native_graph.create_index().await.unwrap();
+    let graph = native_graph
+        .near(vec![1.0, 0.0, 0.0], Near::k(1))
+        .await
+        .unwrap();
+    assert!(!graph.stats.exact);
+    let zero = native_graph
+        .near(vec![1.0, 0.0, 0.0], Near::k(0))
+        .await
+        .unwrap();
+    assert!(zero.hits.is_empty());
+    c.execute_batch(
+        "INSERT INTO __beaver_lsh_config__ VALUES ('graph', zeroblob(36));
+         INSERT INTO __beaver_vectors__
+         SELECT 'graph', 'released', vector, metadata FROM __beaver_vectors__
+         WHERE collection='emb' AND item_id='old';",
+    )
+    .unwrap();
+    let fallback = native_graph
+        .near(vec![1.0, 0.0, 0.0], Near::k(2))
+        .await
+        .unwrap();
+    assert!(fallback.stats.exact);
+    assert_eq!(
+        fallback
+            .hits
+            .iter()
+            .map(|hit| hit.id.as_str())
+            .collect::<Vec<_>>(),
+        ["old", "released"]
+    );
+    c.execute(
+        "INSERT INTO __beaver_lsh_config__ VALUES ('emb', zeroblob(36))",
+        [],
+    )
+    .unwrap();
     assert!(v.stats().await.unwrap().legacy_lsh);
     let found = v.near(vec![1.0, 0.0, 0.0], Near::k(1)).await.unwrap();
     assert_eq!(found.hits[0].id, "old");
+    assert!(found.stats.exact);
 
     let values = vec![1.0, 0.0, 0.0];
     for result in [
         v.set("new", values.clone()).await,
-        v.set_many(vec![("new".into(), values.clone())]).await.map(|_| ()),
+        v.set_many(vec![("new".into(), values.clone())])
+            .await
+            .map(|_| ()),
         v.delete("old").await,
         v.clear().await,
     ] {
@@ -394,13 +449,20 @@ async fn a_legacy_2_5_file_opens_and_reports_its_lsh_tables() {
     let mut c = c;
     for denied in ["sqlite_master", "__beaver_lsh_config__"] {
         c.authorizer(Some(move |context: AuthContext<'_>| match context.action {
-            AuthAction::Read { table_name, .. } if table_name == denied
-                || (denied == "sqlite_master" && table_name == "sqlite_schema") => Authorization::Deny,
+            AuthAction::Read { table_name, .. }
+                if table_name == denied
+                    || (denied == "sqlite_master" && table_name == "sqlite_schema") =>
+            {
+                Authorization::Deny
+            }
             _ => Authorization::Allow,
-        })).unwrap();
-        assert!(matches!(crate::vectors_schema::legacy_lsh(&c, "emb"), Err(Error::Sql(_))));
+        }))
+        .unwrap();
+        assert!(matches!(
+            crate::vectors_schema::legacy_lsh(&c, "emb"),
+            Err(Error::Sql(_))
+        ));
     }
-
 }
 
 #[tokio::test]
@@ -727,8 +789,8 @@ async fn an_unreachable_target_reports_saturation_instead_of_pretending() {
                 .execute(
                     "INSERT INTO __beaver_vector_calibration__
                      (collection,k,ef,recall,recall_sd,p95_us,samples,measured_at,count_at)
-                     VALUES ('emb', 5, ?1, 0.40, 0.0, 900, 16, '0', 300)",
-                    [ef],
+                     VALUES ('emb', 5, ?1, 0.40, 0.0, 900, 16, ?2, 300)",
+                    params![ef, format!("{CALIBRATION_PREFIX}0")],
                 )
                 .unwrap();
         }
@@ -851,13 +913,16 @@ async fn a_broad_filter_walks_and_a_selective_one_scans() {
     }
     v.create_index().await.unwrap();
     let query: Vec<f32> = (0..16_384).map(|index| 0.0001 * index as f32).collect();
-    let broad = v
-        .near(query, Near::filtered(5, vec![eq("tag", json!("even"))]))
-        .await
-        .unwrap();
+    let mut combined = Near::filtered(5, vec![eq("tag", json!("even"))]);
+    combined.candidate_ids = Some((4..100).map(|id| format!("v{id:05}")).collect());
+    let broad = v.near(query.clone(), combined.clone()).await.unwrap();
     assert_eq!(broad.hits.len(), 5);
     assert!(broad.stats.filter_walk);
     assert!(!broad.stats.exact);
+
+    combined.exact = true;
+    let exact = v.near(query, combined).await.unwrap();
+    assert_eq!(broad.hits, exact.hits);
 
     // 30 matching values are 2 MiB: the filtered scan answers instead.
     let query: Vec<f32> = (0..16_384).map(|index| 0.0001 * index as f32).collect();
@@ -925,11 +990,11 @@ async fn a_walk_that_keeps_too_few_falls_back_to_the_scan() {
 // --- the branches the coverage gate found -----------------------------------
 
 use super::{
-    code_scale, decode, infer_dim, load_config, load_graph, nodes, normalize, precision_for,
-    Arena, Cache, Candidate, Config, Precision, TopK,
+    Arena, Cache, Candidate, Config, Precision, TopK, code_scale, decode, infer_dim, load_config,
+    load_graph, nodes, normalize, precision_for,
 };
 use crate::vector_graph::encode_links;
-use rusqlite::{params, OpenFlags};
+use rusqlite::{OpenFlags, params};
 
 #[test]
 fn metric_names_parse_and_refuse_unknown_ones() {
@@ -1091,7 +1156,10 @@ async fn delete_empties_a_legacy_collection_one_row_at_a_time() {
 async fn an_empty_query_is_refused() {
     let db = database().await;
     assert!(matches!(
-        db.vectors("emb").unwrap().near(Vec::new(), Near::k(1)).await,
+        db.vectors("emb")
+            .unwrap()
+            .near(Vec::new(), Near::k(1))
+            .await,
         Err(Error::Invalid(_))
     ));
 }
@@ -1199,7 +1267,10 @@ async fn a_write_adopts_a_legacy_collection_with_a_configuration() {
     let config = v.config().await.unwrap();
     assert_eq!(config.dim, 2);
     assert_eq!(v.count().await.unwrap(), 2);
-    assert!(matches!(v.set("short", vec![1.0]).await, Err(Error::Invalid(_))));
+    assert!(matches!(
+        v.set("short", vec![1.0]).await,
+        Err(Error::Invalid(_))
+    ));
 }
 
 #[tokio::test]
@@ -1223,7 +1294,12 @@ async fn a_write_the_table_ignores_is_reported() {
 #[tokio::test]
 async fn calibrating_a_collection_that_is_not_there_names_it() {
     let db = database().await;
-    let error = db.vectors("emb").unwrap().calibrate(1, 4).await.unwrap_err();
+    let error = db
+        .vectors("emb")
+        .unwrap()
+        .calibrate(1, 4)
+        .await
+        .unwrap_err();
     assert!(format!("{error}").contains("vector collection"));
 }
 
@@ -1365,7 +1441,10 @@ async fn a_filtered_scan_refuses_a_short_row() {
             .unwrap();
     }
     let error = v
-        .near(vec![1.0f32, 0.0], Near::filtered(2, vec![eq("tag", json!("x"))]))
+        .near(
+            vec![1.0f32, 0.0],
+            Near::filtered(2, vec![eq("tag", json!("x"))]),
+        )
         .await
         .unwrap_err();
     assert!(format!("{error}").contains("has 1 dimensions, expected 2"));
@@ -1484,14 +1563,19 @@ async fn a_foreign_commit_invalidates_the_cached_graph() {
         v.set(&id, vector).await.unwrap();
     }
     v.create_index().await.unwrap();
-    v.near(vec![0.2f32, 0.1, -0.3, 0.4], Near::k(2)).await.unwrap();
+    v.near(vec![0.2f32, 0.1, -0.3, 0.4], Near::k(2))
+        .await
+        .unwrap();
     let raw = Connection::open(&path).unwrap();
     raw.execute_batch(
         "CREATE TABLE IF NOT EXISTS scratch(x);
          INSERT INTO scratch VALUES (1);",
     )
     .unwrap();
-    let found = v.near(vec![0.2f32, 0.1, -0.3, 0.4], Near::k(2)).await.unwrap();
+    let found = v
+        .near(vec![0.2f32, 0.1, -0.3, 0.4], Near::k(2))
+        .await
+        .unwrap();
     assert_eq!(found.hits.len(), 2);
 }
 
@@ -1503,8 +1587,22 @@ async fn a_second_search_reads_the_count_from_the_arena() {
     let v = db.vectors("emb").unwrap();
     v.set("a", vec![1.0, 0.0]).await.unwrap();
     v.set("b", vec![0.0, 1.0]).await.unwrap();
-    assert_eq!(v.near(vec![1.0f32, 0.0], Near::k(1)).await.unwrap().hits.len(), 1);
-    assert_eq!(v.near(vec![1.0f32, 0.0], Near::k(2)).await.unwrap().hits.len(), 2);
+    assert_eq!(
+        v.near(vec![1.0f32, 0.0], Near::k(1))
+            .await
+            .unwrap()
+            .hits
+            .len(),
+        1
+    );
+    assert_eq!(
+        v.near(vec![1.0f32, 0.0], Near::k(2))
+            .await
+            .unwrap()
+            .hits
+            .len(),
+        2
+    );
     assert!(v.stats().await.unwrap().arena_bytes > 0);
 }
 
@@ -1562,17 +1660,23 @@ async fn a_graph_row_that_does_not_match_the_configuration_is_refused() {
         level: 0,
         links: vec![Vec::new()],
     });
-    guard.execute("DELETE FROM __beaver_vector_nodes__", []).unwrap();
+    guard
+        .execute("DELETE FROM __beaver_vector_nodes__", [])
+        .unwrap();
     insert(1, "a", 0, &one_level, &vec![0u8; 8]);
     let error = load_graph(&guard, "emb", &config).err().expect("a bad row");
     assert!(format!("{error}").contains("out of order"));
 
-    guard.execute("DELETE FROM __beaver_vector_nodes__", []).unwrap();
+    guard
+        .execute("DELETE FROM __beaver_vector_nodes__", [])
+        .unwrap();
     insert(0, "a", 0, &one_level, &vec![0u8; 4]);
     let error = load_graph(&guard, "emb", &config).err().expect("a bad row");
     assert!(format!("{error}").contains("holds 4 bytes, expected 8"));
 
-    guard.execute("DELETE FROM __beaver_vector_nodes__", []).unwrap();
+    guard
+        .execute("DELETE FROM __beaver_vector_nodes__", [])
+        .unwrap();
     let two_levels = encode_links(&crate::vector_graph::Node {
         level: 1,
         links: vec![Vec::new(), Vec::new()],
@@ -1582,7 +1686,9 @@ async fn a_graph_row_that_does_not_match_the_configuration_is_refused() {
     assert!(format!("{error}").contains("level disagrees"));
 
     // An int8 configuration reads its codes one byte per dimension.
-    guard.execute("DELETE FROM __beaver_vector_nodes__", []).unwrap();
+    guard
+        .execute("DELETE FROM __beaver_vector_nodes__", [])
+        .unwrap();
     insert(0, "a", 0, &one_level, &vec![0u8; 2]);
     let coded = Config {
         precision: Precision::I8,
@@ -1599,7 +1705,11 @@ async fn a_read_only_open_reports_the_missing_vector_tables() {
     let path = file(&dir);
     {
         let db = Database::open(path.clone()).await.unwrap();
-        db.vectors("emb").unwrap().set("a", vec![1.0, 0.0]).await.unwrap();
+        db.vectors("emb")
+            .unwrap()
+            .set("a", vec![1.0, 0.0])
+            .await
+            .unwrap();
     }
     {
         let c = Connection::open(&path).unwrap();
@@ -1621,7 +1731,11 @@ async fn a_read_only_open_reports_a_missing_node_index() {
     let path = file(&dir);
     {
         let db = Database::open(path.clone()).await.unwrap();
-        db.vectors("emb").unwrap().set("a", vec![1.0, 0.0]).await.unwrap();
+        db.vectors("emb")
+            .unwrap()
+            .set("a", vec![1.0, 0.0])
+            .await
+            .unwrap();
     }
     {
         let c = Connection::open(&path).unwrap();

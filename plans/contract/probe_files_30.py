@@ -32,7 +32,7 @@ async def read_core(path: Path) -> dict:
             "blob": (await db.blob("files").get("a")).decode(),
             "docs": (await db.docs("notes").get("1")).body,
             "vectors": await vectors.count(),
-            "vector_get": await vectors.get("a"),
+            "vector_get": (await vectors.get("a")).vector,
             "sketch": await db.sketch("seen").count(),
         }
     finally:

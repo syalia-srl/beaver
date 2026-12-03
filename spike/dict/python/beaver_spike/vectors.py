@@ -14,27 +14,50 @@ from typing import TYPE_CHECKING, NamedTuple, Sequence
 
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
+from pydantic import BaseModel, SerializeAsAny
+
+from .queries import Filter, _encode_filters
 from .events import _EventsMixin
 from .lifecycle import _locked_mutation
 
 
+class VectorItem(BaseModel):
+    """Stored id, raw float32 coordinates, metadata, and a zero get score."""
+
+    id: str
+    vector: list[float]
+    metadata: dict | SerializeAsAny[BaseModel] | None = None
+    score: float = 0.0
+
+
 class VectorHit(NamedTuple):
-    """One neighbour: its id, the true distance, and its metadata."""
+    """A neighbour with the native distance and the compatibility score."""
 
     id: str
     distance: float
-    metadata: dict | None
+    metadata: BaseModel | dict | None
+    vector: list[float] | None = None
+    score: float = 0.0
 
 
 def _metadata(value):
     if value is None:
         return None
+    if isinstance(value, BaseModel):
+        return value.model_dump_json()
     return json.dumps(value)
 
 
 def _stats(pairs) -> dict:
     raw = dict(pairs)
-    for key in ("exact", "saturated", "calibrated", "stale", "legacy_lsh"):
+    for key in (
+        "exact",
+        "saturated",
+        "calibrated",
+        "stale",
+        "legacy_lsh",
+        "filter_walk",
+    ):
         if key in raw:
             raw[key] = bool(raw[key])
     if raw.get("recall") is not None and raw["recall"] < 0:
@@ -49,6 +72,7 @@ class AsyncBeaverVectors(_EventsMixin):
         self,
         name: str,
         db: "AsyncBeaverDB",
+        model: type[BaseModel] | None = None,
         *,
         dim: int | None = None,
         metric: str | None = None,
@@ -71,6 +95,7 @@ class AsyncBeaverVectors(_EventsMixin):
             raise ValueError(f"unknown vector metric {metric!r}")
         self._name = name
         self._db = db
+        self._model = model
         self._dim = dim
         self._metric = metric
         self._exact_bytes = exact_bytes
@@ -87,18 +112,34 @@ class AsyncBeaverVectors(_EventsMixin):
             self._name, self._dim, self._metric, self._exact_bytes
         )
 
+    def _decode_metadata(self, raw):
+        if raw is None:
+            return None
+        if self._model is not None:
+            return self._model.model_validate_json(raw)
+        return json.loads(raw)
+
     @_locked_mutation
     async def set(
-        self, item_id: str, vector: Sequence[float], metadata: dict | None = None
+        self,
+        item_id: str,
+        vector: Sequence[float],
+        metadata: BaseModel | dict | None = None,
     ) -> None:
         """Store a vector, replacing the item if it exists."""
         await self._handle().set(
             item_id, [float(value) for value in vector], _metadata(metadata)
         )
 
-    async def get(self, item_id: str) -> list[float]:
-        """The stored vector, exactly as it was written."""
-        return await self._handle().get(item_id)
+    async def get(self, item_id: str) -> VectorItem:
+        """Return the stored item with its original coordinates and metadata."""
+        item_id, vector, metadata, score = await self._handle().get(item_id)
+        return VectorItem(
+            id=item_id,
+            vector=vector,
+            metadata=self._decode_metadata(metadata),
+            score=score,
+        )
 
     @_locked_mutation
     async def delete(self, item_id: str) -> None:
@@ -115,6 +156,8 @@ class AsyncBeaverVectors(_EventsMixin):
         self,
         query: Sequence[float],
         k: int = 10,
+        candidate_ids: Sequence[str] | None = None,
+        filters: Sequence[Filter] | None = None,
         *,
         recall: float | None = None,
         exact: bool = False,
@@ -125,12 +168,19 @@ class AsyncBeaverVectors(_EventsMixin):
         needs ``calibrate`` first. ``exact=True`` forces a scan at any size.
         """
         hits, stats = await self._handle().near(
-            [float(value) for value in query], k, recall, exact
+            [float(value) for value in query],
+            k,
+            recall,
+            exact,
+            candidate_ids,
+            _encode_filters(filters or ()),
         )
         return (
             [
-                VectorHit(item_id, distance, json.loads(metadata) if metadata else None)
-                for item_id, distance, metadata in hits
+                VectorHit(
+                    item_id, distance, self._decode_metadata(metadata), vector, score
+                )
+                for item_id, distance, metadata, vector, score in hits
             ],
             _stats(stats),
         )

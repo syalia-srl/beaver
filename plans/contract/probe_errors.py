@@ -47,7 +47,8 @@ def main() -> int:
         "30_sketch_count_zero": b["sketch_count_missing"]["value"] == 0,
         "30_sketch_clear_none": b["sketch_clear_missing"]["value"] is None,
         "25_near_unknown_empty": a["vectors_near_unknown"]["value"] == [],
-        "30_near_unknown_keyerror": not b["vectors_near_unknown"]["ok"],
+        "30_near_unknown_empty": b["vectors_near_unknown"]["ok"]
+        and b["vectors_near_unknown"]["value"][0] == [],
         "both_wrong_dim_valueerror": (
             not a["vectors_near_wrong_dim"]["ok"]
             and not b["vectors_near_wrong_dim"]["ok"]

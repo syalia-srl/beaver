@@ -1563,9 +1563,9 @@ class BeaverVectors {
     }
 
     async get(id, {signal} = {}) {
-        const values = await onVectors(this, signal, (native, active) =>
+        const raw = await onVectors(this, signal, (native, active) =>
             abortable(active, cancel => native.get(string(id, "id"), cancel, active)));
-        return Array.from(values);
+        return JSON.parse(raw);
     }
 
     async delete(id, {signal} = {}) {
@@ -1583,15 +1583,21 @@ class BeaverVectors {
             abortable(active, cancel => native.clear(cancel, active)));
     }
 
-    async near(query, {k = 10, recall, exact = false, signal} = {}) {
+    async near(query, {k = 10, recall, exact = false, candidateIds, filters, signal} = {}) {
         const values = vectorValues(query, "query");
         const count = integer(k, 1, 1_000_000, "k");
         if (recall !== undefined && (typeof recall !== "number" || !(recall > 0 && recall <= 1))) {
             throw invalid("recall must be in (0, 1]");
         }
         if (typeof exact !== "boolean") throw invalid("exact must be a boolean");
+        let ids;
+        if (candidateIds != null) {
+            if (!Array.isArray(candidateIds)) throw invalid("candidateIds must be an array");
+            ids = Array.from(candidateIds, id => string(id, "candidate id"));
+        }
+        const predicates = documentFilters(filters);
         const raw = await onVectors(this, signal, (native, active) =>
-            abortable(active, cancel => native.near(values, count, recall, exact, cancel, active)));
+            abortable(active, cancel => native.near(values, count, recall, exact, ids, predicates, cancel, active)));
         return JSON.parse(raw);
     }
 

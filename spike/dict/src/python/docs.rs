@@ -151,7 +151,7 @@ struct FilterSpec {
     value: Value,
 }
 
-fn parse_filters(filters: &str) -> PyResult<Vec<Filter>> {
+pub(super) fn parse_filters(filters: &str) -> PyResult<Vec<Filter>> {
     let specs = serde_json::from_str::<Vec<FilterSpec>>(filters)
         .map_err(|error| super::error(crate::Error::Json(error)))?;
     specs

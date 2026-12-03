@@ -89,13 +89,16 @@ pub struct VectorItem {
     pub id: String,
     pub vector: Vec<f32>,
     pub metadata: Option<String>,
+    pub score: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hit {
     pub id: String,
     pub distance: f32,
+    pub vector: Vec<f32>,
     pub metadata: Option<String>,
+    pub score: f32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -121,6 +124,7 @@ pub struct Near {
     pub recall: Option<f32>,
     pub exact: bool,
     pub filters: Vec<crate::field_index::Filter>,
+    pub candidate_ids: Option<Vec<String>>,
 }
 
 impl Near {
@@ -130,6 +134,7 @@ impl Near {
             recall: None,
             exact: false,
             filters: Vec::new(),
+            candidate_ids: None,
         }
     }
 
@@ -139,6 +144,7 @@ impl Near {
             recall: Some(recall),
             exact: false,
             filters: Vec::new(),
+            candidate_ids: None,
         }
     }
 
@@ -148,6 +154,7 @@ impl Near {
             recall: None,
             exact: true,
             filters: Vec::new(),
+            candidate_ids: None,
         }
     }
 
@@ -157,6 +164,7 @@ impl Near {
             recall: None,
             exact: false,
             filters,
+            candidate_ids: None,
         }
     }
 }
@@ -235,8 +243,11 @@ const CLEAR_VALUES: &str = "DELETE FROM __beaver_vectors__ WHERE collection COLL
 const CLEAR_NODES: &str = "DELETE FROM __beaver_vector_nodes__ WHERE collection COLLATE BINARY=?";
 const ITEMS: &str = "SELECT item_id, vector FROM __beaver_vectors__
      WHERE collection COLLATE BINARY=? ORDER BY item_id";
-const NODE_ROW: &str = "INSERT OR REPLACE INTO __beaver_vector_nodes__
-     (collection, node, item_id, level, links, code, deleted) VALUES (?,?,?,?,?,?,0)";
+// Existing nodes only gain or lose links. Preserve their tombstone state;
+// replacing the row could evict another node through the live-item index.
+const NODE_ROW: &str = "INSERT INTO __beaver_vector_nodes__
+     (collection, node, item_id, level, links, code, deleted) VALUES (?,?,?,?,?,?,0)
+     ON CONFLICT(collection, node) DO UPDATE SET links=excluded.links";
 const PROGRESS: &str = "UPDATE __beaver_vector_config__
      SET next_node=?, code_scale=?, precision=? WHERE collection COLLATE BINARY=?";
 const GRAPH_ROWS: &str = "SELECT node, item_id, level, links, code, deleted
@@ -246,8 +257,6 @@ const NEXT_NODE: &str =
 const RETIRE_NODE: &str = "UPDATE __beaver_vector_nodes__ SET deleted=1
      WHERE collection COLLATE BINARY=? AND node=?";
 const COUNT: &str = "SELECT count(*) FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?";
-const METADATA: &str = "SELECT metadata FROM __beaver_vectors__
-     WHERE collection COLLATE BINARY=? AND item_id COLLATE BINARY=?";
 const SCALE_ROWS: &str = "SELECT vector FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?";
 const GROUND_ROWS: &str =
     "SELECT item_id, vector FROM __beaver_vectors__ WHERE collection COLLATE BINARY=?";
@@ -255,9 +264,12 @@ const NODES_COUNT: &str = "SELECT count(*) FROM __beaver_vector_nodes__
      WHERE collection COLLATE BINARY=? AND deleted=?";
 const SAMPLE_QUERY: &str = "SELECT vector FROM __beaver_vectors__
      WHERE collection COLLATE BINARY=? ORDER BY item_id LIMIT 1 OFFSET ?";
+// Prefix the timestamp with the ranking version to preserve the table layout.
+// Older writers stored bare timestamps, so their curves require recalibration.
+const CALIBRATION_PREFIX: &str = "rank-v1:";
 const CALIBRATION_POINTS: &str = "SELECT ef, recall, recall_sd, samples
      FROM __beaver_vector_calibration__
-     WHERE collection COLLATE BINARY=? AND k=? ORDER BY ef";
+     WHERE collection COLLATE BINARY=? AND k=? AND measured_at GLOB ? ORDER BY ef";
 const CLEAR_CALIBRATION: &str = "DELETE FROM __beaver_vector_calibration__
      WHERE collection COLLATE BINARY=? AND k=?";
 const SAVE_CALIBRATION: &str = "INSERT INTO __beaver_vector_calibration__
@@ -444,6 +456,7 @@ impl Vectors {
                 id: wanted.clone(),
                 vector: decode(&row.0)?,
                 metadata: row.1,
+                score: 0.0,
             })
         })
         .await
@@ -500,20 +513,10 @@ impl Vectors {
             return Err(Error::Invalid("query vector must be nonempty".into()));
         }
         let started = now();
-        let options_copy = options.clone();
         let fallback = self.options.metric;
         let cache_id = self.cache_id();
         self.operate(false, move |c, name, flag| {
-            search(
-                c,
-                name,
-                &query,
-                options_copy,
-                fallback,
-                flag,
-                started,
-                cache_id,
-            )
+            search(c, name, &query, options, fallback, flag, started, cache_id)
         })
         .await
     }
@@ -537,7 +540,8 @@ impl Vectors {
 
     /// Measure what the graph actually retrieves at each search width, on
     /// sampled queries whose true neighbours come from one pass over the
-    /// values. The curve is what `near(recall=..)` promises against. Persisting
+    /// values. `near(recall=..)` uses this sample estimate to choose a width.
+    /// A particular query can have different recall. Persisting
     /// the curve is a write, so a read-only handle refuses before sampling.
     pub async fn calibrate(&self, k: usize, samples: usize) -> Result<Calibration> {
         if self.owner.database().read_only() {
@@ -596,8 +600,8 @@ impl Vectors {
             let calibrated_at: Option<i64> = c
                 .query_row(
                     "SELECT max(count_at) FROM __beaver_vector_calibration__
-                     WHERE collection COLLATE BINARY=?",
-                    [&name],
+                     WHERE collection COLLATE BINARY=? AND measured_at GLOB ?",
+                    params![name, format!("{CALIBRATION_PREFIX}*")],
                     |row| row.get(0),
                 )
                 .optional()?
@@ -1010,19 +1014,14 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-fn score(metric: Metric, query: &[f32], values: &[f32], qnorm: f32) -> f32 {
+fn cosine_score(query: &[f32], values: &[f32], qnorm: f32) -> f32 {
+    ((1.0 - dot(query, values) / (qnorm * norm(values) + 1e-10)) / 2.0).max(0.0)
+}
+
+fn rank_value(metric: Metric, query: &[f32], values: &[f32], qnorm: f32) -> f32 {
     match metric {
-        Metric::Euclid => {
-            let mut sum = 0.0;
-            for (q, v) in query.iter().zip(values) {
-                let d = q - v;
-                sum += d * d;
-            }
-            sum.sqrt()
-        }
-        // The arena already holds unit vectors, so the cosine is the dot.
-        Metric::Cosine => 1.0 - dot(query, values) / qnorm,
-        Metric::InnerProduct => -dot(query, values),
+        Metric::Cosine => cosine_score(query, values, qnorm),
+        _ => exact_distance(metric, query, values),
     }
 }
 
@@ -1102,7 +1101,7 @@ fn search(
     cache_id: Option<u64>,
 ) -> Result<Search> {
     let Some(config) = effective_config(c, name, fallback)? else {
-        return Err(Error::Missing(format!("vector collection {name:?}")));
+        return Ok(empty_search(started, true));
     };
     if query.len() != config.dim {
         return Err(Error::Invalid(format!(
@@ -1112,6 +1111,10 @@ fn search(
         )));
     }
     validate(query, config.metric)?;
+    if options.k == 0 || options.candidate_ids.as_ref().is_some_and(Vec::is_empty) {
+        return Ok(empty_search(started, true));
+    }
+    let restricted = options.candidate_ids.is_some() || !options.filters.is_empty();
     let snapshot = CachedSnapshot::new(c, name, cache_id)?;
     let total = match snapshot.as_ref().and_then(CachedSnapshot::len) {
         Some(len) => len,
@@ -1119,6 +1122,10 @@ fn search(
     };
     let bytes = total as usize * config.dim * 4;
     if !options.exact && bytes > config.exact_bytes {
+        // Released writers maintain their LSH projection, not the native graph.
+        if crate::vectors_schema::legacy_lsh(c, name)? {
+            return filtered_scan(c, name, &config, query, &options, started);
+        }
         return graph_search(
             c,
             name,
@@ -1129,7 +1136,7 @@ fn search(
             snapshot.as_ref().map(|snapshot| (snapshot, total)),
         );
     }
-    if !options.filters.is_empty() {
+    if restricted {
         return filtered_scan(c, name, &config, query, &options, started);
     }
     let arena = arena_for(c, name, &config, snapshot.as_ref())?;
@@ -1143,19 +1150,9 @@ fn search(
     for (index, id) in arena.ids.iter().enumerate() {
         check_cancel(flag)?;
         let values = &arena.values[index * config.dim..(index + 1) * config.dim];
-        best.push(score(config.metric, query, values, qnorm), id);
+        best.push(rank_value(config.metric, query, values, qnorm), id);
     }
-    let mut ranked = best.into_sorted();
-    let ids: Vec<String> = ranked.iter().map(|(_, id)| id.clone()).collect();
-    let mut metadata = metadata_for(c, name, &ids)?;
-    let mut hits = Vec::with_capacity(ranked.len());
-    for (index, (distance, id)) in ranked.drain(..).enumerate() {
-        hits.push(Hit {
-            id,
-            distance,
-            metadata: metadata[index].take(),
-        });
-    }
+    let hits = hydrate_hits(c, name, config.metric, query, best.into_sorted(), true)?;
     Ok(Search {
         hits,
         stats: SearchStats {
@@ -1216,30 +1213,19 @@ fn calibrate(
     let queries = sample_queries(c, name, &config, samples, flag)?;
     let truth = ground_truth(c, name, &config, &queries, k, flag)?;
     let graph = graph_for(c, name, &config, None)?;
-    let coded: Vec<Vec<f32>> = queries
-        .iter()
-        .map(|query| normalize(config.metric, query))
-        .collect();
     let mut points = Vec::with_capacity(LADDER.len());
     for ef in LADDER {
         let mut recalls = Vec::with_capacity(queries.len());
         let mut timings = Vec::with_capacity(queries.len());
-        for (index, query) in coded.iter().enumerate() {
+        for (index, query) in queries.iter().enumerate() {
             check_cancel(flag)?;
             let at = now();
-            let ids: Vec<String> = {
-                let mut graph = graph.lock().unwrap_or_else(|error| error.into_inner());
-                graph
-                    .search(query, ef, k.max(1))
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(_, node)| graph.items[node as usize].clone())
-                    .collect()
-            };
+            let (candidates, _) = graph_candidates(&graph, name, config.metric, query, ef, k)?;
+            let ranked = rank_candidates(c, name, config.metric, query, &candidates, k)?;
             timings.push(((now() - at) * 1_000_000.0) as u64);
-            let hits = ids
+            let hits = ranked
                 .iter()
-                .filter(|id| truth[index].iter().any(|wanted| wanted == *id))
+                .filter(|(_, id)| truth[index].contains(id))
                 .count();
             recalls.push(hits as f32 / k as f32);
         }
@@ -1300,6 +1286,7 @@ fn ground_truth(
     flag: &AtomicFlag,
 ) -> Result<Vec<Vec<String>>> {
     let mut best: Vec<Vec<(f32, String)>> = vec![Vec::with_capacity(k + 1); queries.len()];
+    let norms: Vec<_> = queries.iter().map(|query| norm(query)).collect();
     let mut statement = c.prepare_cached(GROUND_ROWS)?;
     let mut rows = statement.query([name])?;
     while let Some(row) = rows.next()? {
@@ -1308,8 +1295,8 @@ fn ground_truth(
         let bytes: Vec<u8> = row.get(1)?;
         let vector = decode(&bytes)?;
         for (index, query) in queries.iter().enumerate() {
-            let distance = exact_distance(config.metric, query, &vector);
-            push_bounded(&mut best[index], k, distance, &id);
+            let rank = rank_value(config.metric, query, &vector, norms[index]);
+            push_bounded(&mut best[index], k, rank, &id);
         }
     }
     Ok(best
@@ -1321,10 +1308,7 @@ fn ground_truth(
 fn push_bounded(kept: &mut Vec<(f32, String)>, k: usize, distance: f32, id: &str) {
     let position = kept
         .iter()
-        .position(|(other, other_id)| {
-            distance.total_cmp(other) == std::cmp::Ordering::Less
-                || (distance == *other && id < other_id.as_str())
-        })
+        .position(|(other, other_id)| rank_order(distance, id, *other, other_id).is_lt())
         .unwrap_or(kept.len());
     if position < k {
         kept.insert(position, (distance, id.to_owned()));
@@ -1350,7 +1334,7 @@ fn save_calibration(
             f64::from(point.sd),
             point.p95_us as i64,
             point.samples as i64,
-            format!("{}", now() as i64),
+            format!("{CALIBRATION_PREFIX}{}", now() as i64),
             count_at as i64,
         ])?;
     }
@@ -1371,7 +1355,7 @@ fn width_for(
         return Ok((search_width(k), None, false));
     };
     let mut statement = c.prepare_cached(CALIBRATION_POINTS)?;
-    let mut rows = statement.query(params![name, k as i64])?;
+    let mut rows = statement.query(params![name, k as i64, format!("{CALIBRATION_PREFIX}*")])?;
     let mut measured: Vec<(usize, f32, f32, usize)> = Vec::new();
     while let Some(row) = rows.next()? {
         measured.push((
@@ -1411,64 +1395,99 @@ fn graph_search(
     started: f64,
     cached: Option<(&CachedSnapshot, u64)>,
 ) -> Result<Search> {
-    if !options.filters.is_empty() {
-        let (matched, share) = selectivity(c, name, &options.filters)?;
+    let restricted = options.candidate_ids.is_some() || !options.filters.is_empty();
+    let mut share = 1.0;
+    if restricted {
+        let (matched, fraction) = selectivity(c, name, &options)?;
         if matched == 0 {
             return Ok(empty_search(started, false));
         }
-        // A selective filter is cheaper and more accurate as a scan of the
-        // rows it keeps than as a walk that rejects most of what it visits.
-        // The same byte rule as the tier: four MiB of filtered values scans.
-        if share < 0.01 || matched as usize * config.dim * 4 <= 4 * 1024 * 1024 {
-            return filtered_scan(c, name, config, &query, &options, started);
+        // Scan small or sparse eligible sets, even in a graph-tier collection.
+        if fraction < 0.01 || matched as usize * config.dim * 4 <= 4 * 1024 * 1024 {
+            return filtered_scan(c, name, config, query, &options, started);
         }
+        share = fraction;
     }
     let graph = graph_for(c, name, config, cached)?;
     let (ef, estimate, saturated) = width_for(c, name, options.k, options.recall)?;
-    let ef = if options.filters.is_empty() {
-        ef
-    } else {
-        let (_, share) = selectivity(c, name, &options.filters)?;
+    let ef = if restricted {
         ((ef as f64 / share.max(0.01)).round() as usize)
             .min(ef * 8)
             .min(4096)
-    };
-    let query = normalize(config.metric, query);
-    let probe = (options.k * 16).max(64).min(ef.max(options.k));
-    let (candidates, visited) = {
-        let mut graph = graph.lock().unwrap_or_else(|error| error.into_inner());
-        if graph.live() == 0 {
-            return Err(Error::Missing(format!(
-                "vector index for {name:?} has no live node; call create_index()"
-            )));
-        }
-        // A graph with a live node always has an entry point: the first insert
-        // sets it and a restore derives it from the rows.
-        let found = graph
-            .search(&query, ef, probe)
-            .expect("a live graph has an entry point");
-        let visited = graph.last_visited;
-        let items = found
-            .iter()
-            .map(|(_, node)| graph.items[*node as usize].clone())
-            .collect::<Vec<String>>();
-        (items, visited)
-    };
-    let candidates = if options.filters.is_empty() {
-        candidates
     } else {
-        let kept = matching_ids(c, name, &options.filters, &candidates)?;
+        ef
+    };
+    let (candidates, visited) =
+        graph_candidates(&graph, name, config.metric, query, ef, options.k)?;
+    let candidates = if restricted {
+        let kept = matching_ids(c, name, &options, &candidates)?;
         let filtered: Vec<String> = candidates
             .into_iter()
             .filter(|id| kept.contains(id))
             .collect();
         if filtered.len() < options.k {
-            return filtered_scan(c, name, config, &query, &options, started);
+            return filtered_scan(c, name, config, query, &options, started);
         }
         filtered
+    } else {
+        candidates
     };
+    let ranked = rank_candidates(c, name, config.metric, query, &candidates, options.k)?;
+    let hits = hydrate_hits(c, name, config.metric, query, ranked, false)?;
+    Ok(Search {
+        hits,
+        stats: SearchStats {
+            exact: false,
+            ef: ef as u32,
+            visited: visited as u32,
+            recall_estimate: estimate,
+            saturated,
+            filter_walk: restricted,
+            millis: ((now() - started) * 1000.0) as f32,
+        },
+    })
+}
+
+fn graph_candidates(
+    graph: &Mutex<Graph>,
+    name: &str,
+    metric: Metric,
+    query: &[f32],
+    ef: usize,
+    k: usize,
+) -> Result<(Vec<String>, usize)> {
+    let coded_query = normalize(metric, query);
+    let probe = (k * 16).max(64).min(ef.max(k));
+    let mut graph = graph.lock().unwrap_or_else(|error| error.into_inner());
+    if graph.live() == 0 {
+        return Err(Error::Missing(format!(
+            "vector index for {name:?} has no live node; call create_index()"
+        )));
+    }
+    // A graph with a live node always has an entry point: the first insert
+    // sets it and a restore derives it from the rows.
+    let found = graph
+        .search(&coded_query, ef, probe)
+        .expect("a live graph has an entry point");
+    let visited = graph.last_visited;
+    let items = found
+        .iter()
+        .map(|(_, node)| graph.items[*node as usize].clone())
+        .collect::<Vec<String>>();
+    Ok((items, visited))
+}
+
+fn rank_candidates(
+    c: &Connection,
+    name: &str,
+    metric: Metric,
+    query: &[f32],
+    candidates: &[String],
+    k: usize,
+) -> Result<Vec<(f32, String)>> {
     // The answer comes from the float32 values, never from the int8 codes, in
     // one query for the whole candidate set.
+    let qnorm = norm(query);
     let mut scored: Vec<(f32, String)> = Vec::with_capacity(candidates.len());
     for chunk in candidates.chunks(400) {
         let placeholders = vec!["?"; chunk.len()].join(",");
@@ -1486,42 +1505,23 @@ fn graph_search(
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let vector = decode(&row.get::<_, Vec<u8>>(1)?)?;
-            scored.push((exact_distance(config.metric, &query, &vector), id));
+            scored.push((rank_value(metric, query, &vector, qnorm), id));
         }
     }
-    scored.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    let ranked: Vec<(f32, String)> = scored.into_iter().take(options.k).collect();
-    let ids: Vec<String> = ranked.iter().map(|(_, id)| id.clone()).collect();
-    let mut metadata = metadata_for(c, name, &ids)?;
-    let mut hits = Vec::with_capacity(ranked.len());
-    for (index, (distance, id)) in ranked.into_iter().enumerate() {
-        hits.push(Hit {
-            id,
-            distance,
-            metadata: metadata[index].take(),
-        });
-    }
-    Ok(Search {
-        hits,
-        stats: SearchStats {
-            exact: false,
-            ef: ef as u32,
-            visited: visited as u32,
-            recall_estimate: estimate,
-            saturated,
-            filter_walk: !options.filters.is_empty(),
-            millis: ((now() - started) * 1000.0) as f32,
-        },
-    })
+    scored.sort_by(|a, b| rank_order(a.0, &a.1, b.0, &b.1));
+    scored.truncate(k);
+    Ok(scored)
 }
 
-fn predicate(
-    filters: &[crate::field_index::Filter],
-) -> Result<(String, Vec<rusqlite::types::Value>)> {
+fn predicate(options: &Near) -> Result<(String, Vec<rusqlite::types::Value>)> {
     use rusqlite::types::Value as SqlValue;
-    let mut clauses = Vec::with_capacity(filters.len());
-    let mut parameters = Vec::with_capacity(filters.len() * 2);
-    for filter in filters {
+    let mut clauses = vec!["collection COLLATE BINARY=?".to_owned()];
+    let mut parameters = Vec::new();
+    if let Some(ids) = &options.candidate_ids {
+        clauses.push("item_id IN (SELECT value FROM json_each(?))".to_owned());
+        parameters.push(SqlValue::Text(serde_json::to_string(ids)?));
+    }
+    for filter in &options.filters {
         clauses.push(format!(
             "json_extract(metadata, ?) {} ?",
             filter.operator.sql()
@@ -1544,15 +1544,11 @@ fn value_parameters<'a>(
     all
 }
 
-fn selectivity(
-    c: &Connection,
-    name: &str,
-    filters: &[crate::field_index::Filter],
-) -> Result<(u64, f64)> {
-    let (clause, parameters) = predicate(filters)?;
+fn selectivity(c: &Connection, name: &str, options: &Near) -> Result<(u64, f64)> {
+    let (clause, parameters) = predicate(options)?;
     let sql = format!(
         "SELECT count(*) FROM __beaver_vectors__
-         WHERE collection COLLATE BINARY=? AND {clause}"
+         WHERE {clause}"
     );
     let owned = name.to_owned();
     let all = value_parameters(&owned, &parameters);
@@ -1564,26 +1560,26 @@ fn selectivity(
 fn matching_ids(
     c: &Connection,
     name: &str,
-    filters: &[crate::field_index::Filter],
+    options: &Near,
     candidates: &[String],
 ) -> Result<std::collections::HashSet<String>> {
-    let (clause, parameters) = predicate(filters)?;
+    let (clause, parameters) = predicate(options)?;
     let mut kept = std::collections::HashSet::with_capacity(candidates.len());
     for chunk in candidates.chunks(400) {
         let placeholders = vec!["?"; chunk.len()].join(",");
         let sql = format!(
             "SELECT item_id FROM __beaver_vectors__
-             WHERE collection COLLATE BINARY=? AND item_id IN ({placeholders}) AND {clause}"
+             WHERE {clause} AND item_id IN ({placeholders})"
         );
         let mut statement = c.prepare(&sql)?;
         let mut values: Vec<&dyn rusqlite::ToSql> =
             Vec::with_capacity(chunk.len() + parameters.len() + 1);
         values.push(&name);
-        for id in chunk {
-            values.push(id);
-        }
         for parameter in &parameters {
             values.push(parameter);
+        }
+        for id in chunk {
+            values.push(id);
         }
         let mut rows = statement.query(values.as_slice())?;
         while let Some(row) = rows.next()? {
@@ -1618,21 +1614,17 @@ fn filtered_scan(
     options: &Near,
     started: f64,
 ) -> Result<Search> {
-    let (clause, parameters) = predicate(&options.filters)?;
+    let (clause, parameters) = predicate(options)?;
     let sql = format!(
         "SELECT item_id, vector FROM __beaver_vectors__
-         WHERE collection COLLATE BINARY=? AND {clause}"
+         WHERE {clause}"
     );
     let mut statement = c.prepare(&sql)?;
     let owned = name.to_owned();
     let all = value_parameters(&owned, &parameters);
     let mut rows = statement.query(all.as_slice())?;
-    let qnorm = if config.metric == Metric::Cosine {
-        norm(query)
-    } else {
-        1.0
-    };
     let mut best: Vec<(f32, String)> = Vec::new();
+    let qnorm = norm(query);
     let mut visited = 0u32;
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
@@ -1648,21 +1640,11 @@ fn filtered_scan(
         push_bounded(
             &mut best,
             options.k,
-            score(config.metric, query, &vector, qnorm),
+            rank_value(config.metric, query, &vector, qnorm),
             &id,
         );
     }
-    let ranked = best;
-    let ids: Vec<String> = ranked.iter().map(|(_, id)| id.clone()).collect();
-    let mut metadata = metadata_for(c, name, &ids)?;
-    let mut hits = Vec::with_capacity(ranked.len());
-    for (index, (distance, id)) in ranked.into_iter().enumerate() {
-        hits.push(Hit {
-            id,
-            distance,
-            metadata: metadata[index].take(),
-        });
-    }
+    let hits = hydrate_hits(c, name, config.metric, query, best, false)?;
     Ok(Search {
         hits,
         stats: SearchStats {
@@ -1677,17 +1659,41 @@ fn filtered_scan(
     })
 }
 
-fn metadata_for(c: &Connection, name: &str, ids: &[String]) -> Result<Vec<Option<String>>> {
-    let mut found = Vec::with_capacity(ids.len());
-    let mut statement = c.prepare_cached(METADATA)?;
-    for id in ids {
-        let metadata: Option<String> = statement
-            .query_row(params![name, id], |row| row.get(0))
-            .optional()?
-            .flatten();
-        found.push(metadata);
-    }
-    Ok(found)
+fn hydrate_hits(
+    c: &Connection,
+    name: &str,
+    metric: Metric,
+    query: &[f32],
+    ranked: impl IntoIterator<Item = (f32, String)>,
+    from_arena: bool,
+) -> Result<Vec<Hit>> {
+    let mut statement = c.prepare_cached(ROW)?;
+    let qnorm = norm(query);
+    ranked
+        .into_iter()
+        .map(|(rank, id)| {
+            let (bytes, metadata) = statement.query_row(params![name, id], |row| {
+                Ok((row.get::<_, Vec<u8>>(0)?, row.get(1)?))
+            })?;
+            let vector = decode(&bytes)?;
+            let (distance, score) = match metric {
+                // Keep the native distance calculation of each search tier.
+                Metric::Cosine if from_arena => {
+                    let unit = normalize(metric, &vector);
+                    (1.0 - dot(query, &unit) / qnorm, rank)
+                }
+                Metric::Cosine => (exact_distance(metric, query, &vector), rank),
+                _ => (rank, rank.max(0.0)),
+            };
+            Ok(Hit {
+                id,
+                distance,
+                vector,
+                metadata,
+                score,
+            })
+        })
+        .collect()
 }
 
 fn count(c: &Connection, name: &str) -> Result<u64> {
@@ -2061,16 +2067,8 @@ fn load_rows(c: &Connection, name: &str, config: &Config) -> Result<Arena> {
                 config.dim * 4
             )));
         }
-        let mut vector = decode(&bytes)?;
-        if config.metric == Metric::Cosine {
-            let length = norm(&vector);
-            if length > 1e-10 {
-                for value in &mut vector {
-                    *value /= length;
-                }
-            }
-        }
-        values.extend_from_slice(&vector);
+        // Released cosine scores depend on the original magnitude.
+        values.extend(decode(&bytes)?);
         ids.push(id);
     }
     let bytes = values.len() * 4 + ids.iter().map(String::len).sum::<usize>();
@@ -2078,6 +2076,10 @@ fn load_rows(c: &Connection, name: &str, config: &Config) -> Result<Arena> {
 }
 
 // --- ranking ----------------------------------------------------------------
+
+fn rank_order(a: f32, a_id: &str, b: f32, b_id: &str) -> Ordering {
+    a.total_cmp(&b).then_with(|| a_id.cmp(b_id))
+}
 
 /// A bounded heap of the best `k` scores, with the id breaking ties so two
 /// runs over the same rows return the same order.
@@ -2107,9 +2109,7 @@ impl PartialOrd for Candidate<'_> {
 
 impl Ord for Candidate<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.distance
-            .total_cmp(&other.distance)
-            .then_with(|| self.id.cmp(other.id))
+        rank_order(self.distance, self.id, other.distance, other.id)
     }
 }
 
@@ -2122,20 +2122,12 @@ impl<'a> TopK<'a> {
     }
 
     fn push(&mut self, distance: f32, id: &'a str) {
-        if self.k == 0 {
-            return;
-        }
         if self.inner.len() < self.k {
             self.inner.push(Candidate { distance, id });
             return;
         }
-        // The common case is a candidate worse than the whole heap: reject it
-        // on one float compare, before any ordering or tie-breaking work.
         let worst = self.inner.peek().expect("heap is nonempty");
-        if distance > worst.distance {
-            return;
-        }
-        if distance == worst.distance && id >= worst.id {
+        if !rank_order(distance, id, worst.distance, worst.id).is_lt() {
             return;
         }
         self.inner.pop();

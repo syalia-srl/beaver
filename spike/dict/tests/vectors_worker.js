@@ -1,5 +1,26 @@
 import {AsyncBeaverDB} from "../web/beaver.js";
 
+async function calibrationOverlap(db, tinyCount) {
+    const name = `calibration-${tinyCount}`;
+    const vectors = db.vectors(name, {dim: 2, exactBytes: 1});
+    const rows = Array.from({length: tinyCount}, (_, i) =>
+        [`a${String(i).padStart(2, "0")}`, [1.1e-5, 0]]);
+    rows.push(["z", [1, 1]]);
+    for (const [id, values] of rows) await vectors.set(id, values);
+    await vectors.createIndex();
+
+    const curve = await vectors.calibrate({k: 1, samples: 4});
+    const samples = [];
+    for (let i = 0; i < 4; i++) {
+        const query = rows[Math.floor(i * rows.length / 4)][1];
+        const exact = await vectors.near(query, {k: 1, exact: true});
+        const targeted = await vectors.near(query, {k: 1, recall: 0.95});
+        const plain = await vectors.near(query, {k: 1});
+        samples.push({exactId: exact.hits[0].id, targeted, plain});
+    }
+    return {curve, samples};
+}
+
 self.onmessage = async ({data: {path}}) => {
     try {
         const db = await new AsyncBeaverDB(path).connect();
@@ -74,7 +95,7 @@ self.onmessage = async ({data: {path}}) => {
                 const scoped = tx.use(outside);
                 await scoped.set("scoped", [0.25, 0.75]);
             });
-            const scopedSurvives = await outside.get("scoped");
+            const scopedSurvives = (await outside.get("scoped")).vector;
 
             await db.transaction(async tx => {
                 const scoped = tx.use(outside);
@@ -82,6 +103,79 @@ self.onmessage = async ({data: {path}}) => {
                 throw new Error("roll back");
             }).catch(() => {});
             const scopedRolledBack = await outside.count();
+
+            const cosine = db.vectors("cosine-graph", {dim: 2, exactBytes: 1});
+            await cosine.set("nearest", [2, 0], {tag: "red"});
+            await cosine.set("orthogonal", [0, 3], {tag: "blue"});
+            await cosine.set("opposite", [-4, 0], {tag: "blue"});
+            await cosine.createIndex();
+            const graph = await cosine.near([1, 0], {k: 3});
+            const restriction = {
+                k: 1,
+                candidateIds: ["missing", "nearest", "orthogonal", "opposite", "discarded"],
+                filters: [{path: "tag", operator: "==", value: "blue"}],
+            };
+            const combined = await cosine.near([1, 0], restriction);
+            const combinedExact = await cosine.near([1, 0], {...restriction, exact: true});
+            const empty = await cosine.near([1, 0], {...restriction, candidateIds: []});
+            let pending;
+            const rollback = new Error("vector parity rollback");
+            try {
+                await db.transaction(async tx => {
+                    const scoped = tx.use(cosine);
+                    await scoped.set("discarded", [1, 0], {tag: "blue"});
+                    pending = (await scoped.near([1, 0], restriction)).hits[0].id;
+                    throw rollback;
+                });
+            } catch (error) {
+                if (error !== rollback) throw error;
+            }
+            const afterRollback = await cosine.near([1, 0], restriction);
+
+            const scores = db.vectors("scores", {dim: 2, exactBytes: 1});
+            await scores.set("aligned", [2e-5, 0], {tag: "keep"});
+            await scores.set("tilted", [1, 1], {tag: "keep"});
+            await scores.createIndex();
+            const scoreOrders = [];
+            for (const query of [1e-5, 1]) {
+                for (const k of [1, 2]) {
+                    for (const exact of [true, false]) {
+                        for (const restricted of [true, false]) {
+                            const options = {k, exact};
+                            if (restricted) {
+                                options.candidateIds = ["tilted", "aligned"];
+                                options.filters = [{path: "tag", operator: "==", value: "keep"}];
+                            }
+                            const search = await scores.near([query, 0], options);
+                            scoreOrders.push({query, k, exact, restricted, search});
+                        }
+                    }
+                }
+            }
+            const zeroErrors = [];
+            for (const operation of [
+                () => scores.set("zero", [0, 0]),
+                () => scores.near([0, 0], {exact: true}),
+            ]) {
+                try {
+                    await operation();
+                } catch (error) {
+                    zeroErrors.push(error.code);
+                }
+            }
+
+            const calibration = [
+                await calibrationOverlap(db, 80),
+                await calibrationOverlap(db, 12),
+            ];
+
+            const singleton = db.vectors("singleton", {dim: 2, exactBytes: 1});
+            await singleton.set("a", [0, 1]);
+            await singleton.createIndex();
+            await singleton.set("a", [1, 0], {tag: "replaced"});
+            await singleton.set("b", [0, 1]);
+            const replaced = await singleton.near([1, 0], {k: 2});
+            const replacedExact = await singleton.near([1, 0], {k: 2, exact: true});
 
             const durable = db.vectors("durable", {dim: 3});
             await durable.set("kept", [1, 2, 3], {note: "kept"});
@@ -114,6 +208,17 @@ self.onmessage = async ({data: {path}}) => {
                 rolledBack,
                 scopedSurvives,
                 scopedRolledBack,
+                graphExact: graph.stats.exact,
+                combined: combined.hits,
+                combinedExact: combinedExact.hits,
+                empty: empty.hits,
+                pending,
+                afterRollback: afterRollback.hits,
+                scoreOrders,
+                zeroErrors,
+                calibration,
+                replaced,
+                replacedExact,
                 cleared,
             };
         } finally {
@@ -125,7 +230,9 @@ self.onmessage = async ({data: {path}}) => {
             const back = reopened.vectors("durable", {dim: 3});
             const item = await back.get("kept");
             const found = await back.near([1, 2, 3], {k: 1});
-            result.persisted = item;
+            const singleton = reopened.vectors("singleton");
+            result.replacedReopened = await singleton.near([1, 0], {k: 2});
+            result.persisted = item.vector;
             result.persistedMetadata = found.hits[0].metadata;
         } finally {
             await reopened.close();
