@@ -149,12 +149,12 @@ EXPECTED_RUST_MAPPING = {
 # impl block; cfg-gated functions are counted in their own column.
 EXPECTED_RUST = {
     "manager": 176,
-    "factory": 31,
+    "factory": 33,
     "helper": 44,
     "free": 2,
     "nested": 0,
-    "total": 253,
-    "cfg": 2,
+    "total": 255,
+    "cfg": 4,
 }
 
 EXECUTED_DB = {

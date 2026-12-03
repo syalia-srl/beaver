@@ -1,6 +1,7 @@
 import asyncio
 import json
 import secrets
+import sqlite3
 
 import pytest
 from pydantic import create_model
@@ -207,3 +208,33 @@ async def test_pubsub_restart_and_close_with_peer_publish(tmp_path):
                     )
             assert left.empty()
             assert right.empty()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sealed", [False, True])
+async def test_old_read_only_channel_keeps_history_and_refuses_live(tmp_path, sealed):
+    from beaver_spike import BeaverIncompatibleSchemaError
+
+    path = tmp_path / "pre-order.db"
+    async with AsyncBeaverDB(path) as db:
+        await db.channel("audit").publish("old")
+    with sqlite3.connect(path) as sqlite:
+        sqlite.executescript(
+            """
+            DROP TRIGGER beaver_pubsub_order_insert;
+            DROP TRIGGER beaver_pubsub_order_delete;
+            DROP TABLE __beaver_pubsub_order__;
+            PRAGMA wal_checkpoint(TRUNCATE);
+            """
+        )
+    before = path.read_bytes()
+    async with AsyncBeaverDB(path, read_only=True, sealed=sealed) as db:
+        channel = db.channel("audit")
+        assert [event.payload for event in await channel.history()] == ["old"]
+        engine = await db.pubsub_engine()
+        message = "open the file writable first"
+        with pytest.raises(BeaverIncompatibleSchemaError, match=message):
+            engine.subscribe("audit")
+        with pytest.raises(BeaverIncompatibleSchemaError, match=message):
+            await anext(channel.listen())
+    assert path.read_bytes() == before
