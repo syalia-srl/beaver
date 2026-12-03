@@ -304,7 +304,9 @@ def main() -> int:
         if page_text.count(library_summary) < 2:
             raise SystemExit("cannot find the Rust library summary in the page")
         page.write_text(
-            page_text.replace(library_summary, f"{passed - 1} passed, {ignored} ignored", 1)
+            page_text.replace(
+                library_summary, f"{passed - 1} passed, {ignored} ignored", 1
+            )
         )
         stale = run_check(work, page)
         print(f"stale Rust library summary: exit {stale.returncode}")
@@ -329,7 +331,9 @@ def main() -> int:
 
         lines = EXPECTED_SHARED["lines"]
         page.write_text(
-            original_page.replace(f"{lines:,}/{lines:,}", f"{lines - 1:,}/{lines - 1:,}")
+            original_page.replace(
+                f"{lines:,}/{lines:,}", f"{lines - 1:,}/{lines - 1:,}"
+            )
         )
         stale_pin = run_check(work, page)
         print(f"stale shared-core line pin: exit {stale_pin.returncode}")
