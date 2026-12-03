@@ -902,3 +902,141 @@ async fn a_busy_writer_turns_into_a_lock_timeout_without_a_row() {
     raw.execute_batch("ROLLBACK").unwrap();
     assert_eq!(rows(&path), 0);
 }
+
+#[tokio::test]
+async fn lease_ttl_starts_after_waiting_for_the_sqlite_writer() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("delayed-grant.db");
+    let db = Database::open(path.to_str().unwrap().into()).await.unwrap();
+    let raw = Connection::open(&path).unwrap();
+    raw.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let lock = db.lock_with("delayed", options(5, Some(500), 20)).unwrap();
+    let pending = {
+        let lock = lock.clone();
+        tokio::spawn(async move { lock.acquire(true).await })
+    };
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(!pending.is_finished());
+    raw.execute_batch("COMMIT").unwrap();
+    assert!(pending.await.unwrap().unwrap());
+    assert!(lock.acquired());
+    lock.release().await.unwrap();
+}
+
+#[tokio::test]
+async fn waiting_for_the_sqlite_writer_consumes_the_contended_wait_deadline() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("delayed-wait.db");
+    let db = Database::open(path.to_str().unwrap().into()).await.unwrap();
+    let holder = db.lock("delayed").unwrap();
+    assert!(holder.acquire(false).await.unwrap());
+    let raw = Connection::open(&path).unwrap();
+    raw.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let lock = db.lock_with("delayed", options(5, Some(30), 20)).unwrap();
+    let pending = {
+        let lock = lock.clone();
+        tokio::spawn(async move { lock.acquire(true).await })
+    };
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(!pending.is_finished());
+    raw.execute_batch("COMMIT").unwrap();
+    assert!(!pending.await.unwrap().unwrap());
+    assert!(!lock.acquired());
+    assert_eq!(rows(&path), 1);
+    holder.release().await.unwrap();
+}
+
+#[tokio::test]
+async fn expired_lookup_waits_for_an_independent_rust_holder_and_keeps_a_replacement() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("expired-lookup.db");
+    let db = Database::open(path.to_str().unwrap().into()).await.unwrap();
+    let peer = Database::open(path.to_str().unwrap().into()).await.unwrap();
+    let dict = db.dict("shared");
+    let raw = Connection::open(&path).unwrap();
+    dict.set("key", serde_json::json!(1), None).await.unwrap();
+    raw.execute("UPDATE __beaver_dicts__ SET expires_at=1", [])
+        .unwrap();
+    let holder = peer.lock("__internal_lock__dict__shared").unwrap();
+    assert!(holder.acquire(false).await.unwrap());
+    let pending = {
+        let dict = dict.clone();
+        tokio::spawn(async move { dict.get("key").await })
+    };
+    wait_rows(&path, 2).await;
+    raw.execute(
+        "UPDATE __beaver_dicts__ SET value='2' WHERE dict_name='shared'",
+        [],
+    )
+    .unwrap();
+    holder.release().await.unwrap();
+    assert!(matches!(pending.await.unwrap(), Err(Error::Missing(_))));
+    assert_eq!(
+        raw.query_row(
+            "SELECT value FROM __beaver_dicts__ WHERE dict_name='shared'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "2"
+    );
+    assert_eq!(rows(&path), 0);
+}
+
+#[tokio::test]
+async fn native_writers_queue_in_order_behind_an_independent_client() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("manager-fifo.db");
+    let path_str = path.to_str().unwrap();
+    let db = Database::open(path_str.into()).await.unwrap();
+    let first = Database::open(path_str.into()).await.unwrap();
+    let second = Database::open(path_str.into()).await.unwrap();
+    let holder = db.lock("__internal_lock__list__fifo").unwrap();
+    assert!(holder.acquire(false).await.unwrap());
+    let one = tokio::spawn(async move { first.list("fifo").push(serde_json::json!(1)).await });
+    wait_rows(&path, 2).await;
+    let two = tokio::spawn(async move { second.list("fifo").push(serde_json::json!(2)).await });
+    wait_rows(&path, 3).await;
+    assert_eq!(db.list("fifo").count().await.unwrap(), 0);
+    holder.release().await.unwrap();
+    one.await.unwrap().unwrap();
+    two.await.unwrap().unwrap();
+    assert_eq!(db.list("fifo").get(0).await.unwrap(), serde_json::json!(1));
+    assert_eq!(db.list("fifo").get(1).await.unwrap(), serde_json::json!(2));
+    assert_eq!(rows(&path), 0);
+}
+
+#[tokio::test]
+async fn expired_in_contended_transaction_leaves_both_rows_intact() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("expired-transaction.db");
+    let db = Database::open(path.to_str().unwrap().into()).await.unwrap();
+    db.dict("shared")
+        .set("key", serde_json::json!(1), None)
+        .await
+        .unwrap();
+    let raw = Connection::open(&path).unwrap();
+    raw.execute("UPDATE __beaver_dicts__ SET expires_at=1", [])
+        .unwrap();
+    let holder = db.lock("__internal_lock__dict__shared").unwrap();
+    assert!(holder.acquire(false).await.unwrap());
+    let tx = db.session(Some(true)).await.unwrap();
+    assert!(matches!(
+        tx.dict("shared").get("key").await,
+        Err(Error::Invalid(_))
+    ));
+    tx.finish(true).await.unwrap();
+    assert_eq!(
+        raw.query_row("SELECT count(*) FROM __beaver_dicts__", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(rows(&path), 1);
+    holder.release().await.unwrap();
+    assert!(matches!(
+        db.dict("shared").get("key").await,
+        Err(Error::Missing(_))
+    ));
+    assert_eq!(db.dict("shared").count().await.unwrap(), 0);
+}

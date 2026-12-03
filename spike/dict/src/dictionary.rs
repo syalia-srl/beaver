@@ -180,6 +180,7 @@ impl Dictionary {
     /// transaction, after the mutation and its credential check succeeded.
     async fn operate_notify<T: Send + 'static>(
         &self,
+        coordinated: bool,
         notices: Vec<AutoEvent>,
         operation: impl FnOnce(&Connection, &str, Option<&Credential>, &AtomicBool) -> Result<T>
         + Send
@@ -197,6 +198,14 @@ impl Dictionary {
             }
             Ok(value)
         };
+        if coordinated {
+            let value =
+                crate::lock::internal_write(&self.owner, "dict", &self.name, operation).await?;
+            if wake {
+                self.owner.database().channels().wake();
+            }
+            return Ok(value);
+        }
         self.owner.operate_notifying(wake, operation).await
     }
 
@@ -234,7 +243,7 @@ impl Dictionary {
             .event("set", || Some(json!({"key": &key})))
             .into_iter()
             .collect();
-        self.operate_notify(notices, move |c, name, credential, _| {
+        self.operate_notify(true, notices, move |c, name, credential, _| {
             set(c, name, credential, &key, &value, ttl)
         })
         .await
@@ -261,9 +270,10 @@ impl Dictionary {
         key: &str,
         pop: bool,
         notice: Option<AutoEvent>,
+        held: Option<crate::Lock>,
     ) -> Result<Option<Value>> {
         let lookup_key = key.to_owned();
-        let write = pop || cfg!(target_arch = "wasm32");
+        let write = pop;
         let (value, expired_at) = self.operate(write, move |c, name, credential, _| {
             let row: Option<(String, Option<f64>)> = c
                 .prepare_cached(
@@ -291,45 +301,66 @@ impl Dictionary {
                     events::write(c, notice.as_ref())?;
                 }
             }
-            Ok((value, expired_at))
+            Ok((value, expired_at.map(|cutoff| (raw, expires, cutoff))))
         })
         .await?;
-        if let Some(cutoff) = expired_at.filter(|_| !write) {
-            // A read-only open must answer the TTL question without cleaning
-            // the row: cleanup is a user-data write, and the expired row is
-            // still absent from this and every later get/fetch.
-            if !self.owner.database().read_only() {
-                let key = key.to_owned();
-                self.operate(true, move |c, name, _, _| {
-                    // A concurrent writer may have refreshed or removed the row.
-                    c.prepare_cached(
-                        "DELETE FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=?
-                     AND key COLLATE BINARY=? AND expires_at<?",
-                    )?
-                    .execute(params![name, key, cutoff])?;
-                    Ok(())
-                })
-                .await?;
+        if let Some((raw, expiry, cutoff)) =
+            expired_at.filter(|_| !write && !self.owner.database().read_only())
+        {
+            let key = key.to_owned();
+            let name = self.name.clone();
+            let credential = self.credential.clone();
+            let operation = move |c: &Connection, _: &AtomicBool| {
+                Credential::authorize(c, &name, credential.as_deref())?;
+                c.prepare_cached(
+                    "DELETE FROM __beaver_dicts__ WHERE dict_name COLLATE BINARY=?
+                     AND key COLLATE BINARY=? AND value COLLATE BINARY=? AND expires_at=? AND expires_at<?",
+                )?
+                .execute(params![name, key, raw, expiry, cutoff])?;
+                Ok(())
+            };
+            if let Some(held) = held {
+                // Python pop already holds the namespace lease while it
+                // validates the model and deletes in its outer transaction.
+                let name = format!("__internal_lock__dict__{}", self.name);
+                self.owner
+                    .operate(true, move |c, flag| {
+                        held.check_internal_owner(c, &name)?;
+                        operation(c, flag)
+                    })
+                    .await?;
+            } else {
+                crate::lock::internal_write(&self.owner, "dict", &self.name, operation).await?;
             }
         }
         Ok(value)
     }
 
     pub async fn get(&self, key: &str) -> Result<Value> {
-        self.lookup(key, false, None)
+        self.lookup(key, false, None, None)
+            .await?
+            .ok_or_else(|| Error::Missing(key.into()))
+    }
+
+    #[cfg(feature = "python")]
+    pub(crate) async fn get_under_lock(&self, key: &str, lock: crate::Lock) -> Result<Value> {
+        self.lookup(key, false, None, Some(lock))
             .await?
             .ok_or_else(|| Error::Missing(key.into()))
     }
 
     pub async fn fetch(&self, key: &str, default: Value) -> Result<Value> {
-        Ok(self.lookup(key, false, None).await?.unwrap_or(default))
+        Ok(self
+            .lookup(key, false, None, None)
+            .await?
+            .unwrap_or(default))
     }
 
     pub async fn pop(&self, key: &str, default: Value) -> Result<Value> {
         let topic = events::topic(&self.owner.database(), "dict", &self.name);
         let notice = topic.event("del", || Some(json!({"key": key})));
         let active = notice.is_some();
-        let value = self.lookup(key, true, notice).await?;
+        let value = self.lookup(key, true, notice, None).await?;
         if active && value.is_some() {
             self.owner.database().channels().wake();
         }
@@ -343,7 +374,7 @@ impl Dictionary {
             .event("del", || Some(json!({"key": &key})))
             .into_iter()
             .collect();
-        self.operate_notify(notices, move |c, name, _, _| delete(c, name, &key))
+        self.operate_notify(false, notices, move |c, name, _, _| delete(c, name, &key))
             .await
     }
 
@@ -353,7 +384,7 @@ impl Dictionary {
             .event("clear", || Some(json!({})))
             .into_iter()
             .collect();
-        self.operate_notify(notices, |c, name, _, _| clear(c, name))
+        self.operate_notify(false, notices, |c, name, _, _| clear(c, name))
             .await
     }
 

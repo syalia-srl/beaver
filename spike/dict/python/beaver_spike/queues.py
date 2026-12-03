@@ -16,7 +16,6 @@ from pydantic import BaseModel
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
 from .events import _EventsMixin
-from .lifecycle import _locked_mutation
 
 
 class QueueItem[T](NamedTuple):
@@ -89,7 +88,6 @@ class AsyncBeaverQueue[T: BaseModel](_EventsMixin):
             return json.loads(value.model_dump_json())
         return value
 
-    @_locked_mutation
     async def put(self, data: T, priority: float) -> None:
         """Insert data with an ascending numeric priority."""
         await self._handle().put_raw(self._serialize(data), _priority(priority))

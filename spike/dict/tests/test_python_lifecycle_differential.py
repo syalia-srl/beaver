@@ -164,8 +164,9 @@ async def test_factory_cache_is_the_documented_difference(tmp_path):
         await new.close()
 
 
+@pytest.mark.parametrize("kind", ["dict", "list", "queue", "expired_dict"])
 @pytest.mark.asyncio
-async def test_installed_25_process_and_wheel_share_manager_locks(tmp_path):
+async def test_installed_25_process_and_wheel_share_manager_locks(tmp_path, kind):
     path = tmp_path / "shared.db"
     child = """
 import asyncio
@@ -174,41 +175,67 @@ import beaver
 
 async def main():
     async with beaver.AsyncBeaverDB(sys.argv[1]) as db:
-        manager = db.dict("shared")
+        manager = getattr(db, sys.argv[2])("shared")
         async with manager, manager._internal_lock:
             print("ready", flush=True)
             await asyncio.wait_for(asyncio.to_thread(sys.stdin.readline), 10)
 
 asyncio.run(main())
 """
+    family = "dict" if kind == "expired_dict" else kind
     async with beaver_spike.AsyncBeaverDB(path) as db:
+        manager = FACTORIES[family](db, "shared")
+        if kind == "expired_dict":
+            await manager.set("key", 1)
+            with sqlite3.connect(path) as raw:
+                raw.execute("UPDATE __beaver_dicts__ SET expires_at=1")
+        operations = {
+            "dict": lambda: manager.set("key", 1),
+            "list": lambda: manager.push(1),
+            "queue": lambda: manager.put(1, 0),
+            "expired_dict": lambda: manager.fetch("key"),
+        }
         process = await asyncio.create_subprocess_exec(
             sys.executable,
             "-c",
             child,
             str(path),
+            family,
             cwd=tmp_path,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
         )
-        manager = db.dict("shared")
         mutation = None
         try:
             assert await asyncio.wait_for(process.stdout.readline(), 5) == b"ready\n"
             assert not await manager.acquire(block=False)
             assert not await manager.renew()
-            mutation = asyncio.create_task(manager.set("key", 1))
-            internal = "__internal_lock__dict__shared"
+            mutation = asyncio.create_task(operations[kind]())
+            internal = f"__internal_lock__{family}__shared"
             async with asyncio.timeout(2):
                 while waiter_rows(path, internal) != 2:
                     assert not mutation.done()
                     await asyncio.sleep(0.01)
-            assert await manager.count() == 0
+            if kind == "expired_dict":
+                with sqlite3.connect(path) as raw:
+                    assert raw.execute("SELECT count(*) FROM __beaver_dicts__").fetchone() == (1,)
+            else:
+                assert await manager.count() == 0
         finally:
             process.stdin.close()
             assert await asyncio.wait_for(process.wait(), 12) == 0
             if mutation is not None:
                 await asyncio.wait_for(mutation, 2)
-        assert await manager.get("key") == 1
+        assert waiter_rows(path, internal) == 0
+        if kind == "dict":
+            assert await manager.get("key") == 1
+        elif kind == "list":
+            assert await manager.get(0) == 1
+        elif kind == "queue":
+            assert await manager.get(False) == 1
+        else:
+            assert mutation.result() is None
+            with sqlite3.connect(path) as raw:
+                assert raw.execute("SELECT count(*) FROM __beaver_dicts__").fetchone() == (0,)
         assert await manager.acquire(block=False)
         await manager.release()

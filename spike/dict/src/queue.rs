@@ -113,7 +113,11 @@ impl Queue {
             .event("put", || Some(json!({})))
             .into_iter()
             .collect();
-        self.operate_notify(notices, move |c, name, _| insert(c, name, priority, &data))
+        let name = self.name.clone();
+        self.owner
+            .internal_write_notify("queue", &self.name, notices, move |c, _| {
+                insert(c, &name, priority, &data)
+            })
             .await
     }
 

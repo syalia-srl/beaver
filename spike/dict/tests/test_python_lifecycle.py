@@ -382,3 +382,69 @@ def test_singleton_keys_preserve_types_and_snapshot_nested_options(tmp_path):
     )
     options["list"].append(False)
     assert db.singleton(Manager, "name", options=options) is not original
+
+
+@pytest.mark.parametrize("stop", ["cancel", "timeout", "read_only"])
+@pytest.mark.asyncio
+async def test_expired_lookup_never_deletes_without_the_internal_lease(tmp_path, stop):
+    path = tmp_path / "expired.db"
+    name = "__internal_lock__dict__shared"
+    async with AsyncBeaverDB(path) as writer:
+        manager = writer.dict("shared")
+        await manager.set("key", "expired")
+        with sqlite3.connect(path) as raw:
+            raw.execute("UPDATE __beaver_dicts__ SET expires_at=1")
+
+        async with writer.lock(name):
+            async with AsyncBeaverDB(path, read_only=stop == "read_only") as reader:
+                pending = asyncio.create_task(reader.dict("shared").fetch("key"))
+                if stop == "read_only":
+                    assert await asyncio.wait_for(pending, 1) is None
+                else:
+                    try:
+                        await wait_for(lambda: waiter_rows(path, name) == 2, timeout=1)
+                        if stop == "cancel":
+                            pending.cancel()
+                            with pytest.raises(asyncio.CancelledError):
+                                await pending
+                        else:
+                            with pytest.raises(TimeoutError):
+                                await asyncio.wait_for(asyncio.shield(pending), 7)
+                            assert pending.done()
+                    finally:
+                        if not pending.done():
+                            pending.cancel()
+                            await asyncio.gather(pending, return_exceptions=True)
+                await wait_for(lambda: waiter_rows(path, name) == 1, timeout=1)
+                with sqlite3.connect(path) as raw:
+                    assert raw.execute("SELECT count(*) FROM __beaver_dicts__").fetchone() == (1,)
+
+        # The task-owned Python pop lease also permits its expired-key cleanup.
+        assert await manager.pop("key", "default") == "default"
+        with sqlite3.connect(path) as raw:
+            assert raw.execute("SELECT count(*) FROM __beaver_dicts__").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("wait_timeout", [0.03, 0.5])
+@pytest.mark.asyncio
+async def test_writer_wait_counts_toward_timeout_but_not_lease_ttl(tmp_path, wait_timeout):
+    path = tmp_path / "distinguish-deadlines.db"
+    async with AsyncBeaverDB(path) as db:
+        with sqlite3.connect(path) as raw:
+            raw.execute("BEGIN IMMEDIATE")
+
+            async def acquire():
+                lock = db.lock("timing", timeout=wait_timeout, lock_ttl=0.02)
+                acquired = await lock.acquire()
+                live = lock._acquired
+                if acquired:
+                    await lock.release()
+                return acquired, live
+
+            task = asyncio.create_task(acquire())
+            await asyncio.sleep(0.15)
+            assert not task.done()
+            raw.commit()
+        expected = wait_timeout > 0.15
+        assert await asyncio.wait_for(task, 1) == (expected, expected)
+        assert waiter_rows(path, "timing") == 0

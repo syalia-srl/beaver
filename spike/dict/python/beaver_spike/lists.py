@@ -29,7 +29,7 @@ def _index(value):
 
 
 from .events import _EventsMixin
-from .lifecycle import _locked_mutation, _mutation_lock
+from .lifecycle import _locked_mutation
 
 
 class AsyncBeaverList[T: BaseModel](_EventsMixin):
@@ -88,11 +88,9 @@ class AsyncBeaverList[T: BaseModel](_EventsMixin):
     async def delete(self, index: int) -> None:
         await self._handle().delete(_index(index))
 
-    @_locked_mutation
     async def push(self, value: T) -> None:
         await self._handle().push(self._serialize(value))
 
-    @_locked_mutation
     async def prepend(self, value: T) -> None:
         await self._handle().prepend(self._serialize(value))
 
@@ -227,8 +225,7 @@ class AsyncListBatch[T: BaseModel]:
         prepends, self._prepends = self._prepends, []
         if exc_type is None and (pushes or prepends):
             manager = self._manager
-            async with _mutation_lock(manager):
-                await manager._handle().write_batch(
-                    [manager._serialize(value) for value in pushes],
-                    [manager._serialize(value) for value in prepends],
-                )
+            await manager._handle().write_batch(
+                [manager._serialize(value) for value in pushes],
+                [manager._serialize(value) for value in prepends],
+            )

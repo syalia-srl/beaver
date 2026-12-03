@@ -489,7 +489,6 @@ class AsyncBeaverDict[T: BaseModel](_EventsMixin):
             return self._model.model_validate_json(raw)
         return json.loads(raw)
 
-    @_locked_mutation
     async def set(self, key: str, value: T, ttl_seconds: float | None = None) -> None:
         key = _key(key)
         raw = self._serialize(value)
@@ -515,7 +514,7 @@ class AsyncBeaverDict[T: BaseModel](_EventsMixin):
         async with self._db.transaction():
             handle = await self._handle()
             try:
-                raw = await handle.get(key)
+                raw = await handle.get(key, self._internal_lock._handle())
             except KeyError:
                 return default
             value = self._deserialize(raw)

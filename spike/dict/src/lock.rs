@@ -223,57 +223,65 @@ impl Lock {
         // Capture the owner once; a re-scope cannot move the scope under the
         // wait, and is refused until this operation ends.
         let (owner, _in_flight) = self.begin();
-        // 2.5 stamps the request before the insert, so time spent claiming
-        // counts toward the caller's timeout.
+        // Time spent reserving SQLite counts toward the wait deadline.
+        // The wall clock for the lease is sampled inside the writer.
         let start = Instant::now();
-        let requested_at = now()?;
-        let expires_at = requested_at + options.lock_ttl.as_secs_f64();
 
-        // 2.5 checks the deadline after the poll, so a free lock is taken even
-        // with `timeout=0`; only a waiter reaches the checks below.
+        // A zero timeout retains the released one-probe behavior.
         #[cfg(not(target_arch = "wasm32"))]
         let mut registration = Registration::new(owner.clone(), &self.name, &self.waiter_id);
-        if let Some(expiry) = self.claim(&owner, requested_at, expires_at).await? {
+        let deadline = options
+            .timeout
+            .filter(|timeout| block && !timeout.is_zero());
+        let initial = self
+            .claim(&owner, options.lock_ttl, start, deadline)
+            .await?;
+        let result = async {
+            let expiry = match initial {
+                Some(expiry) => Some(expiry),
+                None if block => self.wait(&owner, options, start).await?,
+                None => None,
+            };
+            if let Some(expiry) = expiry
+                && self.live_at_front(&owner, expiry).await?
+                && expiry > now()?
+            {
+                return Ok(Some(expiry));
+            }
+            Ok(None)
+        }
+        .await;
+        if let Ok(Some(expiry)) = result {
             self.expires_at.store(expiry.to_bits(), Ordering::Release);
             #[cfg(not(target_arch = "wasm32"))]
             registration.disarm();
             return Ok(true);
         }
+        self.remove(&owner).await?;
+        self.expires_at.store(0, Ordering::Release);
+        #[cfg(not(target_arch = "wasm32"))]
+        registration.disarm();
+        result.map(|_| false)
+    }
 
-        if !block {
-            self.remove(&owner).await?;
-            #[cfg(not(target_arch = "wasm32"))]
-            registration.disarm();
-            return Ok(false);
-        }
-        if let Some(timeout) = options.timeout
-            && start.elapsed() > timeout
+    pub(crate) fn check_internal_owner(&self, c: &Connection, name: &str) -> Result<()> {
+        if self.name == name
+            && live_front(c, name, now()?)?.is_some_and(|(id, _)| id == self.waiter_id)
         {
-            self.remove(&owner).await?;
-            #[cfg(not(target_arch = "wasm32"))]
-            registration.disarm();
-            return Ok(false);
+            return Ok(());
         }
-        match self.wait(&owner, options, start).await {
-            Ok(Some(expiry)) => {
-                self.expires_at.store(expiry.to_bits(), Ordering::Release);
-                #[cfg(not(target_arch = "wasm32"))]
-                registration.disarm();
-                Ok(true)
-            }
-            Ok(None) => {
-                self.remove(&owner).await?;
-                #[cfg(not(target_arch = "wasm32"))]
-                registration.disarm();
-                Ok(false)
-            }
-            Err(error) => {
-                self.remove(&owner).await?;
-                #[cfg(not(target_arch = "wasm32"))]
-                registration.disarm();
-                Err(error)
-            }
-        }
+        Err(Error::LockTimeout)
+    }
+
+    async fn live_at_front(&self, owner: &Owner, expiry: f64) -> Result<bool> {
+        let name = self.name.clone();
+        let waiter_id = self.waiter_id.clone();
+        owner
+            .operate(false, move |c, _| {
+                Ok(live_front(c, &name, now()?)?
+                    .is_some_and(|(id, deadline)| id == waiter_id && deadline >= expiry))
+            })
+            .await
     }
 
     /// Run one manager write under this fresh handle. Cancellation during
@@ -306,23 +314,30 @@ impl Lock {
     pub async fn renew(&self, lock_ttl: Option<Duration>) -> Result<bool> {
         let (owner, _in_flight) = self.begin();
         let ttl = lock_ttl.unwrap_or(self.options.lock_ttl);
-        let expires_at = now()? + ttl.as_secs_f64();
         let name = self.name.clone();
         let waiter_id = self.waiter_id.clone();
         let renewed = owner
             .operate(true, move |c, _| {
                 let now = now()?;
+                if !live_front(c, &name, now)?.is_some_and(|(id, _)| id == waiter_id) {
+                    return Ok(None);
+                }
+                let expires_at = now + ttl.as_secs_f64();
                 let updated = c
                     .prepare_cached(RENEW)?
                     .execute(params![expires_at, name, waiter_id, now])?;
-                Ok(updated > 0)
+                Ok((updated > 0).then_some(expires_at))
             })
             .await?;
-        self.expires_at.store(
-            if renewed { expires_at.to_bits() } else { 0 },
-            Ordering::Release,
-        );
-        Ok(renewed)
+        let renewed = match renewed {
+            Some(expiry) if self.live_at_front(&owner, expiry).await? && expiry > now()? => {
+                Some(expiry)
+            }
+            _ => None,
+        };
+        self.expires_at
+            .store(renewed.map_or(0, f64::to_bits), Ordering::Release);
+        Ok(renewed.is_some())
     }
 
     /// Delete this handle's row. Releasing a handle that holds nothing is a
@@ -354,56 +369,60 @@ impl Lock {
         start: Instant,
     ) -> Result<Option<f64>> {
         loop {
-            match self.probe(owner).await? {
+            if options
+                .timeout
+                .is_some_and(|timeout| start.elapsed() >= timeout)
+            {
+                return Ok(None);
+            }
+            if owner.in_transaction().await? {
+                return Err(cannot_wait_in_transaction());
+            }
+            delay(jitter(options.poll_interval)).await;
+            let name = self.name.clone();
+            let waiter_id = self.waiter_id.clone();
+            let poll = owner
+                .operate(true, move |c, flag| {
+                    check_cancel(flag)?;
+                    if options
+                        .timeout
+                        .is_some_and(|timeout| start.elapsed() >= timeout)
+                    {
+                        return Ok(Probe::Gone);
+                    }
+                    match probe(c, &name, &waiter_id)? {
+                        Probe::Front(_) => {
+                            Ok(Probe::Front(grant(c, &name, &waiter_id, options.lock_ttl)?))
+                        }
+                        other => Ok(other),
+                    }
+                })
+                .await?;
+            match poll {
                 Probe::Front(expiry) => return Ok(Some(expiry)),
                 Probe::Gone => return Ok(None),
                 Probe::Waiting => {}
             }
-            // 2.5 checks the deadline after the poll.
-            if let Some(timeout) = options.timeout
-                && start.elapsed() > timeout
-            {
-                return Ok(None);
-            }
-            // A blocking wait inside an open transaction would hold its writer
-            // across the sleep and stop the holder from releasing it. The
-            // owner is fixed for the whole wait, so a re-scope cannot walk a
-            // wait into another task's transaction.
-            if owner.in_transaction().await? {
-                return Err(Error::Invalid(
-                    "cannot wait for a lock inside an open transaction".into(),
-                ));
-            }
-            delay(jitter(options.poll_interval)).await;
         }
     }
 
-    /// Whether the first poll put this handle at the front. Joining never
-    /// leaves the queue empty-handed: a missing row is inserted in the same
-    /// transaction that answers the question.
+    /// Register the candidate and check the front under the SQLite writer.
     async fn claim(
         &self,
         owner: &Owner,
-        requested_at: f64,
-        expires_at: f64,
+        ttl: Duration,
+        start: Instant,
+        deadline: Option<Duration>,
     ) -> Result<Option<f64>> {
         let name = self.name.clone();
         let waiter_id = self.waiter_id.clone();
         owner
             .operate(true, move |c, flag| {
                 check_cancel(flag)?;
-                claim(c, &name, &waiter_id, requested_at, expires_at)
-            })
-            .await
-    }
-
-    async fn probe(&self, owner: &Owner) -> Result<Probe> {
-        let name = self.name.clone();
-        let waiter_id = self.waiter_id.clone();
-        owner
-            .operate(true, move |c, flag| {
-                check_cancel(flag)?;
-                probe(c, &name, &waiter_id)
+                if deadline.is_some_and(|timeout| start.elapsed() >= timeout) {
+                    return Ok(None);
+                }
+                claim(c, &name, &waiter_id, ttl)
             })
             .await
     }
@@ -469,19 +488,148 @@ fn probe(c: &Connection, name: &str, waiter_id: &str) -> Result<Probe> {
 /// First poll of an acquire. If this handle has no row it joins the queue and
 /// the same transaction reports whether it is at the front. Reusing a row from
 /// an earlier scope keeps one logical owner instead of inserting a duplicate.
-fn claim(
-    c: &Connection,
-    name: &str,
-    waiter_id: &str,
-    requested_at: f64,
-    expires_at: f64,
-) -> Result<Option<f64>> {
+fn claim(c: &Connection, name: &str, waiter_id: &str, ttl: Duration) -> Result<Option<f64>> {
     expire(c, name)?;
-    if !present(c, name, waiter_id)? {
-        insert(c, name, waiter_id, requested_at, expires_at)?;
+    if present(c, name, waiter_id)? {
+        return front_expiry(c, name, waiter_id);
     }
-    front_expiry(c, name, waiter_id)
+    let requested_at = now()?;
+    insert(
+        c,
+        name,
+        waiter_id,
+        requested_at,
+        requested_at + ttl.as_secs_f64(),
+    )?;
+    if front_expiry(c, name, waiter_id)?.is_some() {
+        return Ok(Some(grant(c, name, waiter_id, ttl)?));
+    }
+    Ok(None)
 }
+
+fn grant(c: &Connection, name: &str, waiter_id: &str, ttl: Duration) -> Result<f64> {
+    let granted_at = now()?;
+    let expiry = granted_at + ttl.as_secs_f64();
+    c.prepare_cached(RENEW)?
+        .execute(params![expiry, name, waiter_id, granted_at])?;
+    Ok(expiry)
+}
+
+fn live_front(c: &Connection, name: &str, now: f64) -> Result<Option<(String, f64)>> {
+    Ok(c.prepare_cached(
+        "SELECT waiter_id, expires_at FROM __beaver_lock_waiters__
+         WHERE lock_name=? AND expires_at>? ORDER BY rowid LIMIT 1",
+    )?
+    .query_row(params![name, now], |row| Ok((row.get(0)?, row.get(1)?)))
+    .optional()?)
+}
+
+fn cannot_wait_in_transaction() -> Error {
+    Error::Invalid("cannot wait for a lock inside an open transaction".into())
+}
+
+const INTERNAL_OPTIONS: LockOptions = LockOptions {
+    timeout: Some(Duration::from_secs(5)),
+    lock_ttl: Duration::from_secs(5),
+    poll_interval: Duration::from_millis(5),
+};
+
+enum WriteAttempt<T, F> {
+    Done(T),
+    Waiting(F),
+}
+
+/// A single write can use SQLite's writer as its lease while the released
+/// queue is empty. On contention, register in that same transaction and wait
+/// outside it. Run the operation only while first in line under the writer.
+pub(crate) async fn internal_write<T: Send + 'static>(
+    owner: &Owner,
+    kind: &str,
+    namespace: &str,
+    operation: impl FnOnce(&Connection, &std::sync::atomic::AtomicBool) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let lock_name = format!("__internal_lock__{kind}__{namespace}");
+    let waiter = waiter_id();
+    let start = Instant::now();
+    let block = !matches!(owner, Owner::Database(db) if db.timeout == Some(Duration::ZERO));
+    let mut queued = false;
+    let mut operation = operation;
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut registration = Registration::new(owner.clone(), &lock_name, &waiter);
+    loop {
+        let name = lock_name.clone();
+        let id = waiter.clone();
+        let attempt = owner
+            .operate(true, move |c, flag| {
+                check_cancel(flag)?;
+                let stamp = now()?;
+                if queued
+                    && INTERNAL_OPTIONS
+                        .timeout
+                        .is_some_and(|timeout| start.elapsed() >= timeout)
+                {
+                    return Err(Error::LockTimeout);
+                }
+                let front = live_front(c, &name, stamp)?;
+                if queued {
+                    if front.as_ref().is_some_and(|(front, _)| front == &id) {
+                        let result = operation(c, flag)?;
+                        c.prepare_cached(REMOVE)?.execute(params![name, id])?;
+                        return Ok(WriteAttempt::Done(result));
+                    }
+                    if !c
+                        .prepare_cached(LIVE_WAITER)?
+                        .exists(params![name, id, stamp])?
+                    {
+                        return Err(Error::LockTimeout);
+                    }
+                } else if front.is_none() {
+                    return operation(c, flag).map(WriteAttempt::Done);
+                } else if block {
+                    insert(
+                        c,
+                        &name,
+                        &id,
+                        stamp,
+                        stamp + INTERNAL_OPTIONS.lock_ttl.as_secs_f64(),
+                    )?;
+                } else {
+                    return Err(Error::LockTimeout);
+                }
+                Ok(WriteAttempt::Waiting(operation))
+            })
+            .await;
+        match attempt {
+            Ok(WriteAttempt::Done(result)) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                registration.disarm();
+                return Ok(result);
+            }
+            Ok(WriteAttempt::Waiting(pending)) => {
+                queued = true;
+                operation = pending;
+            }
+            Err(error) => {
+                if queued {
+                    remove(owner, &lock_name, &waiter).await?;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                registration.disarm();
+                return Err(error);
+            }
+        }
+        if owner.in_transaction().await? {
+            remove(owner, &lock_name, &waiter).await?;
+            #[cfg(not(target_arch = "wasm32"))]
+            registration.disarm();
+            return Err(cannot_wait_in_transaction());
+        }
+        delay(jitter(INTERNAL_OPTIONS.poll_interval)).await;
+    }
+}
+
+const LIVE_WAITER: &str = "SELECT 1 FROM __beaver_lock_waiters__
+                           WHERE lock_name=? AND waiter_id=? AND expires_at>?";
 
 fn expire(c: &Connection, name: &str) -> Result<()> {
     c.prepare_cached(EXPIRE)?.execute(params![name, now()?])?;
