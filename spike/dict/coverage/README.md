@@ -47,7 +47,7 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The current union gate pins 10,328/10,328 executable lines and 1,558/1,558
+The current union gate pins 10,343/10,343 executable lines and 1,552/1,552
 branch outcomes across 33 shared modules. The source digests and the native and
 Node WASM counters are recorded in
 [`channel_coverage.txt`](../../../plans/contract/evidence/channel_coverage.txt).
