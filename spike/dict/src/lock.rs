@@ -311,12 +311,11 @@ impl Lock {
         let waiter_id = self.waiter_id.clone();
         let renewed = owner
             .operate(true, move |c, _| {
-                Ok(c.prepare_cached(RENEW)?.execute(params![
-                    expires_at,
-                    name,
-                    waiter_id,
-                    now()?
-                ])? > 0)
+                let now = now()?;
+                let updated = c
+                    .prepare_cached(RENEW)?
+                    .execute(params![expires_at, name, waiter_id, now])?;
+                Ok(updated > 0)
             })
             .await?;
         self.expires_at.store(
