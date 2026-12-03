@@ -147,6 +147,11 @@ pub fn restore_database_with(
 }
 
 pub(crate) fn check_existing_source(path: &str) -> Result<()> {
+    if path.starts_with("file:") {
+        return Err(Error::AmbiguousSource(
+            "pass a filesystem path instead of a SQLite file: URI".into(),
+        ));
+    }
     if path == ":memory:" {
         return Ok(());
     }

@@ -136,6 +136,16 @@ fn restore_refuses_aliases_or_existing_sidecars_and_cleans_failed_copy() {
         restore_database(&source, &target),
         Err(Error::AmbiguousSource(_))
     ));
+    #[cfg(unix)]
+    {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        assert!(matches!(
+            runtime.block_on(Database::open(format!("file:{}", target.display()))),
+            Err(Error::AmbiguousSource(_))
+        ));
+    }
     std::fs::remove_file(&target).unwrap();
     #[cfg(unix)]
     {
