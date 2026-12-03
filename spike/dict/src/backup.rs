@@ -6,6 +6,7 @@ use crate::{Database, Error, MigrateCancellation, Result, check_cancel, read_onl
 use rusqlite::Connection;
 use rusqlite::backup::{Backup, StepResult};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// SQLite's WAL checkpoint modes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,17 +44,26 @@ impl Database {
         cancel: &MigrateCancellation,
     ) -> Result<()> {
         let destination = destination.into();
-        let cancel = cancel.clone();
-        self.operate(false, move |source, abandoned| {
+        check_requested(cancel)?;
+        let worker_cancel = cancel.clone();
+        let admitted = std::sync::Arc::new(AtomicBool::new(false));
+        let worker_admitted = admitted.clone();
+        let copy = self.operate(false, move |source, abandoned| {
+            if worker_admitted.swap(true, Ordering::AcqRel) {
+                return Err(Error::Cancelled);
+            }
             let check = || {
                 check_cancel(abandoned)?;
-                check_requested(&cancel)
+                check_requested(&worker_cancel)
             };
             check()?;
             let source_path = source
                 .path()
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from);
+            if let Some(path) = &source_path {
+                require_single_link(path)?;
+            }
             let staged = {
                 let snapshot = source.transaction()?;
                 pin_snapshot(&snapshot)?;
@@ -62,6 +72,17 @@ impl Database {
                 staged
             };
             staged.publish(check)
+        });
+        // Cancellation can win while waiting for the lease or a blocking
+        // thread. Once the worker takes ownership, await cleanup/publication
+        // and propagate its result, including a failed directory sync.
+        futures_lite::future::race(copy, async {
+            cancel.cancelled().await;
+            if admitted.swap(true, Ordering::AcqRel) {
+                std::future::pending().await
+            } else {
+                Err(Error::Cancelled)
+            }
         })
         .await
     }
@@ -123,6 +144,55 @@ pub fn restore_database_with(
     )?;
     source.finish()?;
     staged.publish(check)
+}
+
+pub(crate) fn check_existing_source(path: &str) -> Result<()> {
+    if path == ":memory:" {
+        return Ok(());
+    }
+    match std::fs::canonicalize(path) {
+        Ok(file) => require_single_link(&file),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// SQLite locates WAL and rollback journals by pathname. A hard-linked
+/// database can have a live journal beside a different name for the inode.
+pub(crate) fn require_single_link(file: &Path) -> Result<()> {
+    #[cfg(unix)]
+    let links = {
+        use std::os::unix::fs::MetadataExt;
+        Some(std::fs::metadata(file)?.nlink())
+    };
+    #[cfg(windows)]
+    let links = {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        let handle = std::fs::File::open(file)?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // The file handle stays live for the call and info is writable.
+        if unsafe { GetFileInformationByHandle(handle.as_raw_handle(), &mut info) } == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Some(u64::from(info.nNumberOfLinks))
+    };
+    #[cfg(not(any(unix, windows)))]
+    let links: Option<u64> = None;
+
+    match links {
+        Some(1) => Ok(()),
+        Some(count) => Err(Error::AmbiguousSource(format!(
+            "{} reports {count} hard links; use a single-link database with its original sidecars",
+            file.display()
+        ))),
+        None => Err(Error::AmbiguousSource(format!(
+            "hard-link count is unavailable for {} on this platform",
+            file.display()
+        ))),
+    }
 }
 
 fn check_requested(cancel: &MigrateCancellation) -> Result<()> {

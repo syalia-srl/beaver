@@ -46,6 +46,7 @@ create_exception!(_native, SessionClosedError, PyRuntimeError);
 create_exception!(_native, BeaverIncompatibleSchemaError, PyRuntimeError);
 create_exception!(_native, BeaverReadOnlyError, PyRuntimeError);
 create_exception!(_native, PublishedNotDurable, PyOSError);
+create_exception!(_native, AmbiguousSourceError, BeaverReadOnlyError);
 
 fn error(e: Error) -> PyErr {
     let message = e.to_string();
@@ -70,6 +71,7 @@ fn error(e: Error) -> PyErr {
         Error::ReadOnly | Error::ReadOnlyUnavailable(_) | Error::HotJournal(_) => {
             BeaverReadOnlyError::new_err(message)
         }
+        Error::AmbiguousSource(_) => AmbiguousSourceError::new_err(message),
         Error::LockTimeout => TransactionTimeoutError::new_err(message),
         Error::SnapshotConflict => SnapshotConflictError::new_err(message),
         Error::SessionClosed => SessionClosedError::new_err(message),
@@ -641,6 +643,10 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         (
             "BeaverIncompatibleSchemaError",
             py.get_type::<BeaverIncompatibleSchemaError>(),
+        ),
+        (
+            "AmbiguousSourceError",
+            py.get_type::<AmbiguousSourceError>(),
         ),
         ("BeaverReadOnlyError", py.get_type::<BeaverReadOnlyError>()),
         ("PublishedNotDurable", py.get_type::<PublishedNotDurable>()),

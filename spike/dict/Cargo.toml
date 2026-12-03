@@ -32,6 +32,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"
 pyo3 = { version = "0.27", features = ["extension-module"], optional = true }
 pyo3-async-runtimes = { version = "0.27", features = ["tokio-runtime"], optional = true }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 rusqlite = { version = "0.43", features = ["bundled"] }
 futures-timer = { version = "3", features = ["wasm-bindgen"] }

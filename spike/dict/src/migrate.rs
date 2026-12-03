@@ -247,6 +247,7 @@ pub(crate) mod list_keys {
 #[derive(Clone, Debug, Default)]
 pub struct MigrateCancellation {
     flag: Arc<AtomicBool>,
+    notification: Arc<tokio::sync::Notify>,
 }
 
 impl MigrateCancellation {
@@ -256,10 +257,18 @@ impl MigrateCancellation {
 
     pub fn cancel(&self) {
         self.flag.store(true, Ordering::SeqCst);
+        self.notification.notify_waiters();
     }
 
     pub fn is_cancelled(&self) -> bool {
         self.flag.load(Ordering::SeqCst)
+    }
+
+    pub(crate) async fn cancelled(&self) {
+        let notified = self.notification.notified();
+        if !self.is_cancelled() {
+            notified.await;
+        }
     }
 }
 

@@ -38,6 +38,7 @@ from .queues import AsyncBeaverQueue, QueueItem
 
 from ._native import (
     BeaverIncompatibleSchemaError,
+    AmbiguousSourceError,
     BeaverReadOnlyError,
     CredentialError,
     PublishedNotDurable,
@@ -73,6 +74,7 @@ __all__ = [
     "AsyncLogBatch",
     "AsyncDictBatch",
     "BeaverIncompatibleSchemaError",
+    "AmbiguousSourceError",
     "BeaverReadOnlyError",
     "BlobItem",
     "CheckpointResult",

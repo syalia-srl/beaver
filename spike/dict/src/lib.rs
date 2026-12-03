@@ -117,6 +117,8 @@ pub enum Error {
          recover it with a writable open, or copy a consistent snapshot"
     )]
     HotJournal(String),
+    #[error("cannot establish a unique SQLite sidecar pathname: {0}")]
+    AmbiguousSource(String),
     #[error("dictionary credentials are required")]
     CredentialsRequired,
     #[error("incorrect dictionary credentials")]
@@ -584,6 +586,7 @@ async fn open_native(
     let wait = LockWait::new(timeout, &cancellation);
     let connection = work(move || {
         wait.check_acquisition()?;
+        backup::check_existing_source(&path)?;
         let mut connection = Connection::open(path)?;
         connection.busy_handler(Some(sqlite_busy))?;
         // SQLite can bypass its busy handler when switching journal modes.
@@ -687,14 +690,16 @@ pub(crate) fn readable_file(path: &str) -> Result<std::path::PathBuf> {
             "read_only needs a nonempty file path".into(),
         ));
     }
-    let metadata = std::fs::metadata(&candidate)?;
+    let canonical = std::fs::canonicalize(&candidate)?;
+    let metadata = std::fs::metadata(&canonical)?;
     if !metadata.is_file() {
         return Err(Error::Invalid(format!(
             "read_only needs a regular file, not {}",
             candidate.display()
         )));
     }
-    Ok(std::fs::canonicalize(&candidate)?)
+    backup::require_single_link(&canonical)?;
+    Ok(canonical)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -1099,6 +1099,13 @@ fn refuses_alias_destinations_and_keeps_unrelated_files() {
         migrate_database(&source, &hard).unwrap_err(),
         Error::DestinationExists(_)
     ));
+    for immutable in [false, true] {
+        assert!(matches!(
+            plan_migration_with(&hard, immutable),
+            Err(Error::AmbiguousSource(_))
+        ));
+    }
+    fs::remove_file(hard).unwrap();
 
     let folder = directory.path().join("folder.db");
     fs::create_dir(&folder).unwrap();

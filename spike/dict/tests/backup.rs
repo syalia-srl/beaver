@@ -134,7 +134,7 @@ fn restore_refuses_aliases_or_existing_sidecars_and_cleans_failed_copy() {
     std::fs::hard_link(&source, &target).unwrap();
     assert!(matches!(
         restore_database(&source, &target),
-        Err(Error::DestinationExists(_))
+        Err(Error::AmbiguousSource(_))
     ));
     std::fs::remove_file(&target).unwrap();
     #[cfg(unix)]
@@ -165,4 +165,68 @@ fn restore_refuses_aliases_or_existing_sidecars_and_cleans_failed_copy() {
     assert!(!target.exists());
     assert_eq!(std::fs::read(&source).unwrap(), original);
     assert_eq!(dir.path().read_dir().unwrap().count(), 3);
+}
+
+#[test]
+fn cancellation_while_native_blocking_pool_is_saturated() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(":memory:".into()).await.unwrap();
+        let (started, running) = tokio::sync::oneshot::channel();
+        let (release, blocked) = std::sync::mpsc::channel();
+        let blocker = tokio::task::spawn_blocking(move || {
+            started.send(()).unwrap();
+            let _ = blocked.recv();
+        });
+        running.await.unwrap();
+
+        let target = dir.path().join("cancelled.db");
+        let cancel = MigrateCancellation::new();
+        let mut copy = std::pin::pin!(db.backup_with(&target, &cancel));
+        // Poll once while the only blocking thread is occupied. This takes
+        // the connection lease and dispatches native work to the queue.
+        assert!(futures_lite::future::poll_once(&mut copy).await.is_none());
+        cancel.cancel();
+        cancel.cancel();
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(2), &mut copy).await,
+            Ok(Err(Error::Cancelled))
+        ));
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+        release.send(()).unwrap();
+        blocker.await.unwrap();
+        let next = dir.path().join("next.db");
+        db.backup(next.clone()).await.unwrap();
+        integrity(&next);
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+    });
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_refuses_a_multiply_linked_source_before_sqlite_opens_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("live.db");
+    let alias = dir.path().join("alias.db");
+    let target = dir.path().join("copy.db");
+    // Invalid bytes establish that the refusal precedes SQLite parsing.
+    std::fs::write(&source, b"not SQLite").unwrap();
+    std::fs::hard_link(&source, &alias).unwrap();
+    for sealed in [false, true] {
+        assert!(matches!(
+            restore_database_with(&alias, &target, sealed, &MigrateCancellation::new()),
+            Err(Error::AmbiguousSource(_))
+        ));
+    }
+    assert!(matches!(
+        Database::open(alias.display().to_string()).await,
+        Err(Error::AmbiguousSource(_))
+    ));
+    assert!(!target.exists());
+    assert_eq!(dir.path().read_dir().unwrap().count(), 2);
 }
