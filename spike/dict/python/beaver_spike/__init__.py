@@ -292,7 +292,9 @@ class AsyncBeaverDB:
 
     def _maintenance_handle(self):
         if asyncio.current_task() in self._scopes:
-            raise RuntimeError("finish the active transaction before database maintenance")
+            raise RuntimeError(
+                "finish the active transaction before database maintenance"
+            )
         return self._connected()
 
     async def backup(self, destination: str | Path) -> None:

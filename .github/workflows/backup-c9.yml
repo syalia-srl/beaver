@@ -50,8 +50,8 @@ jobs:
         run: |
           set -o pipefail
           {
-            git rev-parse HEAD
-            cargo test --release --locked --test backup --test readonly --test migrate
+            git rev-parse HEAD &&
+            cargo test --release --locked --test backup --test readonly --test migrate &&
             cargo test --release --locked --lib backup::tests
           } 2>&1 | tee "$RUNNER_TEMP/c9-rust.txt"
       - name: Install and exercise the release wheel
