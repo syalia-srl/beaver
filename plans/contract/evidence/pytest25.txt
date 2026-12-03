@@ -95,4 +95,4 @@ beaver/sketches.py          172      8    95%
 beaver/vectors.py           183     25    86%
 ---------------------------------------------
 TOTAL                      3761    432    89%
-376 passed, 12 warnings in 28.38s
+376 passed, 12 warnings in 16.68s
