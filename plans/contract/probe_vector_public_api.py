@@ -199,6 +199,60 @@ async def native(path, graph, oracle):
     return found
 
 
+async def broad_graph(reference_path, native_path):
+    import beaver_spike
+    from beaver.queries import q as released_q
+    from beaver_spike.queries import q
+
+    dims = 16_384
+    query = [1.0, 0.0] + [0.0] * (dims - 2)
+    whitelist = [f"v{i:02}" for i in range(1, 80)] + ["missing"]
+    async with (
+        beaver.AsyncBeaverDB(reference_path) as old,
+        beaver_spike.AsyncBeaverDB(native_path) as current,
+    ):
+        old_vectors = old.vectors("broad", Metadata)
+        vectors = current.vectors("broad", Metadata, exact_bytes=1)
+        for i in range(80):
+            id_ = f"v{i:02}"
+            vector = [1.0, (i + 1) / 32] + query[2:]
+            metadata = Metadata(tag="red" if i % 11 == 1 else "blue", rank=i)
+            await old_vectors.set(id_, vector, metadata)
+            await vectors.set(id_, vector, metadata)
+        await vectors.create_index()
+        released_hits = await old_vectors.near(
+            query, 3, whitelist, [released_q().tag == "blue"], method="exact"
+        )
+        exact, exact_stats = await vectors.near(
+            query, 3, whitelist, [q().tag == "blue"], exact=True
+        )
+        graph, graph_stats = await vectors.near(
+            query, 3, whitelist, [q().tag == "blue"]
+        )
+    assert exact_stats["exact"]
+    assert not graph_stats["exact"] and graph_stats["filter_walk"], graph_stats
+    assert [hit.id for hit in released_hits] == ["v02", "v03", "v04"]
+    for released_hit, exact_hit, graph_hit in zip(
+        released_hits, exact, graph, strict=True
+    ):
+        assert exact_hit == graph_hit
+        expected, actual = item(released_hit), item(graph_hit)
+        assert isclose(actual["score"], expected["score"], abs_tol=1e-6)
+        assert actual | {"score": expected["score"]} == expected
+    print(
+        json.dumps(
+            {
+                "combined filtered graph walk": {
+                    "ids": [hit.id for hit in graph],
+                    "dimensions": dims,
+                    "stats": graph_stats,
+                }
+            },
+            sort_keys=True,
+        )
+    )
+
+
 async def main(root, released_only):
     assert version("beaver-db") == "2.5.0"
     assert "site-packages" in Path(beaver.__file__).parts
@@ -213,6 +267,7 @@ async def main(root, released_only):
                     sort_keys=True,
                 )
             )
+        await broad_graph(root / "broad-reference.db", root / "broad-native.db")
 
 
 if __name__ == "__main__":

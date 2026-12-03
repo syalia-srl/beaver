@@ -22,14 +22,15 @@ async def probe(path, released):
         import beaver_spike as package
 
     async with package.AsyncBeaverDB(path) as db:
-        vectors = db.vectors("emb", Metadata)
+        typed = "model" in inspect.signature(db.vectors).parameters
+        vectors = db.vectors("emb", Metadata) if typed else db.vectors("emb")
         for item, vector, tag in [
             ("kept", [0.0, 1.0], "blue"),
             ("near", [1.0, 0.0], "red"),
         ]:
             metadata = Metadata(tag=tag)
             await vectors.set(
-                item, vector, metadata if released else metadata.model_dump()
+                item, vector, metadata if typed else metadata.model_dump()
             )
 
         async def near(**kwargs):
@@ -67,16 +68,16 @@ async def probe(path, released):
                 for field in ("id", "vector", "metadata", "score")
                 if hasattr(get, field)
             ],
-            "get_score": get.score,
-            "get_vector": get.vector,
+            "get_score": getattr(get, "score", None),
+            "get_vector": getattr(get, "vector", get),
             "near_hit_fields": [
                 field
                 for field in ("id", "vector", "metadata", "score", "distance")
                 if hasattr(hit, field)
             ],
-            "near_hit_vector": hit.vector,
+            "near_hit_vector": getattr(hit, "vector", None),
             "near_hit_metadata_type": type(hit.metadata).__name__,
-            "score_or_distance": hit.score,
+            "score_or_distance": hit.score if hasattr(hit, "score") else hit.distance,
             "candidate_ids": "unavailable",
             "filters": "unavailable",
         }
