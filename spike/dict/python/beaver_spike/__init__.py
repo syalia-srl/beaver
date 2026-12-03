@@ -309,7 +309,7 @@ class AsyncBeaverDB:
         self._connected()
         if self._pubsub_engine is None:
             self._pubsub_engine = PubSubEngine(self)
-        await self._pubsub_engine.start()
+            await self._pubsub_engine.start()
         return self._pubsub_engine
 
     async def synchronous(self) -> int:

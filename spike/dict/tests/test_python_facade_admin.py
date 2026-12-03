@@ -150,8 +150,17 @@ async def test_pubsub_restart_and_close_with_peer_publish(tmp_path):
         engine = await db.pubsub_engine()
         left, right = (engine.subscribe("audit") for _ in range(2))
 
+        previous = list(engine._listeners.values())
         await engine.stop()
+        for subscription, task in previous:
+            assert task.done()
+            with pytest.raises(ValueError, match="subscription is closed"):
+                await subscription.next()
+        assert await db.pubsub_engine() is engine
+        stopped_queue = engine.subscribe("audit")
         await channel.publish("while stopped")
+        assert stopped_queue.empty()
+        engine.unsubscribe("audit", stopped_queue)
         await engine.start()
         stopping = asyncio.create_task(engine.stop())
         starting = asyncio.create_task(engine.start())
@@ -164,6 +173,7 @@ async def test_pubsub_restart_and_close_with_peer_publish(tmp_path):
                     == value
                 )
 
+        previous = list(engine._listeners.values())
         closing = asyncio.create_task(db.close())
         # Scheduled behind close, while it is joining the delivery tasks.
         await asyncio.sleep(0)
@@ -176,6 +186,11 @@ async def test_pubsub_restart_and_close_with_peer_publish(tmp_path):
             engine.subscribe("audit")
         await channel.publish("during close")
         await closing
+        assert not engine._listeners
+        for subscription, task in previous:
+            assert task.done()
+            with pytest.raises(ValueError, match="subscription is closed"):
+                await subscription.next()
 
         async with db:
             reopened = await db.pubsub_engine()
