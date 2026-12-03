@@ -96,7 +96,7 @@ class _CursorContext(Coroutine):
         return self._cursor
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
-        await self._cursor.close()
+        return await self._cursor.__aexit__(exc_type, exc_val, exc_tb)
 
 
 def _cursor_context(method):

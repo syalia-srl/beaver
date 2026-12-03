@@ -586,6 +586,96 @@ async def test_returning_with_external_internal_lease(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("exit_mode", ["timeout", "manager-error", "handled"])
+@pytest.mark.parametrize(
+    "direct", [False, True], ids=["execute-context", "direct-cursor"]
+)
+async def test_returning_context_exit_after_manager_drain_failure(
+    tmp_path, exit_mode, direct
+):
+    async with AsyncBeaverDB(tmp_path / "drain.db") as db:
+        conn = db.connection
+        manager = db.dict("managed")
+        await conn.execute("CREATE TABLE app(id INTEGER PRIMARY KEY)")
+        statement = """
+            INSERT INTO app VALUES (1), (2)
+            RETURNING CASE id WHEN 1 THEN 'ok' ELSE CAST(X'FF' AS TEXT) END
+        """
+        timeout = TimeoutError("body timed out")
+        manager_error = None
+
+        async def fail_drain():
+            nonlocal manager_error
+            try:
+                await manager.set("drain", True)
+            except ValueError as error:
+                assert "UTF-8" in str(error)
+                manager_error = error
+                if exit_mode == "manager-error":
+                    raise
+            else:
+                pytest.fail("the manager write did not fail while draining")
+            if exit_mode == "timeout":
+                raise timeout
+
+        expected = TimeoutError if exit_mode == "timeout" else ValueError
+        with pytest.raises(expected) as caught:
+            async with db.transaction():
+                await manager.set("roll-back", True)
+                if direct:
+                    cursor = await conn.execute(statement)
+                    async with cursor:
+                        await fail_drain()
+                else:
+                    async with conn.execute(statement):
+                        await fail_drain()
+
+        if exit_mode == "handled":
+            assert caught.value is not manager_error
+            assert "UTF-8" in str(caught.value)
+        else:
+            assert caught.value is (
+                timeout if exit_mode == "timeout" else manager_error
+            )
+            assert any(
+                note.startswith("SQL cursor close also failed:") and "UTF-8" in note
+                for note in caught.value.__notes__
+            )
+        assert not await manager.contains("roll-back")
+        assert not await manager.contains("drain")
+        async with conn.execute("SELECT id FROM app") as cursor:
+            assert await cursor.fetchall() == []
+        async with conn.execute(
+            "INSERT INTO app VALUES (3), (4) RETURNING id"
+        ) as cursor:
+            assert tuple(await cursor.fetchone()) == (3,)
+        with pytest.raises(sqlite3.ProgrammingError, match="closed cursor"):
+            await cursor.fetchone()
+        async with conn.execute("SELECT id FROM app ORDER BY id") as cursor:
+            assert [tuple(row) for row in await cursor.fetchall()] == [(3,), (4,)]
+
+
+@pytest.mark.asyncio
+async def test_execute_context_honors_cursor_exit_suppression(tmp_path, monkeypatch):
+    failure = TimeoutError("body timed out")
+
+    async def suppress(cursor, exc_type, exc, traceback):
+        assert exc_type is TimeoutError
+        assert exc is failure
+        assert traceback is failure.__traceback__
+        await cursor.close()
+        return True
+
+    monkeypatch.setattr(AsyncBeaverCursor, "__aexit__", suppress)
+    async with AsyncBeaverDB(tmp_path / "suppression.db") as db:
+        conn = db.connection
+        async with conn.execute("SELECT 1") as cursor:
+            raise failure
+        with pytest.raises(sqlite3.ProgrammingError, match="closed cursor"):
+            await cursor.fetchone()
+
+
+@pytest.mark.asyncio
 async def test_native_sql_spool_quotas_and_plain_reads(tmp_path):
     async with AsyncBeaverDB(tmp_path / "native-quota.db") as db:
         conn = db.connection
