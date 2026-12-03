@@ -228,6 +228,8 @@ async def test_live_wal_with_hard_link_is_refused_before_open(tmp_path):
     source, alias, symbolic, target = (
         tmp_path / f"{name}.db" for name in ("live", "alias", "symlink", "copy")
     )
+    async with AsyncBeaverDB(source) as db:
+        await db.dict("data").set("k", "checkpointed")
     writer = await asyncio.create_subprocess_exec(
         sys.executable,
         "-u",
