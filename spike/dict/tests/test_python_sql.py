@@ -431,10 +431,12 @@ async def test_live_returning_cursor_allows_reentrant_manager_writes(tmp_path):
         manager = db.dict("managed")
         await connection.execute("CREATE TABLE app(id INTEGER PRIMARY KEY)")
         async with db.transaction():
-            returning = await connection.execute("""
+            returning = await connection.execute(
+                """
                 WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<130)
                 INSERT INTO app SELECT i FROM n RETURNING id
-            """)
+            """
+            )
             assert tuple(await returning.fetchone()) == (1,)
             async with db.transaction():
                 await manager.set("during", True)
@@ -442,7 +444,9 @@ async def test_live_returning_cursor_allows_reentrant_manager_writes(tmp_path):
             assert [row[0] for row in await returning.fetchall()] == list(range(2, 131))
             assert returning.rowcount == 130
             await returning.close()
-            returning = await connection.execute("INSERT INTO app VALUES (131) RETURNING id")
+            returning = await connection.execute(
+                "INSERT INTO app VALUES (131) RETURNING id"
+            )
             await manager.set("before-close", True)
             await returning.close()
         assert await manager.get("during") is True
@@ -463,11 +467,13 @@ async def test_interrupted_insert_preserves_timeout_and_rolls_back(tmp_path):
                 await db.dict("managed").set("rolled-back", True)
                 await connection.execute("INSERT INTO app VALUES (-1)")
                 async with asyncio.timeout(0.1):
-                    await connection.execute("""
+                    await connection.execute(
+                        """
                         WITH RECURSIVE n(i) AS (
                             VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000000000
                         ) INSERT INTO app SELECT i FROM n
-                    """)
+                    """
+                    )
         assert type(timeout.value) is TimeoutError
         # OR ROLLBACK exercises the same already-ended SQLite transaction
         # path independently of whether cancellation reached an active VM.
@@ -498,7 +504,9 @@ async def test_executemany_stops_at_failure_and_keeps_autocommit_prefix(tmp_path
         assert caught.value is failure
         with pytest.raises(RuntimeError) as caught:
             async with db.transaction():
-                await connection.executemany("INSERT INTO app VALUES (?)", parameters(2))
+                await connection.executemany(
+                    "INSERT INTO app VALUES (?)", parameters(2)
+                )
         assert caught.value is failure
 
         def duplicate():
@@ -509,4 +517,7 @@ async def test_executemany_stops_at_failure_and_keeps_autocommit_prefix(tmp_path
         with pytest.raises(Exception, match="UNIQUE constraint failed"):
             await connection.executemany("INSERT INTO app VALUES (?)", duplicate())
         with contextlib.closing(sqlite3.connect(path)) as reader:
-            assert reader.execute("SELECT id FROM app ORDER BY id").fetchall() == [(1,), (3,)]
+            assert reader.execute("SELECT id FROM app ORDER BY id").fetchall() == [
+                (1,),
+                (3,),
+            ]

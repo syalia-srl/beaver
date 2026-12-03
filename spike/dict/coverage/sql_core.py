@@ -73,7 +73,9 @@ def main() -> int:
         }
         lines, branches = sub["lines"], sub["branches"]
         if not lines["count"] or not lines["covered"] or not branches["count"]:
-            raise SystemExit(f"native SQL profile has no measurable coverage for {source}")
+            raise SystemExit(
+                f"native SQL profile has no measurable coverage for {source}"
+            )
         print(
             f"Total {source}: lines {lines['covered']}/{lines['count']}, "
             f"branches {branches['covered']}/{branches['count']}"
@@ -82,7 +84,9 @@ def main() -> int:
     # Keep the existing top-level counters for sql.rs.
     lines, branches = report[SOURCES[0]]["lines"], report[SOURCES[0]]["branches"]
     if args.json is not None:
-        args.json.write_text(json.dumps({"lines": lines, "branches": branches, "files": report}))
+        args.json.write_text(
+            json.dumps({"lines": lines, "branches": branches, "files": report})
+        )
     if args.expect_lines is not None and lines["covered"] != args.expect_lines:
         print(
             f"expected {args.expect_lines} covered lines, found {lines['covered']}",
