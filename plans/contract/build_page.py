@@ -228,10 +228,14 @@ DIFF = {
     "blob.load": "diff: atomic import; every record must carry a payload",
     "docs.load": "diff: atomic import; every record needs id and body",
     "vectors.near": "diff: 3.0 preserves native distance and search statistics alongside the 2.5 fields",
-    "docs.query": "part: browser has search() but no fluent query()",
     "sketch.contains": "same name; 3.0 adds cached= keyword",
     "graph.get": "diff: 3.0 returns metadata=None for a NULL row; 2.5 raised TypeError without a model and ValidationError with one",
     "queue.get": "same shape; 3.0 timeout is a float in Python",
+}
+
+BROWSER_OPERATION_NOTE = {
+    "docs.query": "Fluent builder with independent FTS and fuzzy clauses. See D10 for the installed-runtime matrix.",
+    "docs.search": "Existing options-based search, including signed pagination from #113. See D10 for the installed-runtime matrix.",
 }
 
 PROBE_NOTE = {
@@ -419,8 +423,9 @@ def manager_rows() -> str:
             js = js30.get(manager, [])
             if name in js:
                 js_cell = _status("yes")
-                if opkey in DIFF:
-                    js_cell += f'<div class="note">{esc(DIFF[opkey])}</div>'
+                browser_note = BROWSER_OPERATION_NOTE.get(opkey, DIFF.get(opkey))
+                if browser_note:
+                    js_cell += f'<div class="note">{esc(browser_note)}</div>'
             else:
                 js_cell = _status(None, missing="absent")
             rust = RUST.get(manager, {}).get(name)

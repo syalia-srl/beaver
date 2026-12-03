@@ -120,11 +120,11 @@ EXPECTED_JS_PER_MANAGER = {
     "queue": 9,
     "log": 12,
     "blob": 14,
-    "docs": 12,
+    "docs": 13,
     "vectors": 12,
     "sketch": 12,
 }
-EXPECTED_JS_TOTAL = 105
+EXPECTED_JS_TOTAL = 106
 EXPECTED_JS_SYMBOL_ITERATORS = 3
 
 # The visible reachability table is a census of the same inventory. Rust values

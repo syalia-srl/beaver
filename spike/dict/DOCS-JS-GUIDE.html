@@ -44,16 +44,35 @@ for (const hit of hits) console.log(hit.document.id, hit.score);
 <ul>
 <li><code>sort</code> is an object of dotted paths to <code>"ASC"</code> or <code>"DESC"</code> and is ignored while a search clause is present, as in 2.5.0.</li>
 <li><code>where</code> takes <code>{path, operator, value}</code> records with <code>==</code>, <code>!=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code> or <code>&lt;=</code>. It is a full scan.</li>
-<li>A malformed full-text query rejects with <code>INVALID_DATA</code> carrying the FTS5 message; tokenize user input first.</li>
+<li>FTS5 syntax errors with an FTS5 diagnostic reject with <code>INVALID_DATA</code>. Generic SQLite diagnostics, such as an unterminated phrase, reject with <code>STORAGE_ERROR</code>. Tokenize user input first.</li>
 <li><code>limit</code> and <code>offset</code> accept JavaScript safe integers from <code>-9007199254740991</code> to <code>9007199254740991</code>, inclusive. Values outside this range, fractions, <code>NaN</code>, and infinities raise <code>INVALID_DATA</code>. The Rust WASM binding also checks the range and integrality before converting to <code>i64</code>.</li>
 <li>A negative limit returns all remaining matches and a zero limit returns none. A negative offset acts as zero. Pagination applies the offset only when a limit is supplied.</li>
+</ul>
+<h2>Fluent queries</h2>
+<pre><code>const query = docs.query()
+    .fts("alpha", ["title"])
+    .fuzzy("alphi")
+    .where({path: "meta.n", operator: "&gt;=", value: 1})
+    .limit(-1)
+    .offset(0);
+const controller = new AbortController();
+const matches = await query.execute({signal: controller.signal});
+const again = await query;
+for await (const hit of query) console.log(hit.document.id);
+</code></pre>
+<ul>
+<li><code>fts(text, on)</code> and <code>fuzzy(text)</code> replace their own clauses. An empty string clears the corresponding search. With both clauses, a document must match both and the score is its FTS rank. A nonempty fuzzy term shorter than three characters returns no matches.</li>
+<li><code>where(...filters)</code> appends predicates joined with AND. Use JSON scalar values. Equality with <code>null</code> follows SQLite equality semantics and matches no rows.</li>
+<li><code>sort({"meta.n": "DESC"})</code> appends metadata order keys. An unranked query defaults to id order when it has no explicit sort. Ties in ranked queries have unspecified order.</li>
+<li><code>limit(value)</code> and <code>offset(value)</code> replace their previous values and share the signed behavior of <code>search()</code>.</li>
+<li>Each <code>execute()</code>, direct <code>await</code>, or async iteration reruns the query. Iteration walks a materialized result. Pass an <code>AbortSignal</code> to <code>execute()</code> for cancellation while the operation waits. The page stays responsive because the dedicated worker owns SQLite. A SQLite statement can occupy the worker until that statement returns.</li>
 </ul>
 <h2>Transactions</h2>
 <pre><code>await db.transaction(async tx =&gt; {
     await tx.docs("notes").index({title: "alpha"}, {id: "a"});
 });
 </code></pre>
-<p>Inside the callback every operation joins the transaction; a thrown error rolls the whole scope back. All calls accept an <code>{signal}</code> option and reject with <code>CANCELLED</code> when it aborts.</p>
+<p>Use the callback’s transaction-scoped document manager to join the transaction. A thrown error rolls the whole scope back. An aborted operation reports <code>BeaverError</code> with code <code>CANCELLED</code>. A builder attached to a closed scope reports <code>SESSION_CLOSED</code>.</p>
 <h2>Dump and load</h2>
 <pre><code>const json = await docs.dump();                       // string
 await docs.dump({format: "json", sink: writable});    // stream to a file
@@ -68,4 +87,23 @@ await copy.load(other, {format: "jsonl", strategy: "append"});
 <li>The browser commits with FULL because OPFS uses a rollback journal, so its writes trade speed for crash safety.</li>
 <li>Bodies and filter values are checked against the portable JavaScript JSON domain before they reach the engine; numbers outside the safe range reject with <code>INVALID_DATA</code>.</li>
 </ul>
+<h2>Reproduce the installed browser contract</h2>
+<p>The internal <code>@beaver-internal/browser-candidate</code> package is packed locally once WASM has been built. The gate installs the tarball into an empty npm project, resolves the root export and serves its installed module URL to a dedicated Chromium module worker. The package keeps the WASM binary beside its generated loader. For a browser app use a bundler that preserves the WASM asset URL, or serve the installed file tree and import its resolved URL. The candidate uses a private placeholder identity.</p>
+<pre><code># From spike/dict, with Node 22, Rust 1.96 and wasm-bindgen-cli 0.2.130
+rustup target add wasm32-unknown-unknown
+cargo build --release --locked --target wasm32-unknown-unknown --lib
+wasm-bindgen --target web --out-name beaver_dict --out-dir web/pkg \
+    target/wasm32-unknown-unknown/release/beaver_dict.wasm
+
+python3.12 -m venv /tmp/beaver-docs25
+python3.12 -m venv /tmp/beaver-docs30
+/tmp/beaver-docs25/bin/python -m pip install beaver-db==2.5.0 playwright
+/tmp/beaver-docs25/bin/python -m playwright install chromium
+maturin build --release --locked --interpreter /tmp/beaver-docs30/bin/python \
+    --out /tmp/beaver-docs-wheel
+/tmp/beaver-docs30/bin/python -m pip install /tmp/beaver-docs-wheel/*.whl
+PY25=/tmp/beaver-docs25/bin/python PY30=/tmp/beaver-docs30/bin/python \
+    /tmp/beaver-docs25/bin/python tests/document_queries_browser.py
+</code></pre>
+<p>Set <code>CHROMIUM</code> to use an existing compatible binary. The same fixture runs against installed Python 2.5.0, the local 3.0 wheel and public Rust. The browser reruns it after closing and reopening the OPFS file in a new worker. The job reports FTS syntax errors using each runtime’s own exception type or code.</p>
 </html>

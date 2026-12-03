@@ -1,0 +1,8 @@
+{
+  "name": "@beaver-internal/browser-candidate",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./beaver.js",
+  "files": ["beaver.js", "pkg/beaver_dict.js", "pkg/beaver_dict_bg.wasm"]
+}

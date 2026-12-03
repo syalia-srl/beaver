@@ -511,7 +511,8 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch' && (inputs.lanes == 'browser' || inputs.lanes == 'all')) ||
       (github.event_name == 'pull_request' &&
-        contains(toJSON(github.event.pull_request.labels), 'shared-core-coverage'))
+        (contains(github.event.pull_request.labels.*.name, 'shared-core-coverage') ||
+         contains(github.event.pull_request.labels.*.name, 'browser-document-contract')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -528,9 +529,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ env.REFERENCE_PYTHON_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
       - name: Install Chromium and the WASM toolchain
         run: |
-          sudo apt-get update && sudo apt-get install -y clang lld
+          sudo apt-get update && sudo apt-get install -y clang lld libsqlite3-dev
           cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
           python -m pip install playwright
           python -m playwright install --with-deps chromium
@@ -543,6 +547,20 @@ jobs:
           python tests/sql_browser.py
           python tests/docs_browser.py
           python tests/vectors_browser.py
+      - name: Compare installed browser and Python clients with public Rust
+        run: |
+          source_sha="${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git rev-parse HEAD)" = "$source_sha"
+          printf 'Query gate source %s\n' "$source_sha"
+          python -m pip install 'maturin>=1.8,<2'
+          python -m venv "$RUNNER_TEMP/docs25"
+          python -m venv "$RUNNER_TEMP/docs30"
+          export PY25="$RUNNER_TEMP/docs25/bin/python" PY30="$RUNNER_TEMP/docs30/bin/python"
+          "$PY25" -m pip install 'beaver-db==2.5.0'
+          maturin build --release --locked --interpreter "$PY30" --out "$RUNNER_TEMP/docs-wheel"
+          sha256sum "$RUNNER_TEMP/docs-wheel/"*.whl
+          "$PY30" -m pip install "$RUNNER_TEMP/docs-wheel/"*.whl
+          python tests/document_queries_browser.py
       - name: Reproduce silent truncation on the reviewed revision
         if: github.event_name == 'workflow_dispatch'
         run: |
