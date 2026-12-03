@@ -292,18 +292,20 @@ impl List {
         if pushes.is_empty() && prepends.is_empty() {
             return Ok(());
         }
-        self.operate_notify(notices, move |c, name, flag| {
-            let mut append = EndWriter::new(c, name, true)?;
-            for value in pushes {
-                append.write(value, flag)?;
-            }
-            let mut prepend = EndWriter::new(c, name, false)?;
-            for value in prepends {
-                prepend.write(value, flag)?;
-            }
-            Ok(())
-        })
-        .await
+        let name = self.name.clone();
+        self.owner
+            .internal_write_notify("list", &self.name, notices, move |c, flag| {
+                let mut append = EndWriter::new(c, &name, true)?;
+                for value in pushes {
+                    append.write(value, flag)?;
+                }
+                let mut prepend = EndWriter::new(c, &name, false)?;
+                for value in prepends {
+                    prepend.write(value, flag)?;
+                }
+                Ok(())
+            })
+            .await
     }
 
     /// Write and flush a single snapshot to an owned sink.

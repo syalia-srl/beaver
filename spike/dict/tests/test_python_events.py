@@ -302,8 +302,7 @@ async def test_reentrant_write_and_emit(tmp_path):
         await bus.attach("nested", lambda event: seen.append(("nested", event.payload)))
         await bus.emit("write", 1)
         await bus.emit("outer", 1)
-        assert await wait_until(lambda: len(seen) == 2)
-        assert notes == [1]
+        assert await wait_until(lambda: len(seen) == 2 and notes == [1])
         assert seen == [1, ("nested", 99)]
 
 
@@ -441,8 +440,7 @@ async def test_callback_failure_is_isolated_and_reported(tmp_path):
             await bus.attach("go", bad_async)
             await bus.attach("go", lambda event: seen.append(event.payload))
             await bus.emit("go", 1)
-            assert await wait_until(lambda: seen == [1])
-            assert len(reported) >= 2
+            assert await wait_until(lambda: seen == [1] and len(reported) >= 2)
             assert any("sync boom" in str(item["exception"]) for item in reported)
             assert any("async boom" in str(item["exception"]) for item in reported)
             assert bus._listener_count == 1

@@ -144,8 +144,8 @@ modules, the two channel modules and `events.rs`. Native covers `graph.rs`
 and `graph_schema.rs` **53/53 lines and 12/12 branches**. The lock slice adds
 `lock.rs` **303/303 lines and 40/40 branches** and `lock_schema.rs` **54/54
 lines and 12/12 branches**, on both lanes: the WASM probe creates, excludes and
-releases a lock. The native plus Node WASM union pin is **9,925/9,925 lines and
-1,498/1,498 branches** in `coverage/log_core.sh` and `coverage/README.md`,
+releases a lock. The native plus Node WASM union pin is **9,935/9,935 lines and
+1,502/1,502 branches** in `coverage/log_core.sh` and `coverage/README.md`,
 measured on the read-only clients, their extended-code journal mapping, legacy sketch
 reads and automatic-event, load, vector and lifecycle sources at `ee094b27d37a4e6b23b3186c0fde522d94506709` on
 2026-12-02 (coverage run 46954915289, job coverage; the generated

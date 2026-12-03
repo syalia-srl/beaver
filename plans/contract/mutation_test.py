@@ -300,13 +300,11 @@ def main() -> int:
         page_text = page.read_text()
         passed = EXPECTED_CARGO_LIB["passed"]
         ignored = EXPECTED_CARGO_LIB["ignored"]
-        library_summary = f"{passed} passed, {ignored} ignored"
-        if page_text.count(library_summary) < 2:
+        summary = f"{passed} passed, {ignored} ignored"
+        if page_text.count(summary) < 2:
             raise SystemExit("cannot find the Rust library summary in the page")
         page.write_text(
-            page_text.replace(
-                library_summary, f"{passed - 1} passed, {ignored} ignored", 1
-            )
+            page_text.replace(summary, f"{passed - 1} passed, {ignored} ignored", 1)
         )
         stale = run_check(work, page)
         print(f"stale Rust library summary: exit {stale.returncode}")
@@ -329,12 +327,13 @@ def main() -> int:
             print("expected a rebuild failure after a C14 drift", file=sys.stderr)
             return 1
 
-        lines = EXPECTED_SHARED["lines"]
-        page.write_text(
-            original_page.replace(
-                f"{lines:,}/{lines:,}", f"{lines - 1:,}/{lines - 1:,}"
-            )
-        )
+        expected_lines = EXPECTED_SHARED["lines"]
+        current_pin = f"{expected_lines:,}/{expected_lines:,}"
+        stale_lines = expected_lines - 1
+        stale_pin_text = f"{stale_lines:,}/{stale_lines:,}"
+        if current_pin not in original_page:
+            raise SystemExit("cannot find the shared-core line pin in the page")
+        page.write_text(original_page.replace(current_pin, stale_pin_text))
         stale_pin = run_check(work, page)
         print(f"stale shared-core line pin: exit {stale_pin.returncode}")
         print((stale_pin.stdout or stale_pin.stderr).strip().splitlines()[-3:])

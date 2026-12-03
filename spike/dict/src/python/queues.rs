@@ -97,7 +97,7 @@ impl PyQueue {
         timeout: Option<f64>,
         decoder: Py<PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let queue = self.0.clone();
+        let queue = self.0.clone().with_manager_lock();
         let timeout = wait_timeout(block, timeout)?;
         let decode = py_decoder(decoder);
         future_into_py(py, async move {

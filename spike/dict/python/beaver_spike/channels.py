@@ -27,6 +27,7 @@ from ._native import SessionClosedError
 if TYPE_CHECKING:
     from . import AsyncBeaverDB
 from .events import _EventsMixin
+from .lifecycle import _locked_mutation
 
 
 class ChannelMessage[T](BaseModel):
@@ -52,6 +53,7 @@ class AsyncBeaverChannel[T: BaseModel](_EventsMixin):
         self._db = db
         self._model = model
         self._listeners = 0
+        self._init_lifecycle()
 
     @property
     def name(self) -> str:
@@ -88,6 +90,7 @@ class AsyncBeaverChannel[T: BaseModel](_EventsMixin):
                 "cannot listen for channel messages inside an open transaction"
             )
 
+    @_locked_mutation
     async def publish(self, payload: T) -> None:
         """Append one message. The stored timestamp is assigned by the engine."""
         await self._handle().publish(self._serialize(payload))
@@ -101,6 +104,7 @@ class AsyncBeaverChannel[T: BaseModel](_EventsMixin):
         """The number of stored messages for this channel."""
         return await self._handle().count()
 
+    @_locked_mutation
     async def clear(self) -> None:
         """Delete this channel's messages; other channels are untouched."""
         await self._handle().clear()

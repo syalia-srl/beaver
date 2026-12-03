@@ -36,8 +36,8 @@
   },
   "orders": 1,
   "secret": {
-   "hash": "SSh4pQ5pi9iKhGSb+pGMQ0f8Hq7EeZOpzYGPE5YkrEc=",
-   "salt": "1f7EF6yDqXw1l66C6zsuWw=="
+   "hash": "p1LugEDaht1ZWXD+6DknRMgU9M/SAf6E6qJzeaTPZiQ=",
+   "salt": "0gLr/IM607tPKD7shGiu5Q=="
   },
   "shim_rows": 1
  },
@@ -63,8 +63,8 @@
   "log": 1,
   "queue": 1,
   "secret": {
-   "hash": "jviTeTek/zfZYl2Ckf4MFjz92yGN/IXIJQHEdm49fQA=",
-   "salt": "vm9TL3TPY0wM3C3iwOLd1Q=="
+   "hash": "6IzOrvIywLQeqxhTp23WpIkJKMWlTV/6JDORCWcKJr4=",
+   "salt": "ajB9+y4HIxUDcfbHD1Szqw=="
   },
   "sketch": 0,
   "vector_get": [
@@ -87,7 +87,7 @@
   "bytes": 17647,
   "count": 2
  },
- "tables_after_30_open": 31,
+ "tables_after_30_open": 29,
  "tables_before_30_open": 23,
  "vectors30": {
   "count": 2,
@@ -112,8 +112,8 @@
   },
   "orders": 1,
   "secret": {
-   "hash": "SSh4pQ5pi9iKhGSb+pGMQ0f8Hq7EeZOpzYGPE5YkrEc=",
-   "salt": "1f7EF6yDqXw1l66C6zsuWw=="
+   "hash": "p1LugEDaht1ZWXD+6DknRMgU9M/SAf6E6qJzeaTPZiQ=",
+   "salt": "0gLr/IM607tPKD7shGiu5Q=="
   },
   "shim_rows": 1
  },
@@ -130,8 +130,8 @@
    "__beaver_lsh_index__",
    "__beaver_manager_versions__"
   ],
-  "after": 30,
-  "before": 27
+  "after": 28,
+  "before": 25
  }
 }
 15 / 15 file-contract checks passed
