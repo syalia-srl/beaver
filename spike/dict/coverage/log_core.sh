@@ -24,7 +24,7 @@ python3 coverage/whole_core.py "$output/manifest.json" "$output/check" \
     --expect-lines 10179 --expect-branches 1536 || shared_status=$?
 python3 coverage/migrate_core.py "$output/native-lane" \
     --llvm-cov "$llvm/llvm-cov" \
-    --expect-lines 835 --expect-branches 114 \
+    --expect-lines 981 --expect-branches 124 \
     --json "$output/migrate.json" || migration_status=$?
 test "$shared_status" -eq 0 && test "$migration_status" -eq 0 || exit 1
 python3 coverage/write_channel_coverage.py "$output" \

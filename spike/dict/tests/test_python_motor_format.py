@@ -5,6 +5,7 @@ import json
 import sqlite3
 from contextlib import closing
 from importlib.metadata import version
+from pathlib import Path
 
 import pytest
 
@@ -111,14 +112,12 @@ async def test_released_25_vector_round_trips(tmp_path):
 @pytest.mark.parametrize("data", [False, True])
 async def test_recover_released_real_lists(tmp_path, data):
     source, destination = tmp_path / "historic.db", tmp_path / "recovered.db"
-    # DDL from v2.0rc3 beaver/core.py, plus independent application state.
+    fixture = Path(__file__).with_name("fixtures") / "beaver-2.0rc3.sql"
     with closing(sqlite3.connect(source)) as c, c:
+        c.executescript(fixture.read_text())
         c.executescript(
             """
-            CREATE TABLE __beaver_lists__ (
-                list_name TEXT NOT NULL, item_order REAL NOT NULL, item_value TEXT NOT NULL,
-                PRIMARY KEY (list_name, item_order)
-            );
+            INSERT INTO __beaver_dicts__ VALUES ('settings', 'mode', '"released"', NULL);
             CREATE TABLE application(id INTEGER PRIMARY KEY, payload BLOB);
             INSERT INTO application VALUES (42, x'0012');
             CREATE VIEW application_view AS SELECT payload FROM application;
@@ -144,6 +143,7 @@ async def test_recover_released_real_lists(tmp_path, data):
             b"\x00\x12",
         )
     async with AsyncBeaverDB(destination) as db:
+        assert await db.dict("settings").get("mode") == "released"
         assert [item async for item in db.list("a")] == ([1, 2] if data else [])
         assert [item async for item in db.list("b")] == ([3] if data else [])
 
