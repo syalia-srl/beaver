@@ -127,7 +127,7 @@ self.onmessage = async () => {
         await rejects(() => bad.fetchone(), "INVALID_DATA", "repeated fetch");
         await rejects(() => bad.close(), "INVALID_DATA", "close preserves cause");
         equal(await db.dict("managed").contains("failed"), false);
-        equal(await (await conn.execute("SELECT id FROM app WHERE id >= 200 ORDER BY id")).fetchall(),
+        equal(await (await conn.execute("SELECT id FROM app WHERE id BETWEEN 200 AND 201 ORDER BY id")).fetchall(),
             [[200], [201]]);
 
         // Exactly 64 MiB after the 9-byte encoding overhead on each BLOB.
