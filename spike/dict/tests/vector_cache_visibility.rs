@@ -109,6 +109,7 @@ async fn exact_cache_visibility() {
 #[tokio::test]
 async fn graph_cache_visibility() {
     visibility(true).await;
+    singleton_replacement().await;
 }
 
 #[tokio::test]
@@ -171,4 +172,108 @@ async fn exact_cache_reopen_and_read_snapshot() {
     ));
     assert_eq!(ids(&writes).await, ["a", "b", "c"]);
     assert_eq!(ids(&vectors).await, ["a", "b", "c"]);
+}
+
+async fn singleton_replacement() {
+    async fn check(vectors: &beaver_dict::Vectors, expected: &[(&str, [f32; 2])]) {
+        for (exact, options) in [(false, Near::k(10)), (true, Near::exact(10))] {
+            let search = vectors.near(vec![1.0, 0.0], options).await.unwrap();
+            assert_eq!(search.stats.exact, exact || expected.is_empty());
+            let hits: Vec<(&str, [f32; 2])> = search
+                .hits
+                .iter()
+                .map(|hit| (hit.id.as_str(), hit.vector.as_slice().try_into().unwrap()))
+                .collect();
+            assert_eq!(hits.as_slice(), expected);
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir
+        .path()
+        .join("singleton.db")
+        .to_string_lossy()
+        .into_owned();
+    let db = Database::open(path.clone()).await.unwrap();
+    let vectors = db
+        .vectors_with(
+            "emb",
+            VectorOptions {
+                exact_bytes: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    vectors.set("a", vec![0.0, 1.0]).await.unwrap();
+    vectors.create_index().await.unwrap();
+    vectors.set("a", vec![1.0, 0.0]).await.unwrap();
+    let singleton = [("a", [1.0, 0.0])];
+    let pair = [("a", [1.0, 0.0]), ("b", [0.0, 1.0])];
+    let inserted = vectors.set("b", vec![0.0, 1.0]).await;
+    if inserted.is_err() {
+        assert_eq!(vectors.count().await.unwrap(), 1);
+        assert!(!vectors.contains("b").await.unwrap());
+    }
+    inserted.unwrap();
+    check(&vectors, &pair).await;
+
+    let tx = db.transaction().await.unwrap();
+    let pending = tx.vectors("emb").unwrap();
+    pending.delete("b").await.unwrap();
+    pending.delete("a").await.unwrap();
+    check(&pending, &[]).await;
+    pending.set("a", vec![-1.0, 0.0]).await.unwrap();
+    check(&pending, &[("a", [-1.0, 0.0])]).await;
+    tx.finish(false).await.unwrap();
+    check(&vectors, &pair).await;
+
+    let sql = rusqlite::Connection::open(&path).unwrap();
+    sql.execute_batch(
+        "CREATE TRIGGER reject_node BEFORE INSERT ON __beaver_vector_nodes__
+         WHEN new.node=3 BEGIN SELECT RAISE(ABORT, 'node write rejected'); END;",
+    )
+    .unwrap();
+    let error = vectors.set("a", vec![-1.0, 0.0]).await.unwrap_err();
+    assert!(error.to_string().contains("node write rejected"), "{error}");
+    check(&vectors, &pair).await;
+    sql.execute_batch("DROP TRIGGER reject_node").unwrap();
+    let rows = sql
+        .prepare("SELECT node, item_id, deleted FROM __beaver_vector_nodes__ ORDER BY node")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        [(0, "a".into(), 1), (1, "a".into(), 0), (2, "b".into(), 0)]
+    );
+    drop(sql);
+    drop(vectors);
+    drop(db);
+
+    let reopened = Database::open(path).await.unwrap();
+    let vectors = reopened.vectors("emb").unwrap();
+    check(&vectors, &pair).await;
+    vectors.delete("b").await.unwrap();
+    check(&vectors, &singleton).await;
+    vectors.delete("a").await.unwrap();
+    check(&vectors, &[]).await;
+    assert_eq!(
+        vectors
+            .set_many(vec![
+                ("a".into(), vec![-1.0, 0.0]),
+                ("a".into(), vec![1.0, 0.0])
+            ])
+            .await
+            .unwrap(),
+        2
+    );
+    check(&vectors, &singleton).await;
 }

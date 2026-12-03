@@ -111,6 +111,14 @@ self.onmessage = async ({data: {path}}) => {
             }
             const afterRollback = await cosine.near([1, 0], restriction);
 
+            const singleton = db.vectors("singleton", {dim: 2, exactBytes: 1});
+            await singleton.set("a", [0, 1]);
+            await singleton.createIndex();
+            await singleton.set("a", [1, 0], {tag: "replaced"});
+            await singleton.set("b", [0, 1]);
+            const replaced = await singleton.near([1, 0], {k: 2});
+            const replacedExact = await singleton.near([1, 0], {k: 2, exact: true});
+
             const durable = db.vectors("durable", {dim: 3});
             await durable.set("kept", [1, 2, 3], {note: "kept"});
 
@@ -148,6 +156,8 @@ self.onmessage = async ({data: {path}}) => {
                 empty: empty.hits,
                 pending,
                 afterRollback: afterRollback.hits,
+                replaced,
+                replacedExact,
                 cleared,
             };
         } finally {
@@ -159,6 +169,8 @@ self.onmessage = async ({data: {path}}) => {
             const back = reopened.vectors("durable", {dim: 3});
             const item = await back.get("kept");
             const found = await back.near([1, 2, 3], {k: 1});
+            const singleton = reopened.vectors("singleton");
+            result.replacedReopened = await singleton.near([1, 0], {k: 2});
             result.persisted = item.vector;
             result.persistedMetadata = found.hits[0].metadata;
         } finally {

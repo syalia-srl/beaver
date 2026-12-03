@@ -243,8 +243,11 @@ const CLEAR_VALUES: &str = "DELETE FROM __beaver_vectors__ WHERE collection COLL
 const CLEAR_NODES: &str = "DELETE FROM __beaver_vector_nodes__ WHERE collection COLLATE BINARY=?";
 const ITEMS: &str = "SELECT item_id, vector FROM __beaver_vectors__
      WHERE collection COLLATE BINARY=? ORDER BY item_id";
-const NODE_ROW: &str = "INSERT OR REPLACE INTO __beaver_vector_nodes__
-     (collection, node, item_id, level, links, code, deleted) VALUES (?,?,?,?,?,?,0)";
+// Existing nodes only gain or lose links. Preserve their tombstone state;
+// replacing the row could evict another node through the live-item index.
+const NODE_ROW: &str = "INSERT INTO __beaver_vector_nodes__
+     (collection, node, item_id, level, links, code, deleted) VALUES (?,?,?,?,?,?,0)
+     ON CONFLICT(collection, node) DO UPDATE SET links=excluded.links";
 const PROGRESS: &str = "UPDATE __beaver_vector_config__
      SET next_node=?, code_scale=?, precision=? WHERE collection COLLATE BINARY=?";
 const GRAPH_ROWS: &str = "SELECT node, item_id, level, links, code, deleted

@@ -136,3 +136,37 @@ async def test_cache_transaction_visibility(tmp_path, graph):
         assert await ids(vectors) == ["pending", "kept"]
         await other.delete("pending")
         assert await ids(vectors) == ["kept"]
+
+
+@pytest.mark.asyncio
+async def test_indexed_singleton_replacement(tmp_path):
+    path = tmp_path / "singleton.db"
+
+    async def check(vectors, expected):
+        for exact in (False, True):
+            hits, stats = await vectors.near([1.0, 0.0], k=4, exact=exact)
+            assert stats["exact"] is exact
+            assert [(hit.id, hit.vector, hit.metadata) for hit in hits] == expected
+
+    replaced = ("a", [1.0, 0.0], {"tag": "new"})
+    second = ("b", [0.0, 1.0], {"tag": "second"})
+    async with AsyncBeaverDB(path) as db:
+        v = db.vectors("emb", exact_bytes=1)
+        await v.set("a", [0.0, 1.0], {"tag": "old"})
+        await v.create_index()
+        await v.set(*replaced)
+        await v.set(*second)
+        await check(v, [replaced, second])
+
+        with pytest.raises(RuntimeError, match="rollback replacement"):
+            async with db.transaction():
+                await v.delete("a")
+                await v.delete("b")
+                assert await v.count() == 0
+                await v.set("a", [-1.0, 0.0])
+                await check(v, [("a", [-1.0, 0.0], None)])
+                raise RuntimeError("rollback replacement")
+        await check(v, [replaced, second])
+
+    async with AsyncBeaverDB(path) as db:
+        await check(db.vectors("emb"), [replaced, second])

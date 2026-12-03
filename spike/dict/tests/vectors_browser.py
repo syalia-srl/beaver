@@ -99,7 +99,14 @@ def verify(result):
     assert result["empty"] == [], result
     assert result["pending"] == "discarded", result
     assert result["afterRollback"] == hit, result
-    return 30
+    replacement_hits = [
+        {"id": "a", "vector": [1, 0], "metadata": {"tag": "replaced"}, "score": 0, "distance": 0},
+        {"id": "b", "vector": [0, 1], "metadata": None, "score": 0.5, "distance": 1},
+    ]
+    for key in ("replaced", "replacedExact", "replacedReopened"):
+        assert result[key]["hits"] == replacement_hits, result[key]
+        assert result[key]["stats"]["exact"] is (key == "replacedExact"), result[key]
+    return 36
 
 
 if __name__ == "__main__":
