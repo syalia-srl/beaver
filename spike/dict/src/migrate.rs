@@ -533,7 +533,8 @@ fn convert_real_lists(output: &mut Connection) -> Result<u64> {
             let name: String = group
                 .get(0)
                 .map_err(|_| real_refusal("invalid list name"))?;
-            let size: u64 = group.get(1)?;
+            let size: i64 = group.get(1)?;
+            let size = u64::try_from(size).map_err(|_| real_refusal("negative list count"))?;
             let mut rows = read.query([&name])?;
             for key in list_keys::CompactKeys::new(size) {
                 let row = rows
