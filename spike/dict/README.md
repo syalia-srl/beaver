@@ -434,9 +434,10 @@ nonempty WAL precludes a sealed copy.
 
 Path-based native opens, restore, and migration planning/copy resolve symlinks
 and require a single link before opening an existing source with SQLite.
-Pass a filesystem path. A writable open refuses raw SQLite `file:` URIs,
-which can redirect SQLite away from the validated pathname. Handle backup
-checks the SQLite pathname again before starting its snapshot.
+A writable open accepts a plain SQLite `file:` URI when its pathname can
+be checked directly. Use a filesystem path for URIs with percent encoding,
+fragments, an authority, or a VFS override. Handle backup checks the SQLite
+pathname again before starting its snapshot.
 A source with multiple links raises `Error::AmbiguousSource` even when the
 named path has no sidecars. A different hard link could own the live WAL or
 rollback journal. Use the writer's authoritative pathname and remove extra

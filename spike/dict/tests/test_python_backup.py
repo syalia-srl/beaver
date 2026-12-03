@@ -232,7 +232,7 @@ async def test_live_wal_with_hard_link_is_refused_before_open(tmp_path):
         sys.executable,
         "-u",
         "-c",
-        """
+        r"""
 import sqlite3, sys
 conn = sqlite3.connect(sys.argv[1], isolation_level=None)
 assert conn.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
@@ -241,7 +241,7 @@ conn.executescript("CREATE TABLE app(id); INSERT INTO app VALUES (1)")
 assert conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
 conn.execute("INSERT INTO app VALUES (2)")
 print("committed")
-assert sys.stdin.readline() == "exit\n"
+assert sys.stdin.read() == ""
 conn.close()
 """,
         str(source),
@@ -291,9 +291,10 @@ conn.close()
             assert not target.exists()
             assert digests() == before
     finally:
-        writer.stdin.write(b"exit\n")
-        await writer.stdin.drain()
-        assert await asyncio.wait_for(writer.wait(), 10) == 0
+        if writer.returncode is None:
+            writer.stdin.close()
+        await asyncio.wait_for(writer.wait(), 10)
+    assert writer.returncode == 0
 
 
 @pytest.mark.skipif(

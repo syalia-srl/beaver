@@ -147,11 +147,22 @@ pub fn restore_database_with(
 }
 
 pub(crate) fn check_existing_source(path: &str) -> Result<()> {
-    if path.starts_with("file:") {
-        return Err(Error::AmbiguousSource(
-            "pass a filesystem path instead of a SQLite file: URI".into(),
-        ));
-    }
+    let path = if let Some(uri) = path.strip_prefix("file:") {
+        // Check the pathname that SQLite will actually open. An encoded name,
+        // URI authority or custom VFS can change how SQLite resolves it.
+        let (filename, query) = uri.split_once('?').unwrap_or((uri, ""));
+        if uri.contains(['%', '#'])
+            || filename.starts_with("//")
+            || query.split('&').any(|part| part.starts_with("vfs="))
+        {
+            return Err(Error::AmbiguousSource(
+                "pass a filesystem path instead of a SQLite URI with an encoding, authority or custom VFS".into(),
+            ));
+        }
+        filename
+    } else {
+        path
+    };
     if path == ":memory:" {
         return Ok(());
     }
