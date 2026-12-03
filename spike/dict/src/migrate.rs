@@ -349,8 +349,9 @@ pub fn plan_migration_with(source: impl AsRef<Path>, immutable: bool) -> Result<
 /// `destination` must not exist, including as a dangling symlink. The source is
 /// read through one private read-only transaction and never written. The output
 /// is committed and fsynced in a private staging file in the destination
-/// directory, then published with a no-clobber link; the destination directory
-/// is fsynced afterwards. A failure before the link leaves no destination.
+/// directory, then published without replacing an existing name. On Unix the
+/// parent directory is synced after publication. On Windows publication is a
+/// same-volume write-through move.
 pub fn migrate_database(
     source: impl AsRef<Path>,
     destination: impl AsRef<Path>,
@@ -400,14 +401,12 @@ pub(crate) fn migrate_database_hooked(
     }
     check_cancel(cancel)?;
 
-    let directory = destination
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let (publish_path, directory) =
+        copy_destination(destination, source.connection.path().map(Path::new))?;
     let staging = tempfile::Builder::new()
         .prefix(".beaver-migrate-")
         .suffix(".db")
-        .tempfile_in(directory)?;
+        .tempfile_in(&directory)?;
     copy_into(
         &source.connection,
         staging.path(),
@@ -418,10 +417,12 @@ pub(crate) fn migrate_database_hooked(
     source.finish()?;
 
     // Ordering: commit, set the final mode, flush the staging inode and its
-    // metadata, re-check cancellation, link into place atomically, then flush
-    // the directory entry.
+    // metadata, re-check cancellation, then publish.
     set_destination_mode(staging.path())?;
-    publish_new_file(staging, destination, directory, || check_cancel(cancel))?;
+    publish_new_file(staging, &publish_path, &directory, || {
+        refuse_sidecars(&publish_path)?;
+        check_cancel(cancel)
+    })?;
     Ok(report)
 }
 
@@ -433,6 +434,39 @@ pub(crate) fn publish_new_file(
 ) -> Result<()> {
     sync_staging(staging.path())?;
     before_publish()?;
+    publish_staged(staging, destination, directory)
+}
+
+#[cfg(windows)]
+fn publish_staged(
+    staging: tempfile::NamedTempFile,
+    destination: &Path,
+    _directory: &Path,
+) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+
+    // Close the file handle. TempPath still cleans up if the move fails.
+    let staging = staging.into_temp_path();
+    let source: Vec<u16> = staging.as_os_str().encode_wide().chain([0]).collect();
+    let target: Vec<u16> = destination.as_os_str().encode_wide().chain([0]).collect();
+    // Absolute paths on the same volume. Leave replacement and copy fallback disabled.
+    if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+        let error = std::io::Error::last_os_error();
+        return Err(match error.kind() {
+            ErrorKind::AlreadyExists => Error::DestinationExists(display(destination)),
+            _ => Error::Io(error),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn publish_staged(
+    staging: tempfile::NamedTempFile,
+    destination: &Path,
+    directory: &Path,
+) -> Result<()> {
     staging
         .persist_noclobber(destination)
         .map_err(|error| match error.error.kind() {
@@ -517,6 +551,100 @@ pub(crate) fn refuse_existing_destination(destination: &Path) -> Result<()> {
         return Err(Error::Invalid("destination must be a nonempty path".into()));
     }
     Ok(())
+}
+
+const SQLITE_SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+pub(crate) fn refuse_sidecars(destination: &Path) -> Result<()> {
+    for suffix in SQLITE_SIDECARS {
+        refuse_existing_destination(&sidecar(destination, suffix))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn copy_destination(path: &Path, source: Option<&Path>) -> Result<(PathBuf, PathBuf)> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| Error::Invalid("destination must name a new file".into()))?;
+    #[cfg(windows)]
+    {
+        let name = name.to_string_lossy();
+        if name.contains([':', '\0']) || name.ends_with(['.', ' ']) {
+            return Err(Error::Invalid(
+                "destination must be an ordinary Windows filename".into(),
+            ));
+        }
+    }
+    let directory = parent_directory(path).canonicalize()?;
+    let destination = directory.join(name);
+    refuse_existing_destination(&destination)?;
+    refuse_sidecars(&destination)?;
+
+    if let Some(source) = source.filter(|path| !path.as_os_str().is_empty())
+        && let Some(source_name) = source.file_name()
+        && same_path_spelling(&parent_directory(source).canonicalize()?, &directory)?
+    {
+        // Canonicalize the directories because a reserved sidecar may be absent.
+        let source_name = Path::new(source_name);
+        let name = Path::new(name);
+        for suffix in SQLITE_SIDECARS {
+            if same_path_spelling(name, &sidecar(source_name, suffix))? {
+                return Err(Error::Invalid(
+                    "destination is a source SQLite sidecar".into(),
+                ));
+            }
+        }
+        // SQLite uses -mjHHHHHH9HH for multi-database rollback commits.
+        if let Some(name) = name.to_str()
+            && let Some(digits) = name.get(name.len().saturating_sub(9)..)
+            && digits.len() == 9
+            && digits.as_bytes()[6] == b'9'
+            && digits.as_bytes().iter().all(u8::is_ascii_hexdigit)
+            && same_path_spelling(
+                Path::new(&name[..name.len() - 9]),
+                &sidecar(source_name, "-mj"),
+            )?
+        {
+            return Err(Error::Invalid(
+                "destination is a source SQLite super-journal".into(),
+            ));
+        }
+    }
+    Ok((destination, directory))
+}
+
+fn parent_directory(path: &Path) -> &Path {
+    path.parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
+#[cfg(windows)]
+fn same_path_spelling(left: &Path, right: &Path) -> Result<bool> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
+
+    // Reserve variants even in directories with case sensitivity enabled.
+    let left: Vec<u16> = left.as_os_str().encode_wide().collect();
+    let right: Vec<u16> = right.as_os_str().encode_wide().collect();
+    // Windows paths are bounded well below i32::MAX UTF-16 code units.
+    match unsafe {
+        CompareStringOrdinal(
+            left.as_ptr(),
+            left.len() as i32,
+            right.as_ptr(),
+            right.len() as i32,
+            1,
+        )
+    } {
+        0 => Err(std::io::Error::last_os_error().into()),
+        result => Ok(result == CSTR_EQUAL),
+    }
+}
+
+#[cfg(not(windows))]
+fn same_path_spelling(left: &Path, right: &Path) -> Result<bool> {
+    Ok(left == right)
 }
 
 pub(crate) fn sidecar(path: &Path, suffix: &str) -> PathBuf {
@@ -608,6 +736,7 @@ pub(crate) fn current_umask() -> u32 {
 /// Flush the directory entry after the no-clobber link. The destination is
 /// already complete and visible if this fails; the typed error says so and
 /// tells the caller not to delete or overwrite it blindly.
+#[cfg(not(windows))]
 fn sync_directory(destination: &Path, directory: &Path) -> Result<()> {
     match std::fs::File::open(directory).and_then(|handle| handle.sync_all()) {
         Ok(()) => Ok(()),

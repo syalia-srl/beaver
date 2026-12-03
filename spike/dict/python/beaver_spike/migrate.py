@@ -5,8 +5,9 @@ the report and formats it the way ``beaver.migrate`` did. The source is resolved
 to one canonical path and read through one SQLite read-only transaction, so a
 plan and the copy see the same committed snapshot. A live WAL is read through
 SQLite's own locks; no ``VACUUM INTO`` image is written to a system temporary
-directory. The destination is a new file that is fsynced, chmodded to the
-caller's umask and published with a no-clobber operation.
+directory. The staged file is flushed and published with a no-clobber
+operation. Unix applies the caller's umask and syncs the destination directory.
+Windows uses a same-volume write-through move.
 
 Use it exactly like the released 2.5 module::
 

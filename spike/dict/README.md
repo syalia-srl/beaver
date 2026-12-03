@@ -419,11 +419,15 @@ A successful truncate checkpoint describes that instant. Keep writers paused
 through any filesystem copy, or use the SQLite snapshot.
 
 The target must be a new path in an existing directory, with no SQLite
-sidecars at the target. Staging stays private, and publication uses a
-no-clobber link after syncing the file. The parent directory is synced before
-returning success. `PublishedNotDurable` means the complete destination is
-visible and the directory sync failed. A process killed during staging can
-leave a private scratch directory.
+sidecars at the target. Reserved source sidecar names also apply when the
+sidecar is absent. Windows reserves case variants. Backup, restore and migration
+sync the staging file and publish without replacing an existing destination.
+Unix then syncs the parent directory. `PublishedNotDurable` means the complete
+destination is visible and that directory sync failed. Windows uses a
+same-volume `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`. Success reports the
+file flush and Windows write-through move succeeded. Crash recovery depends on
+the filesystem and storage stack. A process killed during staging can leave a
+private scratch directory.
 
 Rust's `backup_with` and `restore_database_with` accept a cancellation token.
 A 2.5 legacy file opened read-only by 3.0 may use an upgraded private

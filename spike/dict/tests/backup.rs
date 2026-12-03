@@ -240,3 +240,146 @@ async fn windows_refuses_a_multiply_linked_source_before_sqlite_opens_it() {
     assert!(!target.exists());
     assert_eq!(dir.path().read_dir().unwrap().count(), 2);
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_reserves_absent_sidecars_under_case_aliases() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("live.db");
+    let connection = Connection::open(&source).unwrap();
+    connection
+        .execute_batch("CREATE TABLE app AS SELECT 42 AS value")
+        .unwrap();
+    let before = std::fs::read(&source).unwrap();
+    let child = dir.path().join("child");
+    std::fs::create_dir(&child).unwrap();
+    let target = child.join("..").join("LIVE.DB-JOURNAL");
+    let lower = dir.path().join("live.db-journal");
+    assert!(!lower.exists());
+    let result = restore_database(&source, &target);
+    eprintln!(
+        "case-variant restore: {result:?}; target exists: {}; SQLite spelling exists: {}",
+        target.exists(),
+        lower.exists()
+    );
+    assert_eq!(std::fs::read(&source).unwrap(), before);
+    integrity(&source);
+    assert!(matches!(result, Err(Error::Invalid(_))));
+    assert!(!lower.exists());
+    for name in ["LIVE.DB-WAL", "LIVE.DB-SHM", "LIVE.DB-MJ000000900"] {
+        let target = child.join("..").join(name);
+        assert!(matches!(
+            restore_database(&source, &target),
+            Err(Error::Invalid(_))
+        ));
+        assert!(!target.exists());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_wal_writer_process() {
+    use std::io::{BufRead, Write};
+
+    let Some(source) = std::env::var_os("BEAVER_TEST_WINDOWS_WAL_SOURCE") else {
+        return;
+    };
+    let writer = Connection::open(source).unwrap();
+    writer
+        .execute_batch(
+            "PRAGMA wal_autocheckpoint=0;
+             BEGIN IMMEDIATE; INSERT INTO app VALUES (42); COMMIT;",
+        )
+        .unwrap();
+    println!("BEAVER-WAL-COMMITTED");
+    std::io::stdout().flush().unwrap();
+    // Keep the committed frames in the WAL until the parent is done.
+    let mut stop = String::new();
+    std::io::stdin().lock().read_line(&mut stop).unwrap();
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_copies_cross_process_wal_and_rejects_post_open_hard_link() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("live.db");
+    let backup = dir.path().join("backup.db");
+    let restored = dir.path().join("restored.db");
+    let alias = dir.path().join("alias.db");
+    let db = Database::open(source.display().to_string()).await.unwrap();
+    let setup = Connection::open(&source).unwrap();
+    setup
+        .execute_batch("CREATE TABLE app(value INTEGER)")
+        .unwrap();
+    assert_eq!(
+        setup
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    let main = std::fs::read(&source).unwrap();
+    let mut writer = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "windows_wal_writer_process", "--nocapture"])
+        .env("BEAVER_TEST_WINDOWS_WAL_SOURCE", &source)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = writer.stdout.take().unwrap();
+    let mut lines = BufReader::new(stdout).lines();
+    assert!(
+        lines
+            .by_ref()
+            .any(|line| line.unwrap() == "BEAVER-WAL-COMMITTED")
+    );
+    let wal = dir.path().join("live.db-wal");
+    let frames = std::fs::read(&wal).unwrap();
+    assert!(frames.len() > 32);
+    assert_eq!(std::fs::read(&source).unwrap(), main);
+
+    // Check the absent rollback journal while the live WAL and SHM exist.
+    let reserved = dir.path().join("LIVE.DB-JOURNAL");
+    assert!(matches!(db.backup(&reserved).await, Err(Error::Invalid(_))));
+    assert!(!reserved.exists());
+    db.backup(&backup).await.unwrap();
+    restore_database(&source, &restored).unwrap();
+    for path in [&backup, &restored] {
+        assert_app_value(path);
+    }
+
+    std::fs::hard_link(&source, &alias).unwrap();
+    let before = std::fs::read(&backup).unwrap();
+    assert!(matches!(
+        db.backup(&backup).await,
+        Err(Error::AmbiguousSource(_))
+    ));
+    assert!(matches!(
+        restore_database(&alias, &restored),
+        Err(Error::AmbiguousSource(_))
+    ));
+    assert_eq!(std::fs::read(&source).unwrap(), main);
+    assert_eq!(std::fs::read(&alias).unwrap(), main);
+    assert_eq!(std::fs::read(&wal).unwrap(), frames);
+    assert_eq!(std::fs::read(&backup).unwrap(), before);
+    assert_app_value(&source);
+    assert_app_value(&backup);
+    assert_app_value(&restored);
+    drop(writer.stdin.take());
+    assert!(writer.wait().unwrap().success());
+}
+
+#[cfg(windows)]
+fn assert_app_value(path: &Path) {
+    integrity(path);
+    assert_eq!(
+        Connection::open(path)
+            .unwrap()
+            .query_row("SELECT value FROM app", [], |row| row.get::<_, i64>(0))
+            .unwrap(),
+        42
+    );
+}

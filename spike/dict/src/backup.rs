@@ -1,7 +1,7 @@
 //! SQLite file maintenance. Copy pages so the schema and every persisted
 //! modality, including private and application tables, travel together.
 
-use crate::migrate::{Source, publish_new_file, refuse_existing_destination, sidecar};
+use crate::migrate::{Source, copy_destination, publish_new_file, refuse_sidecars};
 use crate::{Database, Error, MigrateCancellation, Result, check_cancel, read_only_failure};
 use rusqlite::Connection;
 use rusqlite::backup::{Backup, StepResult};
@@ -71,7 +71,12 @@ impl Database {
                 snapshot.rollback()?;
                 staged
             };
-            staged.publish(check)
+            staged.publish(|| {
+                if let Some(path) = &source_path {
+                    require_single_link(path)?;
+                }
+                check()
+            })
         });
         // Cancellation can win while waiting for the lease or a blocking
         // thread. Once the worker takes ownership, await cleanup/publication
@@ -242,40 +247,13 @@ impl StagedBackup {
     }
 }
 
-fn refuse_sidecars(destination: &Path) -> Result<()> {
-    for suffix in ["-wal", "-shm", "-journal"] {
-        refuse_existing_destination(&sidecar(destination, suffix))?;
-    }
-    Ok(())
-}
-
 fn stage(
     source: &Connection,
     source_path: Option<&Path>,
     destination: &Path,
     check: &impl Fn() -> Result<()>,
 ) -> Result<StagedBackup> {
-    let name = destination
-        .file_name()
-        .ok_or_else(|| Error::Invalid("destination must name a new file".into()))?;
-    let directory = destination
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-        .canonicalize()?;
-    let destination = directory.join(name);
-    refuse_existing_destination(&destination)?;
-    refuse_sidecars(&destination)?;
-    if let Some(path) = source_path {
-        // Even a currently absent source sidecar belongs to SQLite.
-        for suffix in ["-wal", "-shm", "-journal"] {
-            if destination == sidecar(path, suffix) {
-                return Err(Error::Invalid(
-                    "destination is a source SQLite sidecar".into(),
-                ));
-            }
-        }
-    }
+    let (destination, directory) = copy_destination(destination, source_path)?;
 
     let scratch = tempfile::Builder::new()
         .prefix(".beaver-backup-")
@@ -359,7 +337,19 @@ mod tests {
             competing.publish(|| Ok(())),
             Err(Error::DestinationExists(_))
         ));
-        assert_eq!(std::fs::read(destination).unwrap(), bytes);
+        assert_eq!(std::fs::read(&destination).unwrap(), bytes);
+        let winner = Connection::open(destination).unwrap();
+        let integrity: String = winner
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+        assert_eq!(
+            winner
+                .query_row("SELECT length(bytes) FROM data", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            2097152
+        );
         assert_eq!(dir.path().read_dir().unwrap().count(), 1);
     }
 }
