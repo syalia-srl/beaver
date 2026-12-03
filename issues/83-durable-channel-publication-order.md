@@ -76,11 +76,15 @@ before the wheel evidence upload. Use the combined wheel interpreter for
 "$PY30" spike/dict/tests/check_durable_pubsub_adapter.py "$PY25"
 ```
 
-The #102-only wheel timed out. A positive result requires the combined wheel.
-The script holds a transaction open in a separate process, commits after
-synchronous registration returns, and checks delivery and timestamp reuse.
-Also check registration with a Python-owned write transaction on the same
-event loop, since blocked registration can prevent its lease from releasing.
+The #102-only wheel timed out. The combined wheel from `4327270` passed in
+[Installed wheel CI](https://github.com/syalia-srl/beaver/actions/runs/47042217533/job/144033135825).
+The separate 2.5.0 producer held a transaction open, committed after synchronous
+registration returned, and produced three ordered deliveries and one marker
+on each subscription. The installed suite also passed registration while a
+Python task held the same handle's write lease, and verified that locked and
+sealed pre-order archives preserve history and raise the typed schema error
+on live registration. Repeat the check against a wheel built from the
+resulting main revision when the combined histories land.
 
 For #104, copy the complete SQLite snapshot, including the publication order
 table, its unique index, both triggers, and its `sqlite_sequence` entry. On

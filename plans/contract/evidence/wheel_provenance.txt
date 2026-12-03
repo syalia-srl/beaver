@@ -1,6 +1,6 @@
-head=fa9149fc0795e5aa4156885ad40f666ac8c5ac62
+head=4327270c9e2f13b4b69adf03f7c83102deec1ef1
 wheel=beaver_dict_spike-0.1.0-cp312-cp312-linux_x86_64.whl
-sha256=a6dc8d407da23fb3f97aedb4fba1ea79aa64a1ab11980cbd117e7e8be676fb7e
-run=47031395619
+sha256=d4171efdc23e8cea5d849dbdd2c558b2e91f4bc57a97e2a771a0c65cb6f1386c
+run=47042217533
 job=wheel
-built_at=2026-12-03T03:58:38Z
+built_at=2026-12-03T05:27:10Z
