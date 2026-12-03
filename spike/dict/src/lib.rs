@@ -222,6 +222,7 @@ enum ReadOnlyMode {
 #[derive(Clone)]
 pub struct Database {
     connection: Arc<AsyncMutex<Connection>>,
+    vector_cache_id: u64,
     timeout: Option<Duration>,
     read_only: bool,
     #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
@@ -339,6 +340,7 @@ impl Database {
             #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
             subscription_file,
             connection: Arc::new(AsyncMutex::new(connection)),
+            vector_cache_id: vectors::next_cache_id(),
             timeout,
             read_only: read_only.is_some(),
             #[cfg(not(target_arch = "wasm32"))]

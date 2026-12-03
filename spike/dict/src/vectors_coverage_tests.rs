@@ -1395,17 +1395,16 @@ async fn a_legacy_row_that_is_not_whole_floats_names_the_problem() {
 #[test]
 fn the_cache_evicts_the_oldest_entry_over_its_budget() {
     let mut cache = Cache::new();
-    let key = |name: &str| ("db".to_owned(), name.to_owned());
-    let arena = |bytes, version| Arena {
+    let key = |name: &str| (0, name.to_owned());
+    let arena = |bytes| Arena {
         ids: vec!["a".into()],
         values: vec![1.0],
         bytes,
-        version,
     };
-    cache.put_values(key("a"), arena(10, 1), 15);
-    cache.put_values(key("b"), arena(10, 1), 15);
-    assert!(cache.get_values(&key("a"), 1).is_none());
-    assert!(cache.get_values(&key("b"), 1).is_some());
+    cache.put_values(key("a"), arena(10), (1, 0), 15);
+    cache.put_values(key("b"), arena(10), (1, 0), 15);
+    assert!(cache.get_values(&key("a"), (1, 0)).is_none());
+    assert!(cache.get_values(&key("b"), (1, 0)).is_some());
     assert_eq!(cache.total, 10);
 }
 
