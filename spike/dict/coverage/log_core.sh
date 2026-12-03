@@ -23,14 +23,14 @@ python3 coverage/sql_core.py "$output/native-lane" \
     --json "$output/sql.json" || gate_status=1
 python3 coverage/whole_core.py "$output/manifest.json" "$output/check" \
     --llvm-cov "$llvm/llvm-cov" --lanes native wasm-probe \
-    --expect-lines 10170 --expect-branches 1540 || gate_status=1
+    --expect-lines 10206 --expect-branches 1544 || gate_status=1
 python3 coverage/migrate_core.py "$output/native-lane" \
     --llvm-cov "$llvm/llvm-cov" \
-    --expect-lines 845 --expect-branches 114 \
+    --expect-lines 1044 --total-lines 1097 --expect-branches 138 --total-branches 176 \
     --json "$output/migrate.json" || gate_status=1
 python3 coverage/migrate_core.py "$output/native-lane" --source backup \
     --llvm-cov "$llvm/llvm-cov" \
-    --expect-lines 237 --total-lines 261 --expect-branches 23 --total-branches 32 \
+    --expect-lines 244 --total-lines 262 --expect-branches 22 --total-branches 30 \
     --json "$output/backup.json" || gate_status=1
 python3 coverage/write_channel_coverage.py "$output" \
     --out "$output/channel_coverage.txt" \

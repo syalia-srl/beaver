@@ -223,8 +223,21 @@ def rc3_hot_wal(source):
     return writer
 
 
-def source_bytes(source):
-    return {p.name: p.read_bytes() for p in source.parent.glob(source.name + "*")}
+def source_digests(source):
+    # Closing another descriptor in the writer process drops its POSIX locks.
+    # Hash from a separate process while SQLite keeps the live snapshot pinned.
+    return subprocess.check_output(
+        [sys.executable, "-c", """
+import hashlib
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1])
+for path in sorted(source.parent.glob(source.name + '*')):
+    print(path.name, hashlib.sha256(path.read_bytes()).hexdigest())
+""", str(source)],
+        text=True,
+    )
 
 
 def test_hot_rc3_recovery_refuses_hardlinks(tmp_path):
@@ -233,16 +246,16 @@ def test_hot_rc3_recovery_refuses_hardlinks(tmp_path):
     destination = tmp_path / "copy.db"
     with closing(rc3_hot_wal(source)):
         alias.hardlink_to(source)
-        before = source_bytes(source)
+        before = source_digests(source)
         # The alias has no WAL. Opening it first can silently miss row 42.
         with pytest.raises(BeaverReadOnlyError, match="hard links"):
             recover_real_lists(alias, destination)
-        assert source_bytes(source) == before
+        assert source_digests(source) == before
         assert not list(tmp_path.glob("alias.db-*"))
         assert not destination.exists()
         alias.unlink()
         assert recover_real_lists(source, destination) == 1
-        assert source_bytes(source) == before
+        assert source_digests(source) == before
 
 
 def test_hot_rc3_recovery_reserves_absent_canonical_sidecar(tmp_path):
@@ -251,11 +264,11 @@ def test_hot_rc3_recovery_reserves_absent_canonical_sidecar(tmp_path):
     alias_dir.mkdir()
     destination = alias_dir / ".." / "rc3.db-journal"
     with closing(rc3_hot_wal(source)):
-        before = source_bytes(source)
+        before = source_digests(source)
         assert not destination.exists()
         with pytest.raises(ValueError, match="source SQLite sidecar"):
             recover_real_lists(alias_dir / ".." / source.name, destination)
-        assert source_bytes(source) == before
+        assert source_digests(source) == before
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux fsync interposition")
@@ -309,7 +322,7 @@ except PublishedNotDurable:
             time.sleep(0.01)
 
     with closing(rc3_hot_wal(source)):
-        before = source_bytes(source)
+        before = source_digests(source)
         child = subprocess.Popen(
             [sys.executable, "-c", code, str(source), str(destination), str(acknowledged)],
             env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -331,7 +344,7 @@ except PublishedNotDurable:
         )
         assert stdout.strip() == expected
         assert not list(output.glob(".beaver-*"))
-        assert source_bytes(source) == before
+        assert source_digests(source) == before
         if point == "staging":
             assert not destination.exists()
             assert recover_real_lists(source, destination) == 1

@@ -318,7 +318,16 @@ fn real_list_recovery_rejects_path_aliases_and_allows_retry() {
     let value: String = writer.query_row("SELECT item_value FROM __beaver_lists__", [], |row| row.get(0)).unwrap();
     assert_eq!(value, "42");
     let paths = ["rc3.db", "rc3.db-wal", "rc3.db-shm"].map(|name| dir.path().join(name));
-    let bytes = || paths.each_ref().map(|p| fs::read(p).unwrap());
+    // Keep these descriptors open while SQLite owns the POSIX locks.
+    use std::io::{Read, Seek};
+    let mut files = paths.map(|p| fs::File::open(p).unwrap());
+    let mut bytes = || std::array::from_fn::<_, 3, _>(|index| {
+        let file = &mut files[index];
+        file.rewind().unwrap();
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).unwrap();
+        bytes
+    });
     let before = bytes();
     assert!(before[1].len() > 32);
     fs::hard_link(&source, &alias).unwrap();
@@ -346,4 +355,5 @@ fn real_list_recovery_rejects_path_aliases_and_allows_retry() {
     assert!(!output.exists());
     assert_eq!(recover_real_lists(&source_alias, &output).unwrap(), 1);
     assert_eq!(bytes(), before);
+    drop(writer);
 }

@@ -282,11 +282,16 @@ async def test_live_writer_read_only_and_sealed_application_tables(tmp_path):
     external.commit()
     cursor = await connection.execute("SELECT count(*) FROM app")
     assert await cursor.fetchone() == (3,)
+    await cursor.close()
     await connection.execute(
         "INSERT INTO app(value, note) VALUES (?, ?)", (b"\x06", "raw")
     )
     assert external.execute("SELECT count(*) FROM app").fetchone() == (4,)
     external.close()
+    checkpoint = await writer.checkpoint("truncate")
+    assert (checkpoint.busy, checkpoint.log_frames, checkpoint.checkpointed_frames) == (
+        False, 0, 0,
+    )
     await writer.close()
 
     before = digest(path)
