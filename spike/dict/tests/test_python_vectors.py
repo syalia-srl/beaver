@@ -170,3 +170,90 @@ async def test_indexed_singleton_replacement(tmp_path):
 
     async with AsyncBeaverDB(path) as db:
         await check(db.vectors("emb"), [replaced, second])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tiny_count", [80, 12])
+async def test_calibration_matches_public_id_overlap(tmp_path, tiny_count):
+    import sqlite3
+    from math import hypot, sqrt
+
+    path = tmp_path / "calibration.db"
+    rows = {f"a{i:02}": [1.1e-5, 0] for i in range(tiny_count)}
+    rows["z"] = [1, 1]
+    queries = [rows[sorted(rows)[i * len(rows) // 4]] for i in range(4)]
+
+    def rank(query, item):
+        item_id, values = item
+        dot = sum(a * b for a, b in zip(query, values))
+        score = max(0, (1 - dot / (hypot(*query) * hypot(*values) + 1e-10)) / 2)
+        return score, item_id
+
+    async with AsyncBeaverDB(path) as db:
+        vectors = db.vectors("emb", exact_bytes=1)
+        for item_id, values in rows.items():
+            await vectors.set(item_id, values)
+        await vectors.create_index()
+        curve = await vectors.calibrate(k=1, samples=4)
+        expected = [min(rows.items(), key=lambda item: rank(q, item))[0] for q in queries]
+        for q, item_id in zip(queries, expected):
+            hits, _ = await vectors.near(q, k=1, exact=True)
+            assert [hit.id for hit in hits] == [item_id] == ["z"]
+
+        # Choose each width in turn through public near(), independently of
+        # the measured recall that we are checking.
+        assert [p["ef"] for p in curve] == [
+            16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024
+        ]
+        for point in curve:
+            with sqlite3.connect(path) as sql:
+                sql.execute(
+                    "UPDATE __beaver_vector_calibration__ SET recall=(ef=?), recall_sd=0",
+                    (point["ef"],),
+                )
+            overlaps = []
+            for q, item_id in zip(queries, expected):
+                hits, stats = await vectors.near(q, k=1, recall=0.95)
+                assert stats["exact"] is False
+                assert stats["ef"] == point["ef"]
+                overlaps.append(int(item_id in {hit.id for hit in hits}))
+            mean = sum(overlaps) / len(overlaps)
+            sd = sqrt(sum((x - mean) ** 2 for x in overlaps) / len(overlaps))
+            assert point["samples"] == len(overlaps)
+            assert point["recall"] == mean, (tiny_count, point["ef"], overlaps)
+            assert point["sd"] == pytest.approx(sd)
+
+        # Restore the real curve and check width selection and estimation.
+        await vectors.calibrate(k=1, samples=4)
+        hits, stats = await vectors.near(queries[0], k=1, recall=0.95)
+        assert [hit.id for hit in hits] == (["a00"] if tiny_count == 80 else ["z"])
+        assert (stats["ef"], stats["recall"], stats["saturated"]) == (
+            (1024, 0.0, True) if tiny_count == 80 else (16, 1.0, False)
+        )
+        print(f"{tiny_count} tiny rows: {[(p['ef'], p['recall']) for p in curve]}")
+        print(f"target .95: {hits[0].id}, {stats}")
+
+    # Recreate the rows written by the old scorer: bare epoch timestamp and
+    # a perfect curve. Reopen through both read-only and writable handles.
+    with sqlite3.connect(path) as sql:
+        sql.execute(
+            "UPDATE __beaver_vector_calibration__ "
+            "SET measured_at='1796300000', recall=1.0, recall_sd=0"
+        )
+    for read_only in (True, False):
+        async with AsyncBeaverDB(path, read_only=read_only) as db:
+            vectors = db.vectors("emb")
+            assert (await vectors.stats())["calibrated"] is False
+            with pytest.raises(KeyError, match="calibrate"):
+                await vectors.near(queries[0], k=1, recall=0.95)
+            _, stats = await vectors.near(queries[0], k=1)
+            assert stats["exact"] is False and stats["recall"] is None
+            if not read_only:
+                await vectors.calibrate(k=1, samples=4)
+    async with AsyncBeaverDB(path, read_only=True) as db:
+        vectors = db.vectors("emb")
+        assert (await vectors.stats())["calibrated"] is True
+        _, reopened = await vectors.near(queries[0], k=1, recall=0.95)
+        assert (reopened["ef"], reopened["recall"], reopened["saturated"]) == (
+            (1024, 0.0, True) if tiny_count == 80 else (16, 1.0, False)
+        )

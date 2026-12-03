@@ -348,3 +348,64 @@ async fn cosine_ranks_by_compatible_score_before_truncating() {
         assert_eq!(found.hits[0].id, "a-tie");
     }
 }
+
+#[tokio::test]
+async fn calibration_matches_public_results_at_every_width() {
+    for tiny_count in [80, 12] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("calibration.db");
+        let db = Database::open(path.to_str().unwrap().to_owned())
+            .await
+            .unwrap();
+        let vectors = db
+            .vectors_with(
+                "emb",
+                VectorOptions {
+                    exact_bytes: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let tiny = vec![1.1e-5, 0.0];
+        let mut rows: Vec<_> = (0..tiny_count)
+            .map(|i| (format!("a{i:02}"), tiny.clone()))
+            .collect();
+        rows.push(("z".into(), vec![1.0, 1.0]));
+        for (id, values) in &rows {
+            vectors.set(id, values.clone()).await.unwrap();
+        }
+        vectors.create_index().await.unwrap();
+
+        let curve = vectors.calibrate(1, 4).await.unwrap();
+        let raw = rusqlite::Connection::open(path).unwrap();
+        assert_eq!(curve.points.len(), 13);
+        for point in &curve.points {
+            raw.execute(
+                "UPDATE __beaver_vector_calibration__ SET recall=(ef=?), recall_sd=0",
+                [point.ef as i64],
+            )
+            .unwrap();
+            let mut hits = 0;
+            for sample in 0..4 {
+                let query = &rows[sample * rows.len() / 4].1;
+                let exact = vectors.near(query.clone(), Near::exact(1)).await.unwrap();
+                assert_eq!(exact.hits[0].id, "z");
+                let approximate = vectors
+                    .near(query.clone(), Near::recall(1, 0.95))
+                    .await
+                    .unwrap();
+                assert!(!approximate.stats.exact);
+                assert_eq!(approximate.stats.ef as usize, point.ef);
+                hits += usize::from(exact.hits[0].id == approximate.hits[0].id);
+            }
+            let mean = hits as f32 / 4.0;
+            assert_eq!(point.samples, 4);
+            assert_eq!(
+                point.recall, mean,
+                "tiny_count={tiny_count}, ef={}",
+                point.ef
+            );
+            assert_eq!(point.sd, (mean * (1.0 - mean)).sqrt());
+        }
+    }
+}

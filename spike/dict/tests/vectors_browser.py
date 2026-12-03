@@ -131,6 +131,35 @@ def verify(result):
             assert abs(found["distance"] - distance) < 1e-6, case
             assert abs(found["score"] - score) < 1e-6, case
             checked += 2
+    for case, (ef, recall, saturated, item_id) in zip(
+        result["calibration"],
+        [(1024, 0, True, "a00"), (16, 1, False, "z")],
+        strict=True,
+    ):
+        points = {p["ef"]: p for p in case["curve"]["points"]}
+        assert len(points) == 13
+        assert all(p["recall"] == recall and p["sd"] == 0 for p in points.values())
+        for mode, width in [("targeted", ef), ("plain", 64)]:
+            samples = case["samples"]
+            assert points[width]["samples"] == len(samples) == 4
+            assert all(sample["exactId"] == "z" for sample in samples)
+            overlap = 0
+            for sample in samples:
+                search = sample[mode]
+                ids = {hit["id"] for hit in search["hits"]}
+                assert ids == {item_id}
+                overlap += sample["exactId"] in ids
+                stats = search["stats"]
+                assert stats["exact"] is False and stats["ef"] == width
+                assert (stats["recall"], stats["saturated"]) == (
+                    (recall, saturated) if mode == "targeted" else (None, False)
+                )
+                checked += 3
+            assert points[width]["recall"] == overlap / len(samples)
+            checked += 3
+        print("calibration", [(p["ef"], p["recall"]) for p in points.values()])
+        print(f"target .95: {item_id}, ef={ef}, estimate={recall}, saturated={saturated}")
+        checked += 2
     return checked
 
 

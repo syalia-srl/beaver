@@ -1,5 +1,26 @@
 import {AsyncBeaverDB} from "../web/beaver.js";
 
+async function calibrationOverlap(db, tinyCount) {
+    const name = `calibration-${tinyCount}`;
+    const vectors = db.vectors(name, {dim: 2, exactBytes: 1});
+    const rows = Array.from({length: tinyCount}, (_, i) =>
+        [`a${String(i).padStart(2, "0")}`, [1.1e-5, 0]]);
+    rows.push(["z", [1, 1]]);
+    for (const [id, values] of rows) await vectors.set(id, values);
+    await vectors.createIndex();
+
+    const curve = await vectors.calibrate({k: 1, samples: 4});
+    const samples = [];
+    for (let i = 0; i < 4; i++) {
+        const query = rows[Math.floor(i * rows.length / 4)][1];
+        const exact = await vectors.near(query, {k: 1, exact: true});
+        const targeted = await vectors.near(query, {k: 1, recall: 0.95});
+        const plain = await vectors.near(query, {k: 1});
+        samples.push({exactId: exact.hits[0].id, targeted, plain});
+    }
+    return {curve, samples};
+}
+
 self.onmessage = async ({data: {path}}) => {
     try {
         const db = await new AsyncBeaverDB(path).connect();
@@ -143,6 +164,11 @@ self.onmessage = async ({data: {path}}) => {
                 }
             }
 
+            const calibration = [
+                await calibrationOverlap(db, 80),
+                await calibrationOverlap(db, 12),
+            ];
+
             const singleton = db.vectors("singleton", {dim: 2, exactBytes: 1});
             await singleton.set("a", [0, 1]);
             await singleton.createIndex();
@@ -190,6 +216,7 @@ self.onmessage = async ({data: {path}}) => {
                 afterRollback: afterRollback.hits,
                 scoreOrders,
                 zeroErrors,
+                calibration,
                 replaced,
                 replacedExact,
                 cleared,

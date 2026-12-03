@@ -264,9 +264,12 @@ const NODES_COUNT: &str = "SELECT count(*) FROM __beaver_vector_nodes__
      WHERE collection COLLATE BINARY=? AND deleted=?";
 const SAMPLE_QUERY: &str = "SELECT vector FROM __beaver_vectors__
      WHERE collection COLLATE BINARY=? ORDER BY item_id LIMIT 1 OFFSET ?";
+// Prefix the timestamp with the ranking version to preserve the table layout.
+// Older writers stored bare timestamps, so their curves require recalibration.
+const CALIBRATION_PREFIX: &str = "rank-v1:";
 const CALIBRATION_POINTS: &str = "SELECT ef, recall, recall_sd, samples
      FROM __beaver_vector_calibration__
-     WHERE collection COLLATE BINARY=? AND k=? ORDER BY ef";
+     WHERE collection COLLATE BINARY=? AND k=? AND measured_at GLOB ? ORDER BY ef";
 const CLEAR_CALIBRATION: &str = "DELETE FROM __beaver_vector_calibration__
      WHERE collection COLLATE BINARY=? AND k=?";
 const SAVE_CALIBRATION: &str = "INSERT INTO __beaver_vector_calibration__
@@ -537,7 +540,8 @@ impl Vectors {
 
     /// Measure what the graph actually retrieves at each search width, on
     /// sampled queries whose true neighbours come from one pass over the
-    /// values. The curve is what `near(recall=..)` promises against. Persisting
+    /// values. `near(recall=..)` uses this sample estimate to choose a width.
+    /// A particular query can have different recall. Persisting
     /// the curve is a write, so a read-only handle refuses before sampling.
     pub async fn calibrate(&self, k: usize, samples: usize) -> Result<Calibration> {
         if self.owner.database().read_only() {
@@ -596,8 +600,8 @@ impl Vectors {
             let calibrated_at: Option<i64> = c
                 .query_row(
                     "SELECT max(count_at) FROM __beaver_vector_calibration__
-                     WHERE collection COLLATE BINARY=?",
-                    [&name],
+                     WHERE collection COLLATE BINARY=? AND measured_at GLOB ?",
+                    params![name, format!("{CALIBRATION_PREFIX}*")],
                     |row| row.get(0),
                 )
                 .optional()?
@@ -1209,30 +1213,19 @@ fn calibrate(
     let queries = sample_queries(c, name, &config, samples, flag)?;
     let truth = ground_truth(c, name, &config, &queries, k, flag)?;
     let graph = graph_for(c, name, &config, None)?;
-    let coded: Vec<Vec<f32>> = queries
-        .iter()
-        .map(|query| normalize(config.metric, query))
-        .collect();
     let mut points = Vec::with_capacity(LADDER.len());
     for ef in LADDER {
         let mut recalls = Vec::with_capacity(queries.len());
         let mut timings = Vec::with_capacity(queries.len());
-        for (index, query) in coded.iter().enumerate() {
+        for (index, query) in queries.iter().enumerate() {
             check_cancel(flag)?;
             let at = now();
-            let ids: Vec<String> = {
-                let mut graph = graph.lock().unwrap_or_else(|error| error.into_inner());
-                graph
-                    .search(query, ef, k.max(1))
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(_, node)| graph.items[node as usize].clone())
-                    .collect()
-            };
+            let (candidates, _) = graph_candidates(&graph, name, config.metric, query, ef, k)?;
+            let ranked = rank_candidates(c, name, config.metric, query, &candidates, k)?;
             timings.push(((now() - at) * 1_000_000.0) as u64);
-            let hits = ids
+            let hits = ranked
                 .iter()
-                .filter(|id| truth[index].iter().any(|wanted| wanted == *id))
+                .filter(|(_, id)| truth[index].contains(id))
                 .count();
             recalls.push(hits as f32 / k as f32);
         }
@@ -1293,6 +1286,7 @@ fn ground_truth(
     flag: &AtomicFlag,
 ) -> Result<Vec<Vec<String>>> {
     let mut best: Vec<Vec<(f32, String)>> = vec![Vec::with_capacity(k + 1); queries.len()];
+    let norms: Vec<_> = queries.iter().map(|query| norm(query)).collect();
     let mut statement = c.prepare_cached(GROUND_ROWS)?;
     let mut rows = statement.query([name])?;
     while let Some(row) = rows.next()? {
@@ -1301,8 +1295,8 @@ fn ground_truth(
         let bytes: Vec<u8> = row.get(1)?;
         let vector = decode(&bytes)?;
         for (index, query) in queries.iter().enumerate() {
-            let distance = exact_distance(config.metric, query, &vector);
-            push_bounded(&mut best[index], k, distance, &id);
+            let rank = rank_value(config.metric, query, &vector, norms[index]);
+            push_bounded(&mut best[index], k, rank, &id);
         }
     }
     Ok(best
@@ -1314,10 +1308,7 @@ fn ground_truth(
 fn push_bounded(kept: &mut Vec<(f32, String)>, k: usize, distance: f32, id: &str) {
     let position = kept
         .iter()
-        .position(|(other, other_id)| {
-            distance.total_cmp(other) == std::cmp::Ordering::Less
-                || (distance == *other && id < other_id.as_str())
-        })
+        .position(|(other, other_id)| rank_order(distance, id, *other, other_id).is_lt())
         .unwrap_or(kept.len());
     if position < k {
         kept.insert(position, (distance, id.to_owned()));
@@ -1343,7 +1334,7 @@ fn save_calibration(
             f64::from(point.sd),
             point.p95_us as i64,
             point.samples as i64,
-            format!("{}", now() as i64),
+            format!("{CALIBRATION_PREFIX}{}", now() as i64),
             count_at as i64,
         ])?;
     }
@@ -1364,7 +1355,7 @@ fn width_for(
         return Ok((search_width(k), None, false));
     };
     let mut statement = c.prepare_cached(CALIBRATION_POINTS)?;
-    let mut rows = statement.query(params![name, k as i64])?;
+    let mut rows = statement.query(params![name, k as i64, format!("{CALIBRATION_PREFIX}*")])?;
     let mut measured: Vec<(usize, f32, f32, usize)> = Vec::new();
     while let Some(row) = rows.next()? {
         measured.push((
@@ -1426,27 +1417,8 @@ fn graph_search(
     } else {
         ef
     };
-    let coded_query = normalize(config.metric, query);
-    let probe = (options.k * 16).max(64).min(ef.max(options.k));
-    let (candidates, visited) = {
-        let mut graph = graph.lock().unwrap_or_else(|error| error.into_inner());
-        if graph.live() == 0 {
-            return Err(Error::Missing(format!(
-                "vector index for {name:?} has no live node; call create_index()"
-            )));
-        }
-        // A graph with a live node always has an entry point: the first insert
-        // sets it and a restore derives it from the rows.
-        let found = graph
-            .search(&coded_query, ef, probe)
-            .expect("a live graph has an entry point");
-        let visited = graph.last_visited;
-        let items = found
-            .iter()
-            .map(|(_, node)| graph.items[*node as usize].clone())
-            .collect::<Vec<String>>();
-        (items, visited)
-    };
+    let (candidates, visited) =
+        graph_candidates(&graph, name, config.metric, query, ef, options.k)?;
     let candidates = if restricted {
         let kept = matching_ids(c, name, &options, &candidates)?;
         let filtered: Vec<String> = candidates
@@ -1460,6 +1432,59 @@ fn graph_search(
     } else {
         candidates
     };
+    let ranked = rank_candidates(c, name, config.metric, query, &candidates, options.k)?;
+    let hits = hydrate_hits(c, name, config.metric, query, ranked, false)?;
+    Ok(Search {
+        hits,
+        stats: SearchStats {
+            exact: false,
+            ef: ef as u32,
+            visited: visited as u32,
+            recall_estimate: estimate,
+            saturated,
+            filter_walk: restricted,
+            millis: ((now() - started) * 1000.0) as f32,
+        },
+    })
+}
+
+fn graph_candidates(
+    graph: &Mutex<Graph>,
+    name: &str,
+    metric: Metric,
+    query: &[f32],
+    ef: usize,
+    k: usize,
+) -> Result<(Vec<String>, usize)> {
+    let coded_query = normalize(metric, query);
+    let probe = (k * 16).max(64).min(ef.max(k));
+    let mut graph = graph.lock().unwrap_or_else(|error| error.into_inner());
+    if graph.live() == 0 {
+        return Err(Error::Missing(format!(
+            "vector index for {name:?} has no live node; call create_index()"
+        )));
+    }
+    // A graph with a live node always has an entry point: the first insert
+    // sets it and a restore derives it from the rows.
+    let found = graph
+        .search(&coded_query, ef, probe)
+        .expect("a live graph has an entry point");
+    let visited = graph.last_visited;
+    let items = found
+        .iter()
+        .map(|(_, node)| graph.items[*node as usize].clone())
+        .collect::<Vec<String>>();
+    Ok((items, visited))
+}
+
+fn rank_candidates(
+    c: &Connection,
+    name: &str,
+    metric: Metric,
+    query: &[f32],
+    candidates: &[String],
+    k: usize,
+) -> Result<Vec<(f32, String)>> {
     // The answer comes from the float32 values, never from the int8 codes, in
     // one query for the whole candidate set.
     let qnorm = norm(query);
@@ -1480,24 +1505,12 @@ fn graph_search(
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let vector = decode(&row.get::<_, Vec<u8>>(1)?)?;
-            scored.push((rank_value(config.metric, query, &vector, qnorm), id));
+            scored.push((rank_value(metric, query, &vector, qnorm), id));
         }
     }
-    scored.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    let ranked = scored.into_iter().take(options.k);
-    let hits = hydrate_hits(c, name, config.metric, query, ranked, false)?;
-    Ok(Search {
-        hits,
-        stats: SearchStats {
-            exact: false,
-            ef: ef as u32,
-            visited: visited as u32,
-            recall_estimate: estimate,
-            saturated,
-            filter_walk: restricted,
-            millis: ((now() - started) * 1000.0) as f32,
-        },
-    })
+    scored.sort_by(|a, b| rank_order(a.0, &a.1, b.0, &b.1));
+    scored.truncate(k);
+    Ok(scored)
 }
 
 fn predicate(options: &Near) -> Result<(String, Vec<rusqlite::types::Value>)> {
@@ -2064,6 +2077,10 @@ fn load_rows(c: &Connection, name: &str, config: &Config) -> Result<Arena> {
 
 // --- ranking ----------------------------------------------------------------
 
+fn rank_order(a: f32, a_id: &str, b: f32, b_id: &str) -> Ordering {
+    a.total_cmp(&b).then_with(|| a_id.cmp(b_id))
+}
+
 /// A bounded heap of the best `k` scores, with the id breaking ties so two
 /// runs over the same rows return the same order.
 struct TopK<'a> {
@@ -2092,9 +2109,7 @@ impl PartialOrd for Candidate<'_> {
 
 impl Ord for Candidate<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.distance
-            .total_cmp(&other.distance)
-            .then_with(|| self.id.cmp(other.id))
+        rank_order(self.distance, self.id, other.distance, other.id)
     }
 }
 
@@ -2111,13 +2126,8 @@ impl<'a> TopK<'a> {
             self.inner.push(Candidate { distance, id });
             return;
         }
-        // The common case is a candidate worse than the whole heap: reject it
-        // on one float compare, before any ordering or tie-breaking work.
         let worst = self.inner.peek().expect("heap is nonempty");
-        if distance > worst.distance {
-            return;
-        }
-        if distance == worst.distance && id >= worst.id {
+        if !rank_order(distance, id, worst.distance, worst.id).is_lt() {
             return;
         }
         self.inner.pop();

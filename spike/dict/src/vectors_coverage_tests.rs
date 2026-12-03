@@ -789,8 +789,8 @@ async fn an_unreachable_target_reports_saturation_instead_of_pretending() {
                 .execute(
                     "INSERT INTO __beaver_vector_calibration__
                      (collection,k,ef,recall,recall_sd,p95_us,samples,measured_at,count_at)
-                     VALUES ('emb', 5, ?1, 0.40, 0.0, 900, 16, '0', 300)",
-                    [ef],
+                     VALUES ('emb', 5, ?1, 0.40, 0.0, 900, 16, ?2, 300)",
+                    params![ef, format!("{CALIBRATION_PREFIX}0")],
                 )
                 .unwrap();
         }
