@@ -808,6 +808,13 @@ impl Tx {
     }
 }
 
+fn parse_set_entries(entries: Vec<(String, String, Option<f64>)>) -> PyResult<Vec<SetEntry>> {
+    entries
+        .into_iter()
+        .map(|(key, raw, ttl)| Ok((key, parse(&raw)?, ttl)))
+        .collect()
+}
+
 #[pyclass]
 struct Dict(Dictionary);
 
@@ -880,14 +887,23 @@ impl Dict {
         entries: Vec<(String, String, Option<f64>)>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let dict = self.0.clone();
-        let entries = entries
-            .into_iter()
-            .map(|(key, raw, ttl)| Ok((key, parse(&raw)?, ttl)))
-            .collect::<PyResult<Vec<SetEntry>>>()?;
+        let entries = parse_set_entries(entries)?;
         future_into_py(
             py,
             async move { dict.set_batch(entries).await.map_err(error) },
         )
+    }
+
+    fn try_unleased_batch<'py>(
+        &self,
+        py: Python<'py>,
+        entries: Vec<(String, String, Option<f64>)>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let dict = self.0.clone();
+        let entries = parse_set_entries(entries)?;
+        future_into_py(py, async move {
+            dict.try_unleased_batch(entries).await.map_err(error)
+        })
     }
 
     fn keys_page<'py>(

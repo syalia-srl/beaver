@@ -429,11 +429,19 @@ impl Dictionary {
 
     pub async fn set_batch(&self, entries: Vec<SetEntry>) -> Result<()> {
         self.operate(true, move |c, name, credential, flag| {
-            for (key, value, ttl) in entries {
-                check_cancel(flag)?;
-                set(c, name, credential, &key, &value, ttl)?;
-            }
-            Ok(())
+            write_batch(c, name, credential, flag, entries)
+        })
+        .await
+    }
+
+    #[cfg(feature = "python")]
+    pub(crate) async fn try_unleased_batch(&self, entries: Vec<SetEntry>) -> Result<bool> {
+        validate_namespace(&self.name)?;
+        let name = self.name.clone();
+        let credential = self.credential.clone();
+        crate::lock::internal_try_write(&self.owner, "dict", &self.name, move |c, flag| {
+            Credential::authorize(c, &name, credential.as_deref())?;
+            write_batch(c, &name, credential.as_deref(), flag, entries)
         })
         .await
     }
@@ -547,6 +555,20 @@ fn validate_namespace(name: &str) -> Result<()> {
 // JSON has no nonfinite values. Serde JSON normalizes nonfinite floats to null.
 fn to_json<T: Serialize>(value: T) -> Result<Value> {
     Ok(crate::parse_json(&serde_json::to_string(&value)?)?)
+}
+
+fn write_batch(
+    c: &Connection,
+    name: &str,
+    credential: Option<&Credential>,
+    flag: &AtomicBool,
+    entries: Vec<SetEntry>,
+) -> Result<()> {
+    for (key, value, ttl) in entries {
+        check_cancel(flag)?;
+        set(c, name, credential, &key, &value, ttl)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn set(

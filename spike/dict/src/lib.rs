@@ -531,17 +531,11 @@ impl Database {
                     write_cursors.finish_statements(&mut guard, &attempt.cancelled)?;
                 }
                 let result = match write {
-                    Some(true) => {
-                        #[cfg(not(target_arch = "wasm32"))]
-                        let result = attempt.run(|| Ok(guard.execute_batch("BEGIN IMMEDIATE")?));
-                        #[cfg(target_arch = "wasm32")]
-                        let result = guard.execute_batch("BEGIN IMMEDIATE").map_err(Error::from);
-                        result
-                    }
-                    Some(false) => guard.execute_batch("BEGIN DEFERRED").map_err(Error::from),
+                    Some(true) => guard.execute_batch("BEGIN IMMEDIATE"),
+                    Some(false) => guard.execute_batch("BEGIN DEFERRED"),
                     None => Ok(()),
                 };
-                match result {
+                match result.map_err(Error::from) {
                     Ok(()) => {
                         let lease = Lease {
                             guard: Some(guard),

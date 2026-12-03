@@ -842,8 +842,22 @@ class AsyncDictBatch[T: BaseModel]:
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         entries, self._entries = self._entries, []
         if exc_type is None and entries:
-            async with _mutation_lock(self._manager):
-                await (await self._manager._handle()).set_batch(entries)
+            manager = self._manager
+            # A standalone plaintext batch can hold the SQLite writer for
+            # its whole mutation. Keep the existing manager lock path for
+            # explicit ownership, active scopes, and queued clients.
+            if (
+                type(manager) is AsyncBeaverDict
+                and manager._secret is None
+                and not manager._db.read_only
+                and asyncio.current_task() not in manager._db._scopes
+                and not manager._internal_lock._acquired
+            ):
+                handle = await manager._handle()
+                if await handle.try_unleased_batch(entries):
+                    return
+            async with _mutation_lock(manager):
+                await (await manager._handle()).set_batch(entries)
 
 
 Dictionary = AsyncBeaverDict

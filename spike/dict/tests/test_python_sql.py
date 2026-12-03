@@ -588,6 +588,30 @@ async def test_returning_with_external_internal_lease(tmp_path):
         await asyncio.wait_for(mutation, 2)
         assert await manager.get("queued") is True
 
+        async def batch_write():
+            async with manager.batched() as batch:
+                batch["first"] = 1
+                batch["second"] = 2
+
+        async with peer.lock(name):
+            mutation = asyncio.create_task(batch_write())
+            async with asyncio.timeout(2):
+                while True:
+                    with contextlib.closing(sqlite3.connect(path)) as other:
+                        count = other.execute(
+                            "SELECT count(*) FROM __beaver_lock_waiters__ WHERE lock_name=?",
+                            (name,),
+                        ).fetchone()[0]
+                    if count == 2:
+                        break
+                    assert not mutation.done()
+                    await asyncio.sleep(0.005)
+            assert not await manager.contains("first")
+            assert not await manager.contains("second")
+        await asyncio.wait_for(mutation, 2)
+        assert await manager.get("first") == 1
+        assert await manager.get("second") == 2
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("exit_mode", ["timeout", "manager-error", "handled"])
