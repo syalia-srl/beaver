@@ -463,6 +463,23 @@ async fn stale_index_from_a_foreign_writer_never_hides_rows() {
     let reopened = open(&path).await;
     let cold = reopened.indexed_log("events", vec!["kind".into()]).unwrap();
     assert_eq!(ids(cold.range(query()).await.unwrap()), [1, 2]);
+
+    let foreign = ("future-kind".into(), "fixture".into());
+    let sqlite = raw(&path);
+    sqlite
+        .execute(
+            "INSERT INTO __beaver_field_index_manifest__ VALUES ('future-kind','fixture','kind',1)",
+            [],
+        )
+        .unwrap();
+    let reports = db.indexes().await.unwrap();
+    assert!(reports[&foreign][0].complete);
+    assert_eq!(reports[&foreign][0].rows, 0);
+
+    sqlite
+        .execute_batch("DROP TABLE __beaver_field_index_manifest__")
+        .unwrap();
+    assert!(db.indexes().await.unwrap().is_empty());
 }
 
 /// The harder case: the index was already stale before this engine opened the

@@ -76,8 +76,8 @@ async def test_pubsub_engine_uses_native_channels(tmp_path):
 
 @pytest.mark.asyncio
 async def test_secret_values_round_trip_across_installed_versions():
-    from beaver import Secret as ReleasedSecret
-    from beaver.security import Cipher as ReleasedCipher
+    ReleasedSecret = pytest.importorskip("beaver").Secret
+    ReleasedCipher = pytest.importorskip("beaver.security").Cipher
 
     candidate, incorrect = secrets.token_urlsafe(), secrets.token_urlsafe()
     released = create_model("Released", password=(ReleasedSecret, ...))
