@@ -100,6 +100,14 @@ impl Sketch {
         })
     }
 
+    pub(crate) fn empty_like(&self) -> Self {
+        Self {
+            shape: self.shape,
+            registers: vec![0; self.registers.len()],
+            filter: vec![0; self.filter.len()],
+        }
+    }
+
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         let Decoded {
             shape,

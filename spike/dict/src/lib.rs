@@ -540,6 +540,7 @@ impl Database {
                         let lease = Lease {
                             guard: Some(guard),
                             transaction: write.is_some(),
+                            sketch_journal: None,
                             #[cfg(not(target_arch = "wasm32"))]
                             timeout: session_timeout,
                         };
@@ -1141,6 +1142,7 @@ fn initialize(connection: &Connection, write: bool) -> Result<bool> {
 struct Lease {
     guard: Option<MutexGuardArc<Connection>>,
     transaction: bool,
+    sketch_journal: Option<Arc<sketch_db::SketchJournal>>,
     #[cfg(not(target_arch = "wasm32"))]
     timeout: Option<Duration>,
 }
@@ -1151,23 +1153,42 @@ impl Lease {
             .as_deref_mut()
             .expect("live lease owns its guard")
     }
+
+    fn open_connection(&mut self) -> Result<&mut Connection> {
+        let transaction = self.transaction;
+        let connection = self.connection();
+        if transaction && connection.is_autocommit() {
+            return Err(Error::SessionClosed);
+        }
+        Ok(connection)
+    }
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
         // Only Drop takes the guard, transferring it to deferred rollback if needed.
         let guard = self.guard.take().expect("live lease owns its guard");
+        let journal = self.sketch_journal.take();
         if guard.is_autocommit() {
+            if self.transaction {
+                if let Some(journal) = journal {
+                    journal.restore();
+                }
+            }
             return;
         }
+        let rollback = move || {
+            let _ = guard.execute_batch("ROLLBACK");
+            if let Some(journal) = journal {
+                journal.restore();
+            }
+        };
         #[cfg(not(target_arch = "wasm32"))]
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn_blocking(move || {
-                let _ = guard.execute_batch("ROLLBACK");
-            });
+            runtime.spawn_blocking(rollback);
             return;
         }
-        let _ = guard.execute_batch("ROLLBACK");
+        rollback();
     }
 }
 
@@ -1188,11 +1209,13 @@ pub struct Session {
 }
 
 impl Session {
-    fn root(lease: Lease, db: Database) -> Self {
+    fn root(mut lease: Lease, db: Database) -> Self {
+        let journal = Arc::new(sketch_db::SketchJournal::new());
+        lease.sketch_journal = Some(journal.clone());
         Self {
             scope: Scope::Root(Arc::new(Mutex::new(Some(lease)))),
             db,
-            journal: Arc::new(sketch_db::SketchJournal::new()),
+            journal,
         }
     }
 
@@ -1249,6 +1272,14 @@ impl Session {
             .unwrap_or(false)
     }
 
+    pub(crate) fn with_open_lease<T>(&self, operation: impl FnOnce() -> T) -> Result<T> {
+        let lease = self.shared()?;
+        let mut locked = lease.lock().map_err(|_| Error::UnusableConnection)?;
+        let lease = locked.as_mut().ok_or(Error::SessionClosed)?;
+        lease.open_connection()?;
+        Ok(operation())
+    }
+
     /// One sketch whose writes join this transaction. A rollback restores the
     /// in-memory arena as it was, so a later add cannot resurrect the writes.
     pub fn sketch(&self, name: &str, options: SketchOptions) -> Result<SketchStore> {
@@ -1279,11 +1310,12 @@ impl Session {
             return Ok(());
         }
         let inner = self.shared()?;
+        let journal = self.journal.clone();
         let cancellation = Cancellation::new();
         let flag = cancellation.flag();
         #[cfg(all(feature = "python", not(target_arch = "wasm32")))]
         let db = self.db.clone();
-        let rolled_back = work(move || {
+        work(move || {
             let mut lease = inner
                 .lock()
                 .map_err(|_| Error::UnusableConnection)?
@@ -1301,10 +1333,9 @@ impl Session {
                 return if commit {
                     Err(Error::SessionClosed)
                 } else {
-                    Ok(true)
+                    Ok(())
                 };
             }
-            let mut rolled_back = false;
             if !connection.is_autocommit() {
                 check_cancel(&flag)?;
                 let sql = if commit { "COMMIT" } else { "ROLLBACK" };
@@ -1314,18 +1345,16 @@ impl Session {
                 wait.run(|| Ok(connection.execute_batch(sql)?))?;
                 #[cfg(target_arch = "wasm32")]
                 connection.execute_batch(sql)?;
-                rolled_back = !commit;
             }
-            Ok(rolled_back)
+            lease.sketch_journal = None;
+            if commit {
+                journal.clear();
+            } else {
+                journal.restore();
+            }
+            Ok(())
         })
-        .await?;
-        if rolled_back {
-            let arenas = self.db.sketches().lock().await;
-            self.journal.restore(&arenas);
-        } else {
-            self.journal.clear();
-        }
-        Ok(())
+        .await
     }
 
     async fn run<T: Send + 'static>(
@@ -1346,10 +1375,7 @@ impl Session {
                 timeout: lease.timeout,
                 cancelled: flag.clone(),
             };
-            let connection = lease.connection();
-            if transaction && connection.is_autocommit() {
-                return Err(Error::SessionClosed);
-            }
+            let connection = lease.open_connection()?;
             #[cfg(not(target_arch = "wasm32"))]
             let result = wait.run(|| operation(connection, &flag));
             #[cfg(target_arch = "wasm32")]

@@ -179,3 +179,187 @@ async def test_batched_rejects_an_item_the_sketch_cannot_hash(tmp_path):
         with pytest.raises(TypeError, match="encoding='json'"):
             async with raw.batched() as batch:
                 batch.add({"a": 1})
+
+
+def _forms():
+    for encoding in ("raw", "json"):
+        for dials in (
+            {"capacity": 1000},
+            {"capacity": 1000, "membership": 0.01},
+            {"count": 0.01},
+        ):
+            yield dict(dials, encoding=encoding)
+
+
+def _item(options, label):
+    return {"item": label} if options["encoding"] == "json" else label
+
+
+async def _peer(path):
+    import asyncio
+    import sys
+
+    async with AsyncBeaverDB(path) as db:
+        for i, options in enumerate(_forms()):
+            await db.sketch(f"seen-{i}", **options).add(_item(options, "child"))
+        print("pending", flush=True)
+        assert await asyncio.to_thread(sys.stdin.readline) == "flush\n"
+        for i, options in enumerate(_forms()):
+            await db.sketch(f"seen-{i}", **options).flush()
+        print("committed", flush=True)
+
+
+@pytest.mark.asyncio
+async def test_two_processes_flush_the_exact_union(tmp_path):
+    import asyncio
+    import sys
+
+    path = tmp_path / "handoff.db"
+    async with AsyncBeaverDB(path) as db:
+        for i, options in enumerate(_forms()):
+            await db.sketch(f"seen-{i}", **options).add(_item(options, "parent"))
+        child = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-I",
+            __file__,
+            str(path),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+        )
+        try:
+            assert await asyncio.wait_for(child.stdout.readline(), 15) == b"pending\n"
+            for i, options in enumerate(_forms()):
+                await db.sketch(f"seen-{i}", **options).flush()
+            child.stdin.write(b"flush\n")
+            await child.stdin.drain()
+            assert await asyncio.wait_for(child.stdout.readline(), 15) == b"committed\n"
+            assert await asyncio.wait_for(child.wait(), 15) == 0
+        finally:
+            if child.returncode is None:
+                child.kill()
+                await child.wait()
+
+    async with AsyncBeaverDB(path) as reopened:
+        for i, options in enumerate(_forms()):
+            oracle = reopened.sketch(f"oracle-{i}", **options)
+            await oracle.add_many(
+                [_item(options, label) for label in ("parent", "child")]
+            )
+            actual = reopened.sketch(f"seen-{i}", **options)
+            assert await actual.to_bytes() == await oracle.to_bytes(), options
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method_name", ["flush", "close"])
+@pytest.mark.parametrize("options", list(_forms()))
+async def test_cancelled_flush_and_close_can_retry(tmp_path, method_name, options):
+    import asyncio
+    import sqlite3
+
+    path = tmp_path / "cancel.db"
+    db = await AsyncBeaverDB(path).connect()
+    sketch = db.sketch("seen", **options)
+    labels = ["pending"]
+    try:
+        await sketch.add(_item(options, labels[0]))
+        with sqlite3.connect(path) as held:
+            held.execute("BEGIN IMMEDIATE")
+            method = sketch.flush if method_name == "flush" else db.close
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(method(), 0.1)
+            held.rollback()
+        assert (await sketch.stats())["pending"] == 1
+        if method_name == "flush":
+            await sketch.flush()
+            labels.append("at-close")
+            await sketch.add(_item(options, labels[-1]))
+        await db.close()
+        async with AsyncBeaverDB(path) as reopened:
+            oracle = reopened.sketch("oracle", **options)
+            await oracle.add_many([_item(options, label) for label in labels])
+            assert await reopened.sketch("seen").to_bytes() == await oracle.to_bytes()
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_close_retries_only_the_uncommitted_sketch(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "partial-close.db"
+    db = await AsyncBeaverDB(path).connect()
+    sketches = {name: db.sketch(name, capacity=1000) for name in ("a", "b")}
+    for sketch in sketches.values():
+        await sketch.add("before-close")
+    with sqlite3.connect(path) as sql:
+        sql.execute(
+            """
+            CREATE TRIGGER reject_second BEFORE INSERT ON __beaver_sketches__
+            WHEN EXISTS (SELECT 1 FROM __beaver_sketches__)
+            BEGIN SELECT RAISE(ABORT, 'second sketch failed'); END
+        """
+        )
+        with pytest.raises(Exception, match="second sketch failed"):
+            await db.close()
+        [(committed,)] = sql.execute("SELECT name FROM __beaver_sketches__")
+        failed = next(name for name in sketches if name != committed)
+        assert (await sketches[committed].stats())["pending"] == 0
+        assert (await sketches[failed].stats())["pending"] == 1
+        sql.execute("DROP TRIGGER reject_second")
+    async with AsyncBeaverDB(path) as peer:
+        await peer.sketch(committed).clear()
+        peer_sketch = peer.sketch(failed, capacity=1000)
+        await peer_sketch.add("peer")
+        await peer_sketch.flush()
+    await sketches[failed].add("after-failure")
+    await db.close()
+    async with AsyncBeaverDB(path) as reopened:
+        assert not (await reopened.sketch(committed).stats())["exists"]
+        oracle = reopened.sketch("oracle", capacity=1000)
+        await oracle.add_many(["before-close", "peer", "after-failure"])
+        assert await reopened.sketch(failed).to_bytes() == await oracle.to_bytes()
+
+
+@pytest.mark.asyncio
+async def test_close_drains_an_add_already_using_the_native_handle(
+    tmp_path, monkeypatch
+):
+    import asyncio
+
+    from beaver_spike import SessionClosedError
+
+    path = tmp_path / "concurrent-close.db"
+    db = await AsyncBeaverDB(path).connect()
+    sketch = db.sketch("seen", capacity=1000)
+    admitted = asyncio.Event()
+    release = asyncio.Event()
+    native = sketch._handle()
+
+    class PausedHandle:
+        async def add_many(self, items):
+            admitted.set()
+            await release.wait()
+            await native.add_many(items)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sketch, "_handle", PausedHandle)
+        add = asyncio.create_task(sketch.add_many(["in-flight"]))
+        await admitted.wait()
+        close = asyncio.create_task(db.close())
+        await asyncio.sleep(0)
+        try:
+            with pytest.raises(SessionClosedError):
+                await db.sketch("late").add("rejected")
+            assert not close.done()
+        finally:
+            release.set()
+            await asyncio.gather(add, close)
+    async with AsyncBeaverDB(path) as reopened:
+        assert await reopened.sketch("seen").contains("in-flight")
+
+
+if __name__ == "__main__":
+    import asyncio
+    import sys
+
+    asyncio.run(_peer(sys.argv[1]))

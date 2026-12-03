@@ -49,7 +49,7 @@ summarize_lib() {
 summarize_tests() {
   local file=$1
   python3 "$CARGO_SUMMARY" --append "$file" --tests \
-    --expect-suites 24 --expect-passed 718 --expect-ignored 26 \
+    --expect-suites 24 --expect-passed 720 --expect-ignored 26 \
     --library-suites 1 --library-passed 518 --library-ignored 1
 }
 
