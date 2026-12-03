@@ -26,7 +26,7 @@ class VectorItem(BaseModel):
 
     id: str
     vector: list[float]
-    metadata: SerializeAsAny[BaseModel] | dict | None = None
+    metadata: dict | SerializeAsAny[BaseModel] | None = None
     score: float = 0.0
 
 

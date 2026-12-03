@@ -63,9 +63,12 @@ def item(result):
     }
 
 
-async def cases(vectors, make_filter, near):
+async def seed(vectors):
     for key, vector, metadata in ROWS:
         await vectors.set(key, vector, metadata)
+
+
+async def cases(vectors, make_filter, near):
     results = {}
     for name, (ids, specs, k, expected) in CASES.items():
         results[name] = [
@@ -89,6 +92,7 @@ async def released(path):
 
     async with beaver.AsyncBeaverDB(path) as db:
         vectors = db.vectors("items", Metadata)
+        await seed(vectors)
 
         async def near(k, ids, filters):
             return await vectors.near(QUERY, k, ids, filters, method="exact")
@@ -129,8 +133,8 @@ async def native(path, graph, oracle):
                 assert isclose(hit.distance / 2, hit.score, abs_tol=1e-6), hit
             return hits
 
+        await seed(vectors)
         if graph:
-            await vectors.set("nearest", [2.0, 0.0], Metadata(tag="red", rank=9))
             await vectors.create_index()
         found = await cases(vectors, Filter, near)
         euclidean = db.vectors("euclid", Metadata, metric="euclid")
