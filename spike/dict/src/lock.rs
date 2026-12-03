@@ -242,13 +242,7 @@ impl Lock {
                 None if block => self.wait(&owner, options, start).await?,
                 None => None,
             };
-            if let Some(expiry) = expiry
-                && self.live_at_front(&owner, expiry).await?
-                && expiry > now()?
-            {
-                return Ok(Some(expiry));
-            }
-            Ok(None)
+            self.revalidate(&owner, expiry).await
         }
         .await;
         if let Ok(Some(expiry)) = result {
@@ -273,15 +267,23 @@ impl Lock {
         Err(Error::LockTimeout)
     }
 
-    async fn live_at_front(&self, owner: &Owner, expiry: f64) -> Result<bool> {
+    async fn revalidate(&self, owner: &Owner, expiry: Option<f64>) -> Result<Option<f64>> {
+        let Some(expiry) = expiry else {
+            return Ok(None);
+        };
         let name = self.name.clone();
         let waiter_id = self.waiter_id.clone();
-        owner
+        let live = owner
             .operate(false, move |c, _| {
                 Ok(live_front(c, &name, now()?)?
-                    .is_some_and(|(id, deadline)| id == waiter_id && deadline >= expiry))
+                    .filter(|(id, _)| id == &waiter_id)
+                    .map(|(_, deadline)| deadline))
             })
-            .await
+            .await?;
+        let checked_at = now()?;
+        Ok(live
+            .filter(|deadline| *deadline >= expiry)
+            .filter(|deadline| *deadline > checked_at))
     }
 
     /// Run one manager write under this fresh handle. Cancellation during
@@ -329,12 +331,7 @@ impl Lock {
                 Ok((updated > 0).then_some(expires_at))
             })
             .await?;
-        let renewed = match renewed {
-            Some(expiry) if self.live_at_front(&owner, expiry).await? && expiry > now()? => {
-                Some(expiry)
-            }
-            _ => None,
-        };
+        let renewed = self.revalidate(&owner, renewed).await?;
         self.expires_at
             .store(renewed.map_or(0, f64::to_bits), Ordering::Release);
         Ok(renewed.is_some())

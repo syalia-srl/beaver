@@ -232,7 +232,7 @@ asyncio.run(main())
         elif kind == "list":
             assert await manager.get(0) == 1
         elif kind == "queue":
-            assert await manager.get(False) == 1
+            assert (await manager.get(False)).data == 1
         else:
             assert mutation.result() is None
             with sqlite3.connect(path) as raw:

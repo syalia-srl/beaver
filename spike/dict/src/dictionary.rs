@@ -291,12 +291,10 @@ impl Dictionary {
             } else {
                 Some(Credential::decode(credential, &raw)?)
             };
-            if write && (expired_at.is_some() || pop) {
+            if pop {
                 delete(c, name, &lookup_key)?;
                 // 2.5's pop reached delete() only for a live row; an expired
-                // row was deleted by the read path without an event. Inside
-                // this block a live row means `pop` is true, so the extra
-                // `pop` check would be a branch no native path can take.
+                // row was deleted by the read path without an event.
                 if expired_at.is_none() {
                     events::write(c, notice.as_ref())?;
                 }
@@ -342,7 +340,7 @@ impl Dictionary {
             .ok_or_else(|| Error::Missing(key.into()))
     }
 
-    #[cfg(feature = "python")]
+    #[cfg(any(feature = "python", test))]
     pub(crate) async fn get_under_lock(&self, key: &str, lock: crate::Lock) -> Result<Value> {
         self.lookup(key, false, None, Some(lock))
             .await?

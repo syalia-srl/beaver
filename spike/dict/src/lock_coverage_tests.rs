@@ -1040,3 +1040,139 @@ async fn expired_in_contended_transaction_leaves_both_rows_intact() {
     ));
     assert_eq!(db.dict("shared").count().await.unwrap(), 0);
 }
+
+#[tokio::test]
+async fn expired_pop_rechecks_the_existing_internal_lease() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("held-cleanup.db");
+    let db = Database::open(path.to_str().unwrap().into()).await.unwrap();
+    let dict = db.dict("shared");
+    dict.set("key", serde_json::json!(1), None).await.unwrap();
+    let raw = Connection::open(&path).unwrap();
+    raw.execute("UPDATE __beaver_dicts__ SET expires_at=1", [])
+        .unwrap();
+    let wrong = db.lock("wrong").unwrap();
+    let holder = db.lock("__internal_lock__dict__shared").unwrap();
+    assert!(holder.acquire(false).await.unwrap());
+    let tx = db.session(Some(true)).await.unwrap();
+    let scoped = tx.dict("shared");
+    assert!(matches!(
+        scoped.get_under_lock("key", wrong).await,
+        Err(Error::LockTimeout)
+    ));
+    assert!(matches!(
+        scoped.get_under_lock("key", holder.clone()).await,
+        Err(Error::Missing(_))
+    ));
+    assert_eq!(scoped.count().await.unwrap(), 0);
+    tx.finish(false).await.unwrap();
+    holder.release().await.unwrap();
+    assert!(matches!(
+        dict.get_under_lock("key", holder).await,
+        Err(Error::LockTimeout)
+    ));
+    assert_eq!(dict.count().await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn an_internal_writer_abandons_a_timed_out_or_cleared_waiter() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("lost-internal-waiter.db");
+    let path_str = path.to_str().unwrap();
+    let db = Database::open(path_str.into()).await.unwrap();
+    let holder = db.lock("__internal_lock__dict__shared").unwrap();
+    assert!(holder.acquire(false).await.unwrap());
+    let probe = Database::open_with_timeout(path_str.into(), Duration::ZERO)
+        .await
+        .unwrap();
+    let failed = probe
+        .dict("shared")
+        .set("key", serde_json::json!(0), None)
+        .await;
+    assert!(matches!(failed, Err(Error::LockTimeout)));
+    assert_eq!(rows(&path), 1);
+
+    let raw = Connection::open(&path).unwrap();
+    raw.busy_timeout(Duration::from_secs(2)).unwrap();
+    let dict = db.dict("shared");
+    let cleared = {
+        let dict = dict.clone();
+        tokio::spawn(async move { dict.set("key", serde_json::json!(1), None).await })
+    };
+    wait_rows(&path, 2).await;
+    raw.execute(
+        "DELETE FROM __beaver_lock_waiters__ WHERE waiter_id<>?",
+        [&holder.waiter_id],
+    )
+    .unwrap();
+    assert!(matches!(cleared.await.unwrap(), Err(Error::LockTimeout)));
+
+    let elapsed = Instant::now();
+    assert!(matches!(
+        dict.set("key", serde_json::json!(2), None).await,
+        Err(Error::LockTimeout)
+    ));
+    assert!(elapsed.elapsed() >= Duration::from_secs(5));
+    assert_eq!(dict.count().await.unwrap(), 0);
+    assert_eq!(rows(&path), 1);
+    holder.release().await.unwrap();
+}
+
+#[tokio::test]
+async fn invalidated_grants_are_never_reported_as_owned() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("invalidated-grant.db");
+    let db = Database::open(path.to_str().unwrap().into()).await.unwrap();
+    let raw = Connection::open(&path).unwrap();
+    let acquired = db.lock("grant").unwrap();
+    assert!(acquired.acquire(false).await.unwrap());
+    raw.execute_batch(
+        "CREATE TRIGGER invalidate_grant AFTER UPDATE ON __beaver_lock_waiters__
+         BEGIN DELETE FROM __beaver_lock_waiters__ WHERE waiter_id=NEW.waiter_id; END;",
+    )
+    .unwrap();
+    assert!(!acquired.renew(None).await.unwrap());
+    assert!(!acquired.acquired());
+    assert!(!acquired.acquire(false).await.unwrap());
+    assert!(!acquired.acquired());
+    assert_eq!(rows(&path), 0);
+}
+
+#[tokio::test]
+async fn failed_waiter_inserts_do_not_run_the_mutation() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("reject-waiter.db");
+    let db = Database::open(path.to_str().unwrap().into()).await.unwrap();
+    let holder = db.lock("__internal_lock__dict__shared").unwrap();
+    assert!(holder.acquire(false).await.unwrap());
+    let raw = Connection::open(&path).unwrap();
+    raw.execute_batch(
+        "CREATE TRIGGER reject_waiter BEFORE INSERT ON __beaver_lock_waiters__
+         BEGIN SELECT RAISE(ABORT,'reject waiter'); END;",
+    )
+    .unwrap();
+    assert!(db.lock("public").unwrap().acquire(false).await.is_err());
+    assert!(
+        db.dict("shared")
+            .set("key", serde_json::json!(1), None)
+            .await
+            .is_err()
+    );
+    assert_eq!(db.dict("shared").count().await.unwrap(), 0);
+    assert_eq!(rows(&path), 1);
+    holder.release().await.unwrap();
+}
+
+#[tokio::test]
+async fn absent_lock_or_dictionary_tables_stop_the_mutation() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("no-table.db");
+    let db = Database::open(path.to_str().unwrap().into()).await.unwrap();
+    let raw = Connection::open(&path).unwrap();
+    raw.execute_batch("DROP TABLE __beaver_dicts__").unwrap();
+    let dict = db.dict("shared");
+    assert!(dict.set("key", serde_json::json!(1), None).await.is_err());
+    raw.execute_batch("DROP TABLE __beaver_lock_waiters__")
+        .unwrap();
+    assert!(dict.set("key", serde_json::json!(1), None).await.is_err());
+}
