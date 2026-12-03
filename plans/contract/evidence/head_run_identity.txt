@@ -1,12 +1,13 @@
 head=fa9149fc0795e5aa4156885ad40f666ac8c5ac62
 repository=syalia-srl/beaver
 server=https://github.com
-rust_run=47031395619
-rust_job=rust
+rust_run=47083639538
+rust_job=144173802478
+rust_head=1034cea0bd603e5e82b61aa7a44caa2900900ebb
 wheel_run=47031395619
 wheel_job=wheel
-coverage_run=47031395619
-coverage_job=coverage
+coverage_run=47083639538
+coverage_job=144173802618
 evidence_run=47031395619
 evidence_job=evidence
 fault_run=47031395619

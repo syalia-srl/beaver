@@ -35,7 +35,7 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` includes the graph, lock, channel and events modules.
-The integrated native plus Node WASM union pin is **10,175/10,175 lines and
+The integrated native plus Node WASM union pin is **10,206/10,206 lines and
 1,544/1,544 branches over 33 modules**, recorded with the source digests in
 `evidence/channel_coverage.txt`. Separate native SQL coverage is recorded in
 `evidence/sql_coverage.txt`. The installed-wheel SQL and manager lifecycle

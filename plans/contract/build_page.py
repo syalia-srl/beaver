@@ -952,6 +952,9 @@ def page_text() -> str:
     def run_link(run: str, job: str) -> str:
         return _link(server, repository, run, f"actions/runs/{run}") + f" ({job})"
 
+    coverage_url = html.escape(shared["job_url"] or shared["run_url"], quote=True)
+    coverage_link = f'<a href="{coverage_url}">run {shared["run"]}</a>'
+
     values = {
         "MANAGER_ROWS": manager_rows(),
         "BASE_ROWS": base_rows(),
@@ -1044,7 +1047,7 @@ def page_text() -> str:
         "RUST_HEAD": identity.get("rust_head", identity["head"]),
         "RUST_RUN": run_link(identity["rust_run"], identity["rust_job"]),
         "WHEEL_RUN": run_link(identity["wheel_run"], identity["wheel_job"]),
-        "COV_RUN": run_link(shared["run"], shared["job"]),
+        "COV_RUN": coverage_link,
         "RED_RUST_RUN": run_link(identity["red_rust_run"], identity["red_rust_job"]),
         "RED_WHEEL_RUN": run_link(identity["red_wheel_run"], identity["red_wheel_job"]),
         "WHEEL_N": str(identity["wheel_passed"]),
@@ -1056,7 +1059,7 @@ def page_text() -> str:
         "SHARED_PIN": f"{shared['lines']:,}/{shared['lines']:,} lines and "
         f"{shared['branches']:,}/{shared['branches']:,} branches",
         "SHARED_HEAD": shared["head"],
-        "SHARED_RUN": f'<a href="{html.escape(shared["run_url"], quote=True)}">run {shared["run"]}</a>',
+        "SHARED_RUN": coverage_link,
     }
     body = template
     for key, value in values.items():

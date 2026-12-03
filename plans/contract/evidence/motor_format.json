@@ -1,6 +1,6 @@
 {
-  "source": "80b1cc0decb508cc7c473f19ebe10b9a8b6ec7f2",
-  "run": "https://github.com/syalia-srl/beaver/actions/runs/47033928956/job/144005292531",
+  "source": "1034cea0bd603e5e82b61aa7a44caa2900900ebb",
+  "run": "https://github.com/syalia-srl/beaver/actions/runs/47083639538/job/144173802629",
   "beaver": "2.5.0",
   "sqlite": "3.46.1",
   "read_only_table_set_unchanged": true,
@@ -11,13 +11,35 @@
     "__beaver_lsh_index__",
     "__beaver_manager_versions__"
   ],
-  "motor_format_tests_passed": 6,
-  "full_wheel_tests_passed": 293,
+  "motor_format_tests_passed": 12,
+  "full_wheel_tests_passed": 332,
   "historical_smoke": {
     "release": "v2.0rc3",
     "source": "b13480f99de2f30be56b0b0d1cf60643a8d8c35e",
-    "converted_list_rows": 2,
+    "converted_list_rows": 1,
     "verified_dictionary_rows": 1,
-    "source_digest_unchanged": true
+    "source_digest_unchanged": true,
+    "wheel_source": "af9afccae9e290b216bb96b1602731b295b934a8",
+    "wheel_run": "https://github.com/syalia-srl/beaver/actions/runs/47037385920/job/144016888009",
+    "unchanged_source_files": [
+      "rc3.db",
+      "rc3.db-wal",
+      "rc3.db-shm"
+    ]
+  },
+  "wheel_sha256": "f171243ff8a5cdc56bc4869e7623f57b005c5bf9fc199243c018395494d762f4",
+  "old_red": {
+    "source": "24c4cc354ecb3a70ea0fbd36112a5b29895ece12",
+    "run": "https://github.com/syalia-srl/beaver/actions/runs/47035147157",
+    "failed_regressions": 3,
+    "released_exact_after_native_insert": [
+      "native",
+      "released-a",
+      "released-b"
+    ],
+    "released_lsh_after_native_insert": [
+      "released-a",
+      "released-b"
+    ]
   }
 }

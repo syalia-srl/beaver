@@ -43,14 +43,14 @@ sanitize() {
 summarize_lib() {
   local file=$1
   python3 "$CARGO_SUMMARY" --append "$file" \
-    --expect-suites 1 --expect-passed 511 --expect-ignored 1
+    --expect-suites 1 --expect-passed 513 --expect-ignored 1
 }
 
 summarize_tests() {
   local file=$1
   python3 "$CARGO_SUMMARY" --append "$file" --tests \
-    --expect-suites 22 --expect-passed 699 --expect-ignored 26 \
-    --library-suites 1 --library-passed 511 --library-ignored 1
+    --expect-suites 23 --expect-passed 707 --expect-ignored 26 \
+    --library-suites 1 --library-passed 513 --library-ignored 1
 }
 
 summarize_reference() {
