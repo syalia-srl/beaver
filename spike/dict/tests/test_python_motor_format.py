@@ -37,6 +37,11 @@ async def test_released_25_vector_round_trips(tmp_path):
         await native.set("motor", vector)
         assert (await native.stats())["legacy_lsh"] is False
     before = tables(path)
+    with closing(sqlite3.connect(path)) as c:
+        assert c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
+    async with beaver.AsyncBeaverDB(str(path), read_only=True) as db:
+        assert (await db.vectors("native").near(vector, method="exact"))[0].id == "motor"
+    assert tables(path) == before
     async with beaver.AsyncBeaverDB(str(path)) as db:
         assert (await db.vectors("native").near(vector))[0].id == "motor"
         await db.vectors("legacy").set("released", vector)
@@ -63,8 +68,10 @@ async def test_released_25_vector_round_trips(tmp_path):
     assert lsh_rows(path) == original
     with closing(sqlite3.connect(path)) as c:
         assert c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
-    async with beaver.AsyncBeaverDB(str(path), read_only=True) as db:
+    async with beaver.AsyncBeaverDB(str(path)) as db:
         assert (await db.vectors("legacy").near(vector, method="lsh"))[0].id == "released"
+    async with beaver.AsyncBeaverDB(str(path), read_only=True) as db:
+        assert (await db.vectors("legacy").near(vector, method="exact"))[0].id == "released"
         assert (await db.vectors("native").near(vector, method="exact"))[0].id == "motor"
     assert lsh_rows(path) == original
 
