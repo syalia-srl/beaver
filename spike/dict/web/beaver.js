@@ -1242,8 +1242,8 @@ class BeaverDocs {
                 if (name.length === 0) throw invalid("search fields must be nonempty");
                 return name;
             });
-        if (limit !== undefined && limit !== null) integer(limit, 0, Number.MAX_SAFE_INTEGER, "limit");
-        if (offset !== undefined && offset !== null) integer(offset, 0, Number.MAX_SAFE_INTEGER, "offset");
+        if (limit !== undefined && limit !== null) integer(limit, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, "limit");
+        if (offset !== undefined && offset !== null) integer(offset, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, "offset");
         const text = query === undefined || query === null ? undefined : string(query, "query");
         const filters = documentFilters(where);
         const orders = documentSort(sort);

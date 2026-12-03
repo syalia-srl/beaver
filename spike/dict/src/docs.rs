@@ -46,8 +46,10 @@ pub struct DocQuery {
     pub fuzzy: Option<String>,
     pub filters: Vec<Filter>,
     pub sort: Vec<(String, Order)>,
-    pub limit: Option<u64>,
-    pub offset: Option<u64>,
+    /// A negative limit leaves the result unbounded. Zero returns no rows.
+    pub limit: Option<i64>,
+    /// A negative offset acts as zero. Applies only when a limit is supplied.
+    pub offset: Option<i64>,
 }
 
 impl Database {
@@ -571,17 +573,13 @@ fn compile(name: &str, query: &DocQuery) -> Result<Option<(String, Vec<SqlValue>
 
     if let Some(limit) = query.limit {
         parts.push("LIMIT ?".into());
-        parameters.push(SqlValue::Integer(bound(limit, "limit")?));
+        parameters.push(SqlValue::Integer(limit));
         if let Some(offset) = query.offset {
             parts.push("OFFSET ?".into());
-            parameters.push(SqlValue::Integer(bound(offset, "offset")?));
+            parameters.push(SqlValue::Integer(offset));
         }
     }
     Ok(Some((parts.join(" "), parameters)))
-}
-
-fn bound(value: u64, what: &str) -> Result<i64> {
-    i64::try_from(value).map_err(|_| Error::Invalid(format!("document {what} is too large")))
 }
 
 fn trigram_list(text: &str) -> Vec<String> {

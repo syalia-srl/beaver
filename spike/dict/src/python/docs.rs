@@ -80,8 +80,8 @@ impl PyDocs {
         on: Vec<String>,
         fuzzy: Option<String>,
         sort: String,
-        limit: Option<u64>,
-        offset: Option<u64>,
+        limit: Option<i64>,
+        offset: Option<i64>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let docs = self.0.clone();
         let filters = parse_filters(&filters)?;

@@ -46,6 +46,8 @@ hits = await docs.search(
 for hit in hits:
     print(hit.document.id, hit.document.body, hit.score)
 </code></pre>
+<p><code>limit</code> and <code>offset</code> accept Python integers from <code>-9223372036854775808</code> to <code>9223372036854775807</code>, inclusive. The Python binding performs a checked conversion to Rust <code>i64</code> when the query runs and raises <code>OverflowError</code> for integers outside that range. Rust callers supply <code>Option&lt;i64&gt;</code> fields in <code>DocQuery</code> and can use <code>i64::try_from</code> to check values from wider or unsigned types.</p>
+<p>A negative limit returns all remaining matches and a zero limit returns none. A negative offset acts as zero. Pagination applies the offset only when a limit is supplied.</p>
 <p>The fluent builder is the same call in pieces: <code>docs.query().fts(...).where(...).sort(...).limit(...).offset(...)</code>, awaited or iterated directly. <code>ScoredDocument</code> wraps <code>document</code> and <code>score</code>; the score is the best FTS rank for a full-text query, the matching trigram count for a fuzzy one, and <code>None</code> for a plain filter.</p>
 <ul>
 <li>Full text is stemmed by the porter tokenizer, so <code>run</code> finds <code>running</code>. Field paths are dotted: <code>on=["body.text"]</code>.</li>

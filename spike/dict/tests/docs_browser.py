@@ -53,6 +53,22 @@ async def matrix():
                 assert written["fuzzy"] == expected, written["fuzzy"]
                 assert written["scores"] is True
                 assert written["filtered"] == ["c19", "c18"], written["filtered"]
+                assert written["pages"] == [
+                    ["c19", "c18"],
+                    ["c18"],
+                    ["c19", "c18"],
+                    ["c19"],
+                    [],
+                    [],
+                    ["c19"],
+                ], written["pages"]
+                assert written["boundaryPages"] == [
+                    ["c19", "c18"],
+                    ["c19", "c18"],
+                    [],
+                ], written["boundaryPages"]
+                assert written["rejectedPages"] == 16, written["rejectedPages"]
+                assert written["reusedPage"] == ["c18"], written["reusedPage"]
                 assert written["missing"] == "DROPPED"
                 assert written["envelope"] == {
                     "type": "Documents",
@@ -71,6 +87,9 @@ async def matrix():
                     "missing": "MISSING_KEY",
                     "ids": 21,
                 }, read
+                print(
+                    "browser docs: 3 endpoint queries, 16 invalid inputs, and reuse passed"
+                )
                 print("browser docs: write, terminate, reopen passed")
             finally:
                 await browser.close()
