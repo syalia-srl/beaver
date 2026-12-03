@@ -528,6 +528,25 @@ async fn disk_full_keeps_the_cursor_error_and_committed_write() {
         );
     }
     assert!(!cursor.needs_cleanup());
+    assert!(!std::fs::read_dir("/proc/self/fd").unwrap().any(|entry| {
+        entry
+            .ok()
+            .and_then(|fd| std::fs::read_link(fd.path()).ok())
+            .is_some_and(|target| target == std::path::Path::new("/dev/full"))
+    }));
+    {
+        let connection = db.connection.lock_arc().await;
+        unsafe {
+            use rusqlite::ffi;
+            let handle = connection.handle();
+            let mut statement = ffi::sqlite3_next_stmt(handle, std::ptr::null_mut());
+            while !statement.is_null() {
+                let sql = std::ffi::CStr::from_ptr(ffi::sqlite3_sql(statement));
+                assert!(!sql.to_bytes().ends_with(b"zeroblob(16384)"));
+                statement = ffi::sqlite3_next_stmt(handle, statement);
+            }
+        }
+    }
     let other = Database::open(path).await.unwrap();
     assert_eq!(
         other
@@ -547,6 +566,35 @@ async fn disk_full_keeps_the_cursor_error_and_committed_write() {
         .unwrap();
     managed.set("next", json!(1), None).await.unwrap();
     assert_eq!(next.fetch(1).await.unwrap().rows, [[SqlParam::Integer(3)]]);
+
+    let tx = db.transaction().await.unwrap();
+    let (bad, _) = tx
+        .sql_cursor(
+            "INSERT INTO app VALUES (4), (5)
+         RETURNING CASE id WHEN 4 THEN 'ok' ELSE CAST(X'FF' AS TEXT) END",
+            ().into(),
+        )
+        .await
+        .unwrap();
+    let error = tx
+        .dict("managed")
+        .set("rollback", json!(1), None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::SqlDrainFailed(cause) if matches!(cause.as_ref(), Error::Invalid(_)))
+    );
+    assert!(tx.in_transaction().await.unwrap());
+    assert!(bad.close().await.is_err());
+    tx.finish(false).await.unwrap();
+    assert_eq!(
+        other
+            .sql_execute("SELECT count(*) FROM app", ().into())
+            .await
+            .unwrap()
+            .rows,
+        [[SqlParam::Integer(3)]]
+    );
 }
 
 #[tokio::test]

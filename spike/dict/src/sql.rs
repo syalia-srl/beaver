@@ -1013,8 +1013,14 @@ impl SqlCursor {
                         })
                     });
                 result.map_err(|error| {
-                    let failure = state.fail(error);
-                    Error::SqlCursorFailed(failure)
+                    let interrupted = matches!(error, Error::Cancelled)
+                        || matches!(&error, Error::Sql(rusqlite::Error::SqliteFailure(code, _))
+                            if code.code == ErrorCode::OperationInterrupted);
+                    if closed.load(Ordering::Acquire) && interrupted {
+                        let _ = state.release();
+                        return Error::Cancelled;
+                    }
+                    Error::SqlCursorFailed(state.fail(error))
                 })
             })
             .await;

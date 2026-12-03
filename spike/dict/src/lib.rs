@@ -144,7 +144,7 @@ pub enum Error {
     BusClosed,
     #[error("SQL RETURNING spool limit reached ({0})")]
     SqlSpoolLimit(&'static str),
-    #[error("SQL RETURNING rows could not be preserved: {0}")]
+    #[error("SQL cursor failed: {0}")]
     SqlCursorFailed(#[source] Arc<Error>),
     #[error(
         "manager operation did not start because an earlier SQL cursor could not be drained: {0}"
