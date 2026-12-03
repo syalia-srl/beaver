@@ -399,3 +399,35 @@ JavaScript Number safe-integer range. Browser import and export stage full
 payloads in memory. Python typed JSON loads and formatted JSON dumps can
 also materialize the whole document. Measure workload capacity separately
 before sizing a deployment. Other modalities and the sync facade follow separate migration decisions.
+
+### Durable SQLite maintenance (native)
+
+`Database::backup(destination).await` copies committed state to a new file.
+`restore_database(source, destination)` does the same from a SQLite path
+without running a Beaver schema upgrade. The native copy reads a pinned
+snapshot and can run while other WAL connections commit. The backed-up
+database uses DELETE journal mode and needs no source sidecars. It includes
+Beaver tables, application tables, indexes, triggers, and security metadata.
+Flush pending sketch additions before backing up if they must be included.
+An in-memory database can be backed up through its open handle.
+
+`Database::checkpoint(mode).await` returns the SQLite busy flag, log frame
+count and checkpointed frame count. Passive mode can leave pending frames
+with a clear busy flag. Full, restart and truncate can report busy. Checkpoint
+wait uses the configured connection timeout and defaults to five seconds.
+A successful truncate checkpoint describes that instant. Keep writers paused
+through any filesystem copy, or use the SQLite snapshot.
+
+The target must be a new path in an existing directory, with no SQLite
+sidecars at the target. Staging stays private, and publication uses a
+no-clobber link after syncing the file. The parent directory is synced before
+returning success. `PublishedNotDurable` means the complete destination is
+visible and the directory sync failed. A process killed during staging can
+leave a private scratch directory.
+
+Rust's `backup_with` and `restore_database_with` accept a cancellation token.
+A 2.5 legacy file opened read-only by 3.0 may use an upgraded private
+database. Backup through that handle copies the upgraded view. Use path
+restore to preserve the original 2.5 table and payload layout. Enable sealed
+mode only when the source is guaranteed to remain writer-free. A journal or
+nonempty WAL precludes a sealed copy.

@@ -1,5 +1,6 @@
 use super::*;
 
+mod backup;
 mod blobs;
 mod channels;
 mod docs;
@@ -146,6 +147,34 @@ fn open_db(
 
 #[pymethods]
 impl Db {
+    fn backup<'py>(
+        &self,
+        py: Python<'py>,
+        destination: String,
+        cancel: &migrate::MigrationCancel,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        sqlite::require_shared_image(py)?;
+        let db = self.0.clone();
+        let cancel = cancel.cancellation.clone();
+        future_into_py(py, async move {
+            db.backup_with(destination, &cancel).await.map_err(backup::copy_error)
+        })
+    }
+
+    fn checkpoint<'py>(&self, py: Python<'py>, mode: &str) -> PyResult<Bound<'py, PyAny>> {
+        let mode = match mode.to_ascii_lowercase().as_str() {
+            "passive" => CheckpointMode::Passive,
+            "full" => CheckpointMode::Full,
+            "restart" => CheckpointMode::Restart,
+            "truncate" => CheckpointMode::Truncate,
+            _ => return Err(PyValueError::new_err("invalid WAL checkpoint mode")),
+        };
+        let db = self.0.clone();
+        future_into_py(py, async move {
+            let result = db.checkpoint(mode).await.map_err(error)?;
+            Ok((result.busy, result.log_frames, result.checkpointed_frames))
+        })
+    }
     /// Whether this handle was opened read-only.
     fn read_only(&self) -> bool {
         self.0.read_only()
@@ -588,6 +617,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         .import("atexit")?
         .call_method1("register", (wrap_pyfunction!(shutdown, m)?,))?;
     m.add_function(wrap_pyfunction!(open_db, m)?)?;
+    m.add_function(wrap_pyfunction!(backup::restore, m)?)?;
     m.add_class::<migrate::MigrationCancel>()?;
     m.add(
         "MigrationCancelled",

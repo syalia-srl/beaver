@@ -202,3 +202,35 @@ archive is read from a private `VACUUM INTO` snapshot upgraded in a temporary
 directory, including an encrypted dict and an archived sketch; the source is not
 modified. See the [read-only guide](READ-ONLY-GUIDE.html) and
 [validation](READ-ONLY-VALIDATION.html).
+
+### Backup, checkpoint and restore
+
+```python
+from beaver_spike import AsyncBeaverDB, restore_database
+
+async with AsyncBeaverDB("live.db") as db:
+    await db.backup("backup.db")
+    result = await db.checkpoint("passive")
+    print(result.busy, result.log_frames, result.checkpointed_frames)
+
+await restore_database("backup.db", "restored.db", sealed=True)
+```
+
+Backup copies committed SQLite rows, including application tables and
+encrypted dictionaries with their security metadata. Flush buffered sketch
+adds first when they must be included. Perform handle maintenance outside
+its transaction context. Backup also works on read-only handles. Checkpoint
+requires a writable handle and accepts `passive`, `full`, `restart`, and
+`truncate`.
+
+Both copy methods require a new destination. Task cancellation waits for the
+copy to clean up. If publication has already started, the coroutine reports
+its result. Use `sealed=True` only for a writer-free source with no recovery
+journal or nonempty WAL. The default opens the source with SQLite read locks.
+
+For C9, open a validated copy with Beaver 2.5 using `read_only=True` and use
+only compatible rows. A 3.0 native sketch payload is incompatible with 2.5.
+Path restore preserves the original 2.5 sketch format in its original table.
+A 3.0 read-only handle over an upgraded private 2.5 view retains the old
+payloads in `__beaver_sketches_v2__`; 3.0 can query those archived sketches in
+read-only mode using the legacy format.

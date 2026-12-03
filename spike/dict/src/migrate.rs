@@ -412,30 +412,39 @@ pub(crate) fn migrate_database_hooked(
     // metadata, re-check cancellation, link into place atomically, then flush
     // the directory entry.
     set_destination_mode(staging.path())?;
+    publish_new_file(staging, destination, directory, || check_cancel(cancel))?;
+    Ok(report)
+}
+
+pub(crate) fn publish_new_file(
+    staging: tempfile::NamedTempFile,
+    destination: &Path,
+    directory: &Path,
+    before_publish: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     sync_staging(staging.path())?;
-    check_cancel(cancel)?;
+    before_publish()?;
     staging
         .persist_noclobber(destination)
         .map_err(|error| match error.error.kind() {
             ErrorKind::AlreadyExists => Error::DestinationExists(display(destination)),
             _ => Error::Io(error.error),
         })?;
-    sync_directory(destination, directory)?;
-    Ok(report)
+    sync_directory(destination, directory)
 }
 
 /// One resolved source: the path the caller named, the canonical path every
 /// sidecar and database operation uses, and the read-only connection holding
 /// the snapshot transaction.
-struct Source {
+pub(crate) struct Source {
     original: PathBuf,
-    connection: Connection,
+    pub(crate) connection: Connection,
     wal_bytes: Option<u64>,
     locked: bool,
 }
 
 impl Source {
-    fn open(source: &Path, immutable: bool) -> Result<Self> {
+    pub(crate) fn open(source: &Path, immutable: bool) -> Result<Self> {
         let text = source
             .to_str()
             .ok_or_else(|| Error::Invalid("source path is not valid UTF-8".into()))?;
@@ -444,7 +453,6 @@ impl Source {
         let canonical = crate::readable_file(text)?;
         let wal = wal_bytes(&canonical);
         if immutable {
-            verify_immutable_contract(&canonical, wal)?;
             let connection = crate::open_sealed(&canonical, BUSY_TIMEOUT)?;
             connection.pragma_update(None, "query_only", "ON")?;
             connection.pragma_update(None, "temp_store", "MEMORY")?;
@@ -479,7 +487,7 @@ impl Source {
         })
     }
 
-    fn finish(&self) -> Result<()> {
+    pub(crate) fn finish(&self) -> Result<()> {
         if self.locked {
             self.connection.execute_batch("ROLLBACK")?;
         }
@@ -490,9 +498,11 @@ impl Source {
 /// Refuse a destination that exists in any form, including a dangling symlink.
 /// The check is advisory; the no-clobber link is the authority if another
 /// process races us.
-fn refuse_existing_destination(destination: &Path) -> Result<()> {
-    if std::fs::symlink_metadata(destination).is_ok() {
-        return Err(Error::DestinationExists(display(destination)));
+pub(crate) fn refuse_existing_destination(destination: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(destination) {
+        Ok(_) => return Err(Error::DestinationExists(display(destination))),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
     if destination.as_os_str().is_empty() {
         return Err(Error::Invalid("destination must be a nonempty path".into()));
@@ -500,7 +510,7 @@ fn refuse_existing_destination(destination: &Path) -> Result<()> {
     Ok(())
 }
 
-fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     let mut value = path.as_os_str().to_os_string();
     value.push(suffix);
     PathBuf::from(value)
@@ -509,26 +519,26 @@ fn sidecar(path: &Path, suffix: &str) -> PathBuf {
 /// The explicit immutable contract: the caller asserts that no writer exists
 /// now or ever. Even then a `-journal` or a nonempty `-wal` contradicts the
 /// assertion, so it is refused rather than silently read through `immutable=1`.
-fn verify_immutable_contract(source: &Path, wal: Option<u64>) -> Result<()> {
+pub(crate) fn verify_immutable_contract(source: &Path) -> Result<()> {
     let journal = sidecar(source, "-journal");
-    if std::fs::symlink_metadata(&journal).is_ok() {
-        return Err(Error::HotJournal(format!(
-            "{} exists, so the source is not the checkpointed, writer-free file the \
-             immutable contract requires. Recover it with a writable open (or remove \
-             the journal after verifying the data), then retry. Generic migration \
-             never assumes immutability from permissions, symlinks or sidecar sizes.",
-            journal.display()
-        )));
-    }
-    if let Some(bytes) = wal {
-        if bytes > 0 {
-            return Err(Error::ReadOnlyUnavailable(format!(
-                "the source has a -wal sidecar of {bytes} bytes, and an immutable read \
-                 would omit committed frames. Checkpoint it with a writable open or \
-                 move the database and its sidecars to a writable directory and use \
-                 the default locked read."
+    match std::fs::symlink_metadata(&journal) {
+        Ok(_) => {
+            return Err(Error::HotJournal(format!(
+                "{} exists; recover the source with a writable SQLite open before using sealed mode",
+                journal.display()
             )));
         }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let wal = sidecar(source, "-wal");
+    match std::fs::symlink_metadata(wal) {
+        Ok(metadata) if metadata.is_file() && metadata.len() == 0 => {}
+        Ok(_) => return Err(Error::ReadOnlyUnavailable(
+            "a nonempty or unusable -wal sidecar precludes a sealed read; checkpoint the source or use a locked read".into(),
+        )),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
     Ok(())
 }
@@ -596,7 +606,7 @@ fn sync_directory(destination: &Path, directory: &Path) -> Result<()> {
             "destination {} was published and is complete, but syncing its directory {} \
              failed: {error}. The name may not survive a crash. Do not remove or overwrite \
              the destination blindly: verify it with a writable open or integrity_check, \
-             then fsync {} with OS tools or migrate again to a new destination. There is \
+             then fsync {} with OS tools or retry the copy to a new destination. There is \
              no API that retries only the directory sync.",
             display(destination),
             display(directory),

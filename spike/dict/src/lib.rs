@@ -1,5 +1,7 @@
 //! Async dictionary, list, priority queue, time-log and blob storage sharing
 //! Beaver 2.5's SQLite format.
+#[cfg(not(target_arch = "wasm32"))]
+mod backup;
 mod blob;
 mod blob_schema;
 mod channel;
@@ -35,6 +37,8 @@ mod vector_graph;
 mod vectors;
 mod vectors_schema;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use backup::{CheckpointMode, CheckpointResult, restore_database, restore_database_with};
 pub use blob::{Blob, BlobItem};
 pub use channel::{Channel, ChannelMessage, Subscription};
 pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry};
@@ -50,7 +54,7 @@ pub use log::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use migrate::{
-    MigrationReport, MigrateCancellation, migrate_database, migrate_database_with, plan_migration,
+    MigrateCancellation, MigrationReport, migrate_database, migrate_database_with, plan_migration,
     plan_migration_with,
 };
 pub use queue::{Queue, QueueItem};
@@ -706,6 +710,7 @@ pub(crate) fn open_locked(file: &std::path::Path, timeout: Duration) -> Result<C
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn open_sealed(file: &std::path::Path, timeout: Duration) -> Result<Connection> {
+    migrate::verify_immutable_contract(file)?;
     let uri = format!("file:{}?immutable=1", uri_path(file)?);
     let connection = Connection::open_with_flags(
         &uri,

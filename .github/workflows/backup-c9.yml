@@ -1,0 +1,73 @@
+name: SQLite backup
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/backup-c9.yml"
+      - "spike/dict/Cargo.*"
+      - "spike/dict/src/backup.rs"
+      - "spike/dict/src/lib.rs"
+      - "spike/dict/src/migrate.rs"
+      - "spike/dict/src/python*"
+      - "spike/dict/src/python/**"
+      - "spike/dict/python/**"
+      - "spike/dict/tests/*backup*"
+      - "spike/dict/tests/readonly.rs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  RUST_VERSION: "1.96.0"
+  REFERENCE_PYTHON_VERSION: "3.12"
+  REFERENCE_BEAVER: "beaver-db[security]==2.5.0"
+
+jobs:
+  backup:
+    name: C9 Rust, fresh wheel and 2.5 backup evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: spike/dict
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.REFERENCE_PYTHON_VERSION }}
+      - uses: astral-sh/setup-uv@v5
+      - name: Install SQLite headers
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - name: Rust release tests
+        run: |
+          set -o pipefail
+          {
+            git rev-parse HEAD
+            cargo test --release --locked --test backup --test readonly --test migrate
+            cargo test --release --locked --lib backup::tests
+          } 2>&1 | tee "$RUNNER_TEMP/c9-rust.txt"
+      - name: Install and exercise the release wheel
+        run: |
+          set -o pipefail
+          uv build --wheel --out-dir "$RUNNER_TEMP/c9-dist" .
+          git rev-parse HEAD | tee "$RUNNER_TEMP/c9-wheel.txt"
+          sha256sum "$RUNNER_TEMP"/c9-dist/*.whl | tee -a "$RUNNER_TEMP/c9-wheel.txt"
+          uv venv --python "${{ env.REFERENCE_PYTHON_VERSION }}" "$RUNNER_TEMP/c9-env"
+          VIRTUAL_ENV="$RUNNER_TEMP/c9-env" uv pip install --no-cache pytest pytest-asyncio \
+            pytest-timeout "${{ env.REFERENCE_BEAVER }}" "$RUNNER_TEMP"/c9-dist/*.whl
+          "$RUNNER_TEMP/c9-env/bin/python" -m pytest -sv --timeout=90 tests/test_python_backup.py \
+            | tee -a "$RUNNER_TEMP/c9-wheel.txt"
+      - name: Upload C9 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-c9-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/c9-*.txt
