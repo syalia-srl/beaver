@@ -74,14 +74,14 @@ self.onmessage = async () => {
         });
         equal(await db.dict("managed").get("during"), true);
         equal(await db.dict("managed").get("before-close"), true);
-        // Keep the first wrapper alive and discard the second. Progress must
-        // work whether or not the browser has run garbage collection yet.
+        // Keep both write statements live while the manager starts.
         const retained = await conn.execute("INSERT INTO app VALUES (132, NULL) RETURNING id");
-        await conn.execute("INSERT INTO app VALUES (133, NULL) RETURNING id");
+        const unreadAutocommit = await conn.execute("INSERT INTO app VALUES (133, NULL) RETURNING id");
         await db.dict("managed").set("autocommit", true);
         equal(await retained.fetchone(), [132]);
         equal(retained.rowcount, 1);
         equal(await retained.fetchone(), null);
+        await unreadAutocommit.close();
 
         const inputError = new Error("parameter source failed");
         function* parameters(id) {
@@ -130,30 +130,36 @@ self.onmessage = async () => {
         equal(await (await conn.execute("SELECT id FROM app WHERE id BETWEEN 200 AND 201 ORDER BY id")).fetchall(),
             [[200], [201]]);
 
+        await conn.execute("INSERT INTO app VALUES (202, NULL) RETURNING id");
+        await db.dict("managed").set("discarded-wrapper", true);
+        await db.close();
+        await db.connect();
+        const quotaConn = db.connection;
+
         // Exactly 64 MiB after the 9-byte encoding overhead on each BLOB.
-        await conn.executescript("CREATE TABLE quota(id INTEGER)");
-        const full = await conn.execute(`
+        await quotaConn.executescript("CREATE TABLE quota(id INTEGER)");
+        const full = await quotaConn.execute(`
             WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<64)
             INSERT INTO quota SELECT i FROM n RETURNING zeroblob(1048567)`);
         await db.dict("managed").set("exact-quota", true);
-        const overflow = await conn.execute("INSERT INTO quota VALUES (65) RETURNING NULL");
+        const overflow = await quotaConn.execute("INSERT INTO quota VALUES (65) RETURNING NULL");
         await rejects(() => db.dict("managed").set("over-quota", true), "SQL_SPOOL_LIMIT", "byte limit");
         await rejects(() => overflow.close(), "SQL_SPOOL_LIMIT", "typed close");
         await full.close();
 
         const live = [];
         for (let i = 0; i < 16; i++) {
-            live.push(await conn.execute("INSERT INTO quota VALUES (0) RETURNING id"));
+            live.push(await quotaConn.execute("INSERT INTO quota VALUES (0) RETURNING id"));
             await db.dict("managed").set("slot", i);
         }
         const readers = [];
-        for (let i = 0; i < 20; i++) readers.push(await conn.execute("SELECT 1"));
-        const extra = await conn.execute("INSERT INTO quota VALUES (0) RETURNING id");
+        for (let i = 0; i < 20; i++) readers.push(await quotaConn.execute("SELECT 1"));
+        const extra = await quotaConn.execute("INSERT INTO quota VALUES (0) RETURNING id");
         await rejects(() => db.dict("managed").set("over-slots", true), "SQL_SPOOL_LIMIT", "slot limit");
         await rejects(() => extra.close(), "SQL_SPOOL_LIMIT", "slot error retained");
         await live.pop().close();
 
-        const abortSpool = await conn.execute(`
+        const abortSpool = await quotaConn.execute(`
             WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<500)
             INSERT INTO quota SELECT i FROM n RETURNING id`);
         await db.dict("managed").set("reused-slot", true);
@@ -163,7 +169,7 @@ self.onmessage = async () => {
         setTimeout(() => controller.abort(), 0);
         await rejects(() => fetching, "CANCELLED", "abort spooled fetch");
         await rejects(() => abortSpool.fetchone(), "SESSION_CLOSED", "retained aborted cursor");
-        const replacement = await conn.execute("INSERT INTO quota VALUES (0) RETURNING id");
+        const replacement = await quotaConn.execute("INSERT INTO quota VALUES (0) RETURNING id");
         await db.dict("managed").set("after-abort", true);
         equal(await replacement.fetchone(), [0]);
         await db.close();
