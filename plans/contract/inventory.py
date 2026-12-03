@@ -101,8 +101,8 @@ EXPECTED_PLANNED = 257
 # The page's current status claims are read from the committed evidence, then
 # asserted here, so a stale number in prose cannot pass as a measured result.
 EVIDENCE = CONTRACT / "evidence"
-EXPECTED_CARGO_LIB = {"suites": 1, "passed": 494, "failed": 0, "ignored": 1}
-EXPECTED_CARGO_TESTS = {"suites": 22, "passed": 682, "failed": 0, "ignored": 26}
+EXPECTED_CARGO_LIB = {"suites": 1, "passed": 497, "failed": 0, "ignored": 1}
+EXPECTED_CARGO_TESTS = {"suites": 22, "passed": 685, "failed": 0, "ignored": 26}
 EXPECTED_SHARED = {"lines": 9925, "branches": 1498, "modules": 33}
 
 # Decisions C14 and C2 partition the 52 undecorated 2.5 operations. The page
@@ -115,16 +115,16 @@ EXPECTED_C2 = 21
 # Browser counts are named public methods at class-body depth. Calls such as
 # ``checkAbort(signal);`` are not methods; ``getSlice`` and ``writeBatch`` are.
 EXPECTED_JS_PER_MANAGER = {
-    "dict": 15,
-    "list": 17,
-    "queue": 8,
-    "log": 11,
-    "blob": 13,
-    "docs": 11,
-    "vectors": 11,
-    "sketch": 11,
+    "dict": 16,
+    "list": 18,
+    "queue": 9,
+    "log": 12,
+    "blob": 14,
+    "docs": 12,
+    "vectors": 12,
+    "sketch": 12,
 }
-EXPECTED_JS_TOTAL = 97
+EXPECTED_JS_TOTAL = 105
 EXPECTED_JS_SYMBOL_ITERATORS = 3
 
 # The visible reachability table is a census of the same inventory. Rust values

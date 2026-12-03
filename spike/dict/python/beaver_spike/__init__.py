@@ -159,6 +159,8 @@ class AsyncBeaverDB:
             if self._connection_view is not None:
                 await self._connection_view.close()
                 self._connection_view = None
+                if not self._read_only:
+                    await self._db.checkpoint_raw_sql()
             self._db = None
             self._generation += 1
             if self._orphan_rollbacks:

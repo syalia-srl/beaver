@@ -308,6 +308,11 @@ impl Db {
         self.0.read_only()
     }
 
+    fn checkpoint_raw_sql<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let db = self.0.clone();
+        future_into_py(py, async move { db.checkpoint_raw_sql().await.map_err(error) })
+    }
+
     #[pyo3(signature = (sql, parameters=None))]
     fn sql_cursor<'py>(
         &self,

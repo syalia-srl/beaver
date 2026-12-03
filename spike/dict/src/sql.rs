@@ -919,6 +919,19 @@ impl SqlCursor {
 }
 
 impl crate::Database {
+    #[cfg(feature = "python")]
+    pub(crate) async fn checkpoint_raw_sql(&self) -> Result<()> {
+        // A binding future may still own a database reference when Python's
+        // close returns. Publish any unblocked WAL frames before sealed opens
+        // can inspect the main file, without waiting for external readers.
+        CursorOwner::Database(self.clone())
+            .run(|connection, _| {
+                connection.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))?;
+                Ok(())
+            })
+            .await
+    }
+
     /// Open an incremental cursor on the shared connection.
     pub async fn sql_cursor(
         &self,
