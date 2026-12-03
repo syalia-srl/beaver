@@ -1,6 +1,8 @@
+#!/usr/bin/env python3
 """Run against the combined #105 and #102 wheel.
 
-Usage: python tests/check_durable_pubsub_adapter.py /path/to/beaver25/bin/python
+From the repository root, use the combined wheel interpreter:
+    "$PY30" spike/dict/tests/check_durable_pubsub_adapter.py "$PY25"
 """
 
 import asyncio

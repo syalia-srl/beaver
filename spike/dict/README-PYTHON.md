@@ -155,6 +155,20 @@ Rows in the file before installation remain available as history. A read-only
 handle to an older 3.0 file needs a writable open on that file before it can
 subscribe. External in-place updates, trigger bypass, and writes to the
 sequence table or SQLite's sequence state are outside the delivery contract.
+
+In the [native comparison](https://github.com/syalia-srl/beaver/actions/runs/47022695660/job/143970153885),
+single-row channel and event writes fell about 45% in throughput. This cost
+was accepted to prevent missed publications and replay across clock changes.
+The independent SQLite probe wrote 13,161 versus 25,774 WAL bytes per row for
+4,000 single-row commits with 80-byte payloads and auto-checkpoint off. See
+[issue #83](../../issues/83-durable-channel-publication-order.md) for latency,
+storage and clear measurements and the installed-wheel check to run once the
+synchronous adapter from #102 is integrated.
+
+Whole-file snapshots must retain the order table, unique index, triggers, and
+its entry in `sqlite_sequence`. See [PR #104](https://github.com/syalia-srl/beaver/pull/104)
+for backup and restore integration.
+
 Use ordinary INSERT and DELETE on the released table. A subscription is live
 and in-memory, with no replay or acknowledgement after closing it.
 

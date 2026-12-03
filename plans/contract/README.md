@@ -35,9 +35,9 @@ generated from `page_body.html` and the AST manifest; do not hand-edit the rows.
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` includes the graph, lock, channel and events modules.
-The current native plus Node WASM union pin is **9,925/9,925 lines and
-1,498/1,498 branches over 33 modules**, measured on the read-only clients,
-their extended-code journal mapping, legacy sketch reads and automatic-event sources at `ee094b27d37a4e6b23b3186c0fde522d94506709`
+The current native plus Node WASM union pin is **10,228/10,228 lines and
+1,550/1,550 branches over 33 modules**, measured on the merged publication-order
+and manager lifecycle source at `008563b0524efa63ce8c0cad46354ccd4c7b41a2`
 and recorded in `evidence/channel_coverage.txt`. The
 earlier owner-policy measurement at `6a17a4a` recorded 8,312/1,292 in
 `evidence/lock_coverage.txt`; that file is historical and must not be quoted
@@ -52,8 +52,8 @@ records before export and the exact union total guards the rows.
 `cargo test --release --locked --lib` runs one library harness. `cargo test
 --release --locked --tests -- --test-threads=1` selects every target whose
 manifest sets `test = true`, and that includes the library target: its result
-line comes first and its 484 tests are part of the 672 total. The committed
-summary therefore reads `22 suites (1 library + 21 integration), 672 passed, 0
+line comes first and its 497 tests are part of the 686 total. The committed
+summary therefore reads `22 suites (1 library + 21 integration), 686 passed, 0
 failed, 26 ignored`; the 1 suite is the library harness, not an integration
 suite. `cargo_summary.py --self-test` proves the checker rejects a hand-edited
 final total, a second appended summary, a missing summary and a removed suite
