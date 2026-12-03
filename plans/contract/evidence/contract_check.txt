@@ -1,1 +1,2 @@
 contract rows verified: 456 stable IDs, 162 executed / 33 enumerated / 261 planned, source path:line, test IDs, statuses and surface counts match
+page rebuild matches: 2026-11-30-beaver-3.0-contract-inventory.html (608651 bytes)

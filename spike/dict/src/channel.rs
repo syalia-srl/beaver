@@ -237,7 +237,9 @@ impl Channel {
         // Dispatch takes the same lock after reading. Keep it until the
         // subscription is visible, including when a peer commits mid-call.
         let mut state = lock(&hub.state);
-        let boundary = if let Some(connection) = self.database.connection.try_lock() {
+        let boundary = if let Some(committed) = &self.database.memory_subscription_boundary {
+            committed.load(Ordering::Acquire)
+        } else if let Some(connection) = self.database.connection.try_lock() {
             crate::channel_schema::boundary(&connection)?
         } else {
             // A lease can belong to another task on the caller's event loop.

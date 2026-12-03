@@ -104,11 +104,113 @@ async def check(reference):
                     child.wait()
 
 
+async def check_memory(db_type, *, reference):
+    async with db_type(":memory:") as db:
+        channel = db.channel("audit")
+        await channel.publish("retained")
+        engine = await db.pubsub_engine()
+
+        async def register():
+            queue = engine.subscribe("audit")
+            assert queue.empty()
+            return queue
+
+        async def expect(queue, payload):
+            message = await asyncio.wait_for(queue.get(), 2)
+            assert json.loads(message.payload) == payload, message
+
+        async with db.transaction():
+            await channel.publish("pending commit")
+            first, second = await asyncio.gather(register(), register())
+        for queue in (first, second):
+            await expect(queue, "pending commit")
+        assert [row.payload for row in await channel.history()] == [
+            "retained",
+            "pending commit",
+        ]
+        if reference:
+            # The released poller can read its own uncommitted connection.
+            # Committed-only delivery is checked on the native adapter below.
+            return
+
+        class Abort(Exception):
+            pass
+
+        try:
+            async with db.transaction():
+                await channel.clear()
+                await channel.publish("pending rollback")
+                after_rollback = await asyncio.create_task(register())
+                raise Abort
+        except Abort:
+            pass
+        assert [row.payload for row in await channel.history()] == [
+            "retained",
+            "pending commit",
+        ]
+        await channel.publish("after rollback")
+        for queue in (first, second, after_rollback):
+            await expect(queue, "after rollback")
+
+        async with db.transaction():
+            await channel.clear()
+            await channel.publish("commit after clear")
+            after_clear = await asyncio.create_task(register())
+        for queue in (first, second, after_rollback, after_clear):
+            await expect(queue, "commit after clear")
+        assert [row.payload for row in await channel.history()] == [
+            "commit after clear"
+        ]
+
+        # A separate open, even while the original is live, has its own
+        # sequence and history. Its first write uses sequence one again.
+        async with db_type(":memory:") as isolated:
+            isolated_engine = await isolated.pubsub_engine()
+            isolated_queue = isolated_engine.subscribe("audit")
+            assert await isolated.channel("audit").history() == []
+            await isolated.channel("audit").publish("isolated")
+            await expect(isolated_queue, "isolated")
+            assert [row.payload for row in await channel.history()] == [
+                "commit after clear"
+            ]
+
+    async with db_type(":memory:") as fresh:
+        assert await fresh.channel("audit").history() == []
+
+
+async def memory_reference():
+    from beaver import AsyncBeaverDB, __version__
+
+    assert __version__ == "2.5.0"
+    await check_memory(AsyncBeaverDB, reference=True)
+    print("2.5.0 memory: 2 synchronous registrations and pending commit deliveries")
+
+
+async def memory_wheel():
+    from beaver_spike import AsyncBeaverDB
+
+    await check_memory(AsyncBeaverDB, reference=False)
+    print(
+        "wheel memory: commit, rollback, clear, multiple tasks, isolation and lifetime passed"
+    )
+
+
 async def main():
     async with asyncio.timeout(15):
         if sys.argv[1] == "--producer":
             await produce(sys.argv[2])
+        elif sys.argv[1] == "--memory-reference":
+            await memory_reference()
+        elif sys.argv[1] == "--memory-wheel":
+            await memory_wheel()
         else:
+            await asyncio.to_thread(
+                subprocess.run,
+                [sys.argv[1], "-I", __file__, "--memory-reference"],
+                check=True,
+                timeout=15,
+            )
+            await memory_wheel()
             await check(sys.argv[1])
             print("3 deliveries on each subscription, then 1 marker")
 
