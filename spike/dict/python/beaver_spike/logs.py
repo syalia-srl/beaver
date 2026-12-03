@@ -20,6 +20,7 @@ __all__ = [
     "QueryPlan",
 ]
 from .events import _EventsMixin
+from .lifecycle import _locked_mutation, _mutation_lock
 
 
 class LogEntry[T](NamedTuple):
@@ -101,6 +102,7 @@ class AsyncBeaverLog[T: BaseModel](_EventsMixin):
         self._db = db
         self._model = model
         self._indexed: list[str] = list(indexed or [])
+        self._init_lifecycle()
 
     def _handle(self):
         native = self._db._connected()
@@ -123,6 +125,7 @@ class AsyncBeaverLog[T: BaseModel](_EventsMixin):
             return self._model.model_validate_json(raw)
         return json.loads(raw)
 
+    @_locked_mutation
     async def log(self, data: T, timestamp: float | None = None) -> None:
         """Append one entry. A missing or zero timestamp means now."""
         await self._handle().append_raw(self._serialize(data), timestamp)
@@ -159,6 +162,7 @@ class AsyncBeaverLog[T: BaseModel](_EventsMixin):
         """Return the total number of entries."""
         return await self._handle().count()
 
+    @_locked_mutation
     async def clear(self) -> None:
         """Remove every entry and index row in this log."""
         await self._handle().clear()
@@ -245,4 +249,5 @@ class AsyncLogBatch[T: BaseModel]:
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         entries, self._entries = self._entries, []
         if exc_type is None and entries:
-            await self._manager._handle().append_batch_raw(entries)
+            async with _mutation_lock(self._manager):
+                await self._manager._handle().append_batch_raw(entries)

@@ -19,14 +19,14 @@ python3 coverage/core_manifest.py "$output" \
     --native "$output/native-lane" --wasm "$output/wasm-lane" > "$output/manifest.json"
 python3 coverage/whole_core.py "$output/manifest.json" "$output/check" \
     --llvm-cov "$llvm/llvm-cov" --lanes native wasm-probe \
-    --expect-lines 9929 --expect-branches 1498
+    --expect-lines 10169 --expect-branches 1540
 python3 coverage/migrate_core.py "$output/native-lane" \
     --llvm-cov "$llvm/llvm-cov" \
     --expect-lines 845 --expect-branches 114 \
     --json "$output/migrate.json"
 python3 coverage/migrate_core.py "$output/native-lane" --source backup \
     --llvm-cov "$llvm/llvm-cov" \
-    --expect-lines 228 --total-lines 249 --expect-branches 18 --total-branches 24 \
+    --expect-lines 232 --total-lines 253 --expect-branches 20 --total-branches 26 \
     --json "$output/backup.json"
 python3 coverage/write_channel_coverage.py "$output" \
     --out "$output/channel_coverage.txt" \
