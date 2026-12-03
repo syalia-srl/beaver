@@ -121,6 +121,21 @@ fn initialize_order(c: &Connection, write: bool, recreated: bool) -> Result<bool
     }
 }
 
+/// Read the live delivery boundary. Older read-only files still support
+/// history, but a writer must install the ordering triggers before a live
+/// subscription can track new rows on the file.
+pub(crate) fn boundary(c: &Connection) -> Result<i64> {
+    if c.is_readonly("main")? && schema_kind(c, "__beaver_pubsub_order__")?.is_none() {
+        return Err(Error::UnsupportedSchema(
+            "live subscriptions require publication ordering; open the file writable first".into(),
+        ));
+    }
+    Ok(
+        c.prepare_cached("SELECT coalesce(max(seq), 0) FROM __beaver_pubsub_order__")?
+            .query_row([], |row| row.get(0))?,
+    )
+}
+
 fn schema_kind(c: &Connection, name: &str) -> Result<Option<String>> {
     Ok(c.query_row(
         "SELECT type FROM sqlite_schema WHERE name = ?1 COLLATE NOCASE",

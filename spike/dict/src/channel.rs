@@ -223,12 +223,7 @@ impl Channel {
         // see those rows after the subscriber has joined.
         let _gate = hub.pump.lock().await;
         let boundary = Owner::Database(self.database.clone())
-            .operate(false, |c, _| {
-                Ok(
-                    c.prepare_cached("SELECT coalesce(max(seq), 0) FROM __beaver_pubsub_order__")?
-                        .query_row([], |row| row.get(0))?,
-                )
-            })
+            .operate(false, |c, _| crate::channel_schema::boundary(c))
             .await?;
         let since = clock()?;
         let id = hub.register(&self.name, boundary);
