@@ -177,6 +177,23 @@ fn restore_refuses_aliases_or_existing_sidecars_and_cleans_failed_copy() {
     assert_eq!(dir.path().read_dir().unwrap().count(), 3);
 }
 
+#[tokio::test]
+async fn native_open_rejects_sqlite_uris_with_ambiguous_pathnames() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.db");
+    for uri in [
+        format!("file:{}%20", path.display()),
+        format!("file://localhost{}", path.display()),
+        format!("file:{}?mode=rwc&vfs=unix", path.display()),
+    ] {
+        assert!(matches!(
+            Database::open(uri).await,
+            Err(Error::AmbiguousSource(_))
+        ));
+    }
+    assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+}
+
 #[test]
 fn cancellation_while_native_blocking_pool_is_saturated() {
     let runtime = tokio::runtime::Builder::new_current_thread()

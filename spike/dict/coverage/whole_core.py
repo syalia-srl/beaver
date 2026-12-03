@@ -74,7 +74,7 @@ EXCLUDED = {
     "readonly_coverage_tests.rs",
 }
 
-# Migration is native-only. SQL is shared, but its Rust tests and coverage
+# Backup and migration are native-only. SQL is shared, but its Rust tests and coverage
 # report are in the native lane. The browser has its own integration test.
 NATIVE_MEASURED_SOURCES = {"backup.rs", "migrate.rs", "sql.rs", "sql/spool.rs"}
 

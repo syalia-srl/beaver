@@ -80,15 +80,15 @@ jobs:
           out="$RUNNER_TEMP/cargo_lib.txt"
           timeout --kill-after=30s 900 cargo test --release --locked --lib 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" \
-            --expect-suites 1 --expect-passed 513 --expect-ignored 1
+            --expect-suites 1 --expect-passed 518 --expect-ignored 1
       - name: Integration suites
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/cargo_tests.txt"
           timeout --kill-after=30s 1200 cargo test --release --locked --tests -- --test-threads=1 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" --tests \
-            --expect-suites 23 --expect-passed 707 --expect-ignored 26 \
-            --library-suites 1 --library-passed 513 --library-ignored 1
+            --expect-suites 23 --expect-passed 715 --expect-ignored 26 \
+            --library-suites 1 --library-passed 518 --library-ignored 1
       - name: Record the Rust lane identity
         run: |
           {
@@ -234,6 +234,13 @@ jobs:
             --reference "$RUNNER_TEMP/probe_auto_events_25.json" \
             --wheel "$RUNNER_TEMP/probe_auto_events_30.json" \
             --out "$RUNNER_TEMP/auto_events.txt"
+      - name: Check synchronous registration with an installed 2.5 producer
+        run: |
+          set -o pipefail
+          uv venv "$RUNNER_TEMP/pubsub-reference" --python "${{ env.REFERENCE_PYTHON_VERSION }}"
+          uv pip install --no-cache --python "$RUNNER_TEMP/pubsub-reference/bin/python" "${{ env.REFERENCE_BEAVER }}"
+          "$RUNNER_TEMP/wheel/bin/python" tests/check_durable_pubsub_adapter.py \
+            "$RUNNER_TEMP/pubsub-reference/bin/python" | tee "$RUNNER_TEMP/pubsub_registration.txt"
       - name: Upload the oracle evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -255,6 +262,7 @@ jobs:
             ${{ runner.temp }}/pytest30_full.txt
             ${{ runner.temp }}/motor-format.txt
             ${{ runner.temp }}/pytest30_sql_lifecycle.txt
+            ${{ runner.temp }}/pubsub_registration.txt
             ${{ runner.temp }}/pytest30_auto_events.txt
       - name: Upload the tested wheel
         if: always()
@@ -530,8 +538,10 @@ jobs:
     name: Full contract evidence script
     needs: wheel
     if: >-
-      github.event_name == 'workflow_dispatch' &&
-      (inputs.lanes == 'all' || inputs.lanes == 'evidence')
+      (github.event_name == 'workflow_dispatch' &&
+        (inputs.lanes == 'all' || inputs.lanes == 'evidence')) ||
+      (github.event_name == 'pull_request' &&
+        contains(toJSON(github.event.pull_request.labels), 'clock-order-benchmark'))
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -650,6 +660,41 @@ jobs:
         with:
           name: beaver-spike-wheel-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/dist
+      - name: Compare native channel and event endpoints with current-main baseline
+        if: contains(toJSON(github.event.pull_request.labels), 'clock-order-benchmark')
+        env:
+          BASELINE: 2455c7dc7e5844303314807a62ea4b9931ab65c4
+        run: |
+          set -euo pipefail
+          git fetch origin "$BASELINE"
+          git worktree add --detach "$RUNNER_TEMP/clock-baseline" "$BASELINE"
+          cargo build --release --locked --example channel_bench --example events_bench
+          cargo build --release --locked --example channel_bench --example events_bench \
+            --manifest-path "$RUNNER_TEMP/clock-baseline/spike/dict/Cargo.toml"
+          mkdir "$RUNNER_TEMP/clock-benchmark"
+          for round in 1 2 3; do
+            sides=(baseline head)
+            if [[ "$round" = 2 ]]; then sides=(head baseline); fi
+            for side in "${sides[@]}"; do
+              source_path="$GITHUB_WORKSPACE"
+              if [[ "$side" = baseline ]]; then source_path="$RUNNER_TEMP/clock-baseline"; fi
+              sha=$(git -C "$source_path" rev-parse HEAD)
+              for endpoint in channel events; do
+                key="$side-$endpoint-$round"
+                timeout 120 "$source_path/spike/dict/target/release/examples/${endpoint}_bench" \
+                  "$RUNNER_TEMP/clock-benchmark/$key.db" \
+                  | jq -c --arg side "$side" --arg sha "$sha" --arg endpoint "$endpoint" \
+                      --argjson round "$round" '. + {runtime:"native Rust", side:$side, sha:$sha, endpoint:$endpoint, round:$round}' \
+                  >> "$RUNNER_TEMP/clock-benchmark/comparison.jsonl"
+              done
+            done
+          done
+      - name: Upload native clock-order comparison
+        if: always() && contains(toJSON(github.event.pull_request.labels), 'clock-order-benchmark')
+        uses: actions/upload-artifact@v4
+        with:
+          name: clock-order-native-comparison
+          path: ${{ runner.temp }}/clock-benchmark/comparison.jsonl
       - name: Native release benchmark
         run: |
           cargo run --release --locked --example events_bench -- \

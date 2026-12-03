@@ -7,7 +7,7 @@ The event loop scope for asynchronous fixtures will default to the fixture scope
 ........................................................................ [ 57%]
 ........................................................................ [ 76%]
 ........................................................................ [ 95%]
-................                                                         [100%]
+..................                                                       [100%]
 =============================== warnings summary ===============================
 tests/unit/test_field_indexing.py::test_extract_path_flat
   tests/unit/test_field_indexing.py:45: PytestWarning: The test <Function test_extract_path_flat> is marked with '@pytest.mark.asyncio' but it is not an async function. Please remove the asyncio mark. If the test is not marked explicitly, check for global marks applied via 'pytestmark'.
@@ -65,7 +65,7 @@ Name                      Stmts   Miss  Cover
 ---------------------------------------------
 beaver/__init__.py           13      0   100%
 beaver/_fracdex.py           21      0   100%
-beaver/api.py                19      0   100%
+beaver/api.py                21      0   100%
 beaver/blobs.py             124     12    90%
 beaver/bridge.py             88     14    84%
 beaver/cache.py             143    100    30%
@@ -81,7 +81,7 @@ beaver/errors.py             26      1    96%
 beaver/events.py             58      1    98%
 beaver/graphs.py             64      5    92%
 beaver/indexing.py          107      0   100%
-beaver/interfaces.py        108      0   100%
+beaver/interfaces.py        112      0   100%
 beaver/lists.py             229     18    92%
 beaver/locks.py              88      5    94%
 beaver/logs.py              187     13    93%
@@ -94,5 +94,5 @@ beaver/server.py            103      3    97%
 beaver/sketches.py          172      8    95%
 beaver/vectors.py           183     25    86%
 ---------------------------------------------
-TOTAL                      3761    432    89%
-376 passed, 12 warnings in 16.68s
+TOTAL                      3767    432    89%
+378 passed, 12 warnings in 15.91s

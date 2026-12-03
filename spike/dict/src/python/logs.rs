@@ -117,7 +117,7 @@ impl PyLog {
                 .map(|indexes| {
                     indexes
                         .into_iter()
-                        .map(|index| (index.field, index.declared, index.complete, index.rows))
+                        .map(super::field_index_row)
                         .collect::<Vec<_>>()
                 })
                 .map_err(error)

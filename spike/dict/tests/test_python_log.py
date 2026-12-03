@@ -26,6 +26,8 @@ from beaver_spike import (
     q,
 )
 
+from beaver_spike.indexing import UnindexableFieldError
+
 pytestmark = pytest.mark.asyncio
 
 
@@ -241,7 +243,7 @@ async def test_batched_monotonic_abort_failure_and_cancellation(tmp_path):
         indexed = db.log("indexed", indexed=["rank"])
         await indexed.log({"rank": 1}, timestamp=1.0)
         before = await indexed.count()
-        with pytest.raises(ValueError, match="indexable"):
+        with pytest.raises(UnindexableFieldError, match="indexable"):
             async with indexed.batched() as invalid:
                 invalid.log({"rank": 2}, timestamp=2.0)
                 invalid.log({"rank": [3]}, timestamp=3.0)
@@ -290,7 +292,7 @@ async def test_mixed_and_scoped_transactions(tmp_path):
                 await log.log({"rank": 2}, timestamp=2.0)
                 await state.set("nested", True)
             assert await log.count() == 2
-            with pytest.raises(ValueError, match="indexable"):
+            with pytest.raises(UnindexableFieldError, match="indexable"):
                 await log.log({"rank": [3]}, timestamp=3.0)
             await log.log({"rank": 4}, timestamp=4.0)
         assert await log.count() == 3

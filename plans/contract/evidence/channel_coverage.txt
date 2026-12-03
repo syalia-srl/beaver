@@ -1,39 +1,40 @@
 beaver shared core: native + Node WASM union gate
-head: 1034cea0bd603e5e82b61aa7a44caa2900900ebb
-run: 47083639538
+head: ee55da18741c4e996bf4378eb508d8c61a72f0c1
+run: 47104462338
 job: coverage
-job_url: https://github.com/syalia-srl/beaver/actions/runs/47083639538/job/144173802618
-run_url: https://github.com/syalia-srl/beaver/actions/runs/47083639538
-measured_at: 2026-12-03T10:17:47Z
-final_head: 1034cea0bd603e5e82b61aa7a44caa2900900ebb
+run_url: https://github.com/syalia-srl/beaver/actions/runs/47104462338
+measured_at: 2026-12-03T12:23:18Z
+final_head: ee55da18741c4e996bf4378eb508d8c61a72f0c1
 modules: 33
-pin: 10206/10206 lines, 1544/1544 branches
-native lane: 10170/10173 lines, 1541/1542 branches
-wasm-probe lane: 4871/9768 lines, 530/1470 branches
-combined: 10206/10206 lines, 1544/1544 branches
-migration lane: 1044/1097 lines, 138/176 branches
-backup lane: 244/262 lines, 22/30 branches
+pin: 10301/10301 lines, 1558/1558 branches
+native lane: 10265/10268 lines, 1555/1556 branches
+wasm-probe lane: 4922/9830 lines, 531/1482 branches
+combined: 10301/10301 lines, 1558/1558 branches
+migration lane: 902/936 lines, 129/160 branches
+backup lane: 244/259 lines, 25/30 branches
+native-source-sha256: migrate.rs e8d6960975aee9765ef350d862aeaeeb6e9f45aeccab40b529d338fc84ae987e
+native-source-sha256: backup.rs 9858a5cabe06ef3fe2b77f8c0134814cac51f738dac0ce5c3c46d2d283ca571c
 blob.rs: combined 385/385 lines, 36/36 branches
 blob_schema.rs: combined 63/63 lines, 8/8 branches
-channel.rs: combined 304/304 lines, 30/30 branches
-channel_schema.rs: combined 59/59 lines, 12/12 branches
+channel.rs: combined 334/334 lines, 30/30 branches
+channel_schema.rs: combined 100/100 lines, 22/22 branches
 dictionary.rs: combined 461/461 lines, 48/48 branches
 docs.rs: combined 526/526 lines, 82/82 branches
 docs_schema.rs: combined 88/88 lines, 30/30 branches
 events.rs: combined 437/437 lines, 48/48 branches
-field_index.rs: combined 453/453 lines, 40/40 branches
+field_index.rs: combined 466/466 lines, 40/40 branches
 format.rs: combined 200/200 lines, 32/32 branches
 fracdex.rs: combined 38/38 lines, 12/12 branches
 graph.rs: combined 202/202 lines, 20/20 branches
 graph_schema.rs: combined 53/53 lines, 12/12 branches
 json.rs: combined 111/111 lines, 10/10 branches
 legacy_hash.rs: combined 95/95 lines, 4/4 branches
-lib.rs: combined 794/794 lines, 164/164 branches
+lib.rs: combined 798/798 lines, 164/164 branches
 list.rs: combined 384/384 lines, 40/40 branches
-list_schema.rs: combined 76/76 lines, 14/14 branches
+list_schema.rs: combined 81/81 lines, 18/18 branches
 lock.rs: combined 459/459 lines, 72/72 branches
 lock_schema.rs: combined 54/54 lines, 12/12 branches
-log.rs: combined 789/789 lines, 136/136 branches
+log.rs: combined 822/822 lines, 140/140 branches
 log_schema.rs: combined 142/142 lines, 28/28 branches
 operation.rs: combined 125/125 lines, 26/26 branches
 queue.rs: combined 397/397 lines, 52/52 branches
@@ -44,32 +45,32 @@ sketch_db.rs: combined 445/445 lines, 68/68 branches
 sketch_format.rs: combined 240/240 lines, 82/82 branches
 sketch_schema.rs: combined 181/181 lines, 26/26 branches
 vector_graph.rs: combined 525/525 lines, 82/82 branches
-vectors.rs: combined 1574/1574 lines, 214/214 branches
-vectors_schema.rs: combined 113/113 lines, 32/32 branches
+vectors.rs: combined 1560/1560 lines, 210/210 branches
+vectors_schema.rs: combined 96/96 lines, 32/32 branches
 combined misses: none
 measurement_scope: the counters belong to head; a later commit that changes only docs or evidence is not a new measured source.
 source digests: 33 files
 source-sha256: blob.rs a1cca5834ea6a013af1ce84b947702179efe3d14fb351b03bcaf99d41e61c052
 source-sha256: blob_schema.rs 68255690083d3dfbd714784e6aa45d88afd5b9c11c1acbec35410ec7a6bbdb9a
-source-sha256: channel.rs 2324343f74deab665e361a578a9a08ee6ec569771e818e7eb367f45923bc772c
-source-sha256: channel_schema.rs a04076ccb00779bf9267c56a14fe5b78ff50d1188ea00202b7072b5cab61a765
+source-sha256: channel.rs b9ae7d3403cad97aba1cf8b3af5505e0e9be7764f0a283c17b5f40a55309918a
+source-sha256: channel_schema.rs 27a2bd75f38592277c6826b6af7d9506ed6e27e63da2aaa8a1c1b43e7d6083e0
 source-sha256: dictionary.rs 47c2ad1a09a6dd9eed3177a7ec2535e5d5f4e3bdaaed88760de2ad99b81d5254
 source-sha256: docs.rs 2c7576776d006ea7184135f8650d42bd56dd0f83e73cbdd936e1ecb3d478f247
 source-sha256: docs_schema.rs 916b013040a13d6f1b29d95986f05e1bc3674dba90ec9df2522179e2eabcfadd
 source-sha256: events.rs 2dffbd265128fe53bf1120825d2a6d2fdf05f56f3b7e2bd42afe62c60e9fbbb5
-source-sha256: field_index.rs 0955a95bf6938e38f055badea642ed73aeca4ae3f52a591d8f6aef2f6954f0ec
+source-sha256: field_index.rs 1aa9ec6235ea1f699425009b4f1485c059e0fb390bac9f8be4c76ee058785bbd
 source-sha256: format.rs f7fdc23355301a463d6318f343407dce6cc3bbd4b8aecc337bb32556390da232
 source-sha256: fracdex.rs d221d9628b2bd7732828603261e8b546111fc0b3260a914940ba73914fa09c01
 source-sha256: graph.rs b3db4b1c072e960fd86eca26806a0b4d804efc8cc76ff3bb15809e164bdaaeb9
 source-sha256: graph_schema.rs 4114c8d0cf7e5f0eccbfcd8c2ba1007392a109bf532ef57708fc2f8b93281fc5
 source-sha256: json.rs e19ac7b8e924706483149297692fef6da115f18455423b2e23f951e98a1f6e2a
 source-sha256: legacy_hash.rs cc7d625917080537273c3b90ee669f57ea961c75bf5a7449debc09a1fa389eb0
-source-sha256: lib.rs 949f961f2d6b5176a41c9f3eef21f5ea1d69ce9627b319654d6f3e9212fdb759
+source-sha256: lib.rs b3d40d6d9330024cb0fe63be9adedb3edb319bcf8ac2544e777b73760ca60bb2
 source-sha256: list.rs 1884b38191d5434fb9152cb50804d122abe293cf016688f317409a2d0e32c8fa
-source-sha256: list_schema.rs ca7e72479fd5a4d179cb7c70252442fb68c9021d499a9dcad184247ce83f5ae7
+source-sha256: list_schema.rs 20d1d54f75f64c31d183e8cf89bb5eb8d8bb6f3246230734f44a110b3b1cc9f5
 source-sha256: lock.rs 56d9ff73af697e9f90e4ab18cb747ca53a8c69d248b1033c6a332fee53d24bb5
 source-sha256: lock_schema.rs 5ce0c5318648ab08ee0363481173dc8dfde9c41f198c12671e3d4f9f59e558b2
-source-sha256: log.rs 9604ceb01201c629f13d20e18e23a2ce3e2e1713226e3f4e6e11bcf0385515e0
+source-sha256: log.rs 6f78a0d31f1bc8c389097d31b8354ba700471177f03f807c7388b6f030dd3862
 source-sha256: log_schema.rs 82039d495b7a7629a158261f0afba294ae3668d90bcc512c23dc17d7d5185c49
 source-sha256: operation.rs d306226b64371d3f5a1e7c05ec0e0e8a5532ddc6042861a4ce6003abc266c339
 source-sha256: queue.rs fe160979eac16d2b476e2ce1aae2d18c519f056a9d4ae5f047a6682b464eb396
@@ -80,8 +81,8 @@ source-sha256: sketch_db.rs 166f7b85ed494c71b18423315b62cae7d31fe046dc59530659c4
 source-sha256: sketch_format.rs edf4a471dc0936f4dba03ac89ff727f05e111e7d6f4f5bc936ae000a8ae592d9
 source-sha256: sketch_schema.rs ee1311ffa20b60ba14f8f1f5d092169e6d7d62fc61d478d7277efb2e61739518
 source-sha256: vector_graph.rs 7873c3dd01defae96744feda40e200b5dacbce674189f95f61dc793656425b59
-source-sha256: vectors.rs b7321b12519f3270d2d7453698631a7ee5f05b56f962c8f5d8d4b37f08da59e7
-source-sha256: vectors_schema.rs 8a2fb698984835f4c2e5de8e15205a49d58e01143d27c0a41cd1f92dc8aa6096
+source-sha256: vectors.rs 607461e3fe5152f01df6ade359bf5cf2e276104be050c6303f1bb9e1632ec6df
+source-sha256: vectors_schema.rs 2368e6a5ce9f5daeffe24e9511e616eaa668dae084b79427ee2aa5807c19c2c7
 audit: the gate TSVs are recomputed from the two lane LCOV files and from check/native.json plus check/wasm-probe.json; both unions must match. The workflow checks negative controls in a separate step.
 toolchain: rustc 1.96.0 (ac68faa20 2026-05-25), LLVM (http://llvm.org/):
 result: PASS on the combined sources (full union, no combined misses).

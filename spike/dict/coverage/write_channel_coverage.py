@@ -120,6 +120,10 @@ def main(argv: list[str] | None = None) -> int:
                 f"{counts['lines']['covered']}/{counts['lines']['count']} lines, "
                 f"{counts['branches']['covered']}/{counts['branches']['count']} branches"
             )
+    for source, result in (("migrate", args.migrate), ("backup", args.backup)):
+        if result:
+            digest = json.loads(result.read_text())["source_sha256"]
+            out.append(f"native-source-sha256: {source}.rs {digest}")
     for name in sorted(sources):
         line_hit, line_total = line_files[name]
         branch_hit, branch_total = branch_files[name]
