@@ -66,7 +66,7 @@ EXPECTED_ASYNC_DB = 22
 EXPECTED_SYNC_DB = 13
 EXPECTED_CLIENT = 60
 EXPECTED_PROTOCOLS = 34
-EXPECTED_PROTOCOL_MEMBERS = 232
+EXPECTED_PROTOCOL_MEMBERS = 240
 EXPECTED_NESTED = 70
 EXPECTED_HELPERS = 34
 EXPECTED_CONSTANTS = 2
@@ -149,12 +149,12 @@ EXPECTED_RUST_MAPPING = {
 # impl block; cfg-gated functions are counted in their own column.
 EXPECTED_RUST = {
     "manager": 175,
-    "factory": 31,
+    "factory": 33,
     "helper": 44,
     "free": 1,
     "nested": 0,
-    "total": 251,
-    "cfg": 2,
+    "total": 253,
+    "cfg": 4,
 }
 
 EXECUTED_DB = {

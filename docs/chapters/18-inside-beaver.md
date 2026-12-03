@@ -140,6 +140,12 @@ print(first, middle, last, sorted([last, first, middle]) == [first, middle, last
 
 ## Channels and events
 
+In the 3.0 wheel, `await db.pubsub_engine()` returns a queue adapter over
+the native channel hub. `engine.subscribe(name)` returns an `asyncio.Queue`
+whose messages carry the raw JSON payload. Use `engine.unsubscribe(name,
+queue)` to release the subscription. For decoded payloads use
+`db.channel(name).listen()`.
+
 All channels of a database share one `PubSubEngine`: a single task that polls
 the `__beaver_pubsub_log__` table for rows newer than the last it saw, and
 pushes each one onto the `asyncio.Queue` of every listener of that channel.

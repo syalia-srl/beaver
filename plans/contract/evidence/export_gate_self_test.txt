@@ -1,5 +1,5 @@
 ok   all green: pass
-ok   sole known failure: pass
+ok   missing wheel export: rejected
 ok   extra failure: rejected
 ok   different failure: rejected
 ok   missing check: rejected

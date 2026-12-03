@@ -12,6 +12,8 @@ use crate::{
 use rusqlite::{Connection, params, types::Value as SqlValue};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::BTreeMap;
 use std::{
     io::{BufRead, Write},
     sync::{
@@ -144,6 +146,12 @@ pub struct Log {
 }
 
 impl Database {
+    #[cfg(not(target_arch = "wasm32"))]
+    /// Report persisted field declarations in one database snapshot.
+    pub async fn indexes(&self) -> Result<BTreeMap<(String, String), Vec<FieldIndex>>> {
+        all_indexes(Owner::Database(self.clone())).await
+    }
+
     pub fn log(&self, name: &str) -> Result<Log> {
         Log::new(Owner::Database(self.clone()), name, Vec::new())
     }
@@ -154,6 +162,12 @@ impl Database {
 }
 
 impl Session {
+    #[cfg(not(target_arch = "wasm32"))]
+    /// Report field declarations visible to this session.
+    pub async fn indexes(&self) -> Result<BTreeMap<(String, String), Vec<FieldIndex>>> {
+        all_indexes(Owner::Session(self.clone())).await
+    }
+
     pub fn log(&self, name: &str) -> Result<Log> {
         Log::new(Owner::Session(self.borrowed()), name, Vec::new())
     }
@@ -393,17 +407,8 @@ impl Log {
 
     pub async fn indexes(&self) -> Result<Vec<FieldIndex>> {
         self.ensure_declared().await?;
-        self.operate(false, |c, name, _| {
-            let mut indexes = field_index::field_indexes(c, KIND, name)?;
-            if !fresh(c, name)? {
-                // The flag describes the last projection, not the file: say so.
-                for index in &mut indexes {
-                    index.complete = false;
-                }
-            }
-            Ok(indexes)
-        })
-        .await
+        self.operate(false, |c, name, _| index_report(c, KIND, name))
+            .await
     }
 
     pub async fn explain(&self, filters: &[Filter]) -> Result<QueryPlan> {
@@ -976,6 +981,43 @@ fn append_one_at(
         field_index::downgrade(c, KIND, name)?;
     }
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn all_indexes(owner: Owner) -> Result<BTreeMap<(String, String), Vec<FieldIndex>>> {
+    owner
+        .operate(false, |c, flag| {
+            let mut reports = BTreeMap::new();
+            if !crate::migrate::table_exists(c, field_index::MANIFEST)? {
+                return Ok(reports);
+            }
+            let mut statement = c.prepare_cached(&format!(
+                "SELECT DISTINCT kind, name FROM {}",
+                field_index::MANIFEST
+            ))?;
+            let pairs = statement.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for pair in pairs {
+                check_cancel(flag)?;
+                let (kind, name) = pair?;
+                let report = index_report(c, &kind, &name)?;
+                reports.insert((kind, name), report);
+            }
+            Ok(reports)
+        })
+        .await
+}
+
+fn index_report(c: &Connection, kind: &str, name: &str) -> Result<Vec<FieldIndex>> {
+    let mut indexes = field_index::field_indexes(c, kind, name)?;
+    if kind == KIND && !fresh(c, name)? {
+        // The flag describes the last projection, not the file.
+        for index in &mut indexes {
+            index.complete = false;
+        }
+    }
+    Ok(indexes)
 }
 
 fn count_rows(c: &Connection, name: &str) -> Result<u64> {

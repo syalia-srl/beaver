@@ -19,9 +19,10 @@ from ._streams import _ImportReader
 from .graphs import AsyncBeaverGraph, Edge
 from .locks import AsyncBeaverLock
 from .blobs import AsyncBeaverBlob, AsyncBlobBatch, BlobItem
-from .channels import AsyncBeaverChannel, ChannelMessage
+from .channels import AsyncBeaverChannel, ChannelMessage, PubSubEngine
 from .events import AsyncBeaverEvents, Event, EventHandler, _EventsMixin
-from .sketches import AsyncBeaverSketch
+from .sketches import AsyncBeaverSketch, AsyncSketchBatch
+from .security import Secret
 from .vectors import AsyncBeaverVectors, VectorHit
 from .docs import (
     AsyncBeaverDocuments,
@@ -59,6 +60,8 @@ __all__ = [
     "AsyncBeaverGraph",
     "AsyncBeaverLock",
     "AsyncBeaverSketch",
+    "AsyncBeaverVectors",
+    "AsyncSketchBatch",
     "Edge",
     "Event",
     "EventHandler",
@@ -81,7 +84,10 @@ __all__ = [
     "LogEntry",
     "PublishedNotDurable",
     "Query",
+    "PubSubEngine",
     "QueryPlan",
+    "Secret",
+    "VectorHit",
     "QueueItem",
     "SessionClosedError",
     "SnapshotConflictError",
@@ -122,6 +128,7 @@ class AsyncBeaverDB:
         self._scopes = {}
         self._handles = WeakKeyDictionary()
         self._channel_subscriptions = set()
+        self._pubsub_engine: PubSubEngine | None = None
         self._event_buses: dict[tuple[str, object], AsyncBeaverEvents] = {}
         self._orphan_rollbacks = set()
 
@@ -146,6 +153,9 @@ class AsyncBeaverDB:
             for bus in list(self._event_buses.values()):
                 await bus.close()
             self._event_buses.clear()
+            if self._pubsub_engine is not None:
+                await self._pubsub_engine.stop()
+                self._pubsub_engine = None
             for subscription in list(self._channel_subscriptions):
                 subscription.close()
             self._channel_subscriptions.clear()
@@ -282,6 +292,23 @@ class AsyncBeaverDB:
         if self._db is None:
             raise SessionClosedError("database is not connected")
         return self._db
+
+    async def indexes(self) -> dict[tuple[str, str], list[FieldIndex]]:
+        """Report persisted field indexes keyed by (kind, collection name)."""
+        native = self._connected()
+        scope = self._scopes.get(asyncio.current_task())
+        reports = await (native if scope is None else scope.tx).indexes()
+        return {
+            key: [FieldIndex(*row) for row in rows] for key, rows in reports.items()
+        }
+
+    async def pubsub_engine(self) -> PubSubEngine:
+        """Return this open database's shared queue-style pubsub adapter."""
+        self._connected()
+        if self._pubsub_engine is None:
+            self._pubsub_engine = PubSubEngine(self)
+        await self._pubsub_engine.start()
+        return self._pubsub_engine
 
     async def synchronous(self) -> int:
         """The SQLite synchronous level: 1 for NORMAL, 2 for FULL."""

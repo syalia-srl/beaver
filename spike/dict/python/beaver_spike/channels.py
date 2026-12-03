@@ -44,6 +44,65 @@ class ChannelMessage[T](BaseModel):
     timestamp: float
 
 
+class PubSubEngine:
+    """The 2.5 queue interface over the native channel hub."""
+
+    def __init__(self, db: "AsyncBeaverDB"):
+        self.db = db
+        self._generation = db._generation
+        self._running = False
+        self._listeners = {}
+
+    async def start(self) -> None:
+        self.db._connected()
+        if self._generation != self.db._generation:
+            raise SessionClosedError("pubsub engine belongs to a closed database")
+        self._running = True
+
+    async def stop(self) -> None:
+        self._running = False
+        tasks = [task for _, task in self._listeners.values()]
+        for channel, queue in list(self._listeners):
+            self.unsubscribe(channel, queue)
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    def subscribe(self, channel: str) -> asyncio.Queue[ChannelMessage[str]]:
+        if not self._running:
+            raise SessionClosedError("pubsub engine is stopped")
+        if self.db._scopes.get(asyncio.current_task()) is not None:
+            raise RuntimeError(
+                "cannot listen for channel messages inside an open transaction"
+            )
+        native = self.db._connected().subscribe(channel)
+        queue = asyncio.Queue()
+        task = asyncio.create_task(self._deliver(native, queue))
+        key = (channel, queue)
+        self._listeners[key] = (native, task)
+        task.add_done_callback(lambda finished: self._finished(key, finished))
+        return queue
+
+    def unsubscribe(self, channel: str, queue: asyncio.Queue) -> None:
+        listener = self._listeners.pop((channel, queue), None)
+        if listener is not None:
+            native, task = listener
+            native.close()
+            task.cancel()
+
+    def _finished(self, key, task):
+        listener = self._listeners.pop(key, None)
+        if listener is not None:
+            listener[0].close()
+        if not task.cancelled():
+            task.result()
+
+    async def _deliver(self, subscription, queue):
+        while True:
+            timestamp, channel, raw = await subscription.next()
+            queue.put_nowait(
+                ChannelMessage(channel=channel, payload=raw, timestamp=timestamp)
+            )
+
+
 class AsyncBeaverChannel[T: BaseModel](_EventsMixin):
     """One named channel on a database or transaction."""
 

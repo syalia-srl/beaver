@@ -26,8 +26,7 @@ use pyo3::{
     create_exception,
     exceptions::{
         PyFileExistsError, PyFileNotFoundError, PyIndexError, PyKeyError, PyOSError,
-        PyPermissionError,
-        PyRuntimeError, PyTimeoutError, PyValueError,
+        PyPermissionError, PyRuntimeError, PyTimeoutError, PyValueError,
     },
     prelude::*,
     types::PyBytes,
@@ -144,8 +143,39 @@ fn open_db(
     })
 }
 
+type PyFieldIndex = (String, bool, bool, u64);
+type PyIndexReport = std::collections::BTreeMap<(String, String), Vec<PyFieldIndex>>;
+
+fn index_report(
+    reports: std::collections::BTreeMap<(String, String), Vec<crate::FieldIndex>>,
+) -> PyIndexReport {
+    reports
+        .into_iter()
+        .map(|(key, fields)| (key, fields.into_iter().map(field_index_row).collect()))
+        .collect()
+}
+
+fn field_index_row(index: crate::FieldIndex) -> PyFieldIndex {
+    (index.field, index.declared, index.complete, index.rows)
+}
+
 #[pymethods]
 impl Db {
+    fn indexes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let owner = self.0.clone();
+        future_into_py(py, async move {
+            owner.indexes().await.map(index_report).map_err(error)
+        })
+    }
+
+    fn subscribe(&self, name: &str) -> PyResult<channels::PySubscription> {
+        self.0
+            .channel(name)
+            .and_then(|channel| channel.subscribe_now())
+            .map(|subscription| channels::PySubscription(std::sync::Arc::new(subscription)))
+            .map_err(error)
+    }
+
     /// Whether this handle was opened read-only.
     fn read_only(&self) -> bool {
         self.0.read_only()
@@ -289,6 +319,13 @@ struct Tx(Session);
 
 #[pymethods]
 impl Tx {
+    fn indexes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let owner = self.0.clone();
+        future_into_py(py, async move {
+            owner.indexes().await.map(index_report).map_err(error)
+        })
+    }
+
     fn list(&self, name: &str) -> PyList {
         PyList(self.0.list(name))
     }

@@ -448,6 +448,18 @@ async fn stale_index_from_a_foreign_writer_never_hides_rows() {
         "a stale index must be reported as a scan: {plan:?}"
     );
 
+    let key = ("log".into(), "events".into());
+    let report = db.indexes().await.unwrap();
+    assert_eq!(report[&key], log.indexes().await.unwrap());
+    assert!(!report[&key][0].complete);
+
+    let session = db.session(Some(true)).await.unwrap();
+    let pending = session.indexed_log("pending", vec!["kind".into()]).unwrap();
+    pending.append(json!({"kind": "fixture"})).await.unwrap();
+    assert_eq!(session.indexes().await.unwrap().len(), 2);
+    session.finish(false).await.unwrap();
+    assert_eq!(db.indexes().await.unwrap(), report);
+
     let reopened = open(&path).await;
     let cold = reopened.indexed_log("events", vec!["kind".into()]).unwrap();
     assert_eq!(ids(cold.range(query()).await.unwrap()), [1, 2]);

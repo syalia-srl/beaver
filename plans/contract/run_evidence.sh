@@ -113,10 +113,8 @@ PY25="$PY25" PY30="$PY30" python3 "$ROOT/plans/contract/probe_files.py" \
 PY25="$PY25" PY30="$PY30" python3 "$ROOT/plans/contract/probe_errors.py" \
   --json "$EVID/probe_errors.json" | sanitize | tee "$EVID/probe_errors.txt"
 
-# The export probe is intentionally red until C12 is fixed. Its non-zero exit
-# is the only allowed red lane; check_exports.py proves the JSON is fresh and
-# complete and that the only failure is wheel_exports_three.
-echo "== export probe (expected red: C12 / B3-E22 unless C12 is fixed)"
+# Require a fresh, complete, passing export result.
+echo "== export probe"
 rm -f "$EVID/probe_exports.json"
 export_started=$(date +%s)
 set +e
@@ -280,8 +278,4 @@ if [ "${SKIP_EVIDENCE_PAGE_CHECK:-0}" != "1" ]; then
 else
   echo "== page check skipped (regeneration lane)"
 fi
-if [ "$export_rc" -eq 1 ]; then
-  echo "evidence written under plans/contract/evidence (export lane red: C12 open)"
-else
-  echo "evidence written under plans/contract/evidence (export lane green: C12 fixed)"
-fi
+echo "evidence written under plans/contract/evidence (export lane green)"

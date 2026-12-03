@@ -220,6 +220,10 @@ impl Channel {
                 "cannot listen for channel messages inside an open transaction".into(),
             ));
         }
+        self.subscribe_now()
+    }
+
+    pub(crate) fn subscribe_now(&self) -> Result<Subscription> {
         let since = now()?;
         let id = self.database.channels().register(&self.name, since);
         Ok(Subscription {
