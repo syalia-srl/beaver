@@ -143,7 +143,12 @@ def migrate(
         else:
             destination = output or f"{source}.migrated"
             report = asyncio.run(migrate_database(source, destination))
-    except (BeaverLegacySchemaError, FileExistsError, FileNotFoundError, OSError) as exc:
+    except (
+        BeaverLegacySchemaError,
+        FileExistsError,
+        FileNotFoundError,
+        OSError,
+    ) as exc:
         typer.secho(str(exc), fg="red", err=True)
         raise typer.Exit(code=1) from exc
 

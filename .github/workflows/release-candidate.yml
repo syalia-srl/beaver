@@ -158,6 +158,32 @@ jobs:
           PY
           "$RUNNER_TEMP/env/bin/python" -m pytest \
             tests/test_python_transport.py -k c2 -q
+      - name: Run the installed CLI acceptance matrix
+        working-directory: spike/dict
+        run: |
+          set -euo pipefail
+          wheel=$(find "$RUNNER_TEMP/candidate" -name '*.whl' -print -quit)
+          test -n "$wheel"
+          # Resolve the CLI and remote extras from the retained wheel metadata.
+          uv pip install --python "$RUNNER_TEMP/env/bin/python" --no-cache \
+            "beaver-db[cli,remote] @ file://${wheel}" \
+            pytest pytest-timeout
+          uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/cli-reference"
+          uv pip install --python "$RUNNER_TEMP/cli-reference/bin/python" --no-cache \
+            'beaver-db==2.5.0'
+          uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/cli-only"
+          uv pip install --python "$RUNNER_TEMP/cli-only/bin/python" --no-cache \
+            "beaver-db[cli] @ file://${wheel}"
+          uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/cli-base"
+          uv pip install --python "$RUNNER_TEMP/cli-base/bin/python" --no-cache \
+            "$wheel"
+          export BEAVER_25_PYTHON="$RUNNER_TEMP/cli-reference/bin/python"
+          export BEAVER_CLI_ONLY_PYTHON="$RUNNER_TEMP/cli-only/bin/python"
+          export BEAVER_BASE_PYTHON="$RUNNER_TEMP/cli-base/bin/python"
+          set -o pipefail
+          "$RUNNER_TEMP/env/bin/python" -m pytest \
+            tests/test_python_cli.py -q --timeout=180 \
+            | tee "$RUNNER_TEMP/cli.txt"
       - name: Record the platform limit
         run: |
           set -euo pipefail
@@ -169,7 +195,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: rc-wheel-eligibility-${{ needs.wheel.outputs.source }}
-          path: ${{ runner.temp }}/wheel-smoke.json
+          path: |
+            ${{ runner.temp }}/wheel-smoke.json
+            ${{ runner.temp }}/cli.txt
           if-no-files-found: error
 
   crate:

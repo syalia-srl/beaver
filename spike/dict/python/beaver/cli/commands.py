@@ -112,9 +112,7 @@ async def _operation(ctx, family, method, *, factory=None, args=(), **kwargs):
 
 
 def _invoke(ctx, family, method, *, factory=None, args=(), **kwargs):
-    return _run(
-        _operation(ctx, family, method, factory=factory, args=args, **kwargs)
-    )
+    return _run(_operation(ctx, family, method, factory=factory, args=args, **kwargs))
 
 
 def _read_bytes(data: str | None, file: Path | None) -> bytes:
@@ -220,9 +218,7 @@ def _shape(family: str, operation: Operation):
             ):
                 _emit(
                     ctx,
-                    _invoke(
-                        ctx, family, name, key=key, default=_read_json(default)
-                    ),
+                    _invoke(ctx, family, name, key=key, default=_read_json(default)),
                 )
 
         elif name == "fetch":
@@ -234,9 +230,7 @@ def _shape(family: str, operation: Operation):
             ):
                 _emit(
                     ctx,
-                    _invoke(
-                        ctx, family, name, key=key, default=_read_json(default)
-                    ),
+                    _invoke(ctx, family, name, key=key, default=_read_json(default)),
                 )
 
         elif name in ("get", "delete", "contains"):
@@ -267,9 +261,7 @@ def _shape(family: str, operation: Operation):
             ):
                 _emit(
                     ctx,
-                    _invoke(
-                        ctx, family, name, index=index, value=_read_json(value)
-                    ),
+                    _invoke(ctx, family, name, index=index, value=_read_json(value)),
                 )
 
         elif name in ("push", "prepend", "contains"):
@@ -354,9 +346,7 @@ def _shape(family: str, operation: Operation):
             ):
                 _emit(
                     ctx,
-                    _invoke(
-                        ctx, family, name, start=start, end=end, limit=limit
-                    ),
+                    _invoke(ctx, family, name, start=start, end=end, limit=limit),
                 )
 
         elif name in ("clear", "count", "indexes"):
@@ -413,9 +403,7 @@ def _shape(family: str, operation: Operation):
             ):
                 _emit(
                     ctx,
-                    _invoke(
-                        ctx, family, name, key=key, data=_read_bytes(data, file)
-                    ),
+                    _invoke(ctx, family, name, key=key, data=_read_bytes(data, file)),
                 )
 
         elif name == "get":
@@ -630,14 +618,10 @@ def _load_command(family: str):
             async with _connection(ctx) as db:
                 manager = getattr(db, family)(ctx.obj["instance"])
                 if str(file) == "-":
-                    await manager.load(
-                        sys.stdin, format=format, strategy=strategy
-                    )
+                    await manager.load(sys.stdin, format=format, strategy=strategy)
                 else:
                     with Path(file).open(encoding="utf-8") as stream:
-                        await manager.load(
-                            stream, format=format, strategy=strategy
-                        )
+                        await manager.load(stream, format=format, strategy=strategy)
 
         _run(run())
 
