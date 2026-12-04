@@ -40,6 +40,8 @@ from beaver.api import (
     LOG_OPERATIONS,
     QUEUE_LOCAL_ONLY,
     QUEUE_OPERATIONS,
+    SKETCH_LOCAL_ONLY,
+    SKETCH_OPERATIONS,
 )
 from beaver.client import AsyncBeaverClient, BeaverClient
 from beaver.server import create_app
@@ -305,41 +307,190 @@ async def test_remote_log_indexes_read_the_declared_manifest(tmp_path):
         server.stop()
 
 
-def test_registry_matches_installed_25_metadata():
+@pytest.mark.asyncio
+async def test_remote_sketch_roundtrip_membership_count_clear_and_storage(tmp_path):
+    path = tmp_path / "sketch.db"
+    server = LoopbackServer(path)
+    base_url = server.start()
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    seen = client.sketch("remote-sketch", capacity=10_000)
+    try:
+        assert await seen.count() == 0
+        assert await seen.contains("alpha") is False
+
+        await seen.add("alpha")
+        await seen.add("beta")
+        assert await seen.contains("alpha") is True
+        assert await seen.contains("beta") is True
+        assert await seen.contains("gamma") is False
+        assert 1 <= await seen.count() <= 4
+
+        await seen.clear()
+        assert await seen.count() == 0
+        assert await seen.contains("alpha") is False
+
+        # A new add stays buffered until the database closes; the close flushes
+        # it, which is how a caller reaches the native row between requests.
+        await seen.add("durable")
+    finally:
+        await client.close()
+        server.stop()
+
+    with sqlite3.connect(path, timeout=5) as raw:
+        row = raw.execute(
+            "SELECT type, data FROM __beaver_sketches__ WHERE name = ?",
+            ("remote-sketch",),
+        ).fetchone()
+    assert row is not None
+    assert row[0] == "approx_set"
+    assert len(row[1]) > 64
+
+
+@pytest.mark.asyncio
+async def test_remote_sketch_route_shape_and_factory_parameters(wire):
+    server, base_url = wire
+    headers = {"Authorization": f"Bearer {API_KEY}"}
+    factory = {"capacity": json.dumps(10_000), "error_rate": json.dumps(0.01)}
+    async with httpx.AsyncClient(base_url=base_url) as http:
+        response = await http.post(
+            "/sketches/wire/item/add",
+            headers=headers,
+            params=factory,
+            json={"item": "ada"},
+        )
+        assert response.status_code == 200
+        assert response.text == "null"
+
+        response = await http.get(
+            "/sketches/wire/item/contains",
+            headers=headers,
+            params={**factory, "item": json.dumps("ada")},
+        )
+        assert response.status_code == 200
+        assert response.json() is True
+
+        response = await http.get(
+            "/sketches/wire/count", headers=headers, params=factory
+        )
+        assert response.status_code == 200
+        assert response.json() == 1
+
+        response = await http.post(
+            "/sketches/wire/clear", headers=headers, params=factory
+        )
+        assert response.status_code == 200
+        assert response.text == "null"
+
+    paths = set(server.app.openapi()["paths"])
+    assert {
+        "/sketches/{name}/item/add",
+        "/sketches/{name}/item/contains",
+        "/sketches/{name}/count",
+        "/sketches/{name}/clear",
+    } <= paths
+
+
+@pytest.mark.asyncio
+async def test_remote_sketch_failures_stay_typed(wire):
+    server, base_url = wire
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    raw = client.sketch("raw-items", capacity=10_000)
+    shaped = client.sketch("shaped", capacity=1_000)
+    try:
+        with pytest.raises(TypeError, match="encoding='json'"):
+            await raw.add({"a": 1})
+        with pytest.raises(TypeError, match="encoding='json'"):
+            await raw.contains({"a": 1})
+
+        await shaped.add("member")
+        # The native engine refuses a different shape by name instead of
+        # silently opening a second sketch with the caller's options.
+        with pytest.raises(ValueError, match="different options"):
+            await client.sketch("shaped", capacity=2_000).count()
+
+        async with httpx.AsyncClient(base_url=base_url) as http:
+            response = await http.post(
+                "/sketches/missing/item/add",
+                headers={"Authorization": f"Bearer {API_KEY}"},
+                params={"capacity": json.dumps(10_000)},
+                json={},
+            )
+        assert response.status_code == 400
+        assert response.json()["error"] == "ValueError"
+    finally:
+        await client.close()
+
+
+def _registry_probe(*arguments):
     reference = os.environ.get("REFERENCE_PYTHON")
     if not reference:
         pytest.skip("REFERENCE_PYTHON is not configured")
     probe = Path(__file__).with_name("probe_transport_registry_25.py")
     result = subprocess.run(
-        [reference, str(probe)],
+        [reference, str(probe), *arguments],
         capture_output=True,
         text=True,
         timeout=60,
     )
     assert result.returncode == 0, result.stderr
-    measured = json.loads(result.stdout.strip().splitlines()[-1])
-    assert measured["version"] == "2.5.0", measured
+    return json.loads(result.stdout.strip().splitlines()[-1])
 
-    expected = {
-        "dict": (DICT_OPERATIONS, DICT_LOCAL_ONLY),
-        "list": (LIST_OPERATIONS, LIST_LOCAL_ONLY),
-        "queue": (QUEUE_OPERATIONS, QUEUE_LOCAL_ONLY),
-        "log": (LOG_OPERATIONS, LOG_LOCAL_ONLY),
-    }
+
+def _assert_registry(measured, expected):
     for family, (operations, local_only) in expected.items():
         exposed = measured["families"][family]["exposed"]
-        assert set(exposed) == {op.name for op in operations}
+        assert set(exposed) == {op.name for op in operations}, family
         for op in operations:
-            assert exposed[op.name]["path"] == op.path
-            assert exposed[op.name]["method"] == op.method
-        assert set(measured["families"][family]["local_only"]) == set(local_only)
-        if family != "dict":
-            assert measured["families"][family]["local_only"] == local_only
-
-    assert (
-        sum(len(families["exposed"]) for families in measured["families"].values())
-        == 29
+            assert exposed[op.name]["path"] == op.path, (family, op.name)
+            assert exposed[op.name]["method"] == op.method, (family, op.name)
+        # Verbatim, dictionary included: a reworded refusal is drift.
+        assert measured["families"][family]["local_only"] == local_only, family
+    total = sum(len(operations) for operations, _ in expected.values())
+    measured_total = sum(
+        len(family["exposed"]) for family in measured["families"].values()
     )
+    assert measured_total == total
+
+
+def test_registry_matches_installed_25_metadata():
+    measured = _registry_probe()
+    assert measured["version"] == "2.5.0", measured
+    assert "site-packages" in measured["source"], measured
+
+    _assert_registry(
+        measured,
+        {
+            "dict": (DICT_OPERATIONS, DICT_LOCAL_ONLY),
+            "list": (LIST_OPERATIONS, LIST_LOCAL_ONLY),
+            "queue": (QUEUE_OPERATIONS, QUEUE_LOCAL_ONLY),
+            "log": (LOG_OPERATIONS, LOG_LOCAL_ONLY),
+        },
+    )
+    # Installed 2.5.0 predates the sketch routes; the module has no decorator.
+    assert measured["families"]["sketch"] == {"exposed": {}, "local_only": {}}
+    assert sum(len(family["exposed"]) for family in measured["families"].values()) == 29
+
+
+def test_registry_matches_25_main_source_with_sketch():
+    root = Path(__file__).resolve().parents[3]
+    measured = _registry_probe("--source", str(root))
+    assert measured["version"] == "2.5.0", measured
+    assert (
+        Path(measured["source"]).resolve()
+        == (root / "beaver" / "__init__.py").resolve()
+    ), measured
+
+    _assert_registry(
+        measured,
+        {
+            "dict": (DICT_OPERATIONS, DICT_LOCAL_ONLY),
+            "list": (LIST_OPERATIONS, LIST_LOCAL_ONLY),
+            "queue": (QUEUE_OPERATIONS, QUEUE_LOCAL_ONLY),
+            "log": (LOG_OPERATIONS, LOG_LOCAL_ONLY),
+            "sketch": (SKETCH_OPERATIONS, SKETCH_LOCAL_ONLY),
+        },
+    )
+    assert sum(len(family["exposed"]) for family in measured["families"].values()) == 33
 
 
 @pytest.mark.asyncio
@@ -406,6 +557,10 @@ async def test_auth_permissions_and_native_refusals(wire):
             await anonymous.queue("auth").count()
         with pytest.raises(PermissionError):
             await anonymous.log("auth").count()
+        with pytest.raises(PermissionError):
+            await anonymous.sketch("auth").count()
+        with pytest.raises(PermissionError):
+            await wrong.sketch("auth").count()
         reserved = client.dict("__metadata__")
         with pytest.raises(ValueError, match="reserved dictionary namespace"):
             await reserved.set("k", 1)
@@ -464,6 +619,7 @@ async def test_local_only_methods_refuse_remotely(wire):
     values = client.list("local")
     queue = client.queue("local")
     log = client.log("local")
+    sketch = client.sketch("local")
     try:
         with pytest.raises(LocalOnlyError):
             async for _ in remote.keys():
@@ -506,6 +662,8 @@ async def test_local_only_methods_refuse_remotely(wire):
             log.explain([])
         with pytest.raises(LocalOnlyError):
             log.reindex()
+        with pytest.raises(LocalOnlyError):
+            sketch.batched()
 
         paths = set(server.app.openapi()["paths"])
         assert paths == {
@@ -534,12 +692,17 @@ async def test_local_only_methods_refuse_remotely(wire):
             "/logs/{name}/indexes",
             "/logs/{name}/log",
             "/logs/{name}/range",
+            "/sketches/{name}/item/add",
+            "/sketches/{name}/item/contains",
+            "/sketches/{name}/count",
+            "/sketches/{name}/clear",
         }
         operations = sum(
             len([m for m in item if m in {"get", "put", "post", "delete"}])
             for item in server.app.openapi()["paths"].values()
         )
-        assert operations == 29
+        assert operations == 33
+        assert len(server.app.openapi()["paths"]) == 29
     finally:
         await client.close()
 
@@ -560,6 +723,12 @@ async def test_sync_facade_and_connect(wire):
         assert await async_client.log("async-connect").range() == [
             LogEntry(1.0, {"n": 1})
         ]
+        seen = async_client.sketch("async-connect", capacity=10_000)
+        await seen.add("member")
+        assert await seen.contains("member") is True
+        assert await seen.count() >= 1
+        await seen.clear()
+        assert await seen.count() == 0
     finally:
         await async_client.close()
 
@@ -590,6 +759,13 @@ async def test_sync_facade_and_connect(wire):
         log.log({"n": 1}, timestamp=1.0)
         assert log.range() == [LogEntry(1.0, {"n": 1})]
         log.clear()
+
+        sketch = client.sketch("sync", capacity=10_000)
+        sketch.add("member")
+        assert sketch.contains("member") is True
+        assert sketch.count() >= 1
+        sketch.clear()
+        assert sketch.count() == 0
     finally:
         client.close()
 
@@ -602,6 +778,9 @@ async def test_read_only_server_denies_writes(tmp_path):
         await db.list("l").push(1)
         await db.queue("q").put("a", 1)
         await db.log("g").log({"n": 1}, timestamp=1.0)
+        sketch = db.sketch("s", capacity=1_000_000, error_rate=0.01)
+        await sketch.add("member")
+        await sketch.flush()
 
     server = LoopbackServer(path, read_only=True)
     base_url = server.start()
@@ -620,6 +799,13 @@ async def test_read_only_server_denies_writes(tmp_path):
         assert await client.log("g").range() == [LogEntry(1.0, {"n": 1})]
         with pytest.raises(BeaverReadOnlyError):
             await client.log("g").log({"n": 2}, timestamp=2.0)
+        seen = client.sketch("s")
+        assert await seen.contains("member") is True
+        assert await seen.count() >= 1
+        with pytest.raises(BeaverReadOnlyError):
+            await seen.add("other")
+        with pytest.raises(BeaverReadOnlyError):
+            await seen.clear()
         async with httpx.AsyncClient(base_url=base_url) as http:
             response = await http.put(
                 "/dicts/d/k",

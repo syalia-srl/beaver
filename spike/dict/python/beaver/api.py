@@ -6,9 +6,13 @@ instead: the server mounts exactly these operations and the client calls
 exactly these names, so no endpoint can be reached by naming an arbitrary
 attribute and the two sides cannot drift silently.
 
-Installed 2.5 exposed 29 operations remotely across four families: eight
-dictionary, eleven list, five queue and five log. The rest of each manager's
-surface is local-only and carries the reason the remote proxy refuses it.
+The reviewed 2.5 contract carries 33 operations over 29 paths across five
+families: eight dictionary, eleven list, five queue, five log and four sketch.
+Installed ``beaver-db==2.5.0`` has the first four (29 operations); the sketch
+routes landed on 2.5 main after that release and #75 recorded the 33-operation
+registry (dict 8, list 11, queue 5, log 5, sketch 4). The rest of each
+manager's surface is local-only and carries the exact reason the 2.5 remote
+proxy published.
 """
 
 from __future__ import annotations
@@ -126,22 +130,41 @@ LOG_OPERATIONS: tuple[Operation, ...] = (
     ),
 )
 
+# The sketch routes keep 2.5 main's "/item/add" and "/item/contains" shapes
+# rather than a flat "/add" or "/contains"; a released client builds those
+# paths. ``capacity`` and ``error_rate`` configure the manager itself and
+# travel as query parameters on every call, so they are not operation fields.
+SKETCH_OPERATIONS: tuple[Operation, ...] = (
+    Operation("add", "POST", "/item/add", body_fields=("item",)),
+    Operation("clear", "POST", "/clear"),
+    Operation("contains", "GET", "/item/contains", query_fields=("item",)),
+    Operation("count", "GET", "/count"),
+)
+
 DICT_BY_NAME: dict[str, Operation] = {op.name: op for op in DICT_OPERATIONS}
 LIST_BY_NAME: dict[str, Operation] = {op.name: op for op in LIST_OPERATIONS}
 QUEUE_BY_NAME: dict[str, Operation] = {op.name: op for op in QUEUE_OPERATIONS}
 LOG_BY_NAME: dict[str, Operation] = {op.name: op for op in LOG_OPERATIONS}
+SKETCH_BY_NAME: dict[str, Operation] = {op.name: op for op in SKETCH_OPERATIONS}
 
 # Every other released manager method stays on the local engine. The message is
 # the one the remote proxy raises, so a caller learns why instead of receiving a
-# plausible empty result or a second local engine. The list, queue and log
-# strings are the exact declarations installed 2.5 published.
+# plausible empty result or a second local engine. Every string below is the
+# exact declaration the matching 2.5 source publishes; the contract test compares
+# them verbatim so a reworded refusal fails loudly.
 DICT_LOCAL_ONLY: dict[str, str] = {
-    "keys": "dict.keys() streams only from a local database",
-    "values": "dict.values() streams only from a local database",
-    "items": "dict.items() streams only from a local database",
-    "dump": "dict.dump() reads the database file only from a local database",
-    "load": "dict.load() writes a stream only to a local database",
-    "batched": "dict.batched() holds a native transaction and is local only",
+    "keys": (
+        "dict.keys() is only available on local databases "
+        "(no streaming on the wire yet)"
+    ),
+    "values": "dict.values() is only available on local databases",
+    "items": "dict.items() is only available on local databases",
+    "dump": "dict.dump() is only available on local databases (no chunked transfer yet)",
+    "load": "dict.load() is only available on local databases (no chunked transfer yet)",
+    "batched": (
+        "dict.batched() is only available on local databases "
+        "(transactional session cannot cross HTTP)"
+    ),
 }
 
 LIST_LOCAL_ONLY: dict[str, str] = {
@@ -171,4 +194,9 @@ LOG_LOCAL_ONLY: dict[str, str] = {
     "live": "log.live() is only available on local databases (infinite stream, no SSE yet)",
     "load": "log.load() is only available on local databases (no chunked transfer yet)",
     "reindex": "reindex() rewrites the local index and is not exposed remotely",
+}
+
+# 2.5 main published one local-only declaration for the sketch manager.
+SKETCH_LOCAL_ONLY: dict[str, str] = {
+    "batched": "batched writes stay in one process",
 }
