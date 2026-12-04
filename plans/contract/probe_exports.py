@@ -56,6 +56,22 @@ def main() -> int:
         import shutil
 
         shutil.rmtree(work, ignore_errors=True)
+    for label, side, expected in (
+        ("PY25 installed", installed, "2.5.0"),
+        ("PY25 main", main25, "2.5.0"),
+    ):
+        if side["version"] != expected:
+            raise SystemExit(f"{label} is {side['version']}, not {expected}")
+        if not side.get("client_present"):
+            raise SystemExit(f"{label} does not ship beaver.client")
+    if wheel["version"] == "2.5.0":
+        raise SystemExit(f"PY30 is beaver-db 2.5.0, not the wheel")
+    if wheel.get("client_present"):
+        raise SystemExit("the wheel unexpectedly ships beaver.client")
+    if "site-packages" not in Path(installed["file"]).parts:
+        raise SystemExit(f"PY25 installed module is {installed['file']}")
+    if "site-packages" not in Path(wheel["file"]).parts:
+        raise SystemExit(f"PY30 module is {wheel['file']}")
     checks = {
         "installed_client_has_no_secret": installed["client_dict_has_secret"] is False,
         "main_client_has_secret": main25["client_dict_has_secret"] is True,
