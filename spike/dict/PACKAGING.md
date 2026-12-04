@@ -72,9 +72,20 @@ eligibility outputs; it is deliberately not part of this workflow.
 
 ## Platform and ABI limits
 
-* The wheel is `cp312-cp312-linux_x86_64` because `pyproject.toml` pins
+* The retained wheel is
+  `beaver_db-3.0.0rc1-cp312-cp312-linux_x86_64.whl` (SHA-256
+  `1f23836b0a40b853c1f64dd106d23355f4897ae0e9d3b4242cf78470863f1363`).
+  It is tagged `cp312-cp312-linux_x86_64` because `pyproject.toml` pins
   `compatibility = "linux"`. It is not manylinux, not Windows, not macOS and
   not abi3. Other interpreters and platforms need their own build and C9 run.
+* `readelf --version-info beaver/_native.cpython-312-x86_64-linux-gnu.so` on
+  that wheel reports `GLIBC_2.34` as the highest symbol version, including the
+  `pthread_create`, `pthread_join`, `pthread_key_*`, `pthread_attr_*` and
+  `pthread_setname_np` symbols that glibc 2.34 moved into libc. A Linux x86_64
+  host therefore needs glibc 2.34 or newer. This is an observed symbol floor,
+  not a manylinux certification: the wheel keeps the `linux_x86_64` tag, has no
+  `auditwheel` repair step and no vendored `.libs` directory, and no claim is
+  made for older glibc, another libc or another architecture.
 * The native crate links the host SQLite through `rusqlite`; a build needs a C
   compiler and SQLite development headers. The `wasm32-unknown-unknown` target
   bundles SQLite instead and has no native test lane.
@@ -83,15 +94,23 @@ eligibility outputs; it is deliberately not part of this workflow.
 
 ## What this candidate does not ship
 
-The wheel is the local database only. These 2.5 modules have no 3.0
+The wheel is the local database only. These released 2.5 modules have no 3.0
 implementation here and their imports still fail:
 
 * `beaver.server` and `beaver.client` (the HTTP server and remote client);
 * `beaver.cli` and the `beaver` console script;
 * `beaver.api` (the `@expose` / `@local_only` decorators);
-* `beaver.interfaces` (the `IBeaver*` protocols) and `beaver.bridge`;
-* `beaver.collections`.
+* `beaver.interfaces` (the `IBeaver*` protocols);
+* `beaver.manager`.
 
-`beaver.migrate` and `beaver.indexing` exist but expose the native report and
-index types, not every 2.5 helper. `beaver.manager` is not present; the manager
-lifecycle lives on the managers themselves.
+`beaver.bridge` **does** ship: it keeps the 2.5 import path and re-exports
+`BeaverBridge` from `beaver.sync`, so the blocking facade is available.
+`beaver.collections` is not a released 2.5 module at all; `beaver_collections`
+was the 1.x table name, split into documents and vectors during migration. Do
+not expect a `beaver.collections` import in either 2.5 or 3.0.
+
+The wheel exposes 26 importable submodules (including `bridge` and the compiled
+`_native` extension) plus `beaver/__init__.py`. `beaver.migrate` and
+`beaver.indexing` exist but expose the native report and index types, not every
+2.5 helper. The manager lifecycle lives on the managers themselves. The remote
+client, transport and CLI are tracked as 3.0 follow-up work in #125.
