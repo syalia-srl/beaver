@@ -147,7 +147,7 @@ jobs:
             pydantic aiosqlite numpy rich typer
           uv venv "$RUNNER_TEMP/beaver25" --python "${{ env.REFERENCE_PYTHON_VERSION }}"
           VIRTUAL_ENV="$RUNNER_TEMP/beaver25" uv pip install --no-cache \
-            "${{ env.REFERENCE_BEAVER }}"
+            "${{ env.REFERENCE_BEAVER }}" "httpx>=0.27.0"
       - name: Build the wheel
         run: uv build --wheel --out-dir "$RUNNER_TEMP/dist" .
       - name: Record the wheel provenance
@@ -550,7 +550,7 @@ jobs:
           uv venv "$RUNNER_TEMP/beaver25" \
             --python "${{ env.REFERENCE_PYTHON_VERSION }}"
           VIRTUAL_ENV="$RUNNER_TEMP/beaver25" uv pip install --no-cache \
-            "${{ env.REFERENCE_BEAVER }}"
+            "${{ env.REFERENCE_BEAVER }}" "httpx>=0.27.0"
           "$RUNNER_TEMP/beaver25/bin/python" - <<'PY'
           import importlib.metadata as metadata
           version = metadata.version("beaver-db")
@@ -1093,7 +1093,7 @@ jobs:
         run: |
           uv venv "$RUNNER_TEMP/beaver25" --python "${{ env.REFERENCE_PYTHON_VERSION }}"
           VIRTUAL_ENV="$RUNNER_TEMP/beaver25" uv pip install --no-cache \
-            "${{ env.REFERENCE_BEAVER }}"
+            "${{ env.REFERENCE_BEAVER }}" "httpx>=0.27.0"
           "$RUNNER_TEMP/beaver25/bin/python" -c \
             "import beaver; print('reference beaver', beaver.__version__)"
       - name: Shared-core coverage gate
