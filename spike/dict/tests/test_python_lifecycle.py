@@ -429,7 +429,7 @@ async def test_expired_lookup_never_deletes_without_the_internal_lease(tmp_path,
             )
 
 
-@pytest.mark.parametrize("wait_timeout", [0.03, 0.5])
+@pytest.mark.parametrize("wait_timeout", [0.03, 1.0])
 @pytest.mark.asyncio
 async def test_writer_wait_counts_toward_timeout_but_not_lease_ttl(
     tmp_path, wait_timeout
