@@ -41,8 +41,12 @@ from beaver import (
     q,
 )
 from beaver.api import (
+    BLOB_LOCAL_ONLY,
+    BLOB_OPERATIONS,
     DICT_LOCAL_ONLY,
     DICT_OPERATIONS,
+    DOCS_LOCAL_ONLY,
+    DOCS_OPERATIONS,
     LIST_LOCAL_ONLY,
     LIST_OPERATIONS,
     LOG_LOCAL_ONLY,
@@ -51,6 +55,7 @@ from beaver.api import (
     QUEUE_OPERATIONS,
     SKETCH_LOCAL_ONLY,
     SKETCH_OPERATIONS,
+    VECTOR_OPERATIONS,
 )
 from beaver.client import AsyncBeaverClient, BeaverClient
 from beaver.server import create_app
@@ -724,6 +729,24 @@ def test_registry_matches_25_main_source_with_sketch():
         },
     )
     assert sum(len(family["exposed"]) for family in measured["families"].values()) == 33
+
+
+def test_c14_operation_accounting_is_exact():
+    assert len(BLOB_OPERATIONS) == 10
+    assert len(DOCS_OPERATIONS) == 7
+    assert len(VECTOR_OPERATIONS) == 6
+    assert set(BLOB_LOCAL_ONLY) == {"batched", "dump", "load"}
+    assert set(DOCS_LOCAL_ONLY) == {"batched", "dump", "load"}
+    assert {op.name for op in BLOB_OPERATIONS}.isdisjoint(BLOB_LOCAL_ONLY)
+    assert {op.name for op in DOCS_OPERATIONS}.isdisjoint(DOCS_LOCAL_ONLY)
+    # documents.query is a builder over search, not a route or a refusal;
+    # dict.is_system is a pure local predicate with no route.
+    assert "query" not in {op.name for op in DOCS_OPERATIONS}
+    assert "query" not in DOCS_LOCAL_ONLY
+    routes = len(BLOB_OPERATIONS) + len(DOCS_OPERATIONS) + len(VECTOR_OPERATIONS)
+    assert routes == 23
+    # 23 routes + six local-only refusals + query + is_system = 31 C14 rows.
+    assert routes + len(BLOB_LOCAL_ONLY) + len(DOCS_LOCAL_ONLY) + 2 == 31
 
 
 @pytest.mark.asyncio
