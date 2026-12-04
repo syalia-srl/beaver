@@ -19,6 +19,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     check_docs(&client).await?;
     check_vectors(&client).await?;
 
+    // The installed CLI reads this value directly from the server's SQLite file.
+    client
+        .dict("remote-consumer")
+        .set("value", json!(42), None)
+        .await?;
+
     println!("remote consumer: every family route passed");
     Ok(())
 }
