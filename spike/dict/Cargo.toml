@@ -8,7 +8,13 @@ repository = "https://github.com/syalia-srl/beaver"
 readme = "README.md"
 keywords = ["sqlite", "database", "embedded", "local-first"]
 categories = ["database"]
-include = ["src/**/*.rs", "coverage/wasm_probe.rs", "Cargo.toml", "README.md"]
+include = [
+    "src/**/*.rs",
+    "coverage/wasm_probe.rs",
+    "examples/remote_client.rs",
+    "Cargo.toml",
+    "README.md",
+]
 
 [lib]
 name = "beaver_db"

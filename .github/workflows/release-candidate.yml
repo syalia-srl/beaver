@@ -310,6 +310,8 @@ jobs:
           cargo test --locked --lib | tee "$RUNNER_TEMP/crate-tests.txt"
           cargo test --locked --lib --features remote wire_stats \
             | tee "$RUNNER_TEMP/crate-remote-tests.txt"
+          cargo check --locked --example remote_client --features remote \
+            | tee "$RUNNER_TEMP/crate-remote-example.txt"
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: false

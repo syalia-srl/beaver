@@ -38,6 +38,95 @@ Dropping the last unfinished transaction handle rolls it back. Operations on
 the database wait for an active transaction to finish. Use the transaction
 handle for calls inside its scope.
 
+## Remote client
+
+The async HTTP(S) client is an optional feature. It builds on native targets
+only; the default local crate, the Python extension and the WASM build keep
+their existing dependency sets.
+
+```bash
+cargo add beaver-db --features remote
+cargo run --example remote_client --features remote
+```
+
+The example reads `BEAVER_URL` and, when set, `BEAVER_API_KEY`. This is the
+public surface it compiles against:
+
+```rust
+use beaver_db::{Client, Error};
+use serde_json::json;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::with_api_key("http://127.0.0.1:8000", "change-me")?;
+    let settings = client.dict("settings");
+    settings.set("theme", json!("dark"), None).await?;
+    assert_eq!(settings.get("theme").await?, json!("dark"));
+
+    if let Err(Error::Remote { status, error, message, .. }) =
+        settings.get("missing").await
+    {
+        eprintln!("server refused the read: {status} {error}: {message}");
+    }
+    Ok(())
+}
+```
+
+Every call returns `beaver_db::Result<T>` (the crate's `Result` with
+`beaver_db::Error`). The variants a remote caller should handle are:
+
+- `Error::Remote { status, error, message, detail }` for the reviewed
+  `{error, message, detail}` envelope. `error` is the server's class name,
+  such as `AuthError`, `KeyError`, `BeaverReadOnlyError` or `ValueError`.
+- `Error::Http` when no response arrived: DNS, connect, TLS, read or body
+  failure. Dropping the future cancels before an error is produced.
+- `Error::LocalOnly` before any request for a C2 or file-level operation that
+  has no wire route.
+- `Error::Invalid` for client-side validation of names, indexes, base64 bytes
+  or option combinations that run before a request.
+
+Cancellation is dropping the request future; there is no token and no cancel
+method. A `Client` clones cheaply and shares one connection pool, so the same
+client remains usable after a canceled call:
+
+```rust
+let queue = client.queue("jobs")?;
+let mut pending = Box::pin(queue.get(true, None));
+tokio::select! {
+    item = &mut pending => { item?; }
+    _ = stop.await => {}
+}
+drop(pending); // cancels the outstanding request
+let _ = client.dict("settings").count().await?;
+```
+
+The builder's default total timeout is 30 seconds. Use
+`Client::builder(url).no_timeout().build()?` when a blocking queue `get` has no
+deadline of its own. Bearer auth is
+`Client::with_api_key(url, key)`; a dictionary secret goes through
+`Client::encrypted_dict(name, secret)` in `X-Beaver-Secret` and never in a URL.
+
+| Family | Wire operations |
+|---|---|
+| dict | 8 |
+| list | 11 |
+| queue | 5 |
+| log | 5 |
+| sketch | 4 |
+| blob | 10 |
+| documents | 7 (plus the `query()` builder over `search`) |
+| vectors | 6 |
+| total | 56 |
+
+Actual limits: there is no graph, channel, lock or event support. Those 21 C2
+operations are public proxies that return `Error::LocalOnly` without a request
+or a local engine. `dict.keys/values/items`, every family's `dump`/`load` and
+`log.live/explain/reindex` are local-only for the same reason. The client never
+opens SQLite, never falls back to a local database, has no streaming or
+chunked transfer, and does not build for WASM.
+The server surface is the reviewed 3.0 collection wire, not raw SQL or the
+C14 file operations.
+
 ## Read-only opens
 
 ```rust
