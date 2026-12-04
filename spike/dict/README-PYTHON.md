@@ -15,7 +15,7 @@ python3.12 -m venv /path/to/venv
 . /path/to/venv/bin/activate
 python -m pip install 'maturin>=1.8,<2' pytest pytest-asyncio
 maturin build --locked --interpreter "$(command -v python)" --out /path/to/wheels
-python -m pip install /path/to/wheels/beaver_dict_spike-*.whl
+python -m pip install /path/to/wheels/beaver_db-*.whl
 python -m pytest -o asyncio_default_fixture_loop_scope=function tests/test_native_runtime.py
 ```
 
@@ -39,7 +39,7 @@ process. The browser WASM build continues to embed its own SQLite.
 ```python
 from io import StringIO
 
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 from pydantic import BaseModel
 
 
@@ -211,7 +211,7 @@ its lease once an active read callback returns. Interpreter shutdown joins
 Beaver's workers before CPython finalizes. If a read is already blocked, its
 callback must return before shutdown can finish.
 
-This wheel uses the `beaver_spike` namespace. It preserves the released
+This wheel uses the `beaver` namespace. It preserves the released
 dictionary operation signatures and the transaction context signature.
 `AsyncBeaverDB` supports the database path, `connection_timeout`,
 `pragma_synchronous` and `read_only` from the released constructor. A disk
@@ -250,7 +250,7 @@ modified. See the [read-only guide](READ-ONLY-GUIDE.html) and
 ### Backup, checkpoint and restore
 
 ```python
-from beaver_spike import AsyncBeaverDB, restore_database
+from beaver import AsyncBeaverDB, restore_database
 
 async with AsyncBeaverDB("live.db") as db:
     await db.backup("backup.db")
@@ -297,7 +297,7 @@ read-only mode using the legacy format.
 
 ### Recover a released 2.0 RC list database
 
-`beaver_spike.migrate.recover_real_lists(source, destination)` copies a locked
+`beaver.migrate.recover_real_lists(source, destination)` copies a locked
 SQLite snapshot, including committed WAL data, and returns the number of list
 rows converted. Supply the original single-link database with its sidecars and
 a fresh destination path outside the source's sidecar names. The source
@@ -330,7 +330,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 
 
 async def copy_vectors(source: Path, destination: Path, collection: str):

@@ -22,7 +22,7 @@ import time
 
 import pytest
 
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 
 
 async def wait_registered(channel, timeout=5.0):

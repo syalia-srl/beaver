@@ -1,5 +1,5 @@
 //! Process entry point used by the cross-client acceptance matrix.
-use beaver_dict::{Database, Format, LoadStrategy, parse_json};
+use beaver_db::{Database, Format, LoadStrategy, parse_json};
 use futures_lite::StreamExt;
 use std::{
     env,

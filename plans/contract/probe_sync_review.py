@@ -68,7 +68,7 @@ def released_probe(path):
 
 
 def native_probe(path):
-    from beaver_spike import AsyncBeaverDB, BeaverDB
+    from beaver import AsyncBeaverDB, BeaverDB
 
     with BeaverDB(":memory:") as db:
         events = event_bus(db, released=False)
@@ -99,7 +99,7 @@ def native_probe(path):
             assert hashlib.sha256(path.read_bytes()).hexdigest() == initial
             archived[f"sealed={sealed}, encoding={encoding}"] = sync
     return {
-        "version": version("beaver-dict-spike"),
+        "version": version("beaver-db"),
         "events": events,
         "archived_count_string_member_json_bytes_member": archived,
     }

@@ -9,7 +9,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 
 
 async def main() -> int:

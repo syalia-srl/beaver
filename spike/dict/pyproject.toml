@@ -3,10 +3,22 @@ requires = ["maturin>=1.8,<2"]
 build-backend = "maturin"
 
 [project]
-name = "beaver-dict-spike"
-version = "0.1.0"
+name = "beaver-db"
+version = "3.0.0rc1"
 requires-python = ">=3.12"
+license = { text = "MIT" }
+keywords = ["sqlite", "database", "embedded", "local-first"]
+classifiers = [
+    "Programming Language :: Python :: 3.12",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Database",
+]
 dependencies = ["pydantic>=2,<3"]
+
+[project.urls]
+Homepage = "https://github.com/syalia-srl/beaver"
+Repository = "https://github.com/syalia-srl/beaver"
 
 [project.optional-dependencies]
 security = ["cryptography>=41"]
@@ -14,5 +26,5 @@ security = ["cryptography>=41"]
 [tool.maturin]
 compatibility = "linux"
 features = ["python"]
-module-name = "beaver_spike._native"
+module-name = "beaver._native"
 python-source = "python"

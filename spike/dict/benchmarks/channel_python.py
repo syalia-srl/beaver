@@ -3,7 +3,7 @@
 Run with the Python that owns the distribution:
 
     python benchmarks/channel_python.py beaver 2.5.0 /tmp/channel-25.db 2000
-    python benchmarks/channel_python.py beaver_spike 0.1.0 /tmp/channel-30.db 2000
+    python benchmarks/channel_python.py beaver 0.1.0 /tmp/channel-30.db 2000
 
 One JSON object per line, no hostnames or private paths. `artifact_sha256` and
 `artifact` are the wheel that was installed, passed on the command line when

@@ -2,7 +2,7 @@
 
 import pytest
 
-from beaver_spike import AsyncBeaverDB, VectorHit
+from beaver import AsyncBeaverDB, VectorHit
 
 
 def test_factory_shape_and_validation(tmp_path):

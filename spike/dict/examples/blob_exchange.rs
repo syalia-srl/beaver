@@ -1,6 +1,6 @@
 //! Process entry point used by the cross-client acceptance matrix.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use beaver_dict::{Database, Format, LoadStrategy, parse_json};
+use beaver_db::{Database, Format, LoadStrategy, parse_json};
 use serde_json::json;
 use std::{
     env,

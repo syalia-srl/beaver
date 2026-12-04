@@ -1,5 +1,5 @@
 //! Compare the public async dictionary to SQLite's prepared-statement path.
-use beaver_dict::Database;
+use beaver_db::Database;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::{env, error::Error, path::Path, time::Instant};

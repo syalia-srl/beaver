@@ -5,7 +5,7 @@
 //! direction. The wire is the released `__beaver_pubsub_log__` table, so this
 //! is the same path a second 2.5 or 3.0 process uses.
 
-use beaver_dict::Database;
+use beaver_db::Database;
 use serde_json::{Value, json};
 use std::{
     io::Write,

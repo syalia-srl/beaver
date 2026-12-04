@@ -33,19 +33,19 @@ import pathlib
 import sys
 import zipfile
 
-import beaver_spike
-from beaver_spike import _native
+import beaver
+from beaver import _native
 
 root = pathlib.Path(sys.prefix).resolve()
-package = pathlib.Path(beaver_spike.__file__).resolve().parent
+package = pathlib.Path(beaver.__file__).resolve().parent
 assert package.is_relative_to(root) and "site-packages" in package.parts, package
 assert pathlib.Path(_native.__file__).resolve().parent == package
-distribution = importlib.metadata.distribution("beaver-dict-spike")
-assert distribution.version == beaver_spike.__version__
+distribution = importlib.metadata.distribution("beaver-db")
+assert distribution.version == beaver.__version__
 with zipfile.ZipFile(sys.argv[1]) as wheel:
-    installed = [name for name in wheel.namelist() if name.startswith("beaver_spike/") and not name.endswith("/")]
-    assert "beaver_spike/sync.py" in installed
-    assert f"beaver_spike/{pathlib.Path(_native.__file__).name}" in installed
+    installed = [name for name in wheel.namelist() if name.startswith("beaver/") and not name.endswith("/")]
+    assert "beaver/sync.py" in installed
+    assert f"beaver/{pathlib.Path(_native.__file__).name}" in installed
     for name in installed:
         assert (package.parent / name).read_bytes() == wheel.read(name), name
 print(f"{distribution.metadata['Name']}=={distribution.version}: {package}")

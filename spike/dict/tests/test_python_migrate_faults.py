@@ -30,8 +30,8 @@ from pathlib import Path
 
 import pytest
 
-from beaver_spike import BeaverReadOnlyError, PublishedNotDurable
-from beaver_spike.migrate import migrate_database, plan_migration
+from beaver import BeaverReadOnlyError, PublishedNotDurable
+from beaver.migrate import migrate_database, plan_migration
 
 DDL = """
 CREATE TABLE beaver_blobs (
@@ -293,7 +293,7 @@ def test_plan_and_migration_do_not_need_system_temporary_space(tmp_path):
         import asyncio
         import sys
 
-        from beaver_spike.migrate import migrate_database, plan_migration
+        from beaver.migrate import migrate_database, plan_migration
 
         plan_migration(sys.argv[1])
         asyncio.run(migrate_database(sys.argv[1], sys.argv[2]))
@@ -466,7 +466,7 @@ def test_a_native_failure_after_cancellation_reaches_the_caller(tmp_path, monkey
         release.wait(10)
         raise OSError("native copy exploded")
 
-    monkeypatch.setattr("beaver_spike.migrate.migrate_legacy_database", fail)
+    monkeypatch.setattr("beaver.migrate.migrate_legacy_database", fail)
 
     async def scenario():
         task = asyncio.create_task(migrate_database(str(source), str(destination)))
@@ -581,7 +581,7 @@ def test_sigkill_leaves_no_destination_and_preserves_the_source(tmp_path):
         import asyncio
         import sys
 
-        from beaver_spike.migrate import migrate_database
+        from beaver.migrate import migrate_database
 
         asyncio.run(migrate_database(sys.argv[1], sys.argv[2]))
         """

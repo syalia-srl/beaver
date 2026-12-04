@@ -226,7 +226,7 @@ that owns the distribution:
 
 ```bash
 python benchmarks/channel_python.py beaver /path/to/25.db 2000 500
-python benchmarks/channel_python.py beaver_spike /path/to/30.db 2000 500 /path/to/wheel.whl
+python benchmarks/channel_python.py beaver /path/to/30.db 2000 500 /path/to/wheel.whl
 cargo run --release --locked --example channel_bench -- channel-bench.db
 ```
 

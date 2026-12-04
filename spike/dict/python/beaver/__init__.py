@@ -1,8 +1,12 @@
-"""Async Python client for the Beaver dictionary, list, queue, log, blob, document, vector, graph, lock, channel and event engines."""
+"""Beaver 3.0: the native async engine and its blocking local facade.
+
+The package keeps the released 2.5 import path. It ships the local database
+only; the 2.5 remote client, HTTP server and CLI are not part of this wheel.
+"""
 
 from __future__ import annotations
 
-__version__ = "0.1.0"
+__version__ = "3.0.0rc1"
 
 import asyncio
 import json
@@ -53,6 +57,8 @@ from ._native import (
     open_db,
 )
 from .cache import DummyCache as _DummyCache
+from .migrate import BeaverLegacySchemaError
+from .errors import BeaverRemoteError, LocalOnlyError
 
 __all__ = [
     "AsyncBeaverDB",
@@ -87,6 +93,9 @@ __all__ = [
     "AsyncLogBatch",
     "AsyncDictBatch",
     "BeaverIncompatibleSchemaError",
+    "BeaverLegacySchemaError",
+    "BeaverRemoteError",
+    "LocalOnlyError",
     "AmbiguousSourceError",
     "BeaverReadOnlyError",
     "BlobItem",

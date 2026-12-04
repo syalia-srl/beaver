@@ -1,11 +1,17 @@
 [package]
-name = "beaver-dict-spike"
-version = "0.1.0"
+name = "beaver-db"
+version = "3.0.0-rc.1"
 edition = "2024"
-publish = false
+description = "A local-first, embedded, multi-modal database on one SQLite file"
+license = "MIT"
+repository = "https://github.com/syalia-srl/beaver"
+readme = "README.md"
+keywords = ["sqlite", "database", "embedded", "local-first"]
+categories = ["database"]
+include = ["src/**/*.rs", "coverage/wasm_probe.rs", "Cargo.toml", "README.md"]
 
 [lib]
-name = "beaver_dict"
+name = "beaver_db"
 crate-type = ["rlib", "cdylib"]
 
 [features]

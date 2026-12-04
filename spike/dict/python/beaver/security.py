@@ -17,7 +17,7 @@ except ImportError:
     def require_security():
         raise ImportError(
             'The "security" extra is required to use this feature. '
-            'Please install it with: pip install "beaver-dict-spike[security]"'
+            'Please install it with: pip install "beaver-db[security]"'
         )
 
 else:

@@ -3,7 +3,7 @@
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from beaver_spike import AsyncBeaverDB, AsyncBeaverGraph, Edge
+from beaver import AsyncBeaverDB, AsyncBeaverGraph, Edge
 
 
 class Meta(BaseModel):

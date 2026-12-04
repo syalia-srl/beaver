@@ -5,7 +5,7 @@ rustc=$1
 shift
 args=("$@")
 for ((i = 0; i + 1 < ${#args[@]}; i++)); do
-    if [[ ${args[i]} == --crate-name && ( ${args[i+1]} == beaver_dict || ${args[i+1]} == list_coverage_wasm ) ]]; then
+    if [[ ${args[i]} == --crate-name && ( ${args[i+1]} == beaver_db || ${args[i+1]} == list_coverage_wasm ) ]]; then
         link=()
         if [[ -n ${BEAVER_PROFILE_RUNTIME:-} ]]; then
             link=(-C "link-arg=$BEAVER_PROFILE_RUNTIME")

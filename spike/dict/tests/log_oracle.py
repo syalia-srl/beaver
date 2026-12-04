@@ -128,7 +128,7 @@ if __name__ == "__main__":
     if parser.parse_args().reference:
         from beaver import AsyncBeaverDB, q
     else:
-        from beaver_spike import AsyncBeaverDB, q
+        from beaver import AsyncBeaverDB, q
     asyncio.run(verify_call_contract(AsyncBeaverDB, q))
     with TemporaryDirectory() as tmp:
         for seed in (7, 31, 2026):

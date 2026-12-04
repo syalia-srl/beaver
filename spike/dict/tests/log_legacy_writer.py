@@ -18,7 +18,7 @@ async def check(reference, use_reference_reader):
     if use_reference_reader:
         from beaver import AsyncBeaverDB, q
     else:
-        from beaver_spike import AsyncBeaverDB, q
+        from beaver import AsyncBeaverDB, q
 
     async def ids(handle, **options):
         return [entry.data["id"] for entry in await handle.range(**options)]

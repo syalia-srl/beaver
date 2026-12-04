@@ -14,7 +14,7 @@ from playwright.async_api import async_playwright
 if os.environ.get("BEAVER_REFERENCE"):
     from beaver import AsyncBeaverDB
 else:
-    from beaver_spike import AsyncBeaverDB
+    from beaver import AsyncBeaverDB
 
 
 async def run(directory):

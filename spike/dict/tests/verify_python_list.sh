@@ -44,9 +44,9 @@ import sys
 
 import pytest
 import pytest_asyncio
-import beaver_spike
+import beaver
 
-sys.modules["beaver"] = beaver_spike
+sys.modules["beaver"] = beaver
 
 
 @pytest.fixture
@@ -56,7 +56,7 @@ def db_path(tmp_path):
 
 @pytest_asyncio.fixture
 async def async_db_mem(db_path):
-    async with beaver_spike.AsyncBeaverDB(db_path) as db:
+    async with beaver.AsyncBeaverDB(db_path) as db:
         yield db
 PYTEST
 git -C "$repo" show 01a1f7d:spike/dict/tests/list_oracle.py > "$run/list_oracle.py"
@@ -65,9 +65,9 @@ export LLVM_PROFILE_FILE="$run/profiles312/%m-%p.profraw" COVERAGE_CORE=ctrace C
 tests="$repo/spike/dict/tests"
 python="$run/venv312/bin/python"
 coverage() {
-    "$python" -m coverage run --branch --parallel-mode --source=beaver_spike "$@"
+    "$python" -m coverage run --branch --parallel-mode --source=beaver "$@"
 }
-"$python" -c 'from beaver_spike import _native; print(_native.__file__)'
+"$python" -c 'from beaver import _native; print(_native.__file__)'
 pytest_args=(-q -c /dev/null -o asyncio_default_fixture_loop_scope=function)
 coverage -m pytest "${pytest_args[@]}" \
     "$tests/test_python_list.py" "$tests/test_python_queue.py" "$tests/test_python_log.py" "$tests/test_python_slice.py" \
@@ -112,7 +112,7 @@ for version in 312 314; do
     "$python" -m coverage combine
     "$python" -m coverage json -o "python-coverage$version.json"
     "$python" -m coverage report -m
-    so=$("$python" -c 'from beaver_spike import _native; print(_native.__file__)')
+    so=$("$python" -c 'from beaver import _native; print(_native.__file__)')
     "$llvm/llvm-profdata" merge -sparse "profiles$version/" -o "rust$version.profdata"
     "$llvm/llvm-cov" export -num-threads=1 -skip-functions --instr-profile="rust$version.profdata" "$so" "${sources[@]}" > "rust$version.json"
     "$llvm/llvm-cov" export -num-threads=1 --format=lcov --instr-profile="rust$version.profdata" \

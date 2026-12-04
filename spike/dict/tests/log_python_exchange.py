@@ -28,9 +28,9 @@ async def exchange(client, phase, directory):
 
         assert version("beaver-db") == "2.5.0"
     else:
-        from beaver_spike import AsyncBeaverDB
+        from beaver import AsyncBeaverDB
 
-        assert version("beaver-dict-spike") == "0.1.0"
+        assert version("beaver-db") == "0.1.0"
     other = "release" if client == "spike" else "spike"
     origin = other if phase == "read-other" else client
     path = directory / f"{origin}.db"

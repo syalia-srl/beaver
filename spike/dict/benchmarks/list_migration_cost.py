@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 
 DDL = """
@@ -79,6 +80,35 @@ CREATE TABLE beaver_vector_change_log (
 
 def digest(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def wheel_identity(wheel: Path) -> dict:
+    """The distribution, version and import package a wheel actually ships."""
+    with zipfile.ZipFile(wheel) as archive:
+        names = archive.namelist()
+        metadata_name = next(
+            name for name in names if name.endswith(".dist-info/METADATA")
+        )
+        metadata = archive.read(metadata_name).decode("utf-8")
+        packages = sorted(
+            {
+                name.split("/", 1)[0]
+                for name in names
+                if name.endswith("/__init__.py") and "/" in name
+            }
+        )
+    fields = dict(
+        line.split(": ", 1)
+        for line in metadata.splitlines()
+        if line.startswith(("Name: ", "Version: "))
+    )
+    if len(packages) != 1:
+        raise SystemExit(f"{wheel.name} ships import packages {packages}")
+    return {
+        "module": packages[0],
+        "distribution": fields["Name"],
+        "version": fields["Version"],
+    }
 
 
 def make_fixture(path: Path, items: int) -> None:
@@ -176,15 +206,43 @@ def list_stats(path: Path, name: str) -> dict:
     }
 
 
-def child_migrate(source: Path, destination: Path, result: Path) -> int:
+def child_migrate(
+    source: Path,
+    destination: Path,
+    result: Path,
+    module: str,
+    distribution: str,
+    expected_version: str,
+) -> int:
     """Run one migration in a fresh interpreter and report time and peak RSS."""
     import asyncio
+    import importlib
+    import importlib.metadata
+    import importlib.util
     import resource
 
-    from beaver_spike.migrate import migrate_database
+    spec = importlib.util.find_spec(module)
+    if spec is None or spec.origin is None:
+        raise SystemExit(f"{module} is not importable in {sys.executable}")
+    other = "beaver_spike" if module == "beaver" else "beaver"
+    if importlib.util.find_spec(other) is not None:
+        raise SystemExit(
+            f"{other} is importable beside {module}; the sides are aliased"
+        )
+    installed = importlib.metadata.version(distribution)
+    if installed != expected_version:
+        raise SystemExit(
+            f"{distribution} is {installed}, not the wheel's {expected_version}"
+        )
+    location = Path(spec.origin).resolve()
+    if "site-packages" not in location.parts:
+        raise SystemExit(f"{module} resolved outside site-packages: {location}")
+    if "spike/dict/python" in str(location):
+        raise SystemExit(f"{module} resolved to the source checkout: {location}")
+    migrate = importlib.import_module(f"{module}.migrate")
 
     started = time.perf_counter()
-    report = asyncio.run(migrate_database(str(source), str(destination)))
+    report = asyncio.run(migrate.migrate_database(str(source), str(destination)))
     elapsed = time.perf_counter() - started
     result.write_text(
         json.dumps(
@@ -193,6 +251,10 @@ def child_migrate(source: Path, destination: Path, result: Path) -> int:
                 "total_rows": report.total_rows,
                 "list_rows": report.lists.get("bulk", 0),
                 "maxrss_kb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                "module": module,
+                "module_path": str(location),
+                "distribution": distribution,
+                "version": installed,
             }
         )
     )
@@ -210,13 +272,19 @@ def run_one(
     destination = root / f"{side}-{size}.db"
     result = root / f"{side}-{size}.json"
     before = digest(source)
+    identity = wheel_identity(wheel)
     command = [
         python,
+        "-E",
+        "-s",
         str(Path(__file__).resolve()),
         "child-migrate",
         str(source),
         str(destination),
         str(result),
+        identity["module"],
+        identity["distribution"],
+        identity["version"],
     ]
     started = time.perf_counter()
     completed = subprocess.run(command, capture_output=True, text=True, timeout=1800)
@@ -236,6 +304,10 @@ def run_one(
         "size": size,
         "wheel": str(wheel),
         "wheel_sha256": digest(wheel),
+        "module": measured["module"],
+        "module_path": measured["module_path"],
+        "distribution": measured["distribution"],
+        "version": measured["version"],
         "elapsed_s": measured["elapsed_s"],
         "wall_s": wall,
         "total_rows": measured["total_rows"],
@@ -289,7 +361,14 @@ def table(runs: list[dict], before_sizes: list[int], after_sizes: list[int]) -> 
 
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "child-migrate":
-        return child_migrate(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]))
+        return child_migrate(
+            Path(sys.argv[2]),
+            Path(sys.argv[3]),
+            Path(sys.argv[4]),
+            sys.argv[5],
+            sys.argv[6],
+            sys.argv[7],
+        )
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--before-python", required=True)
@@ -331,7 +410,9 @@ def main() -> int:
                     f"keys {run['bulk']['key_bytes']:>12,} B "
                     f"max {run['bulk']['max_key_chars']:>5} chars "
                     f"output {run['output_bytes'] / 1e6:8.2f} MB "
-                    f"rss {run['maxrss_kb'] / 1024:6.1f} MB",
+                    f"rss {run['maxrss_kb'] / 1024:6.1f} MB "
+                    f"{run['distribution']}=={run['version']} "
+                    f"import {run['module']}",
                     flush=True,
                 )
     finally:

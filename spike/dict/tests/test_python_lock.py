@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from beaver_spike import AsyncBeaverLock, AsyncBeaverDB, SessionClosedError
+from beaver import AsyncBeaverLock, AsyncBeaverDB, SessionClosedError
 
 
 def waiter_rows(path, name="shared"):

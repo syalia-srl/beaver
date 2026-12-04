@@ -36,7 +36,7 @@ async def run_25(path: str) -> dict[str, int]:
 
 
 async def run_30(path: str) -> dict[str, int]:
-    from beaver_spike import AsyncBeaverDB
+    from beaver import AsyncBeaverDB
 
     async with AsyncBeaverDB(path, read_only=True) as db:
         counted = await db.sketch("seen").count()

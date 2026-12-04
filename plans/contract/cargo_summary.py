@@ -245,7 +245,7 @@ def self_test() -> int:
     lib = Totals(1, 482, 0, 1)
     tests = Totals(3, 494, 0, 2)
     lib_log = (
-        "     Running unittests src/lib.rs (target/release/deps/beaver_dict-abc)\n"
+        "     Running unittests src/lib.rs (target/release/deps/beaver_db-abc)\n"
         "running 483 tests\n"
         "test dictionary::a ... ok\n"
         "test dictionary::b ... ignored\n"
@@ -257,7 +257,7 @@ def self_test() -> int:
         + "\n"
     )
     tests_log = (
-        "     Running unittests src/lib.rs (target/release/deps/beaver_dict-abc)\n"
+        "     Running unittests src/lib.rs (target/release/deps/beaver_db-abc)\n"
         "test dictionary::a ... ok\n\n"
         "test result: ok. 482 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.0s\n"
         "     Running tests/list.rs (target/release/deps/list-abc)\n"

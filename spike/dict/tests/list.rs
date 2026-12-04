@@ -1,4 +1,4 @@
-use beaver_dict::{Database, Error, Format, ListSlice, LoadStrategy, StagedOutput};
+use beaver_db::{Database, Error, Format, ListSlice, LoadStrategy, StagedOutput};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::{
@@ -171,7 +171,7 @@ async fn dump_load_and_malformed_inputs_are_atomic() {
         let bytes = source.dump(format, Vec::new()).await.unwrap();
         source.dump_file(format, destination.clone()).await.unwrap();
         if format == Format::Json {
-            let doc = beaver_dict::parse_json(std::str::from_utf8(&bytes).unwrap()).unwrap();
+            let doc = beaver_db::parse_json(std::str::from_utf8(&bytes).unwrap()).unwrap();
             assert_eq!(doc["metadata"]["type"], "List");
             assert_eq!(doc["metadata"]["name"], "源\n");
             assert_eq!(doc["metadata"]["count"], 5);

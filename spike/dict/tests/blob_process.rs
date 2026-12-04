@@ -1,4 +1,4 @@
-use beaver_dict::{Database, Error};
+use beaver_db::{Database, Error};
 use rusqlite::Connection;
 use std::{
     fs,

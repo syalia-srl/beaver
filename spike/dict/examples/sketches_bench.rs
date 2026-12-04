@@ -4,7 +4,7 @@
 //!     cargo run --release --example sketches_bench -- --all
 //!     cargo run --release --example sketches_bench -- --n 200000
 
-use beaver_dict::{Database, Sketch, SketchOptions};
+use beaver_db::{Database, Sketch, SketchOptions};
 use std::time::Instant;
 
 #[tokio::main]

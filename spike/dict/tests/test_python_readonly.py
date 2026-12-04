@@ -17,7 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from beaver_spike import (
+import reference25
+
+from beaver import (
     AsyncBeaverDB,
     BeaverIncompatibleSchemaError,
     BeaverReadOnlyError,
@@ -26,6 +28,11 @@ from beaver_spike import (
 )
 
 SECRET = "correct horse battery staple"
+OPS = Path(__file__).with_name("released25_ops.py")
+needs_25 = pytest.mark.skipif(
+    reference25.interpreter() is None,
+    reason="the differential lane needs an interpreter with beaver-db==2.5.0",
+)
 
 
 def fingerprint(path: Path) -> dict[str, str]:
@@ -268,22 +275,15 @@ async def test_a_hot_wal_from_an_open_writer_reads_at_every_checkpoint(tmp_path)
         writer.close()
 
 
-async def build_25(path: Path) -> None:
-    beaver = pytest.importorskip("beaver")
-    db = await beaver.AsyncBeaverDB(str(path)).connect()
-    try:
-        await db.dict("legacy").set("k", {"n": 1})
-        await db.dict("accounts", secret=SECRET).set("ben", {"role": "admin"})
-        await db.list("thread").push("first")
-        await db.sketch("seen", capacity=1000, error_rate=0.01).add("member")
-    finally:
-        await db.close()
+def build_25(path: Path) -> None:
+    reference25.run(OPS, "readonly-build", path)
 
 
+@needs_25
 @pytest.mark.asyncio
 async def test_a_25_archive_reads_read_only_without_modification(tmp_path):
     path = tmp_path / "beaver25.db"
-    await build_25(path)
+    build_25(path)
     run_sql(path, "PRAGMA wal_checkpoint(TRUNCATE)")
     before = data_fingerprint(path)
 
@@ -318,10 +318,11 @@ async def test_a_25_archive_reads_read_only_without_modification(tmp_path):
         assert await db.sketch("seen").contains("native")
 
 
+@needs_25
 @pytest.mark.asyncio
 async def test_a_25_archive_on_sealed_media_reads_without_modification(tmp_path):
     path = tmp_path / "beaver25-sealed.db"
-    await build_25(path)
+    build_25(path)
     run_sql(path, "PRAGMA wal_checkpoint(TRUNCATE)")
     before = data_fingerprint(path)
 

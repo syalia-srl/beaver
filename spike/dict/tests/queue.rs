@@ -1,4 +1,4 @@
-use beaver_dict::{Database, Error, Format, LoadStrategy, Queue};
+use beaver_db::{Database, Error, Format, LoadStrategy, Queue};
 use futures_lite::StreamExt;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};

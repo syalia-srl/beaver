@@ -1,4 +1,4 @@
-import init, { check_sql_spool_recovery, inspect_list_input, open_db } from "./pkg/beaver_dict.js";
+import init, { check_sql_spool_recovery, inspect_list_input, open_db } from "./pkg/beaver_db.js";
 
 let runtime;
 const dictionaries = new WeakMap();

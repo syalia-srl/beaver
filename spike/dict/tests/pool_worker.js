@@ -1,5 +1,5 @@
 import {AsyncBeaverDB} from "../web/beaver.js";
-import init, {install_opfs} from "../web/pkg/beaver_dict.js";
+import init, {install_opfs} from "../web/pkg/beaver_db.js";
 
 const names = Array.from({length: 18}, (_, i) => `/pool-${i}.db`);
 const open = path => new AsyncBeaverDB(path).connect();

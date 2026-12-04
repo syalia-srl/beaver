@@ -4,7 +4,8 @@ Run with both distributions importable::
 
     pytest tests/test_events_differential.py
 
-``beaver`` 2.5.0 and ``beaver_spike`` are imported side by side and every
+``beaver25`` (the installed 2.5.0 release) and ``beaver`` (the candidate)
+are imported side by side and every
 deterministic scenario runs twice on its own file. The two recorded deviations
 -- failure isolation and uncommitted delivery -- are asserted explicitly:
 2.5 kills the bus and leaks an uncommitted event, 3.0 survives and delivers
@@ -16,10 +17,12 @@ import json
 import sqlite3
 import time
 
+import reference25
+
 import pytest
 from pydantic import BaseModel
 
-PACKAGES = ["beaver", "beaver_spike"]
+PACKAGES = ["beaver25", "beaver"]
 
 
 class User(BaseModel):
@@ -46,7 +49,7 @@ async def wait_until(predicate, timeout=3.0, interval=0.005):
 
 async def wait_registered(module_name, db, bus):
     channel = f"__events_{bus._name}__"
-    if module_name == "beaver":
+    if module_name == "beaver25":
         engine = await db.pubsub_engine()
         return await wait_until(lambda: bool(engine._listeners.get(channel)))
     return await wait_until(lambda: bus._listener_count >= 1)
@@ -63,7 +66,7 @@ def rows(path):
 
 
 def bus_task(module_name, bus):
-    if module_name == "beaver":
+    if module_name == "beaver25":
         return bus._listener_task
     return bus._task
 
@@ -197,6 +200,12 @@ async def manager_portal(module_name, path):
         await db.close()
 
 
+pytestmark = pytest.mark.skipif(
+    reference25.load() is None,
+    reason="the differential lane needs an interpreter with beaver-db==2.5.0",
+)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "scenario",
@@ -209,7 +218,7 @@ async def test_deterministic_scenarios_match(tmp_path, scenario):
         results[module_name] = await scenario(
             module_name, tmp_path / f"{module_name}-{scenario.__name__}.db"
         )
-    assert results["beaver"] == results["beaver_spike"], results
+    assert results["beaver25"] == results["beaver"], results
 
 
 @pytest.mark.asyncio
@@ -233,10 +242,10 @@ async def test_uncommitted_delivery_is_the_recorded_deviation(tmp_path):
             await db.close()
     # 2.5's poller shares the writer's connection and leaks the row; 3.0 reads
     # through the connection lock and delivers only after commit.
-    assert results["beaver"]["before"] == ["uncommitted"]
-    assert results["beaver_spike"]["before"] == []
+    assert results["beaver25"]["before"] == ["uncommitted"]
+    assert results["beaver"]["before"] == []
+    assert results["beaver25"]["after"] == ["uncommitted"]
     assert results["beaver"]["after"] == ["uncommitted"]
-    assert results["beaver_spike"]["after"] == ["uncommitted"]
 
 
 @pytest.mark.asyncio
@@ -270,5 +279,5 @@ async def test_callback_failure_is_the_recorded_deviation(tmp_path):
             loop.set_exception_handler(previous)
     # 2.5's sync exception ends the dispatch task and the second callback
     # never runs; 3.0 reports it and keeps the bus alive.
-    assert results["beaver"] == {"seen": [], "task_done": True}
-    assert results["beaver_spike"] == {"seen": [1], "task_done": False}
+    assert results["beaver25"] == {"seen": [], "task_done": True}
+    assert results["beaver"] == {"seen": [1], "task_done": False}

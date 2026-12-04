@@ -39,7 +39,7 @@ def percentile(values: list[float], fraction: float) -> float:
 
 async def worker(backend: str, n: int, queries: int, repeats: int, nonce: str) -> dict:
     if backend == "spike":
-        from beaver_spike import AsyncBeaverDB
+        from beaver import AsyncBeaverDB
     else:
         from beaver import AsyncBeaverDB
 

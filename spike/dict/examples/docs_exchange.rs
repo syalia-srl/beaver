@@ -1,5 +1,5 @@
 //! Process entry point used by the cross-client acceptance matrix.
-use beaver_dict::{Database, DocQuery, Format, LoadStrategy, parse_json};
+use beaver_db::{Database, DocQuery, Format, LoadStrategy, parse_json};
 use serde_json::{Value, json};
 use std::{
     env,
@@ -69,9 +69,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     filters
                         .iter()
                         .map(|filter| {
-                            Ok(beaver_dict::Filter {
+                            Ok(beaver_db::Filter {
                                 path: filter["path"].as_str().ok_or("filter path")?.into(),
-                                operator: beaver_dict::Operator::parse(
+                                operator: beaver_db::Operator::parse(
                                     filter["operator"].as_str().ok_or("filter operator")?,
                                 )?,
                                 value: filter["value"].clone(),
@@ -89,7 +89,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         .map(|pair| {
                             Ok((
                                 pair[0].as_str().ok_or("sort field")?.to_owned(),
-                                beaver_dict::Order::parse(pair[1].as_str().ok_or("sort order")?)?,
+                                beaver_db::Order::parse(pair[1].as_str().ok_or("sort order")?)?,
                             ))
                         })
                         .collect::<Result<Vec<_>, Box<dyn Error>>>()
@@ -127,7 +127,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 
 async fn hits(
-    docs: &beaver_dict::Docs,
+    docs: &beaver_db::Docs,
     fts: Option<&str>,
     fuzzy: Option<&str>,
 ) -> Result<Vec<Value>, Box<dyn Error>> {

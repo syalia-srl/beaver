@@ -3,7 +3,7 @@
 import argparse, asyncio, json, os, sys, tempfile
 from pathlib import Path
 
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 
 RESULTS = {}
 CASES = []

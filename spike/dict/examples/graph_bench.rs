@@ -3,7 +3,7 @@
 //!
 //!     cargo run --release --example graph_bench -- --n 2000 --queries 5000
 
-use beaver_dict::Database;
+use beaver_db::Database;
 use serde_json::json;
 use std::time::Instant;
 

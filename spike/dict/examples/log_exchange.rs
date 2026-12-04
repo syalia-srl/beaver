@@ -1,6 +1,6 @@
 //! Process entry point used by the cross-client acceptance matrix.
-use beaver_dict::LogRange;
-use beaver_dict::{Database, Format, LoadStrategy, parse_json};
+use beaver_db::LogRange;
+use beaver_db::{Database, Format, LoadStrategy, parse_json};
 use std::{
     env,
     error::Error,

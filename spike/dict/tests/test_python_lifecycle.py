@@ -14,7 +14,7 @@ import time
 
 import pytest
 
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 
 KINDS = {
     "dict": "dict",
@@ -246,7 +246,7 @@ async def test_the_factory_cache_is_argument_sensitive(tmp_path):
 
 @pytest.mark.asyncio
 async def test_singleton_is_reachable_directly(tmp_path):
-    from beaver_spike import AsyncBeaverDict
+    from beaver import AsyncBeaverDict
 
     async with AsyncBeaverDB(tmp_path / "singleton.db") as db:
         one = db.singleton(AsyncBeaverDict, "x", model=None, secret=None)
@@ -273,7 +273,7 @@ async def test_cache_is_the_released_no_op(tmp_path):
 
 
 def test_is_system_matches_25_and_stays_protected(tmp_path):
-    from beaver_spike import _native
+    from beaver import _native
 
     db = AsyncBeaverDB(tmp_path / "system.db")
     try:
@@ -429,7 +429,7 @@ async def test_expired_lookup_never_deletes_without_the_internal_lease(tmp_path,
             )
 
 
-@pytest.mark.parametrize("wait_timeout", [0.03, 0.5])
+@pytest.mark.parametrize("wait_timeout", [0.03, 1.0])
 @pytest.mark.asyncio
 async def test_writer_wait_counts_toward_timeout_but_not_lease_ttl(
     tmp_path, wait_timeout

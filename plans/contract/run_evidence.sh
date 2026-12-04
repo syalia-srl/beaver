@@ -3,6 +3,10 @@
 # Required: PY25 (beaver 2.5 interpreter), PY30 (3.0 wheel interpreter),
 # CHROMIUM (a Chromium binary Playwright can launch).
 #
+# PY30 is the candidate wheel only. It must not have beaver-db 2.5 installed:
+# every released 2.5 side runs in PY25, in a separate process. Mixing both in
+# one interpreter lets the candidate stand in for the oracle.
+#
 # Optional: PY25_OVERLAY is a directory with the FastAPI/Starlette pair pinned
 # by uv.lock (0.120.4 / 0.49.3). Without it the 2.5 unit lane uses whatever is
 # installed, which may be the newer pair that produces the five known failures.
@@ -36,6 +40,24 @@ sanitize() {
       -e $'s/\x1b\\[[0-9;]*[A-Za-z]//g' \
       -e '/^ *(Updating|Downloading|Downloaded) /d'
 }
+
+echo "== interpreter identity"
+( cd "$NEUTRAL" && "$PY25" -c '
+import importlib.metadata as m, pathlib, beaver
+assert m.version("beaver-db") == "2.5.0", m.version("beaver-db")
+location = pathlib.Path(beaver.__file__).resolve()
+assert "site-packages" in location.parts, location
+print("PY25 beaver-db", m.version("beaver-db"), location)
+' ) | sanitize | tee "$EVID/interpreter_identity.txt"
+( cd "$NEUTRAL" && "$PY30" -c '
+import importlib.metadata as m, pathlib, beaver
+version = m.version("beaver-db")
+assert version != "2.5.0", version
+location = pathlib.Path(beaver.__file__).resolve()
+assert "site-packages" in location.parts, location
+assert "beaver_spike" not in location.parts, location
+print("PY30 beaver-db", version, location)
+' ) | sanitize | tee -a "$EVID/interpreter_identity.txt"
 
 # Append the summary derived from the individual `test result:` lines. The
 # checker refuses a log that already carries a summary, edits the totals or
@@ -181,7 +203,7 @@ echo "== head-wheel provenance"
   echo "head=$(git -C "$ROOT" rev-parse HEAD)"
   echo "run=${GITHUB_RUN_ID:-local}"
   echo "job=${GITHUB_JOB:-local}"
-  "$PY30" -c 'import importlib.metadata as m; d=m.distribution("beaver_dict_spike"); print("package=" + d.metadata["Name"]); print("version=" + d.version)'
+  ( cd "$NEUTRAL" && "$PY30" -c 'import importlib.metadata as m, pathlib, beaver; d=m.distribution("beaver-db"); print("package=" + d.metadata["Name"]); print("version=" + d.version); print("module=" + str(pathlib.Path(beaver.__file__).resolve()))' )
   if [ -n "${PY30_WHEEL:-}" ]; then
     echo "wheel=$(basename "$PY30_WHEEL")"
     echo "sha256=$(sha256sum "$PY30_WHEEL" | cut -d' ' -f1)"
@@ -194,11 +216,12 @@ if [ -n "${PY30_WHEEL:-}" ]; then
 fi
 
 echo "== 3.0 Python adapter suite and coverage"
-( cd "$ROOT/spike/dict" && REFERENCE_PYTHON="$PY30" "$PY30" -m pytest -q -o asyncio_mode=auto \
+( cd "$ROOT/spike/dict" && REFERENCE_PYTHON="$PY25" BEAVER_25_PYTHON="$PY25" \
+    "$PY30" -m pytest -q -o asyncio_mode=auto \
     tests/test_python_*.py tests/test_native_runtime.py \
-    --cov=beaver_spike --cov-report=term ) 2>&1 | sanitize | tee "$EVID/pytest30.txt"
+    --cov=beaver --cov-report=term ) 2>&1 | sanitize | tee "$EVID/pytest30.txt"
 echo "== 3.0 full wheel suite"
-( cd "$ROOT/spike/dict" && REFERENCE_PYTHON="$PY30" \
+( cd "$ROOT/spike/dict" && REFERENCE_PYTHON="$PY25" BEAVER_25_PYTHON="$PY25" \
     "$PY30" -m pytest -q tests/test_*.py ) 2>&1 | sanitize | tee "$EVID/pytest30_full.txt"
 count_pytest() {
   python3 - "$1" <<'PY'
@@ -234,8 +257,8 @@ echo "== evidence source identity"
 } | tee "$EVID/run_identity.txt"
 
 echo "== 3.0 automatic mutation-event suites"
-( cd "$ROOT/spike/dict" && REFERENCE_PYTHON="$PY30" "$PY30" -m pytest -q \
-    -o asyncio_mode=auto \
+( cd "$ROOT/spike/dict" && REFERENCE_PYTHON="$PY25" BEAVER_25_PYTHON="$PY25" \
+    "$PY30" -m pytest -q -o asyncio_mode=auto \
     tests/test_auto_events.py tests/test_auto_events_typed.py \
     tests/test_auto_events_differential.py ) \
   2>&1 | sanitize | tee "$EVID/pytest30_auto_events.txt"

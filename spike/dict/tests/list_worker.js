@@ -1,5 +1,5 @@
 import {AsyncBeaverDB} from "../web/beaver.js";
-import init, {open_db} from "../web/pkg/beaver_dict.js";
+import init, {open_db} from "../web/pkg/beaver_db.js";
 
 let checks = 0;
 const eq = (actual, expected) => {

@@ -18,7 +18,7 @@ assert Path(_sqlite3.__file__).parent == Path(split)
 assert _sqlite3.sqlite_version == expected
 
 import pytest
-from beaver_spike import _native
+from beaver import _native
 
 mappings = Path("/proc/self/maps").read_text()
 assert "libsqlite3-copy.so" in mappings and "libsqlite3.so.0" in mappings

@@ -3,13 +3,16 @@
 import asyncio
 import contextlib
 import hashlib
+import json
 import os
 import sqlite3
 from pathlib import Path
 
 import pytest
 
-from beaver_spike import (
+import reference25
+
+from beaver import (
     AsyncBeaverConnection,
     AsyncBeaverCursor,
     AsyncBeaverDB,
@@ -18,6 +21,12 @@ from beaver_spike import (
     SessionClosedError,
     SqlSpoolLimitError,
 )
+
+OPS = Path(__file__).with_name("released25_ops.py")
+
+
+def released(*arguments):
+    return json.loads(reference25.run(OPS, *arguments))
 
 
 def digest(path: Path) -> str:
@@ -350,9 +359,11 @@ async def test_parameter_errors_are_typed(tmp_path):
 @pytest.mark.parametrize("release", [False, True], ids=["wheel", "released-2.5"])
 async def test_released_raw_sql_consumer_pattern(tmp_path, release):
     if release:
-        factory = pytest.importorskip("beaver").AsyncBeaverDB
-    else:
-        factory = AsyncBeaverDB
+        if reference25.interpreter() is None:
+            pytest.skip("needs an interpreter with beaver-db==2.5.0")
+        assert released("sql-consumer", tmp_path / "consumer.db")["ok"] is True
+        return
+    factory = AsyncBeaverDB
     async with factory(str(tmp_path / "consumer.db")) as db:
         conn = db.connection
         async with conn.executescript("create table app(key text, value blob)") as cur:

@@ -1,5 +1,5 @@
 //! Public Rust consumer of the installed-clients document query fixture.
-use beaver_dict::{Database, DocQuery, Error, Filter, Operator, Order};
+use beaver_db::{Database, DocQuery, Error, Filter, Operator, Order};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

@@ -44,7 +44,7 @@ for side in parent head; do
         cd "$run/data"
         python="$run/$side/venv/bin/python"
         "$python" -c 'import sqlite3; print("cpython sqlite:", sqlite3.sqlite_version)'
-        wheel_lib=$("$python" -c 'from beaver_spike import _native; print(_native.__file__)')
+        wheel_lib=$("$python" -c 'from beaver import _native; print(_native.__file__)')
         py_lib=$("$python" -c 'import _sqlite3; print(_sqlite3.__file__)')
         for extension in "$wheel_lib" "$py_lib"; do
             echo "$extension"

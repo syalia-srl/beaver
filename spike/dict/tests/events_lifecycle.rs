@@ -1,12 +1,12 @@
 //! The public callback lifecycle, used the way an external crate would.
 //!
-//! These tests import only `beaver_dict`'s public surface. A consumer that
+//! These tests import only `beaver_db`'s public surface. A consumer that
 //! wants the released `attach`/`detach`/`emit` shape must not rebuild a
 //! registry, a dispatch loop, snapshotting, failure isolation or a handler
 //! token: `Events::attach`, `Events::dispatch`, `Events::emit` and
 //! `EventHandler::off` are the whole contract.
 
-use beaver_dict::{Database, Error, EventHandler, EventRecord, Events};
+use beaver_db::{Database, Error, EventHandler, EventRecord, Events};
 use serde_json::{Value, json};
 use std::{
     path::Path,
@@ -48,7 +48,7 @@ fn rows(path: &Path) -> Vec<Value> {
         .collect()
 }
 
-fn driver(events: &Events) -> tokio::task::JoinHandle<beaver_dict::Result<()>> {
+fn driver(events: &Events) -> tokio::task::JoinHandle<beaver_db::Result<()>> {
     tokio::spawn(events.dispatch())
 }
 
@@ -367,7 +367,7 @@ async fn a_failing_async_callback_is_reported_and_the_next_one_still_runs() {
         .unwrap();
     // A callback that panics while *building* its future is isolated too.
     events
-        .attach_async("tick", |_| -> std::future::Ready<beaver_dict::Result<()>> {
+        .attach_async("tick", |_| -> std::future::Ready<beaver_db::Result<()>> {
             panic!("construct boom")
         })
         .await

@@ -1,8 +1,16 @@
-"""Compare installed Beaver 2.5.0 with the installed native wheel."""
+"""Compare installed Beaver 2.5.0 with the installed native wheel.
+
+The released oracle runs in its own interpreter (``BEAVER_25_PYTHON`` or
+``REFERENCE_PYTHON``) and returns JSON. This process is the candidate wheel;
+it must not have beaver-db 2.5 installed. Both sides assert the distribution
+and module path they loaded, so one interpreter cannot stand in for the other.
+"""
 
 import argparse
 import asyncio
 import json
+import os
+import subprocess
 from importlib.metadata import version
 from math import isclose
 from pathlib import Path
@@ -52,6 +60,18 @@ CASES = {
     "disjoint": (["nearest"], [("tag", "==", "blue")], 2, []),
     "zero k": (None, [], 0, []),
 }
+
+
+def identity(impl):
+    installed = version("beaver-db")
+    location = Path(beaver.__file__).resolve()
+    assert "site-packages" in location.parts, location
+    assert "spike/dict/python" not in str(location), location
+    if impl == "25":
+        assert installed == "2.5.0", installed
+    else:
+        assert installed != "2.5.0", installed
+    return {"beaver-db": installed, "module": str(location)}
 
 
 def item(result):
@@ -117,12 +137,133 @@ async def released(path):
     return results
 
 
-async def native(path, graph, oracle):
-    import beaver_spike
-    from beaver_spike.queries import Filter, q
+async def released_score_order(root):
+    from beaver.queries import q as released_q
+    from beaver.vectors import euclid
 
-    assert "site-packages" in Path(beaver_spike.__file__).parts
-    async with beaver_spike.AsyncBeaverDB(path) as db:
+    rows = [("aligned", [2e-5, 0]), ("tilted", [1, 1])]
+    metadata = Metadata(tag="keep", rank=1)
+    ids = ["tilted", "aligned"]
+    oracle = []
+    async with beaver.AsyncBeaverDB(root / "score-reference.db") as old:
+        vectors = old.vectors("scores", Metadata)
+        for id_, vector in rows:
+            await vectors.set(id_, vector, metadata)
+        for query, order in [(1e-5, ids), (1.0, list(reversed(ids)))]:
+            for restricted in (False, True):
+                for k in (1, 2):
+                    hits = await vectors.near(
+                        [query, 0],
+                        k,
+                        ids if restricted else None,
+                        [released_q().tag == "keep"] if restricted else [],
+                        method="exact",
+                    )
+                    assert [hit.id for hit in hits] == order[:k]
+                    oracle.append(
+                        {
+                            "query": query,
+                            "restricted": restricted,
+                            "k": k,
+                            "hits": [item(hit) for hit in hits],
+                        }
+                    )
+        await vectors.set("zero", [0, 0], metadata)
+        legacy_zero = await vectors.near([1e-5, 0], 1, ["zero"], method="exact")
+        zero_query = await vectors.near([0, 0], 3, method="exact")
+        assert len(zero_query) == 3 and all(hit.score == 0.5 for hit in zero_query)
+        assert legacy_zero[0].score == 0.5
+        euclidean = [
+            item(hit)
+            for hit in await vectors.near([0, 0], 2, metric=euclid, method="exact")
+        ]
+        assert [hit["id"] for hit in euclidean] == ["zero", "aligned"]
+    return {
+        "oracle": oracle,
+        "legacy_zero": item(legacy_zero[0]),
+        "euclidean": euclidean,
+    }
+
+
+async def released_broad(root):
+    from beaver.queries import q as released_q
+
+    dims = 16_384
+    query = [1.0, 0.0] + [0.0] * (dims - 2)
+    whitelist = [f"v{i:02}" for i in range(1, 80)] + ["missing"]
+    async with beaver.AsyncBeaverDB(root / "broad-reference.db") as old:
+        vectors = old.vectors("broad", Metadata)
+        for i in range(80):
+            id_ = f"v{i:02}"
+            vector = [1.0, (i + 1) / 32] + query[2:]
+            metadata = Metadata(tag="red" if i % 11 == 1 else "blue", rank=i)
+            await vectors.set(id_, vector, metadata)
+        hits = await vectors.near(
+            query, 3, whitelist, [released_q().tag == "blue"], method="exact"
+        )
+        fallback = await vectors.near(
+            query, 80, whitelist, [released_q().tag == "blue"], method="exact"
+        )
+    return {
+        "hits": [item(hit) for hit in hits],
+        "hits_ids": [hit.id for hit in hits],
+        "fallback": [item(hit) for hit in fallback],
+        "fallback_ids": [hit.id for hit in fallback],
+    }
+
+
+async def released_write_items(path):
+    from beaver.queries import Filter
+
+    ids = ["discarded", "orthogonal", "released"]
+    async with beaver.AsyncBeaverDB(path) as old:
+        writer = old.vectors("items", Metadata)
+        await writer.set("released", [4.0, 1.0], Metadata(tag="blue", rank=4))
+        await writer.delete("best-blue")
+        hits = await writer.near(
+            QUERY, 1, ids, [Filter("tag", "==", "blue")], method="exact"
+        )
+    return {"hits": [item(hit) for hit in hits]}
+
+
+def released_python():
+    return os.environ.get("BEAVER_25_PYTHON") or os.environ.get("REFERENCE_PYTHON")
+
+
+def run_released(mode, root, path=None):
+    python = released_python()
+    if python is None:
+        raise SystemExit("set BEAVER_25_PYTHON or REFERENCE_PYTHON to beaver-db==2.5.0")
+    out = Path(root) / f"25-{mode}.json"
+    command = [
+        python,
+        "-E",
+        "-s",
+        __file__,
+        "--impl",
+        "25",
+        "--mode",
+        mode,
+        "--root",
+        str(root),
+        "--out",
+        str(out),
+    ]
+    if path is not None:
+        command += ["--path", str(path)]
+    completed = subprocess.run(command, capture_output=True, text=True)
+    if completed.returncode != 0:
+        raise AssertionError(
+            f"released {mode} failed: {completed.stdout}\n{completed.stderr}"
+        )
+    return json.loads(out.read_text())
+
+
+async def native(path, graph, oracle, released_write):
+    import beaver
+    from beaver.queries import Filter, q
+
+    async with beaver.AsyncBeaverDB(path) as db:
         vectors = db.vectors("items", Metadata, exact_bytes=1 if graph else None)
 
         async def near(k, ids, filters):
@@ -169,18 +310,12 @@ async def native(path, graph, oracle):
         except RuntimeError as error:
             assert str(error) == "rollback"
         assert (await near(1, ids, filters))[0].id == "orthogonal"
-        # Prime the real unfiltered cache before another connection in this process writes.
+        # Prime the real unfiltered cache before the 2.5 process writes.
         assert len(await near(10, None, [])) == 5
-        async with beaver.AsyncBeaverDB(path) as old:
-            writer = old.vectors("items", Metadata)
-            await writer.set("released", [4.0, 1.0], Metadata(tag="blue", rank=4))
-            await writer.delete("best-blue")
-            released_hits = await writer.near(
-                QUERY, 1, ids, [Filter("tag", "==", "blue")], method="exact"
-            )
+        released_hits = released_write(path)
         hits, stats = await vectors.near(QUERY, 1, ids, filters)
         assert len(hits) == len(released_hits) == 1
-        current, reference = item(hits[0]), item(released_hits[0])
+        current, reference = item(hits[0]), released_hits[0]
         assert isclose(current["score"], reference["score"], abs_tol=1e-6)
         assert current | {"score": reference["score"]} == reference
         all_hits, all_stats = await vectors.near(QUERY, 10)
@@ -192,37 +327,28 @@ async def native(path, graph, oracle):
             "released",
         }
         assert all_stats["exact"]
-        found["same-process 2.5 write"] = {
+        found["released process write"] = {
             "hits": [item(hit) for hit in hits],
             "exact": stats["exact"],
         }
     return found
 
 
-async def broad_graph(reference_path, native_path):
-    import beaver_spike
-    from beaver.queries import q as released_q
-    from beaver_spike.queries import q
+async def broad_graph(native_path, expectations):
+    import beaver
+    from beaver.queries import q
 
     dims = 16_384
     query = [1.0, 0.0] + [0.0] * (dims - 2)
     whitelist = [f"v{i:02}" for i in range(1, 80)] + ["missing"]
-    async with (
-        beaver.AsyncBeaverDB(reference_path) as old,
-        beaver_spike.AsyncBeaverDB(native_path) as current,
-    ):
-        old_vectors = old.vectors("broad", Metadata)
+    async with beaver.AsyncBeaverDB(native_path) as current:
         vectors = current.vectors("broad", Metadata, exact_bytes=1)
         for i in range(80):
             id_ = f"v{i:02}"
             vector = [1.0, (i + 1) / 32] + query[2:]
             metadata = Metadata(tag="red" if i % 11 == 1 else "blue", rank=i)
-            await old_vectors.set(id_, vector, metadata)
             await vectors.set(id_, vector, metadata)
         await vectors.create_index()
-        released_hits = await old_vectors.near(
-            query, 3, whitelist, [released_q().tag == "blue"], method="exact"
-        )
         exact, exact_stats = await vectors.near(
             query, 3, whitelist, [q().tag == "blue"], exact=True
         )
@@ -234,21 +360,18 @@ async def broad_graph(reference_path, native_path):
         fallback, fallback_stats = await vectors.near(
             query, 80, whitelist, [q().tag == "blue"]
         )
-        fallback_reference = await old_vectors.near(
-            query, 80, whitelist, [released_q().tag == "blue"], method="exact"
-        )
     assert fallback_stats["exact"] and fallback_stats["visited"] == len(fallback)
-    assert [hit.id for hit in fallback] == [hit.id for hit in fallback_reference]
-    for hit, expected in zip(fallback, fallback_reference, strict=True):
-        assert isclose(hit.score, expected.score, abs_tol=1e-6)
+    assert [hit.id for hit in fallback] == expectations["fallback_ids"]
+    for hit, expected in zip(fallback, expectations["fallback"], strict=True):
+        assert isclose(hit.score, expected["score"], abs_tol=1e-6)
     assert exact_stats["exact"]
     assert not graph_stats["exact"] and graph_stats["filter_walk"], graph_stats
-    assert [hit.id for hit in released_hits] == ["v02", "v03", "v04"]
-    for released_hit, exact_hit, graph_hit in zip(
-        released_hits, exact, graph, strict=True
+    assert [hit.id for hit in exact] == expectations["hits_ids"]
+    for exact_hit, graph_hit, expected in zip(
+        exact, graph, expectations["hits"], strict=True
     ):
         assert exact_hit == graph_hit
-        expected, actual = item(released_hit), item(graph_hit)
+        actual = item(graph_hit)
         assert isclose(actual["score"], expected["score"], abs_tol=1e-6)
         assert actual | {"score": expected["score"]} == expected
     print(
@@ -266,67 +389,33 @@ async def broad_graph(reference_path, native_path):
     )
 
 
-async def score_order(root, released_only):
-    from beaver.queries import q as released_q
-    from beaver.vectors import euclid
+async def score_order(root, released):
+    import beaver
+    from beaver.queries import q
 
     rows = [("aligned", [2e-5, 0]), ("tilted", [1, 1])]
     metadata = Metadata(tag="keep", rank=1)
     ids = ["tilted", "aligned"]
-    oracle = {}
-    async with beaver.AsyncBeaverDB(root / "score-reference.db") as old:
-        vectors = old.vectors("scores", Metadata)
-        for id_, vector in rows:
-            await vectors.set(id_, vector, metadata)
-        for query, order in [(1e-5, ids), (1.0, list(reversed(ids)))]:
-            for restricted in (False, True):
-                for k in (1, 2):
-                    hits = await vectors.near(
-                        [query, 0],
-                        k,
-                        ids if restricted else None,
-                        [released_q().tag == "keep"] if restricted else [],
-                        method="exact",
-                    )
-                    assert [hit.id for hit in hits] == order[:k]
-                    oracle[query, restricted, k] = [item(hit) for hit in hits]
-        await vectors.set("zero", [0, 0], metadata)
-        legacy_zero = await vectors.near([1e-5, 0], 1, ["zero"], method="exact")
-        zero_query = await vectors.near([0, 0], 3, method="exact")
-        assert len(zero_query) == 3 and all(hit.score == 0.5 for hit in zero_query)
-        assert legacy_zero[0].score == 0.5
-        euclidean = [
-            item(hit)
-            for hit in await vectors.near([0, 0], 2, metric=euclid, method="exact")
-        ]
-        assert [hit["id"] for hit in euclidean] == ["zero", "aligned"]
 
-    print(
-        json.dumps(
-            {"2.5 score order": {str(key): hits for key, hits in oracle.items()}}
-        ),
-        flush=True,
-    )
-    if released_only:
-        return
-
-    import beaver_spike
-    from beaver_spike.queries import q
-
-    async with beaver_spike.AsyncBeaverDB(root / "score-reference.db") as db:
+    async with beaver.AsyncBeaverDB(root / "score-reference.db") as db:
         legacy = db.vectors("scores", Metadata)
         for candidate_ids in (None, ["zero"]):
             hits, _ = await legacy.near([1e-5, 0], 3, candidate_ids, exact=True)
-            assert item(next(hit for hit in hits if hit.id == "zero")) == item(
-                legacy_zero[0]
+            assert (
+                item(next(hit for hit in hits if hit.id == "zero"))
+                == released["legacy_zero"]
             )
 
-    async with beaver_spike.AsyncBeaverDB(root / "score-native.db") as db:
+    async with beaver.AsyncBeaverDB(root / "score-native.db") as db:
         vectors = db.vectors("scores", Metadata, exact_bytes=1)
         for id_, vector in rows:
             await vectors.set(id_, vector, metadata)
         await vectors.create_index()
-        for (query, restricted, k), expected in oracle.items():
+        for record in released["oracle"]:
+            query = record["query"]
+            restricted = record["restricted"]
+            k = record["k"]
+            expected = record["hits"]
             for exact in (True, False):
                 hits, stats = await vectors.near(
                     [query, 0],
@@ -359,7 +448,7 @@ async def score_order(root, released_only):
         for id_, vector in rows + [("zero", [0, 0])]:
             await euclidean_vectors.set(id_, vector, metadata)
         hits, _ = await euclidean_vectors.near([0, 0], 2, exact=True)
-        for hit, want in zip(hits, euclidean, strict=True):
+        for hit, want in zip(hits, released["euclidean"], strict=True):
             assert item(hit) | {"score": want["score"]} == want
             assert hit.distance == hit.score
             assert isclose(hit.score, want["score"], abs_tol=1e-6)
@@ -381,26 +470,64 @@ async def score_order(root, released_only):
     )
 
 
-async def main(root, released_only):
-    assert version("beaver-db") == "2.5.0"
-    assert "site-packages" in Path(beaver.__file__).parts
-    oracle = await released(root / "reference.db")
-    print(json.dumps({"beaver-db 2.5.0": oracle}, sort_keys=True), flush=True)
-    await score_order(root, released_only)
-    if not released_only:
+async def released_side(root, mode, path=None):
+    identity("25")
+    if mode == "released":
+        return await released(root / "reference.db")
+    if mode == "score":
+        return await released_score_order(root)
+    if mode == "broad":
+        return await released_broad(root)
+    if mode == "write-items":
+        return await released_write_items(path)
+    raise SystemExit(f"unknown mode {mode!r}")
+
+
+async def main(root, mode, path, out):
+    if mode is not None:
+        document = await released_side(root, mode, path)
+    else:
+        identity("30")
+        oracle = run_released("released", root)
+        print(json.dumps({"beaver-db 2.5.0": oracle}, sort_keys=True), flush=True)
+        score = run_released("score", root)
+        broad = run_released("broad", root)
         for graph in (False, True):
-            results = await native(root / f"native-{graph}.db", graph, oracle)
+            results = await native(
+                root / f"native-{graph}.db",
+                graph,
+                oracle,
+                lambda target: run_released("write-items", root, target)["hits"],
+            )
             print(
                 json.dumps(
                     {"native graph tier" if graph else "native exact tier": results},
                     sort_keys=True,
                 )
             )
-        await broad_graph(root / "broad-reference.db", root / "broad-native.db")
+        await broad_graph(root / "broad-native.db", broad)
+        await score_order(root, score)
+        return
+    text = json.dumps(document, sort_keys=True)
+    if out is not None:
+        Path(out).write_text(text + "\n")
+    else:
+        print(text)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--released-only", action="store_true")
-    with TemporaryDirectory() as temp:
-        asyncio.run(main(Path(temp), parser.parse_args().released_only))
+    parser.add_argument("--impl", choices=("25", "30"))
+    parser.add_argument(
+        "--mode",
+        choices=("released", "score", "broad", "write-items"),
+    )
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--path", type=Path)
+    parser.add_argument("--out", type=Path)
+    args = parser.parse_args()
+    if args.impl == "25":
+        asyncio.run(main(args.root, args.mode, args.path, args.out))
+    else:
+        with TemporaryDirectory() as temp:
+            asyncio.run(main(Path(temp), None, None, None))

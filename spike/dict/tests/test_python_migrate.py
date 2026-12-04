@@ -19,8 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from beaver_spike import AsyncBeaverDB
-from beaver_spike.migrate import (
+from beaver import AsyncBeaverDB
+from beaver.migrate import (
     BeaverLegacySchemaError,
     format_report,
     migrate_database,

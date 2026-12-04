@@ -1,4 +1,4 @@
-use beaver_dict::{Database, Error};
+use beaver_db::{Database, Error};
 use serde_json::json;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tempfile::tempdir;
@@ -22,7 +22,7 @@ fn raw(path: &std::path::Path) -> rusqlite::Connection {
     connection
 }
 
-async fn next(subscription: &beaver_dict::Subscription) -> serde_json::Value {
+async fn next(subscription: &beaver_db::Subscription) -> serde_json::Value {
     let message = tokio::time::timeout(Duration::from_secs(5), subscription.next())
         .await
         .expect("a message did not arrive")
@@ -30,7 +30,7 @@ async fn next(subscription: &beaver_dict::Subscription) -> serde_json::Value {
     serde_json::from_str(&message.payload).unwrap()
 }
 
-fn payloads(messages: Vec<beaver_dict::ChannelMessage>) -> Vec<serde_json::Value> {
+fn payloads(messages: Vec<beaver_db::ChannelMessage>) -> Vec<serde_json::Value> {
     messages
         .into_iter()
         .map(|message| serde_json::from_str(&message.payload).unwrap())

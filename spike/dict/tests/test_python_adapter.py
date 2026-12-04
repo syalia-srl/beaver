@@ -10,7 +10,7 @@ from contextlib import closing
 import pytest
 from pydantic import BaseModel
 
-from beaver_spike import (
+from beaver import (
     AsyncBeaverDB,
     BeaverIncompatibleSchemaError,
     SessionClosedError,
@@ -158,7 +158,7 @@ def record(function, *args, **kwargs):
     return register(function, *args, **kwargs)
 
 atexit.register = record
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 atexit.register = register
 shutdown = next(function for function in callbacks if function.__name__ == "shutdown")
 

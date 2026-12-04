@@ -4,7 +4,7 @@
 //! test alternates the two distributions over one file and compares the
 //! envelope text, the unrelated rows and the schema.
 
-use beaver_dict::{Database, EventRecord};
+use beaver_db::{Database, EventRecord};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -29,7 +29,7 @@ fn envelope(event: &str, payload: Value) -> String {
     .to_string()
 }
 
-async fn next(stream: &beaver_dict::EventStream) -> EventRecord {
+async fn next(stream: &beaver_db::EventStream) -> EventRecord {
     tokio::time::timeout(Duration::from_secs(5), stream.next())
         .await
         .expect("an event did not arrive")
@@ -384,7 +384,7 @@ async fn automatic_events_follow_the_released_matrix() {
 
 #[tokio::test]
 async fn automatic_load_events_follow_the_released_matrix() {
-    use beaver_dict::{Format, LoadStrategy};
+    use beaver_db::{Format, LoadStrategy};
     use std::io::Cursor;
 
     let directory = tempdir().unwrap();
@@ -527,7 +527,7 @@ async fn automatic_load_events_follow_the_released_matrix() {
 
 #[tokio::test]
 async fn a_load_without_a_bus_writes_no_event_and_a_rollback_publishes_none() {
-    use beaver_dict::{Format, LoadStrategy};
+    use beaver_db::{Format, LoadStrategy};
     use std::io::Cursor;
 
     let directory = tempdir().unwrap();
@@ -564,7 +564,7 @@ async fn a_load_without_a_bus_writes_no_event_and_a_rollback_publishes_none() {
 
 #[tokio::test]
 async fn automatic_load_events_join_the_mutation_transaction() {
-    use beaver_dict::{Format, LoadStrategy};
+    use beaver_db::{Format, LoadStrategy};
     use std::io::Cursor;
 
     let directory = tempdir().unwrap();
@@ -593,7 +593,7 @@ async fn automatic_load_events_join_the_mutation_transaction() {
 
 #[tokio::test]
 async fn automatic_load_events_follow_append_without_a_clear() {
-    use beaver_dict::{Format, LoadStrategy};
+    use beaver_db::{Format, LoadStrategy};
     use std::io::Cursor;
 
     let directory = tempdir().unwrap();
@@ -627,7 +627,7 @@ async fn automatic_load_events_follow_append_without_a_clear() {
 
 #[tokio::test]
 async fn a_malformed_load_publishes_nothing() {
-    use beaver_dict::{Format, LoadStrategy};
+    use beaver_db::{Format, LoadStrategy};
     use std::io::Cursor;
 
     let directory = tempdir().unwrap();
@@ -1071,7 +1071,7 @@ async fn automatic_events_cover_every_ported_manager() {
 }
 
 async fn load_all_six(db: &Database) {
-    use beaver_dict::{Format, LoadStrategy};
+    use beaver_db::{Format, LoadStrategy};
     use std::io::Cursor;
 
     db.events("dict:x").unwrap();
@@ -1277,7 +1277,7 @@ async fn automatic_pop_covers_live_expired_missing_and_cold_paths() {
 
 #[tokio::test]
 async fn automatic_raw_append_covers_blob_and_log_load_branches() {
-    use beaver_dict::LoadStrategy;
+    use beaver_db::LoadStrategy;
 
     let directory = tempdir().unwrap();
     let db = open(&directory.path().join("auto-load-append-raw.db")).await;

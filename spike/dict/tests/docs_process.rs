@@ -1,4 +1,4 @@
-use beaver_dict::{Database, DocQuery, Error};
+use beaver_db::{Database, DocQuery, Error};
 use rusqlite::Connection;
 use serde_json::json;
 use std::{

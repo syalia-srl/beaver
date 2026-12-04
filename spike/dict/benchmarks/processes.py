@@ -15,7 +15,7 @@ import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 
 TABLE = "__beaver_dicts__"
 SELECT = f"SELECT value FROM {TABLE} WHERE dict_name='bench' AND key=?"

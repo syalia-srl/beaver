@@ -9,7 +9,7 @@
 //! stream back, so the number covers the table write, the poll and the
 //! fan-out.
 
-use beaver_dict::Database;
+use beaver_db::Database;
 use serde_json::{Value, json};
 use std::time::Instant;
 

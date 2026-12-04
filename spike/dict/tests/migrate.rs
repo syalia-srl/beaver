@@ -1,6 +1,6 @@
 //! Open a Rust-produced 1.x copy with the 3.0 engine and read every modality.
 
-use beaver_dict::{Database, LogRange, migrate_database, plan_migration};
+use beaver_db::{Database, LogRange, migrate_database, plan_migration};
 use rusqlite::Connection;
 use serde_json::json;
 use std::fs;
@@ -305,7 +305,7 @@ INSERT INTO beaver_edges VALUES ('keep', 'edge-a', 'edge-b', 'knows', NULL);
 
 #[test]
 fn real_list_recovery_rejects_path_aliases_and_allows_retry() {
-    use beaver_dict::{Error, MigrateCancellation, recover_real_lists, recover_real_lists_with};
+    use beaver_db::{Error, MigrateCancellation, recover_real_lists, recover_real_lists_with};
 
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("rc3.db");

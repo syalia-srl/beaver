@@ -1,4 +1,4 @@
-use beaver_dict::{Database, Error, Format, LoadStrategy, PageSize};
+use beaver_db::{Database, Error, Format, LoadStrategy, PageSize};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{io::Cursor, process::Command, time::Duration};
@@ -13,14 +13,14 @@ struct Profile {
 struct JsonPayload {
     #[serde(rename = "$serde_json::private::Number")]
     label: String,
-    #[serde(deserialize_with = "beaver_dict::deserialize_json_value")]
+    #[serde(deserialize_with = "beaver_db::deserialize_json_value")]
     nested: Value,
     integer: u128,
 }
 
 #[tokio::test]
 async fn json_properties_and_numbers_survive_storage_and_interchange() {
-    use beaver_dict::{parse_json, parse_json_slice};
+    use beaver_db::{parse_json, parse_json_slice};
 
     const PROPERTY: &str = "$serde_json::private::Number";
     let nested = json!([{(PROPERTY): "42"}, {(PROPERTY): "label", "second": 42}]);
@@ -344,7 +344,7 @@ async fn schema_refusals_and_namespace_protection() {
     }
     let db = Database::open(":memory:".into()).await.unwrap();
     for name in ["__metadata__", "__security__", "__beaver_event_registry__"] {
-        assert!(beaver_dict::is_system_name(name));
+        assert!(beaver_db::is_system_name(name));
         assert!(db.dict(name).is_system());
         assert!(matches!(
             db.dict(name).clear().await,
@@ -355,7 +355,7 @@ async fn schema_refusals_and_namespace_protection() {
             Err(Error::ReservedNamespace(_))
         ));
     }
-    assert!(!beaver_dict::is_system_name("plain"));
+    assert!(!beaver_db::is_system_name("plain"));
     assert!(!db.dict("plain").is_system());
     assert!(matches!(
         db.dict("").clear().await,
