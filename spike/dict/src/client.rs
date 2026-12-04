@@ -1706,8 +1706,8 @@ impl RemoteVectors {
             hits,
             stats: SearchStats {
                 exact: payload.stats.exact,
-                ef: payload.stats.ef as u32,
-                visited: payload.stats.visited as u32,
+                ef: payload.stats.ef,
+                visited: payload.stats.visited,
                 recall_estimate,
                 saturated: payload.stats.saturated,
                 filter_walk: payload.stats.filter_walk,
@@ -1955,14 +1955,37 @@ struct WireHit {
     score: f32,
 }
 
+fn wire_count<'de, D>(deserializer: D) -> std::result::Result<u32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let number = serde_json::Number::deserialize(deserializer)?;
+    if let Some(value) = number.as_u64() {
+        return u32::try_from(value).map_err(|_| {
+            <D::Error as serde::de::Error>::custom(format!("count {value} exceeds u32::MAX"))
+        });
+    }
+    let value = number
+        .as_f64()
+        .ok_or_else(|| <D::Error as serde::de::Error>::custom("count is not a number"))?;
+    if !value.is_finite() || value < 0.0 || value > f64::from(u32::MAX) || value.fract() != 0.0 {
+        return Err(<D::Error as serde::de::Error>::custom(format!(
+            "count {value} is not a finite non-negative integer within u32"
+        )));
+    }
+    Ok(value as u32)
+}
+
 #[derive(Deserialize)]
 struct WireStats {
     exact: bool,
     // The Python native manager reports every stat as a float, even the
-    // integer-valued counters, so accept the wire number as f64 and narrow
-    // after deserialization instead of demanding a JSON integer.
-    ef: f64,
-    visited: f64,
+    // integer-valued counters, so accept both wire encodings and narrow only
+    // integral values that fit the public u32 fields.
+    #[serde(deserialize_with = "wire_count")]
+    ef: u32,
+    #[serde(deserialize_with = "wire_count")]
+    visited: u32,
     #[serde(default)]
     recall: Option<f32>,
     saturated: bool,
@@ -2049,5 +2072,69 @@ mod tests {
             path.push("key?#");
         }
         assert_eq!(url.as_str(), "http://127.0.0.1:9/dicts/a%20b%2Fc/key%3F%23");
+    }
+
+    fn parse_wire_stats(
+        ef: Value,
+        visited: Value,
+    ) -> std::result::Result<WireStats, serde_json::Error> {
+        serde_json::from_value(json!({
+            "exact": true,
+            "ef": ef,
+            "visited": visited,
+            "recall": null,
+            "saturated": false,
+            "filter_walk": false,
+            "millis": 0.5,
+        }))
+    }
+
+    #[test]
+    fn wire_stats_decode_integral_numbers_and_integers() {
+        let stats = parse_wire_stats(json!(0.0), json!(3.0)).expect("integral numbers");
+        assert_eq!((stats.ef, stats.visited), (0, 3));
+        let stats = parse_wire_stats(json!(7), json!(9)).expect("integers");
+        assert_eq!((stats.ef, stats.visited), (7, 9));
+    }
+
+    #[test]
+    fn wire_stats_decode_the_u32_maximum_in_both_encodings() {
+        let maximum = u64::from(u32::MAX);
+        let stats = parse_wire_stats(json!(maximum), json!(maximum)).expect("integer maximum");
+        assert_eq!((stats.ef, stats.visited), (u32::MAX, u32::MAX));
+        let float_maximum = f64::from(u32::MAX);
+        let stats =
+            parse_wire_stats(json!(float_maximum), json!(float_maximum)).expect("float maximum");
+        assert_eq!((stats.ef, stats.visited), (u32::MAX, u32::MAX));
+    }
+
+    #[test]
+    fn wire_stats_reject_negative_fractional_and_out_of_range_counts() {
+        for value in [json!(-1), json!(-1.0), json!(1.5), json!(0.25)] {
+            assert!(
+                parse_wire_stats(value.clone(), json!(3)).is_err(),
+                "ef accepted {value}"
+            );
+            assert!(
+                parse_wire_stats(json!(3), value.clone()).is_err(),
+                "visited accepted {value}"
+            );
+        }
+        for value in [
+            json!(u64::from(u32::MAX) + 1),
+            json!(4294967296.0),
+            json!(1e20),
+            json!("3"),
+            json!(true),
+        ] {
+            assert!(
+                parse_wire_stats(value.clone(), json!(3)).is_err(),
+                "ef accepted {value}"
+            );
+            assert!(
+                parse_wire_stats(json!(3), value.clone()).is_err(),
+                "visited accepted {value}"
+            );
+        }
     }
 }

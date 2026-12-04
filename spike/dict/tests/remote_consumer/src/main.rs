@@ -389,6 +389,8 @@ async fn check_vectors(client: &Client) -> Result<(), Box<dyn std::error::Error>
     assert!(search.hits[1].score > 0.0);
     assert!(search.hits[1].vector[0] > 0.8);
     assert!(search.stats.exact);
+    assert_eq!(search.stats.ef, 0);
+    assert_eq!(search.stats.visited, 3);
 
     let filtered = vectors
         .near(

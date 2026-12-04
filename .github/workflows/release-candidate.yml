@@ -308,7 +308,8 @@ jobs:
           grep -q '^version = "3.0.0-rc.1"' Cargo.toml
           test ! -e python
           cargo test --locked --lib | tee "$RUNNER_TEMP/crate-tests.txt"
-          cargo check --locked --lib --features remote
+          cargo test --locked --lib --features remote wire_stats \
+            | tee "$RUNNER_TEMP/crate-remote-tests.txt"
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: false
