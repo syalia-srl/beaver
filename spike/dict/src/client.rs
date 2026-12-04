@@ -1706,8 +1706,8 @@ impl RemoteVectors {
             hits,
             stats: SearchStats {
                 exact: payload.stats.exact,
-                ef: payload.stats.ef,
-                visited: payload.stats.visited,
+                ef: payload.stats.ef as u32,
+                visited: payload.stats.visited as u32,
                 recall_estimate,
                 saturated: payload.stats.saturated,
                 filter_walk: payload.stats.filter_walk,
@@ -1958,8 +1958,11 @@ struct WireHit {
 #[derive(Deserialize)]
 struct WireStats {
     exact: bool,
-    ef: u32,
-    visited: u32,
+    // The Python native manager reports every stat as a float, even the
+    // integer-valued counters, so accept the wire number as f64 and narrow
+    // after deserialization instead of demanding a JSON integer.
+    ef: f64,
+    visited: f64,
     #[serde(default)]
     recall: Option<f32>,
     saturated: bool,
