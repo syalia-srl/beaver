@@ -258,6 +258,11 @@ jobs:
         env:
           REFERENCE_PYTHON: ${{ runner.temp }}/beaver25/bin/python
           BEAVER_25_PYTHON: ${{ runner.temp }}/beaver25/bin/python
+          # The C9 backup compatibility test looks for this name; without it
+          # it skips even though this job built the separate 2.5 interpreter
+          # two steps above. The wheel is the 3.0 install, so the test cannot
+          # use its own interpreter.
+          C9_REFERENCE_PYTHON: ${{ runner.temp }}/beaver25/bin/python
         run: |
           set -o pipefail
           "$RUNNER_TEMP/wheel/bin/python" -m pytest -q \
@@ -280,6 +285,7 @@ jobs:
         env:
           REFERENCE_PYTHON: ${{ runner.temp }}/beaver25/bin/python
           BEAVER_25_PYTHON: ${{ runner.temp }}/beaver25/bin/python
+          C9_REFERENCE_PYTHON: ${{ runner.temp }}/beaver25/bin/python
         run: |
           set -o pipefail
           "$RUNNER_TEMP/wheel/bin/python" -m pytest -q tests/test_*.py \
