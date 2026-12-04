@@ -86,13 +86,35 @@ def _reference_root() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
+class _SearchCounter:
+    """ASGI wrapper that records document search requests reaching the server."""
+
+    def __init__(self, app):
+        self.app = app
+        self.paths: list[str] = []
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].endswith("/search"):
+            self.paths.append(scope["path"])
+        await self.app(scope, receive, send)
+
+
 class LoopbackServer:
     """A real uvicorn server on its own event loop and loopback port."""
 
-    def __init__(self, path: Path, *, api_key: str | None = API_KEY, read_only=False):
+    def __init__(
+        self,
+        path: Path,
+        *,
+        api_key: str | None = API_KEY,
+        read_only=False,
+        record_search=False,
+    ):
         self.path = Path(path)
         self.api_key = api_key
         self.read_only = read_only
+        self.record_search = record_search
+        self.counter: _SearchCounter | None = None
         self.base_url: str | None = None
         self.app = None
         self.server = None
@@ -111,8 +133,12 @@ class LoopbackServer:
         db = await AsyncBeaverDB(str(self.path), read_only=self.read_only).connect()
         try:
             self.app = create_app(db, api_key=self.api_key)
+            app = self.app
+            if self.record_search:
+                self.counter = _SearchCounter(self.app)
+                app = self.counter
             config = uvicorn.Config(
-                self.app,
+                app,
                 host="127.0.0.1",
                 port=0,
                 log_level="error",
@@ -153,6 +179,16 @@ class LoopbackServer:
 @pytest.fixture
 def wire(tmp_path):
     server = LoopbackServer(tmp_path / "wire.db")
+    base_url = server.start()
+    try:
+        yield server, base_url
+    finally:
+        server.stop()
+
+
+@pytest.fixture
+def counted_wire(tmp_path):
+    server = LoopbackServer(tmp_path / "counted-wire.db", record_search=True)
     base_url = server.start()
     try:
         yield server, base_url
@@ -949,6 +985,29 @@ async def test_local_only_methods_refuse_remotely(wire):
         )
         assert operations == 56
         assert len(server.app.openapi()["paths"]) == 47
+        # The family counts in TRANSPORT.md (and PACKAGING.md) are measured
+        # from this same OpenAPI document, not from the operation tables.
+        families = {
+            "dicts": 8,
+            "lists": 11,
+            "queues": 5,
+            "logs": 5,
+            "sketches": 4,
+            "blobs": 10,
+            "docs": 7,
+            "vectors": 6,
+        }
+        measured = {
+            family: sum(
+                1
+                for path, item in server.app.openapi()["paths"].items()
+                if path.startswith(f"/{family}/")
+                for method in item
+                if method in {"get", "put", "post", "delete"}
+            )
+            for family in families
+        }
+        assert measured == families
         assert not any("is_system" in path for path in paths)
     finally:
         await client.close()
@@ -1013,6 +1072,117 @@ async def test_sync_facade_and_connect(wire):
         assert sketch.count() >= 1
         sketch.clear()
         assert sketch.count() == 0
+
+        blob = client.blob("sync-binary")
+        blob.put("payload", b"\x00\xffsync\x00")
+        assert blob.get("payload") == b"\x00\xffsync\x00"
+        assert blob.contains("payload") is True
+        assert blob.count() == 1
+        assert list(blob.keys()) == ["payload"]
+        blob.delete("payload")
+        assert blob.count() == 0
+
+        vectors = client.vectors("sync-vectors", dim=2, metric="cosine")
+        vectors.set("first", [1.0, 0.0], {"tag": "first"})
+        vectors.set("second", [0.0, 1.0])
+        hits, stats = vectors.near([1.0, 0.0], k=1)
+        assert [hit.id for hit in hits] == ["first"]
+        assert hits[0].distance == 0.0
+        assert hits[0].score == 0.0
+        assert stats["exact"] is True
+        assert vectors.get("first").metadata == {"tag": "first"}
+        assert vectors.count() == 2
+        vectors.delete("second")
+        assert vectors.count() == 1
+    finally:
+        client.close()
+
+
+@pytest.mark.asyncio
+async def test_sync_document_builder_stays_lazy_through_chain_execution_and_reuse(
+    counted_wire,
+):
+    server, base_url = counted_wire
+    async_client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    try:
+        documents = async_client.docs("lazy")
+        for rank in range(9):
+            await documents.index(
+                id=f"d{rank}",
+                body={
+                    "title": "alpha" if rank % 2 == 0 else "beta",
+                    "rank": rank,
+                },
+            )
+    finally:
+        await async_client.close()
+    assert server.counter is not None
+    assert server.counter.paths == []
+
+    client = connect(base_url, sync=True, api_key=API_KEY)
+    assert isinstance(client, BeaverClient)
+    try:
+        builder = client.docs("lazy").query()
+        assert not isinstance(builder, list)
+        chained = builder.where(q().rank >= 2).sort(rank="DESC").limit(2).offset(1)
+        # Creating and chaining a builder is local work: no search may reach
+        # the server before execution.
+        assert not isinstance(chained, list)
+        assert server.counter.paths == []
+
+        rows = chained.execute()
+        assert isinstance(rows, list)
+        # Filtered ranks 2..8 sorted DESC, then paged: 8, 7, 6, 5, 4, 3, 2
+        # with offset 1 and limit 2 yields ranks 7 and 6.
+        assert [row.document.id for row in rows] == ["d7", "d6"]
+        assert [row.document.body["rank"] for row in rows] == [7, 6]
+        assert all(row.score is None for row in rows)
+        assert server.counter.paths == ["/docs/lazy/search"]
+
+        fts_builder = client.docs("lazy").query().fts("alpha", on=["title"])
+        assert server.counter.paths == ["/docs/lazy/search"]
+        assert [row.document.id for row in fts_builder.execute()] == [
+            "d0",
+            "d2",
+            "d4",
+            "d6",
+            "d8",
+        ]
+        assert server.counter.paths == ["/docs/lazy/search"] * 2
+
+        # Synchronous iteration executes once and keeps the builder's order.
+        iterated = client.docs("lazy").query().where(q().rank < 3).sort(rank="ASC")
+        assert [row.document.id for row in iterated] == ["d0", "d1", "d2"]
+        assert server.counter.paths == ["/docs/lazy/search"] * 3
+
+        # Reusing the same builder after a write observes the mutation and
+        # re-applies every accumulated clause.
+        client.docs("lazy").index(id="d9", body={"title": "alpha", "rank": 9})
+        assert [row.document.id for row in chained.execute()] == ["d8", "d7"]
+        assert server.counter.paths == ["/docs/lazy/search"] * 4
+
+        # The same fluent surface stays lazy on the synchronous local handle,
+        # and it never reaches the remote server.
+        local = connect(str(server.path), sync=True)
+        try:
+            local_builder = (
+                local.docs("lazy").query().where(q().rank >= 8).sort(rank="ASC")
+            )
+            assert server.counter.paths == ["/docs/lazy/search"] * 4
+            assert [row.document.id for row in local_builder.execute()] == ["d8", "d9"]
+            assert server.counter.paths == ["/docs/lazy/search"] * 4
+        finally:
+            local.close()
+
+        # The async remote path still awaits the builder directly.
+        async_client = AsyncBeaverClient(base_url, api_key=API_KEY)
+        try:
+            async_builder = async_client.docs("lazy").query().where(q().rank == 9)
+            assert server.counter.paths == ["/docs/lazy/search"] * 4
+            assert [row.document.id for row in await async_builder] == ["d9"]
+            assert server.counter.paths == ["/docs/lazy/search"] * 5
+        finally:
+            await async_client.close()
     finally:
         client.close()
 
