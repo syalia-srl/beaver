@@ -542,6 +542,14 @@ fn fits_compares_every_geometry_field_and_the_legacy_contract() {
         ..legacy_options
     };
     assert!(!fits(&different_dials, legacy).unwrap());
+
+    let invalid = SketchOptions {
+        membership: Some(2.0),
+        count: Some(2.0),
+        ..legacy_options
+    };
+    assert!(fits(&invalid, legacy).is_err());
+    assert!(fits(&invalid, shape).is_err());
 }
 
 #[test]
