@@ -27,6 +27,7 @@ from .api import (
     LIST_OPERATIONS,
     LOG_OPERATIONS,
     QUEUE_OPERATIONS,
+    SKETCH_OPERATIONS,
     Operation,
 )
 from .errors import (
@@ -187,6 +188,23 @@ async def _invoke_queue(manager, op: Operation, arguments: dict[str, Any]):
     raise AssertionError(f"unregistered queue operation: {op.name}")
 
 
+async def _invoke_sketch(manager, op: Operation, arguments: dict[str, Any]):
+    """Call one released sketch operation explicitly."""
+    if op.name == "add":
+        if "item" not in arguments:
+            raise ValueError("sketch.add() requires an item field")
+        return await manager.add(arguments["item"])
+    if op.name == "contains":
+        if "item" not in arguments:
+            raise ValueError("sketch.contains() requires an item field")
+        return await manager.contains(arguments["item"])
+    if op.name == "count":
+        return await manager.count()
+    if op.name == "clear":
+        return await manager.clear()
+    raise AssertionError(f"unregistered sketch operation: {op.name}")
+
+
 async def _invoke_log(manager, op: Operation, arguments: dict[str, Any]):
     """Call one released log operation explicitly."""
     if op.name == "clear":
@@ -249,6 +267,20 @@ def _log_manager(db, name: str, request: Request):
     return db.log(name)
 
 
+def _sketch_manager(db, name: str, request: Request):
+    # The released client sends the sketch shape as query parameters on every
+    # call, so the server opens the same options the caller asked for and the
+    # native engine refuses a stored sketch with a different shape.
+    factory: dict[str, Any] = {}
+    for field in ("capacity", "error_rate"):
+        if field in request.query_params:
+            try:
+                factory[field] = json.loads(request.query_params[field])
+            except json.JSONDecodeError as error:
+                raise ValueError(f"query field {field!r} is not JSON") from error
+    return db.sketch(name, **factory)
+
+
 def _router(
     family: str,
     operations: tuple[Operation, ...],
@@ -297,6 +329,11 @@ def create_app(db: "AsyncBeaverDB", *, api_key: str | None = None) -> FastAPI:
         _router("log", LOG_OPERATIONS, _log_manager, _invoke_log),
         prefix="/logs",
         tags=["logs"],
+    )
+    app.include_router(
+        _router("sketch", SKETCH_OPERATIONS, _sketch_manager, _invoke_sketch),
+        prefix="/sketches",
+        tags=["sketches"],
     )
     return app
 

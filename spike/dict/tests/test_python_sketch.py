@@ -1,8 +1,19 @@
 """Sketches through the installed wheel."""
 
+import asyncio
+import sqlite3
+
 import pytest
 
 from beaver import AsyncBeaverDB, AsyncBeaverSketch
+
+
+def _row(path, name):
+    with sqlite3.connect(path) as raw:
+        return raw.execute(
+            "SELECT capacity, error_rate, data FROM __beaver_sketches__ WHERE name = ?",
+            (name,),
+        ).fetchone()
 
 
 def test_factory_shape_and_validation(tmp_path):
@@ -97,6 +108,95 @@ async def test_explicit_options_that_differ_are_refused(tmp_path):
         other = db.sketch("seen", capacity=2_000)
         with pytest.raises(ValueError, match="different options"):
             await other.contains("a")
+
+
+@pytest.mark.asyncio
+async def test_error_rate_only_mismatch_preserves_the_native_row(tmp_path):
+    path = tmp_path / "rate-mismatch.db"
+    async with AsyncBeaverDB(path) as db:
+        seen = db.sketch("seen", capacity=50_000, error_rate=0.005)
+        await seen.add("member")
+        await seen.flush()
+    before = _row(path, "seen")
+    assert before is not None
+    assert len(before[2]) > 64
+
+    async with AsyncBeaverDB(path) as db:
+        # Every read and write refuses the other rate before touching the
+        # row; only the clear used to delete it.
+        actions = [
+            lambda sketch: sketch.contains("member"),
+            lambda sketch: sketch.count(),
+            lambda sketch: sketch.add("refused"),
+            lambda sketch: sketch.clear(),
+        ]
+        for action in actions:
+            wrong = db.sketch("seen", capacity=50_000, error_rate=0.02)
+            with pytest.raises(ValueError, match="different options"):
+                await action(wrong)
+            assert _row(path, "seen") == before
+
+        # An invalid rate is not a shape to build either, and it must fail
+        # before the DELETE rather than after it.
+        invalid = db.sketch("seen", capacity=50_000, error_rate=2.0)
+        with pytest.raises(ValueError, match="membership error"):
+            await invalid.clear()
+        assert _row(path, "seen") == before
+
+        same = db.sketch("seen", capacity=50_000, error_rate=0.005)
+        assert await same.contains("member") is True
+
+
+@pytest.mark.asyncio
+async def test_clear_without_explicit_options_keeps_the_stored_rate(tmp_path):
+    path = tmp_path / "omitted-clear.db"
+    async with AsyncBeaverDB(path) as db:
+        seen = db.sketch("seen", capacity=50_000, error_rate=0.005)
+        await seen.add("member")
+        await seen.flush()
+
+    async with AsyncBeaverDB(path) as db:
+        # No capacity, membership or count: the stored shape is adopted, and
+        # clear must reset to that shape instead of the 1% default.
+        omitted = db.sketch("seen")
+        await omitted.clear()
+        await omitted.add("after")
+        stats = await omitted.stats()
+        assert stats["bloom"]["membership_error"] == pytest.approx(0.005)
+        assert stats["hll"]["error"] == pytest.approx(0.005)
+
+    async with AsyncBeaverDB(path) as db:
+        same = db.sketch("seen", capacity=50_000, error_rate=0.005)
+        assert await same.contains("after") is True
+
+
+@pytest.mark.asyncio
+async def test_concurrent_first_materialization_keeps_one_shape(tmp_path):
+    path = tmp_path / "first-materialization.db"
+    winner_rate = None
+    winner_member = None
+    async with AsyncBeaverDB(path) as db:
+        first = db.sketch("seen", capacity=50_000, error_rate=0.005)
+        second = db.sketch("seen", capacity=50_000, error_rate=0.02)
+        members = ("first-member", "second-member")
+        results = await asyncio.gather(
+            first.add(members[0]), second.add(members[1]), return_exceptions=True
+        )
+        errors = [result for result in results if isinstance(result, Exception)]
+        assert len(errors) == 1, results
+        assert isinstance(errors[0], ValueError)
+        assert "different options" in str(errors[0])
+        winner_rate, winner_member = (
+            (0.005, members[0]) if results[0] is None else (0.02, members[1])
+        )
+
+    async with AsyncBeaverDB(path) as db:
+        row = _row(path, "seen")
+        assert row is not None
+        assert abs(row[1] - winner_rate) < 1e-9
+        seen = db.sketch("seen", capacity=50_000, error_rate=winner_rate)
+        assert await seen.contains(winner_member) is True
+        assert await seen.count() >= 1
 
 
 @pytest.mark.asyncio

@@ -80,15 +80,15 @@ jobs:
           out="$RUNNER_TEMP/cargo_lib.txt"
           timeout --kill-after=30s 900 cargo test --release --locked --lib 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" \
-            --expect-suites 1 --expect-passed 518 --expect-ignored 1
+            --expect-suites 1 --expect-passed 527 --expect-ignored 1
       - name: Integration suites
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/cargo_tests.txt"
           timeout --kill-after=30s 1200 cargo test --release --locked --tests -- --test-threads=1 2>&1 | tee "$out"
           python3 ../../plans/contract/cargo_summary.py --append "$out" --tests \
-            --expect-suites 24 --expect-passed 722 --expect-ignored 26 \
-            --library-suites 1 --library-passed 518 --library-ignored 1
+            --expect-suites 24 --expect-passed 731 --expect-ignored 26 \
+            --library-suites 1 --library-passed 527 --library-ignored 1
       - name: Record the Rust lane identity
         run: |
           {
@@ -258,6 +258,11 @@ jobs:
         env:
           REFERENCE_PYTHON: ${{ runner.temp }}/beaver25/bin/python
           BEAVER_25_PYTHON: ${{ runner.temp }}/beaver25/bin/python
+          # The C9 backup compatibility test looks for this name; without it
+          # it skips even though this job built the separate 2.5 interpreter
+          # two steps above. The wheel is the 3.0 install, so the test cannot
+          # use its own interpreter.
+          C9_REFERENCE_PYTHON: ${{ runner.temp }}/beaver25/bin/python
         run: |
           set -o pipefail
           "$RUNNER_TEMP/wheel/bin/python" -m pytest -q \
@@ -280,6 +285,7 @@ jobs:
         env:
           REFERENCE_PYTHON: ${{ runner.temp }}/beaver25/bin/python
           BEAVER_25_PYTHON: ${{ runner.temp }}/beaver25/bin/python
+          C9_REFERENCE_PYTHON: ${{ runner.temp }}/beaver25/bin/python
         run: |
           set -o pipefail
           "$RUNNER_TEMP/wheel/bin/python" -m pytest -q tests/test_*.py \

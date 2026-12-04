@@ -9,6 +9,7 @@
 
 use crate::operation::Owner;
 use crate::sketch::{Sketch, SketchOptions};
+use crate::sketch_format::{ENCODING_RAW, HASH_LEGACY_SHA1_MD5, Shape};
 use crate::sketch_schema;
 use crate::{Database, Error, Result};
 use rusqlite::OptionalExtension;
@@ -360,12 +361,15 @@ impl SketchStore {
 
     async fn persist(&self, arena: Arc<Arena>, other: Option<Sketch>) -> Result<()> {
         let name = self.name.clone();
+        let options = self.options;
         self.write(arena, move |c, state| {
             if state.delta.is_none() && other.is_none() {
                 return Ok(state.clone());
             }
             let mut value =
                 sketch_schema::load(c, &name)?.unwrap_or_else(|| state.value.empty_like());
+            let shape = value.shape();
+            ensure_fits(&name, &options, shape)?;
             if let Some(delta) = &state.delta {
                 value.merge(delta)?;
             }
@@ -404,10 +408,24 @@ impl SketchStore {
         let arena = self.shared().await?;
         let name = self.name.clone();
         let options = self.options;
-        self.write(arena, move |c, _| {
+        self.write(arena, move |c, state| {
+            // Re-read the committed row under the writer. A concurrent writer
+            // may have replaced or removed it after shared() checked the
+            // arena; a mismatch must be refused before the DELETE, never
+            // after it.
+            let stored = sketch_schema::load(c, &name)?;
+            let empty = match &stored {
+                Some(value) => {
+                    let shape = value.shape();
+                    ensure_fits(&name, &options, shape)?;
+                    value.empty_like()
+                }
+                // Omitted options adopt the shape the arena already holds.
+                None => state.value.empty_like(),
+            };
             c.execute("DELETE FROM __beaver_sketches__ WHERE name = ?1", [&name])?;
             Ok(State {
-                value: Sketch::new(options)?,
+                value: empty,
                 delta: None,
                 pending: 0,
                 first_pending: None,
@@ -498,10 +516,8 @@ impl SketchStore {
                 let revision = revision(c, &name)?;
                 match sketch_schema::load(c, &name)? {
                     Some(value) => {
-                        if options.explicit && !fits(&options, value.shape()) {
-                            let shape = value.shape();
-                            return Err(mismatch(&name, shape));
-                        }
+                        let shape = value.shape();
+                        ensure_fits(&name, &options, shape)?;
                         Ok((value, revision, true))
                     }
                     None if read_only => {
@@ -510,10 +526,8 @@ impl SketchStore {
                         // instead of reporting a fresh empty sketch.
                         match sketch_schema::load_legacy(c, &name)? {
                             Some(value) => {
-                                if options.explicit && !fits(&options, value.shape()) {
-                                    let shape = value.shape();
-                                    return Err(mismatch(&name, shape));
-                                }
+                                let shape = value.shape();
+                                ensure_fits(&name, &options, shape)?;
                                 Ok((value, revision, true))
                             }
                             None => Ok((Sketch::new(options)?, revision, false)),
@@ -541,6 +555,7 @@ impl SketchStore {
     /// Refresh the committed base and reapply only this arena's pending delta.
     async fn refresh(&self, arena: &Arc<Arena>) -> Result<()> {
         let arena = arena.clone();
+        let options = self.options;
         self.run(false, move |c, _| {
             let mut state = arena.lock();
             let revision = revision(c, &arena.name)?;
@@ -548,7 +563,11 @@ impl SketchStore {
                 let stored = sketch_schema::load(c, &arena.name)?;
                 let exists = stored.is_some();
                 let mut value = match stored {
-                    Some(value) => value,
+                    Some(value) => {
+                        let shape = value.shape();
+                        ensure_fits(&arena.name, &options, shape)?;
+                        value
+                    }
                     None => state.value.empty_like(),
                 };
                 if let Some(delta) = &state.delta {
@@ -563,12 +582,9 @@ impl SketchStore {
         .await
     }
 
-    fn check_options(&self, shape: crate::sketch_format::Shape) -> Result<()> {
+    fn check_options(&self, shape: Shape) -> Result<()> {
         // The caller only asks when the options are explicit.
-        if !fits(&self.options, shape) {
-            return Err(mismatch(&self.name, shape));
-        }
-        Ok(())
+        ensure_fits(&self.name, &self.options, shape)
     }
 
     async fn run<T: Send + 'static>(
@@ -605,19 +621,54 @@ fn bump_revision(c: &rusqlite::Connection, name: &str) -> Result<i64> {
     )?)
 }
 
-fn mismatch(name: &str, shape: crate::sketch_format::Shape) -> Error {
+fn ensure_fits(name: &str, options: &SketchOptions, shape: Shape) -> Result<()> {
+    if options.explicit && !fits(options, shape)? {
+        return Err(mismatch(name, shape));
+    }
+    Ok(())
+}
+
+fn mismatch(name: &str, shape: Shape) -> Error {
     Error::Invalid(format!(
         "sketch {name:?} was created with different options: {} registers, {} bits, capacity {}",
         shape.m, shape.bits, shape.capacity
     ))
 }
 
-fn fits(options: &SketchOptions, shape: crate::sketch_format::Shape) -> bool {
-    let filter = options.membership.is_some();
-    let registers = options.count.is_some();
-    let encoding = options.encoding == shape.encoding;
-    filter == shape.has_filter()
-        && registers == shape.has_registers()
-        && encoding
-        && (!filter || options.capacity == shape.capacity)
+/// Whether explicit options describe the stored payload. The comparison is by
+/// the geometry the payload actually has (parts, capacity, register count,
+/// filter bits and probes, encoding), not by the float the caller passed: a
+/// rate that derives the same geometry is the same sketch, and the stored rate
+/// is the only record of what was originally requested.
+///
+/// A 2.5 archive used one float64 column for both dials and computed its
+/// geometry from that value, so its shape is rebuilt from the full float64 and
+/// its item contract (`ENCODING_JSON_25`) is not interchangeable with a 3.0
+/// canonical-JSON request.
+pub(crate) fn fits(options: &SketchOptions, shape: Shape) -> Result<bool> {
+    let requested = if shape.hash == HASH_LEGACY_SHA1_MD5 {
+        if options.encoding != ENCODING_RAW {
+            return Ok(false);
+        }
+        let (Some(membership), Some(count)) = (options.membership, options.count) else {
+            return Ok(false);
+        };
+        if membership != count {
+            return Ok(false);
+        }
+        Shape::legacy(options.capacity, count)?
+    } else {
+        Shape::new(
+            options.capacity,
+            options.membership,
+            options.count,
+            options.encoding,
+        )?
+    };
+    Ok(requested.flags == shape.flags
+        && requested.encoding == shape.encoding
+        && requested.m == shape.m
+        && requested.bits == shape.bits
+        && requested.k == shape.k
+        && requested.capacity == shape.capacity)
 }

@@ -8,6 +8,7 @@ the evidence covers the wire as a caller reaches it.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import json
 import os
@@ -40,11 +41,36 @@ from beaver.api import (
     LOG_OPERATIONS,
     QUEUE_LOCAL_ONLY,
     QUEUE_OPERATIONS,
+    SKETCH_LOCAL_ONLY,
+    SKETCH_OPERATIONS,
 )
 from beaver.client import AsyncBeaverClient, BeaverClient
 from beaver.server import create_app
 
 API_KEY = "transport-contract-key"
+
+# The repository root still carries the released 2.5 source. Pin the exact
+# files that define the sketch wire, so a later edit to the reference fails
+# this lane instead of silently measuring a different contract. The installed
+# beaver-db==2.5.0 wheel has no RemoteSketch and no sketch decorators; only
+# this source tree can drive the four sketch routes.
+REFERENCE_25_SKETCH_SHA256 = (
+    "579104237a621141d5719e47236f84f8b3beaf3c596000f48ed2e1958e237795"
+)
+REFERENCE_25_CLIENT_SHA256 = (
+    "cc82ba4fc04d8be411bb12f1fa4e9ecf8f93f8e201d2becaba0c9c7a378e77c8"
+)
+REFERENCE_25_MANAGER_SHA256 = (
+    "0877640a2ef4f9ddc6c4c222579d21f5917423297e47c41ad03f72ef143a3439"
+)
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _reference_root() -> Path:
+    return Path(__file__).resolve().parents[3]
 
 
 class LoopbackServer:
@@ -305,41 +331,391 @@ async def test_remote_log_indexes_read_the_declared_manifest(tmp_path):
         server.stop()
 
 
-def test_registry_matches_installed_25_metadata():
+@pytest.mark.asyncio
+async def test_remote_sketch_roundtrip_membership_count_clear_and_storage(tmp_path):
+    path = tmp_path / "sketch.db"
+    server = LoopbackServer(path)
+    base_url = server.start()
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    seen = client.sketch("remote-sketch", capacity=10_000)
+    try:
+        assert await seen.count() == 0
+        assert await seen.contains("alpha") is False
+
+        await seen.add("alpha")
+        await seen.add("beta")
+        assert await seen.contains("alpha") is True
+        assert await seen.contains("beta") is True
+        assert await seen.contains("gamma") is False
+        assert 1 <= await seen.count() <= 4
+
+        await seen.clear()
+        assert await seen.count() == 0
+        assert await seen.contains("alpha") is False
+
+        # A new add stays buffered until the database closes; the close flushes
+        # it, which is how a caller reaches the native row between requests.
+        await seen.add("durable")
+    finally:
+        await client.close()
+        server.stop()
+
+    with sqlite3.connect(path, timeout=5) as raw:
+        row = raw.execute(
+            "SELECT type, data FROM __beaver_sketches__ WHERE name = ?",
+            ("remote-sketch",),
+        ).fetchone()
+    assert row is not None
+    assert row[0] == "approx_set"
+    assert len(row[1]) > 64
+
+
+@pytest.mark.asyncio
+async def test_remote_sketch_route_shape_and_factory_parameters(wire):
+    server, base_url = wire
+    headers = {"Authorization": f"Bearer {API_KEY}"}
+    factory = {"capacity": json.dumps(10_000), "error_rate": json.dumps(0.01)}
+    async with httpx.AsyncClient(base_url=base_url) as http:
+        response = await http.post(
+            "/sketches/wire/item/add",
+            headers=headers,
+            params=factory,
+            json={"item": "ada"},
+        )
+        assert response.status_code == 200
+        assert response.text == "null"
+
+        response = await http.get(
+            "/sketches/wire/item/contains",
+            headers=headers,
+            params={**factory, "item": json.dumps("ada")},
+        )
+        assert response.status_code == 200
+        assert response.json() is True
+
+        response = await http.get(
+            "/sketches/wire/count", headers=headers, params=factory
+        )
+        assert response.status_code == 200
+        assert response.json() == 1
+
+        response = await http.post(
+            "/sketches/wire/clear", headers=headers, params=factory
+        )
+        assert response.status_code == 200
+        assert response.text == "null"
+
+    paths = set(server.app.openapi()["paths"])
+    assert {
+        "/sketches/{name}/item/add",
+        "/sketches/{name}/item/contains",
+        "/sketches/{name}/count",
+        "/sketches/{name}/clear",
+    } <= paths
+    # The reviewed 2.5 factory parameters are the only shape controls. There
+    # is no encoding parameter, so a JSON sketch is local-only.
+    parameters = {
+        parameter["name"]
+        for operation in server.app.openapi()["paths"][
+            "/sketches/{name}/count"
+        ].values()
+        for parameter in operation.get("parameters", [])
+    }
+    assert "encoding" not in parameters, parameters
+    assert parameters <= {"name", "capacity", "error_rate"}, parameters
+
+
+@pytest.mark.asyncio
+async def test_remote_sketch_failures_stay_typed(wire):
+    server, base_url = wire
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    raw = client.sketch("raw-items", capacity=10_000)
+    shaped = client.sketch("shaped", capacity=1_000)
+    try:
+        with pytest.raises(TypeError, match="encoding='json'"):
+            await raw.add({"a": 1})
+        with pytest.raises(TypeError, match="encoding='json'"):
+            await raw.contains({"a": 1})
+
+        await shaped.add("member")
+        # The native engine refuses a different shape by name instead of
+        # silently opening a second sketch with the caller's options.
+        with pytest.raises(ValueError, match="different options"):
+            await client.sketch("shaped", capacity=2_000).count()
+
+        async with httpx.AsyncClient(base_url=base_url) as http:
+            response = await http.post(
+                "/sketches/missing/item/add",
+                headers={"Authorization": f"Bearer {API_KEY}"},
+                params={"capacity": json.dumps(10_000)},
+                json={},
+            )
+        assert response.status_code == 400
+        assert response.json()["error"] == "ValueError"
+    finally:
+        await client.close()
+
+
+def _sketch_row(path: Path, name: str):
+    with sqlite3.connect(path, timeout=5) as raw:
+        return raw.execute(
+            "SELECT capacity, error_rate, data FROM __beaver_sketches__ WHERE name = ?",
+            (name,),
+        ).fetchone()
+
+
+@pytest.mark.asyncio
+async def test_remote_sketch_error_rate_mismatch_keeps_the_native_row(tmp_path):
+    path = tmp_path / "rate-wire.db"
+    server = LoopbackServer(path)
+    base_url = server.start()
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    try:
+        seen = client.sketch("rate-wire", capacity=50_000, error_rate=0.005)
+        await seen.add("member")
+    finally:
+        await client.close()
+        server.stop()
+
+    before = _sketch_row(path, "rate-wire")
+    assert before is not None
+    assert len(before[2]) > 64
+    assert abs(before[1] - 0.005) < 1e-9
+
+    server = LoopbackServer(path)
+    base_url = server.start()
+    async_client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    sync_client = connect(base_url, sync=True, api_key=API_KEY)
+    try:
+        for action in ("contains", "count", "add", "clear"):
+            wrong = async_client.sketch("rate-wire", capacity=50_000, error_rate=0.02)
+            with pytest.raises(ValueError, match="different options"):
+                if action == "contains":
+                    await wrong.contains("member")
+                elif action == "count":
+                    await wrong.count()
+                elif action == "add":
+                    await wrong.add("refused")
+                else:
+                    await wrong.clear()
+            assert _sketch_row(path, "rate-wire") == before
+
+        for action in ("contains", "count", "add", "clear"):
+            wrong = sync_client.sketch("rate-wire", capacity=50_000, error_rate=0.02)
+            with pytest.raises(ValueError, match="different options"):
+                if action == "contains":
+                    wrong.contains("member")
+                elif action == "count":
+                    wrong.count()
+                elif action == "add":
+                    wrong.add("refused")
+                else:
+                    wrong.clear()
+            assert _sketch_row(path, "rate-wire") == before
+
+        # An invalid rate fails before the DELETE too.
+        invalid = sync_client.sketch("rate-wire", capacity=50_000, error_rate=2.0)
+        with pytest.raises(ValueError, match="membership error"):
+            invalid.clear()
+        assert _sketch_row(path, "rate-wire") == before
+
+        headers = {"Authorization": f"Bearer {API_KEY}"}
+        async with httpx.AsyncClient(base_url=base_url) as http:
+            response = await http.post(
+                "/sketches/rate-wire/clear",
+                headers=headers,
+                params={
+                    "capacity": json.dumps(50_000),
+                    "error_rate": json.dumps(0.02),
+                },
+            )
+        assert response.status_code == 400
+        assert response.json()["error"] == "ValueError"
+        assert _sketch_row(path, "rate-wire") == before
+    finally:
+        await async_client.close()
+        sync_client.close()
+        server.stop()
+
+    # A different caller after a server close/reopen still sees the row and
+    # the original rate.
+    server = LoopbackServer(path)
+    base_url = server.start()
+    reopened = AsyncBeaverClient(base_url, api_key=API_KEY)
+    try:
+        same = reopened.sketch("rate-wire", capacity=50_000, error_rate=0.005)
+        assert await same.contains("member") is True
+        assert await same.count() >= 1
+        assert _sketch_row(path, "rate-wire") == before
+    finally:
+        await reopened.close()
+        server.stop()
+
+
+@pytest.mark.asyncio
+async def test_source_25_client_drives_the_sketch_wire(tmp_path):
     reference = os.environ.get("REFERENCE_PYTHON")
     if not reference:
         pytest.skip("REFERENCE_PYTHON is not configured")
-    probe = Path(__file__).with_name("probe_transport_registry_25.py")
+    root = _reference_root()
+    assert _sha256(root / "beaver" / "sketches.py") == REFERENCE_25_SKETCH_SHA256
+    assert _sha256(root / "beaver" / "client.py") == REFERENCE_25_CLIENT_SHA256
+    assert _sha256(root / "beaver" / "manager.py") == REFERENCE_25_MANAGER_SHA256
+
+    probe = Path(__file__).with_name("probe_source_transport_25.py")
+    path = tmp_path / "source25.db"
+    server = LoopbackServer(path)
+    base_url = server.start()
+    client = None
+    try:
+        result = subprocess.run(
+            [
+                reference,
+                str(probe),
+                "--source",
+                str(root),
+                "--base-url",
+                base_url,
+                "--api-key",
+                API_KEY,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert result.returncode == 0, result.stderr
+        payload = json.loads(result.stdout.strip().splitlines()[-1])
+        assert payload["version"] == "2.5.0", payload
+        assert (
+            Path(payload["beaver_file"]).resolve()
+            == (root / "beaver" / "__init__.py").resolve()
+        ), payload
+        assert payload["has_sketch_wire"] is True, payload
+        assert payload["sketch_sha256"] == REFERENCE_25_SKETCH_SHA256, payload
+        assert payload["client_sha256"] == REFERENCE_25_CLIENT_SHA256, payload
+        assert payload["manager_sha256"] == REFERENCE_25_MANAGER_SHA256, payload
+        assert payload["checks"] and all(payload["checks"].values()), payload
+
+        # A 3.0 async caller sees what the 2.5 source client wrote, including
+        # the buffers that the server has not flushed yet.
+        client = AsyncBeaverClient(base_url, api_key=API_KEY)
+        for name, member in (
+            ("source25-async", "async-member"),
+            ("source25-sync", "sync-member"),
+        ):
+            seen = client.sketch(name, capacity=50_000, error_rate=0.005)
+            assert await seen.contains(member) is True
+            assert await seen.count() >= 1
+    finally:
+        if client is not None:
+            await client.close()
+        server.stop()
+
+    # The server close flushed the pending adds. The row carries the
+    # nondefault rate and a native 3.0 payload, not a 2.5 bare blob.
+    for name in ("source25-async", "source25-sync"):
+        row = _sketch_row(path, name)
+        assert row is not None
+        assert row[0] == 50_000
+        assert abs(row[1] - 0.005) < 1e-9
+        assert len(row[2]) > 64
+        assert row[2][:4] == b"BVSK"
+
+
+def test_installed_25_wheel_has_no_sketch_wire(tmp_path):
+    reference = os.environ.get("REFERENCE_PYTHON")
+    if not reference:
+        pytest.skip("REFERENCE_PYTHON is not configured")
+    script = (
+        "from importlib.metadata import version;"
+        "from beaver.client import AsyncBeaverClient;"
+        "import beaver.client as client;"
+        "assert version('beaver-db') == '2.5.0', version('beaver-db');"
+        "assert not hasattr(AsyncBeaverClient, 'sketch');"
+        "assert not hasattr(client, 'RemoteSketch');"
+        "print('installed 2.5.0 has no sketch wire')"
+    )
     result = subprocess.run(
-        [reference, str(probe)],
+        [reference, "-I", "-c", script],
+        cwd=tmp_path,
         capture_output=True,
         text=True,
         timeout=60,
     )
     assert result.returncode == 0, result.stderr
-    measured = json.loads(result.stdout.strip().splitlines()[-1])
-    assert measured["version"] == "2.5.0", measured
+    assert "no sketch wire" in result.stdout
 
-    expected = {
-        "dict": (DICT_OPERATIONS, DICT_LOCAL_ONLY),
-        "list": (LIST_OPERATIONS, LIST_LOCAL_ONLY),
-        "queue": (QUEUE_OPERATIONS, QUEUE_LOCAL_ONLY),
-        "log": (LOG_OPERATIONS, LOG_LOCAL_ONLY),
-    }
+
+def _registry_probe(*arguments):
+    reference = os.environ.get("REFERENCE_PYTHON")
+    if not reference:
+        pytest.skip("REFERENCE_PYTHON is not configured")
+    probe = Path(__file__).with_name("probe_transport_registry_25.py")
+    result = subprocess.run(
+        [reference, str(probe), *arguments],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout.strip().splitlines()[-1])
+
+
+def _assert_registry(measured, expected):
     for family, (operations, local_only) in expected.items():
         exposed = measured["families"][family]["exposed"]
-        assert set(exposed) == {op.name for op in operations}
+        assert set(exposed) == {op.name for op in operations}, family
         for op in operations:
-            assert exposed[op.name]["path"] == op.path
-            assert exposed[op.name]["method"] == op.method
-        assert set(measured["families"][family]["local_only"]) == set(local_only)
-        if family != "dict":
-            assert measured["families"][family]["local_only"] == local_only
-
-    assert (
-        sum(len(families["exposed"]) for families in measured["families"].values())
-        == 29
+            assert exposed[op.name]["path"] == op.path, (family, op.name)
+            assert exposed[op.name]["method"] == op.method, (family, op.name)
+        # Verbatim, dictionary included: a reworded refusal is drift.
+        assert measured["families"][family]["local_only"] == local_only, family
+    total = sum(len(operations) for operations, _ in expected.values())
+    measured_total = sum(
+        len(family["exposed"]) for family in measured["families"].values()
     )
+    assert measured_total == total
+
+
+def test_registry_matches_installed_25_metadata():
+    measured = _registry_probe()
+    assert measured["version"] == "2.5.0", measured
+    assert "site-packages" in measured["source"], measured
+
+    _assert_registry(
+        measured,
+        {
+            "dict": (DICT_OPERATIONS, DICT_LOCAL_ONLY),
+            "list": (LIST_OPERATIONS, LIST_LOCAL_ONLY),
+            "queue": (QUEUE_OPERATIONS, QUEUE_LOCAL_ONLY),
+            "log": (LOG_OPERATIONS, LOG_LOCAL_ONLY),
+        },
+    )
+    # Installed 2.5.0 predates the sketch routes; the module has no decorator.
+    assert measured["families"]["sketch"] == {"exposed": {}, "local_only": {}}
+    assert sum(len(family["exposed"]) for family in measured["families"].values()) == 29
+
+
+def test_registry_matches_25_main_source_with_sketch():
+    root = Path(__file__).resolve().parents[3]
+    measured = _registry_probe("--source", str(root))
+    assert measured["version"] == "2.5.0", measured
+    assert (
+        Path(measured["source"]).resolve()
+        == (root / "beaver" / "__init__.py").resolve()
+    ), measured
+
+    _assert_registry(
+        measured,
+        {
+            "dict": (DICT_OPERATIONS, DICT_LOCAL_ONLY),
+            "list": (LIST_OPERATIONS, LIST_LOCAL_ONLY),
+            "queue": (QUEUE_OPERATIONS, QUEUE_LOCAL_ONLY),
+            "log": (LOG_OPERATIONS, LOG_LOCAL_ONLY),
+            "sketch": (SKETCH_OPERATIONS, SKETCH_LOCAL_ONLY),
+        },
+    )
+    assert sum(len(family["exposed"]) for family in measured["families"].values()) == 33
 
 
 @pytest.mark.asyncio
@@ -406,6 +782,10 @@ async def test_auth_permissions_and_native_refusals(wire):
             await anonymous.queue("auth").count()
         with pytest.raises(PermissionError):
             await anonymous.log("auth").count()
+        with pytest.raises(PermissionError):
+            await anonymous.sketch("auth").count()
+        with pytest.raises(PermissionError):
+            await wrong.sketch("auth").count()
         reserved = client.dict("__metadata__")
         with pytest.raises(ValueError, match="reserved dictionary namespace"):
             await reserved.set("k", 1)
@@ -464,6 +844,7 @@ async def test_local_only_methods_refuse_remotely(wire):
     values = client.list("local")
     queue = client.queue("local")
     log = client.log("local")
+    sketch = client.sketch("local")
     try:
         with pytest.raises(LocalOnlyError):
             async for _ in remote.keys():
@@ -506,6 +887,8 @@ async def test_local_only_methods_refuse_remotely(wire):
             log.explain([])
         with pytest.raises(LocalOnlyError):
             log.reindex()
+        with pytest.raises(LocalOnlyError):
+            sketch.batched()
 
         paths = set(server.app.openapi()["paths"])
         assert paths == {
@@ -534,12 +917,17 @@ async def test_local_only_methods_refuse_remotely(wire):
             "/logs/{name}/indexes",
             "/logs/{name}/log",
             "/logs/{name}/range",
+            "/sketches/{name}/item/add",
+            "/sketches/{name}/item/contains",
+            "/sketches/{name}/count",
+            "/sketches/{name}/clear",
         }
         operations = sum(
             len([m for m in item if m in {"get", "put", "post", "delete"}])
             for item in server.app.openapi()["paths"].values()
         )
-        assert operations == 29
+        assert operations == 33
+        assert len(server.app.openapi()["paths"]) == 29
     finally:
         await client.close()
 
@@ -560,6 +948,12 @@ async def test_sync_facade_and_connect(wire):
         assert await async_client.log("async-connect").range() == [
             LogEntry(1.0, {"n": 1})
         ]
+        seen = async_client.sketch("async-connect", capacity=10_000)
+        await seen.add("member")
+        assert await seen.contains("member") is True
+        assert await seen.count() >= 1
+        await seen.clear()
+        assert await seen.count() == 0
     finally:
         await async_client.close()
 
@@ -590,6 +984,13 @@ async def test_sync_facade_and_connect(wire):
         log.log({"n": 1}, timestamp=1.0)
         assert log.range() == [LogEntry(1.0, {"n": 1})]
         log.clear()
+
+        sketch = client.sketch("sync", capacity=10_000)
+        sketch.add("member")
+        assert sketch.contains("member") is True
+        assert sketch.count() >= 1
+        sketch.clear()
+        assert sketch.count() == 0
     finally:
         client.close()
 
@@ -602,6 +1003,9 @@ async def test_read_only_server_denies_writes(tmp_path):
         await db.list("l").push(1)
         await db.queue("q").put("a", 1)
         await db.log("g").log({"n": 1}, timestamp=1.0)
+        sketch = db.sketch("s", capacity=1_000_000, error_rate=0.01)
+        await sketch.add("member")
+        await sketch.flush()
 
     server = LoopbackServer(path, read_only=True)
     base_url = server.start()
@@ -620,6 +1024,13 @@ async def test_read_only_server_denies_writes(tmp_path):
         assert await client.log("g").range() == [LogEntry(1.0, {"n": 1})]
         with pytest.raises(BeaverReadOnlyError):
             await client.log("g").log({"n": 2}, timestamp=2.0)
+        seen = client.sketch("s")
+        assert await seen.contains("member") is True
+        assert await seen.count() >= 1
+        with pytest.raises(BeaverReadOnlyError):
+            await seen.add("other")
+        with pytest.raises(BeaverReadOnlyError):
+            await seen.clear()
         async with httpx.AsyncClient(base_url=base_url) as http:
             response = await http.put(
                 "/dicts/d/k",

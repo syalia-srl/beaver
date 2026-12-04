@@ -123,8 +123,8 @@ impl PySketch {
 /// `sketch("senders", count=0.005)` is a counter with no filter.
 pub(super) fn options(
     capacity: Option<u64>,
-    membership: Option<f32>,
-    count: Option<f32>,
+    membership: Option<f64>,
+    count: Option<f64>,
     encoding: Option<&str>,
     flush_every: Option<u64>,
 ) -> PyResult<SketchOptions> {

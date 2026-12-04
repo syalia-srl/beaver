@@ -8,8 +8,11 @@ operations, codecs, cancellation, and file interchange.
 ## Remote collection slice
 
 The base wheel remains local-only. Installing the `remote` extra adds
-`beaver.server.create_app` and the async/sync clients for the 29 dictionary,
-list, queue and log operations released in 2.5:
+`beaver.server.create_app` and the async/sync clients for the 33 operations on
+the reviewed 2.5 contract: eight dictionary, eleven list, five queue, five log
+and four sketch. Installed `beaver-db==2.5.0` carries 29 of them; the sketch
+routes landed on 2.5 main after that release and #75 recorded the 33-operation
+registry.
 
 ```bash
 python -m pip install 'beaver_db-3.0.0rc1-...whl[remote]'
@@ -39,15 +42,27 @@ async with connect("http://127.0.0.1:8000", sync=False,
     audit = remote.log("audit")
     await audit.log({"actor": "ada"}, timestamp=1.0)
     assert (await audit.range())[0].data == {"actor": "ada"}
+
+    seen = remote.sketch("seen", capacity=100_000)
+    await seen.add("member@example.com")
+    assert await seen.contains("member@example.com") is True
+    assert await seen.count() >= 1
 ```
+
+The remote sketch is raw: a string is hashed as its UTF-8 bytes, without the
+JSON quotes 2.5's server added, and `encoding="json"` is local-only. Membership
+written through this wire is therefore not hash-compatible with data written
+by a 2.5 server; the archived payload stays readable, and
+[`TRANSPORT.md`](TRANSPORT.md#sketch-item-bytes-and-older-payloads) states which
+bytes to pass.
 
 The local-only declarations stay local and raise `LocalOnlyError` through the
 remote proxies: dict `keys`, `values`, `items`, `dump`, `load`, `batched`; list
 `dump`, `load`, `batched`; queue `dump`, `load`; log `live`, `dump`, `load`,
-`batched`, `explain`, `reindex`. The server has no raw SQL or internal-manager
-route. [`TRANSPORT.md`](TRANSPORT.md) has the wire tables, typed failures,
-authentication, encrypted-dictionary header and the remaining endpoint
-families under #125.
+`batched`, `explain`, `reindex`; sketch `batched`. The server has no raw SQL or
+internal-manager route. [`TRANSPORT.md`](TRANSPORT.md) has the wire tables,
+typed failures, authentication, encrypted-dictionary header and the remaining
+endpoint families under #125.
 
 
 Build from this directory on Linux with CPython 3.12 or newer, Cargo, a C
@@ -338,7 +353,10 @@ only compatible rows. A 3.0 native sketch payload is incompatible with 2.5.
 Path restore preserves the original 2.5 sketch format in its original table.
 A 3.0 read-only handle over an upgraded private 2.5 view retains the old
 payloads in `__beaver_sketches_v2__`; 3.0 can query those archived sketches in
-read-only mode using the legacy format.
+read-only mode using the legacy format. The payload hashes the JSON text 2.5
+produced, so pass those bytes (for example `b'"member"'`); the item encoding is
+reported as `legacy_json`. See
+[`TRANSPORT.md`](TRANSPORT.md#sketch-item-bytes-and-older-payloads).
 
 
 ### Recover a released 2.0 RC list database

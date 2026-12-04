@@ -551,8 +551,8 @@ impl Db {
         &self,
         name: &str,
         capacity: Option<u64>,
-        membership: Option<f32>,
-        count: Option<f32>,
+        membership: Option<f64>,
+        count: Option<f64>,
         encoding: Option<&str>,
         flush_every: Option<u64>,
     ) -> PyResult<PySketch> {
@@ -748,8 +748,8 @@ impl Tx {
         &self,
         name: &str,
         capacity: Option<u64>,
-        membership: Option<f32>,
-        count: Option<f32>,
+        membership: Option<f64>,
+        count: Option<f64>,
         encoding: Option<&str>,
         flush_every: Option<u64>,
     ) -> PyResult<PySketch> {

@@ -140,8 +140,8 @@ impl Db {
         &self,
         name: &str,
         capacity: Option<f64>,
-        membership: Option<f32>,
-        count: Option<f32>,
+        membership: Option<f64>,
+        count: Option<f64>,
         encoding: String,
         flush_every: Option<f64>,
     ) -> WebResult<WebSketch> {
@@ -220,8 +220,8 @@ impl Tx {
         &self,
         name: &str,
         capacity: Option<f64>,
-        membership: Option<f32>,
-        count: Option<f32>,
+        membership: Option<f64>,
+        count: Option<f64>,
         encoding: String,
         flush_every: Option<f64>,
     ) -> WebResult<WebSketch> {
@@ -1025,8 +1025,8 @@ fn metadata_value(text: Option<String>) -> serde_json::Value {
 
 fn sketch_options(
     capacity: Option<f64>,
-    membership: Option<f32>,
-    count: Option<f32>,
+    membership: Option<f64>,
+    count: Option<f64>,
     encoding: String,
     flush_every: Option<f64>,
 ) -> WebResult<SketchOptions> {

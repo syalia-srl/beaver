@@ -27,6 +27,10 @@ pub const HASH_LEGACY_SHA1_MD5: u8 = 2;
 pub const ENCODING_RAW: u8 = 1;
 /// Anything else is canonical JSON, produced by the caller before the hash.
 pub const ENCODING_JSON: u8 = 2;
+/// A 2.5 payload hashed the UTF-8 bytes of Python's `json.dumps` text. The
+/// native hasher still takes the caller's bytes, but the tag keeps that item
+/// contract distinct from both `ENCODING_RAW` and 3.0 canonical JSON.
+pub const ENCODING_JSON_25: u8 = 3;
 
 const MIN_PRECISION: u8 = 4;
 const MAX_PRECISION: u8 = 18;
@@ -49,10 +53,16 @@ pub struct Shape {
 impl Shape {
     pub fn new(
         capacity: u64,
-        membership: Option<f32>,
-        count: Option<f32>,
+        membership: Option<f64>,
+        count: Option<f64>,
         encoding: u8,
     ) -> Result<Self> {
+        // The header records both dials as float32. Compute from that same
+        // narrowing so a payload written before this change keeps the exact
+        // geometry its header describes; the float64 caller value is not a
+        // second, conflicting shape.
+        let membership = membership.map(|error| error as f32);
+        let count = count.map(|error| error as f32);
         let mut flags = 0;
         let (mut bits, mut k) = (0, 0);
         if let Some(error) = membership {
@@ -62,12 +72,12 @@ impl Shape {
                     "a filter needs a capacity above zero".into(),
                 ));
             }
-            (bits, k) = bloom_params(capacity, error)?;
+            (bits, k) = bloom_params(capacity, f64::from(error))?;
         }
         let mut m = 0;
         if let Some(error) = count {
             flags |= FLAG_REGISTERS;
-            m = 1 << hll_precision(error)?;
+            m = 1 << hll_precision(f64::from(error))?;
         }
         if flags == 0 {
             return Err(Error::Invalid(
@@ -100,7 +110,13 @@ impl Shape {
     /// The shape 2.5 implied from its two columns: capacity and one error rate
     /// used for both the HLL precision and the Bloom sizing, with a bare
     /// payload and SHA-1/MD5 hashing.
-    pub fn legacy(capacity: u64, error_rate: f32) -> Result<Self> {
+    ///
+    /// The column is a SQLite REAL (float64) and 2.5 computed both formulas
+    /// from that value. Narrowing it to float32 first can move a bit by one
+    /// and silently read a payload with the wrong Bloom modulus, so this
+    /// constructor keeps the full float64 for the geometry and only narrows
+    /// the two reporting fields that the 3.0 header stores as float32.
+    pub fn legacy(capacity: u64, error_rate: f64) -> Result<Self> {
         if !(0.0 < error_rate && error_rate < 1.0) {
             return Err(invalid(format_args!("error rate {error_rate}")));
         }
@@ -113,13 +129,13 @@ impl Shape {
         let shape = Self {
             flags: FLAG_REGISTERS | FLAG_FILTER,
             hash: HASH_LEGACY_SHA1_MD5,
-            encoding: ENCODING_RAW,
+            encoding: ENCODING_JSON_25,
             m: 1 << hll_precision(error_rate)?,
             bits,
             k,
             capacity,
-            membership: error_rate,
-            count: error_rate,
+            membership: error_rate as f32,
+            count: error_rate as f32,
         };
         shape.validate()?;
         Ok(shape)
@@ -141,7 +157,10 @@ impl Shape {
         if self.hash != HASH_SHA256_128 && self.hash != HASH_LEGACY_SHA1_MD5 {
             return Err(invalid(format_args!("hash {}", self.hash)));
         }
-        if self.encoding != ENCODING_RAW && self.encoding != ENCODING_JSON {
+        if self.encoding != ENCODING_RAW
+            && self.encoding != ENCODING_JSON
+            && self.encoding != ENCODING_JSON_25
+        {
             return Err(invalid(format_args!("encoding {}", self.encoding)));
         }
         if self.has_registers() {
@@ -284,18 +303,18 @@ pub fn decode(bytes: &[u8]) -> Result<Decoded<'_>> {
 
 /// Register precision for a requested count error: `p = 2 log2(1.04/error)`,
 /// clamped to 4..=18, which is 16 KiB at the default 1% and 256 KiB at 0.2%.
-pub fn hll_precision(error: f32) -> Result<u8> {
+pub fn hll_precision(error: f64) -> Result<u8> {
     if !(error > 0.0 && error < 1.0) {
         return Err(invalid(format_args!(
             "count error {error}, expected above 0 and below 1"
         )));
     }
-    let p = (2.0 * (1.04f64 / error as f64).log2()).ceil();
+    let p = (2.0 * (1.04f64 / error).log2()).ceil();
     Ok(p.clamp(MIN_PRECISION as f64, MAX_PRECISION as f64) as u8)
 }
 
 /// Filter bits and probes for a capacity and a false-positive target.
-pub fn bloom_params(capacity: u64, error: f32) -> Result<(u64, u8)> {
+pub fn bloom_params(capacity: u64, error: f64) -> Result<(u64, u8)> {
     if capacity == 0 {
         return Err(invalid(format_args!("capacity 0")));
     }
@@ -305,7 +324,7 @@ pub fn bloom_params(capacity: u64, error: f32) -> Result<(u64, u8)> {
         )));
     }
     let ln2 = std::f64::consts::LN_2;
-    let bits = (-(capacity as f64) * (error as f64).ln() / (ln2 * ln2)).ceil();
+    let bits = (-(capacity as f64) * error.ln() / (ln2 * ln2)).ceil();
     if bits > (u64::MAX / 8) as f64 {
         return Err(invalid(format_args!("{bits} filter bits do not fit")));
     }

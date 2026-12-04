@@ -17,8 +17,8 @@ use sha2::{Digest, Sha256};
 #[derive(Debug, Clone, Copy)]
 pub struct SketchOptions {
     pub capacity: u64,
-    pub membership: Option<f32>,
-    pub count: Option<f32>,
+    pub membership: Option<f64>,
+    pub count: Option<f64>,
     pub encoding: u8,
     /// How many pending addends may wait for the file before a flush.
     pub flush_every: u64,
@@ -41,7 +41,7 @@ impl Default for SketchOptions {
 }
 
 impl SketchOptions {
-    pub fn count_only(count: f32) -> Self {
+    pub fn count_only(count: f64) -> Self {
         Self {
             membership: None,
             count: Some(count),
@@ -49,7 +49,7 @@ impl SketchOptions {
         }
     }
 
-    pub fn membership_only(capacity: u64, membership: f32) -> Self {
+    pub fn membership_only(capacity: u64, membership: f64) -> Self {
         Self {
             capacity,
             membership: Some(membership),
@@ -124,7 +124,7 @@ impl Sketch {
     /// Read a bare 2.5 payload through the shape its two columns describe.
     /// The bytes are not reinterpreted under SHA-256: membership uses the MD5
     /// the 2.5 writer used, and the count uses the stored registers.
-    pub(crate) fn from_legacy(capacity: u64, error_rate: f32, bytes: &[u8]) -> Result<Self> {
+    pub(crate) fn from_legacy(capacity: u64, error_rate: f64, bytes: &[u8]) -> Result<Self> {
         let shape = Shape::legacy(capacity, error_rate)?;
         if bytes.len() != shape.payload_bytes() {
             return Err(Error::Invalid(format!(

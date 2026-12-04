@@ -47,7 +47,7 @@ fn read_only_errors_name_the_failure_and_the_escape_hatch() {
     );
 }
 
-fn legacy_payload(capacity: u64, error_rate: f32) -> Vec<u8> {
+fn legacy_payload(capacity: u64, error_rate: f64) -> Vec<u8> {
     let shape = Shape::legacy(capacity, error_rate).unwrap();
     let mut sketch =
         Sketch::from_legacy(capacity, error_rate, &vec![0u8; shape.payload_bytes()]).unwrap();
@@ -55,7 +55,7 @@ fn legacy_payload(capacity: u64, error_rate: f32) -> Vec<u8> {
     sketch.to_bytes()[HEADER_BYTES..].to_vec()
 }
 
-fn two_five_archive(path: &Path, capacity: u64, error_rate: f32) -> Vec<u8> {
+fn two_five_archive(path: &Path, capacity: u64, error_rate: f64) -> Vec<u8> {
     let payload = legacy_payload(capacity, error_rate);
     let raw = Connection::open(path).unwrap();
     // Drop only the tables a 3.0 open added. The FTS5 virtual table and its

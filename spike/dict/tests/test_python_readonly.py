@@ -320,6 +320,47 @@ async def test_a_25_archive_reads_read_only_without_modification(tmp_path):
 
 @needs_25
 @pytest.mark.asyncio
+async def test_a_25_sketch_keeps_its_float64_geometry(tmp_path):
+    path = tmp_path / "beaver25-precision.db"
+    reference25.run(OPS, "sketch-precision-build", path)
+    run_sql(path, "PRAGMA wal_checkpoint(TRUNCATE)")
+    before = data_fingerprint(path)
+
+    async with AsyncBeaverDB(str(path), read_only=True) as db:
+        # Omitted options adopt the archived shape; the payload is read with
+        # the float64 geometry 2.5 wrote, so membership is not off by a bit.
+        seen = db.sketch("precision")
+        assert await seen.count() >= 1
+        assert await seen.contains(b'"precision-member"') is True
+        stats = await seen.stats()
+        assert stats["encoding"] == "legacy_json"
+        assert stats["bloom"]["bits"] == 11_575_442
+
+        exact = db.sketch(
+            "precision",
+            capacity=1_088_388,
+            error_rate=0.006037231887142286,
+        )
+        assert await exact.contains(b'"precision-member"') is True
+
+        wrong = db.sketch("precision", capacity=1_088_388, error_rate=0.006)
+        with pytest.raises(ValueError, match="different options"):
+            await wrong.contains(b'"precision-member"')
+
+        canonical = db.sketch(
+            "precision",
+            capacity=1_088_388,
+            error_rate=0.006037231887142286,
+            encoding="json",
+        )
+        with pytest.raises(ValueError, match="different options"):
+            await canonical.contains({"member": "precision"})
+
+    assert data_fingerprint(path) == before
+
+
+@needs_25
+@pytest.mark.asyncio
 async def test_a_25_archive_on_sealed_media_reads_without_modification(tmp_path):
     path = tmp_path / "beaver25-sealed.db"
     build_25(path)

@@ -1,12 +1,23 @@
 # Remote collection transport (3.0 slice)
 
-This is the second bounded delivery of #125. It serves the 29 operations that
-installed 2.5 exposed remotely across dictionaries, lists, queues and logs, over
-a real HTTP socket, and nothing else. It links to #125 without closing it.
+This is the third bounded delivery of #125. It serves the 33 operations on the
+reviewed 2.5 contract across dictionaries, lists, queues, logs and sketches,
+over a real HTTP socket, and nothing else. It links to #125 without closing it.
 
-The first slice (#127) served the eight dictionary operations. This slice adds
-the eleven list, five queue and five log operations measured from installed
-`beaver-db==2.5.0` and recorded by #75.
+The first slice (#127) served the eight dictionary operations. The second
+(#129) added the eleven list, five queue and five log operations measured from
+installed `beaver-db==2.5.0`. This slice adds the four sketch operations. Those
+landed on 2.5 main after the 2.5.0 release; installed 2.5.0 has neither the
+sketch routes nor a `RemoteSketch` client. #75 recorded the resulting registry
+as 33 operations over 29 paths on 2.5 main versus 29 over 25 installed.
+
+| Family | Operations | Installed 2.5.0 |
+|---|---|---|
+| dict | 8 | yes |
+| list | 11 | yes |
+| queue | 5 | yes |
+| log | 5 | yes (`indexes` route exists) |
+| sketch | 4 | no (2.5 main only) |
 
 ## Install and run
 
@@ -68,6 +79,11 @@ async def example():
         await audit.log({"actor": "ada"}, timestamp=1.0)
         assert (await audit.range())[0].data == {"actor": "ada"}
 
+        seen = db.sketch("seen", capacity=100_000)
+        await seen.add("member@example.com")
+        assert await seen.contains("member@example.com") is True
+        assert await seen.count() >= 1
+
 # Blocking facade: connect(url, sync=True) returns BeaverClient.
 ```
 
@@ -78,7 +94,7 @@ the typed exceptions the server sends back.
 
 ## Wire surface
 
-The server mounts exactly these 29 operations.
+The server mounts exactly these 33 operations over 29 paths.
 
 ### Dictionary (8)
 
@@ -149,6 +165,80 @@ manifest as `{"field": ..., "declared": ..., "complete": ..., "rows": ...}`
 objects. Installed 2.5 exposed the `indexes` route on the server but did not
 implement it on its `RemoteLog` client; 3.0 exposes both.
 
+### Sketch (4)
+
+| Operation | Method | Path | Arguments |
+|---|---|---|---|
+| `add` | POST | `/sketches/{name}/item/add` | body `{"item": ...}` |
+| `contains` | GET | `/sketches/{name}/item/contains` | query `item` (JSON-encoded) |
+| `count` | GET | `/sketches/{name}/count` | none |
+| `clear` | POST | `/sketches/{name}/clear` | empty object |
+
+`add` and `clear` answer `null`; `contains` answers a boolean and `count` an
+integer estimate. `capacity` and `error_rate` are not operation arguments: they
+configure the sketch and travel as JSON-encoded query parameters on every call,
+as 2.5 did. The server opens the sketch with those options, so a stored sketch
+of another shape is refused by name with `ValueError` instead of being read
+with the wrong dials. The four 3.0 remote operations map one-to-one to the 2.5
+main decorators (`/item/add`, `/item/contains`, `/count`, `/clear`).
+
+The wire always opens the native sketch with its default `raw` encoding. There
+is no `encoding` query parameter in the reviewed 2.5 contract, so a JSON-encoded
+sketch is **local-only** and cannot be created or reached through these routes.
+A string is hashed as its UTF-8 bytes, without the JSON quotes a 2.5 server
+added; a JSON object or array sent to a raw sketch raises `TypeError`. Plain
+`bytes` cannot travel in a JSON body or query.
+
+That is a storage difference, not a compatibility claim. Beaver 2.5's server
+serialized each item with Python `json.dumps` (or `model_dump_json()` for a
+Pydantic model) and hashed those UTF-8 bytes, so a string `member` became
+`b'"member"'`. A 3.0 wire sketch hashes `b'member'`. Membership written by a
+2.5 server and membership written through this wire do not recognize each
+other, and the same item added through each path sets different bits. A 2.5
+client can drive these routes, but the 3.0 server hashes the wire value itself;
+that makes the client interoperable with this server, not with a 2.5 server's
+stored bytes. The archived 2.5 payload itself is preserved and readable; see
+the next section for which bytes to pass.
+
+Additions are buffered in the server process and become durable when the
+server flushes or closes, as the native manager already specifies; the
+roundtrip test closes the server and reads the SQLite row.
+
+#### Sketch item bytes and older payloads
+
+A 3.0 local handle has two item contracts:
+
+- `encoding="raw"` (default) hashes `str` as UTF-8 and `bytes` unchanged.
+- `encoding="json"` hashes canonical JSON with sorted keys and compact
+  separators, produced by the client before the native call.
+
+A 2.5 archive is a different, explicit contract. Its bare blob stores SHA-1
+HyperLogLog registers and MD5 Bloom probes over Python-produced JSON text:
+`json.dumps(value)` with its default `", "`/`": "` separators, or
+`model_dump_json()` for a Pydantic model. The payload does not record the
+original Python value or its type. A 3.0 read-only handle over an upgraded
+archive reads the payload with that legacy hash and reports
+`stats()["encoding"] == "legacy_json"`; pass the JSON text bytes 2.5 hashed,
+for example `b'"member"'` for the string `member` and
+`b'{"a": 1, "b": 2}'` for a dict. Requesting `encoding="json"` against a legacy
+payload is refused rather than silently treating canonical JSON and 2.5's
+`json.dumps` as the same bytes.
+
+A new 3.0 payload has the opposite shape: a 64-byte header records the parts,
+capacity, register count, filter bits and probes, encoding, and both requested
+rates as float32. The table's `capacity` and `error_rate` columns keep the 2.5
+names; for a 3.0 row `error_rate` records only the membership dial (as float32
+widened to REAL), and the count dial exists only in the header. A 2.5 row uses
+one SQLite REAL (float64) for both dials, and 3.0 rebuilds the legacy geometry
+from that float64; narrowing it to float32 first can move a filter bit and was
+fixed. Shape matching compares the derived geometry, not the float a caller
+passes: a rate that selects the same parts, capacity, register count, filter
+bits and probes is the same shape, and a rate that selects different geometry
+is refused before a read, add or clear touches the row. Omitted options adopt
+the stored shape, and `clear()` resets to that shape rather than to a default.
+The original requested rate is not reconstructed from the payload; the row's
+column or the 3.0 header is the only record.
+
 ## Authentication and read-only servers
 
 `api_key` enables `Authorization: Bearer <key>` on every route. An encrypted
@@ -173,6 +263,8 @@ Errors use the 2.5 envelope:
 | blocking queue timeout | 409 | `TimeoutError` | `TimeoutError` |
 | wrong/missing dictionary secret | 400 | `ValueError` | `ValueError` |
 | reserved native name | 400 | `ValueError` | `ValueError` |
+| JSON item sent to a raw sketch | 400 | `TypeError` | `TypeError` |
+| sketch shape differs from the stored one | 400 | `ValueError` | `ValueError` |
 | read-only server write | 403 | `BeaverReadOnlyError` | `BeaverReadOnlyError` |
 | missing/wrong bearer token | 401 | `AuthError` | `PermissionError` |
 | unregistered server failure | 500 | class name | registered class or `BeaverRemoteError` |
@@ -186,7 +278,7 @@ reports those two cases as `BeaverRemoteError`; the 3.0 client rebuilds
 ## Local-only refusals
 
 The remote proxies refuse the released local-only declarations before sending a
-request, with the same reason installed 2.5 published:
+request, with the same reason the 2.5 source publishes:
 
 | Family | Local-only methods |
 |---|---|
@@ -194,6 +286,7 @@ request, with the same reason installed 2.5 published:
 | list | `dump`, `load`, `batched` |
 | queue | `dump`, `load` |
 | log | `live`, `dump`, `load`, `batched`, `explain`, `reindex` |
+| sketch | `batched` |
 
 They remain available on a local `AsyncBeaverDB`/`BeaverDB` handle. The server
 has no raw SQL endpoint and no endpoint that accepts an internal manager or an
@@ -203,19 +296,36 @@ calls each operation explicitly and the client calls the same names.
 ## Compatibility evidence
 
 `tests/test_python_transport.py` starts a real uvicorn server on a loopback
-socket and checks all 29 operations, list and queue ordering, empty and timeout
-cases, log fields and ordering, the wire bodies, typed failures,
-authentication, encrypted secrets, reserved names, read-only denial, the route
-set and the local-only refusals. It also reads the native SQLite tables
-independently to prove remote writes reached storage, and compares the explicit
-registry with the `@expose` / `@local_only` metadata of installed 2.5.
+socket and checks all 33 operations, list and queue ordering, empty and timeout
+cases, log fields and ordering, sketch membership/count/clear and the native
+sketch row, the wire bodies, typed failures, authentication, encrypted secrets,
+reserved names, read-only denial, the route set (33 operations over 29 paths)
+and the local-only refusals. It also reads the native SQLite tables
+independently to prove remote writes reached storage.
+
+The registry is compared verbatim, refusal strings included, against two
+interpreter lanes:
+
+- Installed `beaver-db==2.5.0` (`REFERENCE_PYTHON`) measures 29 operations over
+  the four families that release shipped.
+- The repository's root 2.5 source, still `2.5.0` and the tree #75 measured,
+  supplies the 33-operation registry: it adds the four sketch decorators and
+  the `batched writes stay in one process` refusal. `probe_transport_registry_25.py
+  --source <repo root>` runs under the same 2.5 interpreter, so both lanes use
+  real `@expose` / `@local_only` metadata rather than a copy of the table.
 
 When `REFERENCE_PYTHON` names an interpreter with `beaver-db==2.5.0`, the suite
-runs `tests/probe_transport_25.py`: the installed 2.5 `AsyncBeaverClient` drives
-the 3.0 server for the released dictionary, list, queue and log subset.
+also runs `tests/probe_transport_25.py`: the installed 2.5 `AsyncBeaverClient`
+drives the 3.0 server for the released dictionary, list, queue and log subset.
+Installed 2.5.0 predates `RemoteSketch`, so sketch parity is measured through
+the 3.0 async and sync clients and the two metadata lanes above; the released
+2.5 client cannot call a route its own package never shipped.
 
 ## Remaining endpoint families
 
-Blob, document, vector, graph, lock, channel, sketch, event and CLI transports
-are not in this slice. They remain local-only under #125, together with the full
-conformance matrix and the async/sync parity checks across every manager.
+Blob, document, vector, graph, lock, channel, event and CLI transports are not
+in this slice. They remain local-only under #125, together with the full
+conformance matrix and the async/sync parity checks across every manager. The
+umbrella's C14 additions (blob, docs, vectors and `dict.is_system`), its
+local-only semantics, the clients for the other managers and the CLI are not
+complete.

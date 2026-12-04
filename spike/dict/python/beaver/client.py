@@ -29,6 +29,8 @@ from .api import (
     LOG_LOCAL_ONLY,
     QUEUE_BY_NAME,
     QUEUE_LOCAL_ONLY,
+    SKETCH_BY_NAME,
+    SKETCH_LOCAL_ONLY,
     Operation,
 )
 from .errors import (
@@ -69,6 +71,7 @@ async def _send(
     index: int | None = None,
     body: dict[str, Any] | None = None,
     query: dict[str, Any] | None = None,
+    factory: dict[str, Any] | None = None,
     headers: dict[str, str] | None = None,
 ):
     op = operations[operation]
@@ -83,19 +86,25 @@ async def _send(
         path = path.replace("{index}", quote(str(index), safe=""))
     url = f"{prefix}/{quote(name, safe='')}{path}"
 
+    # A manager's own shape (a sketch's capacity and error rate) travels as
+    # JSON-encoded query parameters on every method, exactly as 2.5 did.
+    params = {field: json.dumps(value) for field, value in (factory or {}).items()}
     if op.method == "GET":
-        params = {
-            field: json.dumps(query[field])
-            for field in op.query_fields
-            if query is not None and field in query
-        }
+        params.update(
+            {
+                field: json.dumps(query[field])
+                for field in op.query_fields
+                if query is not None and field in query
+            }
+        )
         response = await http.request("GET", url, params=params, headers=headers)
     elif op.method == "DELETE":
-        response = await http.request("DELETE", url, headers=headers)
+        response = await http.request("DELETE", url, params=params, headers=headers)
     else:
         response = await http.request(
             op.method,
             url,
+            params=params,
             json=body if body is not None else {},
             headers=headers,
         )
@@ -401,6 +410,61 @@ class RemoteLog:
         raise LocalOnlyError(self._LOCAL_ONLY["reindex"])
 
 
+class RemoteSketch:
+    """Remote proxy for :class:`beaver.AsyncBeaverSketch`.
+
+    Only the four operations in :data:`beaver.api.SKETCH_OPERATIONS` exist over
+    the wire. The capacity and error rate travel as query parameters on every
+    call, as they did in 2.5, so the server opens the shape the caller asked
+    for. Batched writes stay local.
+    """
+
+    _LOCAL_ONLY: ClassVar[dict[str, str]] = SKETCH_LOCAL_ONLY
+
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        name: str,
+        capacity: int = 1_000_000,
+        error_rate: float = 0.01,
+        model=None,
+    ):
+        self._http = http
+        self._name = name
+        # 2.5's RemoteSketch accepted a model but hashed the JSON value; the
+        # 3.0 wire keeps the same shape and does not rebuild items as models.
+        self._model = model
+        self._factory = {"capacity": capacity, "error_rate": error_rate}
+
+    async def _request(self, operation: str, **kwargs):
+        return await _send(
+            self._http,
+            "/sketches",
+            SKETCH_BY_NAME,
+            operation,
+            self._name,
+            factory=self._factory,
+            **kwargs,
+        )
+
+    async def add(self, item):
+        return await self._request("add", body={"item": item})
+
+    async def contains(self, item) -> bool:
+        return await self._request("contains", query={"item": item})
+
+    async def count(self) -> int:
+        return await self._request("count")
+
+    async def clear(self):
+        return await self._request("clear", body={})
+
+    # --- local-only methods ---
+
+    def batched(self):
+        raise LocalOnlyError(self._LOCAL_ONLY["batched"])
+
+
 class AsyncBeaverClient:
     """Remote equivalent of :class:`beaver.AsyncBeaverDB` for this slice."""
 
@@ -419,6 +483,17 @@ class AsyncBeaverClient:
 
     def log(self, name: str, model=None) -> RemoteLog:
         return RemoteLog(self._http, name, model)
+
+    def sketch(
+        self,
+        name: str,
+        capacity: int = 1_000_000,
+        error_rate: float = 0.01,
+        model=None,
+    ) -> RemoteSketch:
+        return RemoteSketch(
+            self._http, name, capacity=capacity, error_rate=error_rate, model=model
+        )
 
     async def close(self):
         await self._http.aclose()
@@ -467,6 +542,19 @@ class BeaverClient:
     def log(self, name: str, model=None):
         return self._bridge(lambda: self._async.log(name, model=model))
 
+    def sketch(
+        self,
+        name: str,
+        capacity: int = 1_000_000,
+        error_rate: float = 0.01,
+        model=None,
+    ):
+        return self._bridge(
+            lambda: self._async.sketch(
+                name, capacity=capacity, error_rate=error_rate, model=model
+            )
+        )
+
     def close(self):
         if self._closed:
             return
@@ -490,4 +578,5 @@ __all__ = [
     "RemoteList",
     "RemoteLog",
     "RemoteQueue",
+    "RemoteSketch",
 ]
