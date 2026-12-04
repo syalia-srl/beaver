@@ -4,7 +4,7 @@
 //!
 //!     cargo run --release --example lock_bench -- --n 2000 --waits 200
 
-use beaver_dict::{Database, LockOptions};
+use beaver_db::{Database, LockOptions};
 use serde_json::json;
 use std::time::{Duration, Instant};
 

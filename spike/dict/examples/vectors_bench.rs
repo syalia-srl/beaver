@@ -4,7 +4,7 @@
 //!     cargo run --release --example vectors_bench -- --all
 //!     cargo run --release --example vectors_bench -- --n 100000 --dim 128
 
-use beaver_dict::{Database, Metric, Near, VectorOptions};
+use beaver_db::{Database, Metric, Near, VectorOptions};
 use std::io::Write;
 use std::time::Instant;
 

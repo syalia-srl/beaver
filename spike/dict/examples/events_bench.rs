@@ -9,7 +9,7 @@
 //! stream back, so the number covers the table write, the same-process wake and
 //! the envelope parse. The fan-out case registers three streams.
 
-use beaver_dict::Database;
+use beaver_db::Database;
 use serde_json::{Value, json};
 use std::time::Instant;
 

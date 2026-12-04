@@ -1,5 +1,5 @@
 //! Rust worker for the mixed-process acceptance test.
-use beaver_dict::Database;
+use beaver_db::Database;
 use serde_json::json;
 use std::io::{BufRead, Write};
 

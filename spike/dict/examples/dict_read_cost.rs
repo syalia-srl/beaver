@@ -1,5 +1,5 @@
 //! Measure point-read components outside the public async path.
-use beaver_dict::Database;
+use beaver_db::Database;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::hint::black_box;
