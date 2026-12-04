@@ -99,6 +99,19 @@ class _SearchCounter:
         await self.app(scope, receive, send)
 
 
+class _RequestCounter:
+    """ASGI wrapper that records every HTTP request reaching the server."""
+
+    def __init__(self, app):
+        self.app = app
+        self.requests: list[tuple[str, str]] = []
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            self.requests.append((scope["method"], scope["path"]))
+        await self.app(scope, receive, send)
+
+
 class LoopbackServer:
     """A real uvicorn server on its own event loop and loopback port."""
 
@@ -109,12 +122,15 @@ class LoopbackServer:
         api_key: str | None = API_KEY,
         read_only=False,
         record_search=False,
+        record_requests=False,
     ):
         self.path = Path(path)
         self.api_key = api_key
         self.read_only = read_only
         self.record_search = record_search
+        self.record_requests = record_requests
         self.counter: _SearchCounter | None = None
+        self.requests: _RequestCounter | None = None
         self.base_url: str | None = None
         self.app = None
         self.server = None
@@ -135,8 +151,11 @@ class LoopbackServer:
             self.app = create_app(db, api_key=self.api_key)
             app = self.app
             if self.record_search:
-                self.counter = _SearchCounter(self.app)
+                self.counter = _SearchCounter(app)
                 app = self.counter
+            if self.record_requests:
+                self.requests = _RequestCounter(app)
+                app = self.requests
             config = uvicorn.Config(
                 app,
                 host="127.0.0.1",
@@ -189,6 +208,18 @@ def wire(tmp_path):
 @pytest.fixture
 def counted_wire(tmp_path):
     server = LoopbackServer(tmp_path / "counted-wire.db", record_search=True)
+    base_url = server.start()
+    try:
+        yield server, base_url
+    finally:
+        server.stop()
+
+
+@pytest.fixture
+def request_wire(tmp_path):
+    server = LoopbackServer(
+        tmp_path / "request-wire.db", record_search=True, record_requests=True
+    )
     base_url = server.start()
     try:
         yield server, base_url
@@ -1011,6 +1042,129 @@ async def test_local_only_methods_refuse_remotely(wire):
         assert not any("is_system" in path for path in paths)
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_c2_async_client_refuses_every_operation_without_a_request(
+    request_wire, monkeypatch, tmp_path
+):
+    """All 21 C2 operations refuse, with no HTTP request and no local file."""
+
+    server, base_url = request_wire
+    client_dir = tmp_path / "client-cwd"
+    client_dir.mkdir()
+    monkeypatch.chdir(client_dir)
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    assert server.requests is not None
+    before = len(server.requests.requests)
+    try:
+        for manager, operations in _C2_OPERATIONS.items():
+            handle = getattr(client, manager)(f"c2-{manager}")
+            for operation in operations:
+                await _assert_async_refusal(handle, manager, operation)
+
+        # The refusals happened in this process, before the wire.
+        assert len(server.requests.requests) == before
+        assert list(client_dir.iterdir()) == []
+
+        # The same client still reaches the server for a WIRE family.
+        control = client.dict("c2-control")
+        await control.set("alive", 1)
+        assert await control.get("alive") == 1
+        assert len(server.requests.requests) > before
+    finally:
+        await client.close()
+
+
+def test_c2_sync_client_refuses_every_operation_without_a_request(
+    request_wire, monkeypatch, tmp_path
+):
+    """The blocking facade refuses the same matrix and still speaks the wire."""
+
+    server, base_url = request_wire
+    client_dir = tmp_path / "sync-client-cwd"
+    client_dir.mkdir()
+    monkeypatch.chdir(client_dir)
+    client = BeaverClient(base_url, api_key=API_KEY)
+    assert server.requests is not None
+    before = len(server.requests.requests)
+    try:
+        for manager, operations in _C2_OPERATIONS.items():
+            handle = getattr(client, manager)(f"c2-{manager}")
+            for operation in operations:
+                _assert_sync_refusal(handle, manager, operation)
+
+        assert len(server.requests.requests) == before
+        assert list(client_dir.iterdir()) == []
+
+        control = client.dict("c2-sync-control")
+        control.set("alive", 2)
+        assert control.get("alive") == 2
+        assert len(server.requests.requests) > before
+    finally:
+        client.close()
+
+
+_C2_OPERATIONS = {
+    "graph": {
+        "link": lambda handle: handle.link("a", "b", "edge"),
+        "unlink": lambda handle: handle.unlink("a", "b", "edge"),
+        "linked": lambda handle: handle.linked("a", "b", "edge"),
+        "get": lambda handle: handle.get("a", "b", "edge"),
+        "children": lambda handle: handle.children("a"),
+        "parents": lambda handle: handle.parents("b"),
+        "edges": lambda handle: handle.edges("a"),
+        "count": lambda handle: handle.count(),
+        "clear": lambda handle: handle.clear(),
+    },
+    "channel": {
+        "publish": lambda handle: handle.publish({"n": 1}),
+        "listen": lambda handle: handle.listen(),
+        "history": lambda handle: handle.history(),
+        "clear": lambda handle: handle.clear(),
+        "count": lambda handle: handle.count(),
+    },
+    "lock": {
+        "renew": lambda handle: handle.renew(),
+        "clear": lambda handle: handle.clear(),
+        "acquire": lambda handle: handle.acquire(),
+        "release": lambda handle: handle.release(),
+    },
+    "events": {
+        "attach": lambda handle: handle.attach("topic", lambda event: None),
+        "detach": lambda handle: handle.detach("topic", lambda event: None),
+        "emit": lambda handle: handle.emit("topic", {"n": 1}),
+    },
+}
+_C2_EXPECTED_OPERATIONS = 21
+assert sum(len(value) for value in _C2_OPERATIONS.values()) == _C2_EXPECTED_OPERATIONS
+
+
+async def _assert_async_refusal(handle, manager: str, operation: str):
+    with pytest.raises(LocalOnlyError) as caught:
+        result = _C2_OPERATIONS[manager][operation](handle)
+        if hasattr(result, "__aiter__"):
+            async for _ in result:
+                pass
+        else:
+            await result
+    _assert_c2_message(caught.value, manager, operation)
+
+
+def _assert_sync_refusal(handle, manager: str, operation: str):
+    with pytest.raises(LocalOnlyError) as caught:
+        result = _C2_OPERATIONS[manager][operation](handle)
+        if hasattr(result, "__iter__") and not isinstance(
+            result, (str, bytes, dict, list, tuple)
+        ):
+            list(result)
+    _assert_c2_message(caught.value, manager, operation)
+
+
+def _assert_c2_message(error: LocalOnlyError, manager: str, operation: str):
+    message = str(error)
+    assert f"{manager}.{operation}()" in message, message
+    assert "decision C2" in message, message
 
 
 @pytest.mark.asyncio

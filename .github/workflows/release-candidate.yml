@@ -143,6 +143,21 @@ jobs:
           uv pip install --python "$RUNNER_TEMP/env/bin/python" --no-cache "$wheel"
           "$RUNNER_TEMP/env/bin/python" spike/dict/tests/rc_wheel_smoke.py \
             --wheel "$wheel" | tee "$RUNNER_TEMP/wheel-smoke.json"
+      - name: Run the C2 client matrix against the retained wheel
+        working-directory: spike/dict
+        run: |
+          set -euo pipefail
+          uv pip install --python "$RUNNER_TEMP/env/bin/python" --no-cache \
+            pytest pytest-asyncio pytest-timeout fastapi uvicorn httpx
+          # Fail if the checkout's reference package shadowed the wheel.
+          "$RUNNER_TEMP/env/bin/python" - <<'PY'
+          import pathlib, beaver
+          path = pathlib.Path(beaver.__file__)
+          assert "site-packages" in str(path), path
+          print(f"testing {path}")
+          PY
+          "$RUNNER_TEMP/env/bin/python" -m pytest \
+            tests/test_python_transport.py -k c2 -q
       - name: Record the platform limit
         run: |
           set -euo pipefail
