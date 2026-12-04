@@ -123,6 +123,30 @@ async def readonly_build(path: str) -> dict:
     return {"tables": tables(path)}
 
 
+async def sketch_precision_build(path: str) -> dict:
+    """A real 2.5 payload whose float32 narrowing moves the Bloom size.
+
+    At this capacity and rate, 2.5's float64 formulas choose 11,522,265 filter
+    bits, while narrowing the rate to float32 chooses 11,522,264. The byte
+    length is the same, so a reader that narrows first accepts the payload and
+    silently changes every probe modulo.
+    """
+
+    import beaver
+
+    identity(beaver)
+    db = await beaver.AsyncBeaverDB(path).connect()
+    try:
+        await db.sketch(
+            "precision",
+            capacity=1_088_388,
+            error_rate=0.006037231887142286,
+        ).add("precision-member")
+    finally:
+        await db.close()
+    return {"tables": tables(path)}
+
+
 async def secret_bridge(request: dict) -> dict:
     import beaver
     import beaver.security
@@ -196,6 +220,7 @@ COMMANDS = {
     "vector-shared": vector_shared,
     "vector-shared-write": vector_shared_write,
     "readonly-build": readonly_build,
+    "sketch-precision-build": sketch_precision_build,
     "failed-projection": failed_projection,
     "sql-consumer": sql_consumer,
 }

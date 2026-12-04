@@ -4,8 +4,9 @@
 
 use crate::sketch::{Sketch, SketchOptions, rank_of};
 use crate::sketch_format::{
-    ENCODING_JSON, ENCODING_RAW, FLAG_FILTER, FLAG_REGISTERS, HASH_LEGACY_SHA1_MD5,
-    HEADER_BYTES, Shape, bloom_params, bloom_rate, decode, hll_precision,
+    ENCODING_JSON, ENCODING_JSON_25, ENCODING_RAW, FLAG_FILTER, FLAG_REGISTERS,
+    HASH_LEGACY_SHA1_MD5, HEADER_BYTES, Shape, bloom_params, bloom_rate, decode,
+    hll_precision,
 };
 
 fn add_range(sketch: &mut Sketch, prefix: &str, from: usize, to: usize) {
@@ -276,7 +277,7 @@ fn a_zero_tail_takes_the_cap_the_word_allows() {
 
 #[test]
 fn the_small_register_counts_use_their_own_alpha() {
-    for (error, registers) in [(0.9f32, 16u64), (0.2, 32), (0.15, 64)] {
+    for (error, registers) in [(0.9f64, 16u64), (0.2, 32), (0.15, 64)] {
         let mut sketch = Sketch::new(SketchOptions::count_only(error)).unwrap();
         for n in 0..8 {
             sketch.add(format!("item-{n}").as_bytes());
@@ -400,7 +401,7 @@ fn the_sizing_refuses_impossible_budgets() {
     assert!(bloom_params(1, 1.0).is_err());
     assert!(hll_precision(0.0).is_err());
     assert!(hll_precision(1.0).is_err());
-    assert!(bloom_params(u64::MAX, f32::MIN_POSITIVE)
+    assert!(bloom_params(u64::MAX, f64::MIN_POSITIVE)
         .unwrap_err()
         .to_string()
         .contains("do not fit"));
@@ -414,7 +415,7 @@ fn the_legacy_shape_rebuilds_the_two_five_columns() {
     let (bits, k) = bloom_params(1_000, 0.01).unwrap();
     assert_eq!(shape.flags, FLAG_REGISTERS | FLAG_FILTER);
     assert_eq!(shape.hash, HASH_LEGACY_SHA1_MD5);
-    assert_eq!(shape.encoding, ENCODING_RAW);
+    assert_eq!(shape.encoding, ENCODING_JSON_25);
     assert_eq!(shape.m, 1 << hll_precision(0.01).unwrap());
     assert_eq!(shape.bits, bits);
     assert_eq!(shape.k, k);
@@ -448,8 +449,30 @@ fn a_legacy_payload_truncates_while_a_native_sketch_rounds() {
 }
 
 #[test]
+fn the_legacy_shape_keeps_the_two_five_float64_precision() {
+    // At this capacity and rate the float32 narrowing moves the Bloom size
+    // by one bit while keeping the same byte length. Reading with the
+    // narrowed shape silently changes every probe modulo, so 2.5's own
+    // reader and a 3.0 read-only handle would disagree about membership.
+    let capacity = 1_088_388u64;
+    let rate = 0.006037231887142286f64;
+    let shape = Shape::legacy(capacity, rate).unwrap();
+    let (narrowed_bits, _) = bloom_params(capacity, f64::from(rate as f32)).unwrap();
+    assert_eq!(shape.bits, 11_522_265);
+    assert_ne!(shape.bits, narrowed_bits);
+    assert_eq!(shape.bits, bloom_params(capacity, rate).unwrap().0);
+
+    let payload = vec![0u8; shape.payload_bytes()];
+    let sketch = Sketch::from_legacy(capacity, rate, &payload).unwrap();
+    assert_eq!(sketch.shape(), shape);
+    assert_eq!(sketch.shape().bits, shape.bits);
+    let narrowed = Sketch::from_legacy(capacity, f64::from(rate as f32), &payload).unwrap();
+    assert_ne!(narrowed.shape().bits, shape.bits);
+}
+
+#[test]
 fn the_legacy_shape_refuses_columns_two_five_could_not_write() {
-    for error_rate in [0.0f32, -0.1, 1.0, f32::NAN] {
+    for error_rate in [0.0f64, -0.1, 1.0, f64::NAN] {
         let error = Shape::legacy(1_000, error_rate).unwrap_err().to_string();
         assert!(error.contains("error rate"), "{error}");
     }
@@ -1426,6 +1449,108 @@ mod store {
             .expect_err("the stored shape differs")
             .to_string();
         assert!(error.contains("different options"), "{error}");
+    }
+
+    fn full(capacity: u64, rate: f64) -> SketchOptions {
+        SketchOptions {
+            capacity,
+            membership: Some(rate),
+            count: Some(rate),
+            ..Default::default()
+        }
+        .explicit()
+    }
+
+    fn payload(path: &str, name: &str) -> Vec<u8> {
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .query_row(
+                "SELECT data FROM __beaver_sketches__ WHERE name = ?1",
+                [name],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_error_rate_only_mismatch_never_touches_the_row() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let path = path(&file);
+        let db = Database::open(path.clone()).await.unwrap();
+        let seen = db.sketch("seen", full(50_000, 0.005)).unwrap();
+        seen.add(b"member").await.unwrap();
+        seen.flush().await.unwrap();
+        let before = payload(&path, "seen");
+
+        let other = Database::open(path.clone()).await.unwrap();
+        let wrong = other.sketch("seen", full(50_000, 0.02)).unwrap();
+        let errors = [
+            wrong.contains(b"member", false).await.unwrap_err().to_string(),
+            wrong.count().await.unwrap_err().to_string(),
+            wrong.add(b"other").await.unwrap_err().to_string(),
+            wrong.clear().await.unwrap_err().to_string(),
+        ];
+        for error in &errors {
+            assert!(error.contains("different options"), "{error}");
+            assert_eq!(payload(&path, "seen"), before);
+        }
+
+        let invalid = other.sketch("seen", full(50_000, 2.0)).unwrap();
+        let error = invalid.clear().await.unwrap_err().to_string();
+        assert!(error.contains("membership error"), "{error}");
+        assert_eq!(payload(&path, "seen"), before);
+
+        let same = other.sketch("seen", full(50_000, 0.005)).unwrap();
+        assert!(same.contains(b"member", false).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_clear_without_explicit_options_keeps_the_stored_shape() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let path = path(&file);
+        let db = Database::open(path.clone()).await.unwrap();
+        let seen = db.sketch("seen", full(50_000, 0.005)).unwrap();
+        seen.add(b"member").await.unwrap();
+        seen.flush().await.unwrap();
+
+        let other = Database::open(path.clone()).await.unwrap();
+        let omitted = other.sketch("seen", SketchOptions::default()).unwrap();
+        omitted.clear().await.unwrap();
+        omitted.add(b"after").await.unwrap();
+        omitted.flush().await.unwrap();
+
+        let reopened = Database::open(path.clone()).await.unwrap();
+        let stats = reopened
+            .sketch("seen", full(50_000, 0.005))
+            .unwrap()
+            .stats()
+            .await
+            .unwrap();
+        assert!((stats.membership_error - 0.005).abs() < 1e-6);
+        assert!(
+            reopened
+                .sketch("seen", full(50_000, 0.005))
+                .unwrap()
+                .contains(b"after", false)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn first_materialization_keeps_the_winner_and_refuses_the_loser() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let path = path(&file);
+        let db = Database::open(path.clone()).await.unwrap();
+        let winner = db.sketch("seen", full(50_000, 0.005)).unwrap();
+        let loser = db.sketch("seen", full(50_000, 0.02)).unwrap();
+        winner.add(b"kept").await.unwrap();
+        let error = loser.add(b"refused").await.unwrap_err().to_string();
+        assert!(error.contains("different options"), "{error}");
+        winner.flush().await.unwrap();
+        let stored = db.sketch_value("seen").await.unwrap().unwrap();
+        assert!(stored.contains(b"kept").unwrap());
+        assert!(!stored.contains(b"refused").unwrap());
     }
 
     #[tokio::test]

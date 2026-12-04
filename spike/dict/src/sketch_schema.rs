@@ -96,7 +96,7 @@ pub(crate) fn load_legacy(c: &Connection, name: &str) -> Result<Option<Sketch>> 
     match row {
         Some((capacity, error_rate, bytes)) => Ok(Some(Sketch::from_legacy(
             capacity.max(0) as u64,
-            error_rate as f32,
+            error_rate,
             &bytes,
         )?)),
         None => Ok(None),

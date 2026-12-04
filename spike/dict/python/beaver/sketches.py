@@ -6,7 +6,9 @@ distinct ones there were. Both live in one blob in the file.
 
 An item is hashed as the bytes it is. A sketch created ``raw`` takes ``str`` and
 ``bytes``; one created ``json`` takes anything and hashes canonical JSON with
-sorted keys, which is how a model or a dict becomes stable.
+sorted keys, which is how a model or a dict becomes stable. A read-only 2.5
+archive reports ``legacy_json``: its items are the JSON text 2.5 produced, and
+the caller supplies those bytes.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ def _stats(pairs) -> dict:
         raw[key] = int(raw[key])
     for key in ("precision", "encoding"):
         raw[key] = int(raw[key])
+    encoding = {1: "raw", 2: "json", 3: "legacy_json"}.get(raw.pop("encoding"), "raw")
     return {
         "exists": raw.pop("exists"),
         "bytes": raw.pop("bytes"),
@@ -47,7 +50,7 @@ def _stats(pairs) -> dict:
         "revision": raw.pop("revision"),
         "saturated": raw.pop("saturated"),
         "capacity": raw.pop("capacity"),
-        "encoding": "json" if raw.pop("encoding") == 2 else "raw",
+        "encoding": encoding,
         "bloom": {
             "bits": raw.pop("bits"),
             "k": raw.pop("probes"),
