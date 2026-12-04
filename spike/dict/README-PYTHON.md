@@ -5,6 +5,36 @@ transaction semantics, interoperability, and wheel verification. See the
 [Python priority queue client guide](QUEUE-PYTHON-GUIDE.html) for queue
 operations, codecs, cancellation, and file interchange.
 
+## Remote dictionary slice
+
+The base wheel remains local-only. Installing the `remote` extra adds
+`beaver.server.create_app` and the async/sync clients for the eight dictionary
+operations released in 2.5:
+
+```bash
+python -m pip install 'beaver_db-3.0.0rc1-...whl[remote]'
+```
+
+```python
+from beaver import AsyncBeaverDB, connect
+from beaver.server import create_app
+
+db = await AsyncBeaverDB("app.db").connect()
+app = create_app(db, api_key="change-me")  # serve with uvicorn
+
+async with connect("http://127.0.0.1:8000", sync=False,
+                   api_key="change-me") as remote:
+    settings = remote.dict("settings")
+    await settings.set("theme", "dark")
+    assert await settings.get("theme") == "dark"
+```
+
+`keys`, `values`, `items`, `dump`, `load` and `batched` stay local and raise
+`LocalOnlyError` through the remote proxy. The server has no raw SQL or
+internal-manager route. [`TRANSPORT.md`](TRANSPORT.md) has the wire table,
+typed failures, authentication, encrypted-dictionary header and the remaining
+endpoint families under #125.
+
 Build from this directory on Linux with CPython 3.12 or newer, Cargo, a C
 linker, Maturin 1.8 or newer within the 1.x series, and the host SQLite shared
 library. The verified configuration is Ubuntu 24.04 x86-64, CPython 3.12.3,

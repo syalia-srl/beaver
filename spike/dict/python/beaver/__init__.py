@@ -1,7 +1,8 @@
 """Beaver 3.0: the native async engine and its blocking local facade.
 
-The package keeps the released 2.5 import path. It ships the local database
-only; the 2.5 remote client, HTTP server and CLI are not part of this wheel.
+The package keeps the released 2.5 import path. The base wheel is the local
+database only; ``beaver.server`` and ``beaver.client`` ship beside it behind
+the optional ``remote`` extra.
 """
 
 from __future__ import annotations

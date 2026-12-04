@@ -118,12 +118,39 @@ def asynchronous_roundtrip(path: Path):
             assert await db.dict("async").get("k") == {"n": 1}
 
     asyncio.run(run())
+    # The base wheel stays local. With the remote extra installed, connect()
+    # selects a client and opens no socket until the first call.
     try:
-        connect("https://example.invalid", sync=True)
-    except ValueError as error:
-        assert "local" in str(error)
+        remote = connect("https://example.invalid", sync=True)
+    except ModuleNotFoundError as error:
+        assert "httpx" in str(error) or "fastapi" in str(error), error
     else:
-        raise AssertionError("a remote URL must not select a client")
+        remote.close()
+
+
+def remote_extra(wheel: Path):
+    """The transport modules ship, but only the remote extra pulls their deps."""
+    with zipfile.ZipFile(wheel) as archive:
+        names = archive.namelist()
+        metadata_name = next(
+            name for name in names if name.endswith(".dist-info/METADATA")
+        )
+        metadata = archive.read(metadata_name).decode("utf-8")
+    assert "Provides-Extra: remote" in metadata, metadata
+    for package in ("fastapi", "httpx"):
+        assert any(
+            line.startswith(f"Requires-Dist: {package}")
+            and "extra ==" in line
+            and "remote" in line
+            for line in metadata.splitlines()
+        ), metadata
+        assert not any(
+            line.startswith(f"Requires-Dist: {package}") and "extra ==" not in line
+            for line in metadata.splitlines()
+        ), metadata
+    for module in ("api.py", "client.py", "server.py"):
+        assert any(name.endswith(f"/{module}") for name in names), names
+    return {"extra": "remote", "modules": ["api.py", "client.py", "server.py"]}
 
 
 def wheel_matches(package: Path, wheel: Path):
@@ -164,6 +191,7 @@ def main(argv):
         "native": native.name,
         "compat_modules": modules,
         "tables": tables,
+        "remote_extra": remote_extra(args.wheel) if args.wheel else None,
         "wheel_files": wheel_matches(package, args.wheel) if args.wheel else None,
         "wheel_sha256": (
             hashlib.sha256(args.wheel.read_bytes()).hexdigest() if args.wheel else None
