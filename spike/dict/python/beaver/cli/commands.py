@@ -581,15 +581,7 @@ def _shape(family: str, operation: Operation):
 
 
 def _dump_command(family: str):
-    def cmd(
-        ctx: typer.Context,
-        format: str = typer.Option("json", "--format"),
-        output: Path | None = typer.Option(None, "--output", "-o"),
-        indent: int = typer.Option(2, "--indent"),
-        payload: bool = typer.Option(
-            False, "--payload/--no-payload", help="Include blob bytes as base64."
-        ),
-    ):
+    def run(ctx, format, output, indent, payload):
         kwargs: dict[str, Any] = {"format": format, "indent": indent}
         if family == "blob":
             kwargs["payload"] = payload
@@ -600,7 +592,7 @@ def _dump_command(family: str):
         target = Path(output)
         temporary = target.with_name(f".{target.name}.{os.getpid()}.tmp")
 
-        async def run():
+        async def dump():
             # Write beside the target and publish only a complete dump, so a
             # refused remote dump leaves no file behind.
             try:
@@ -612,7 +604,30 @@ def _dump_command(family: str):
             finally:
                 temporary.unlink(missing_ok=True)
 
-        _run(run())
+        _run(dump())
+
+    if family == "blob":
+
+        def cmd(
+            ctx: typer.Context,
+            format: str = typer.Option("json", "--format"),
+            output: Path | None = typer.Option(None, "--output", "-o"),
+            indent: int = typer.Option(2, "--indent"),
+            payload: bool = typer.Option(
+                False, "--payload/--no-payload", help="Include blob bytes as base64."
+            ),
+        ):
+            run(ctx, format, output, indent, payload)
+
+    else:
+
+        def cmd(
+            ctx: typer.Context,
+            format: str = typer.Option("json", "--format"),
+            output: Path | None = typer.Option(None, "--output", "-o"),
+            indent: int = typer.Option(2, "--indent"),
+        ):
+            run(ctx, format, output, indent, None)
 
     return cmd
 

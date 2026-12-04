@@ -328,6 +328,13 @@ def test_every_command_help_is_reachable(family, command):
     assert "Usage:" in result.stdout
 
 
+def test_dump_help_matches_the_family():
+    blob = ok("blob", "probe", "dump", "--help")
+    docs = ok("docs", "probe", "dump", "--help")
+    assert "--payload" in blob.stdout
+    assert "--payload" not in docs.stdout
+
+
 def test_root_requires_exactly_one_source():
     neither = run_cli("dict", "probe", "count")
     assert neither.returncode != 0
