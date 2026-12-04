@@ -63,6 +63,11 @@ impl SketchOptions {
         self
     }
 
+    /// The reviewed wire only opens raw-byte sketches.
+    pub fn is_raw(&self) -> bool {
+        self.encoding == ENCODING_RAW
+    }
+
     /// The caller named the shape, so an existing sketch with other parameters
     /// is an error rather than a silent reuse.
     pub fn explicit(mut self) -> Self {

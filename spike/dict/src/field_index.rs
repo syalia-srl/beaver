@@ -10,7 +10,7 @@ pub(crate) const MANIFEST: &str = "__beaver_field_index_manifest__";
 /// appear in a JSON key produced by a host.
 pub(crate) const ROW_MARKER: &str = "\0row";
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 pub struct FieldIndex {
     pub field: String,
     pub declared: bool,
@@ -47,6 +47,18 @@ impl Operator {
             _ => Err(Error::Invalid(format!(
                 "filter operator must be one of ==, !=, >, >=, <, <=, got {operator:?}"
             ))),
+        }
+    }
+
+    /// The wire spelling, as the reviewed `Filter` JSON carries it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Eq => "==",
+            Self::Ne => "!=",
+            Self::Gt => ">",
+            Self::Ge => ">=",
+            Self::Lt => "<",
+            Self::Le => "<=",
         }
     }
 

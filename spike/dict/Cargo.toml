@@ -16,6 +16,10 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 python = ["dep:pyo3", "dep:pyo3-async-runtimes"]
+# The async HTTP(S) client. Kept off by default and out of the WASM target so
+# the local-only crate, the Python extension and the browser build keep their
+# dependency sets and their offline behaviour.
+remote = ["dep:reqwest"]
 
 [dependencies]
 async-lock = "3"
@@ -37,6 +41,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 pyo3 = { version = "0.27", features = ["extension-module"], optional = true }
 pyo3-async-runtimes = { version = "0.27", features = ["tokio-runtime"], optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_Storage_FileSystem"] }
