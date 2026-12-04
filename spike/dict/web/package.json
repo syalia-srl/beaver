@@ -11,10 +11,12 @@
   "type": "module",
   "exports": {
     ".": "./beaver.js",
-    "./pkg/*": "./pkg/*"
+    "./pkg/*": "./pkg/*",
+    "./remote": "./remote.js"
   },
   "files": [
     "beaver.js",
+    "remote.js",
     "pkg/beaver_db.js",
     "pkg/beaver_db.d.ts",
     "pkg/beaver_db_bg.wasm",

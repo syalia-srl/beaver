@@ -1,9 +1,32 @@
 # beaver — current status
 
-Living inventory of what's real versus missing. The v2 tables below were last
-refreshed during the v2.0 cycle and are kept for the shipped 2.5 package; the
-3.0 core section is current as of 2026-12-01, when channels became its
-eleventh modality. The package on PyPI is still 2.5.0.
+## 3.0 migration checkpoint · 4 December 2026
+
+**Release status: paused during client acceptance.** The last integrated commit is [638f8e0](https://github.com/syalia-srl/beaver/commit/638f8e033532020cf0baeaa10cd9be1a35190c83). Draft [#143](https://github.com/syalia-srl/beaver/pull/143) preserves the partial JavaScript HTTP client. The tested packages carry release-candidate versions. Final release approval, tagging and registry publication are outstanding.
+
+| Location | Delivered | Evidence |
+|---|---|---|
+| `main` · Rust storage and file compatibility | Native 1.x copy migration, compact migrated list keys, manager locks, local SQL, durable pubsub ordering, backup/checkpoint/restore, legacy format guards and vector/sketch fixes. | [Migration](https://github.com/syalia-srl/beaver/pull/91), [backup and restore](https://github.com/syalia-srl/beaver/pull/104), [format and vectors](https://github.com/syalia-srl/beaver/pull/107), [sketch flush](https://github.com/syalia-srl/beaver/pull/110). The measured native + Node WASM union covers 10,447 lines and 1,568 branch outcomes in 33 shared Rust modules. [Coverage run](https://github.com/syalia-srl/beaver/actions/runs/47368811803) |
+| `main` · Python, Rust and CLI | Local async/sync Python, authenticated HTTP service, Python and Rust remote clients, installed CLI. The wire exposes 56 operations over 47 paths. Graph, lock, channel and events have 21 explicit local-only decisions. | The external Rust consumer exercised all 56 operations against the installed server. The installed CLI was exercised locally and over HTTP. [Rust](https://github.com/syalia-srl/beaver/pull/139), [CLI](https://github.com/syalia-srl/beaver/pull/137), [C2 refusals](https://github.com/syalia-srl/beaver/pull/135) |
+| `main` · candidate packaging and local JavaScript | RC wheel, crate and npm package. Clean Python installs verified with and without extras. Local JavaScript uses a dedicated browser worker with OPFS. | [Retained-package CI](https://github.com/syalia-srl/beaver/actions/runs/47395913608) tested C9 against the exact CPython 3.12 Linux x86_64 wheel, the crate consumer and a clean npm install in Chromium. [Packaging fix](https://github.com/syalia-srl/beaver/pull/141) |
+| Draft #143 only · remote JavaScript | `beaver-db/remote` uses fetch independently of WASM. The branch implements **24 of 56 wire operations**: dictionary 8, list 11, queue 5. | At [aeec53a](https://github.com/syalia-srl/beaver/commit/aeec53adf585b3a31adea597356dc7d9c23492d9), Node packed and installed the branch tarball and drove a real installed Python server. The test passed for all three families, including typed failures, local-only refusals and abort. Remote Chromium acceptance and independent PR approval remain pending. |
+
+### Resume from this draft
+
+1. **Finish the JavaScript HTTP client.** The 32 remaining wire operations are log (5), sketch (4), blob (10), documents (7) and vectors (6). Include document query construction, the local predicates/refusals and the 21 C2 decisions. Run the exact retained npm tarball in Node and Chromium against the installed server. Check authentication, read-only failure, cancellation and reuse, persisted data shared with the other clients, and browser origin requirements. [#142](https://github.com/syalia-srl/beaver/issues/142)
+2. **Reconcile the cross-client contract.** Verify which public Python protocol/manager imports ship, document any remaining differences, and close the local/remote/browser/CLI matrix with evidence for each claimed behavior. The inventory currently records 456 rows (162 executed, 33 enumerated, 261 planned). Those are inventory statuses, not a count of failing operations. [Transport and clients](https://github.com/syalia-srl/beaver/issues/125) · [Inventory](plans/2026-11-30-beaver-3.0-contract-inventory.html)
+3. **Finish the executable 3.0 book.** Verify the Python, Rust and JavaScript examples and the web, PDF and embedded offline editions against the candidate packages. [#54](https://github.com/syalia-srl/beaver/issues/54)
+4. **Run final acceptance on one release revision.** Identify the supported platforms, build the release artifacts, verify their digests from clean installs, run the interoperability and failure matrix, and record independent acceptance before cutting the release. Current wheel evidence is for CPython 3.12 on Linux x86_64. The compact-key migration improves copied lists; ordinary runtime appends still have the growth issue tracked in [#92](https://github.com/syalia-srl/beaver/issues/92).
+
+To repeat the branch check, set `BEAVER_PYTHON` to an interpreter outside the checkout with the 3.0 candidate wheel and its remote dependencies installed. From the repository root:
+
+```bash
+BEAVER_PYTHON=/path/to/venv/bin/python node spike/dict/tests/js_remote_dict.mjs
+```
+
+## Historical status
+
+The sections below retain the earlier 2.5 and 3.0 development snapshots.
 
 Full release plan: `vault/Atlas/Architecture/2026-05-15-beaver-v2-release-plan.md` in the workspace.
 
