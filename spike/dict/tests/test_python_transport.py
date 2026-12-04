@@ -1230,10 +1230,11 @@ async def test_remote_documents_filtering_ordering_model_and_cross_handle(wire):
         assert [row.document.id for row in fuzzy] == ["a"]
         assert fuzzy[0].score == 1.0
 
-        filtered = await documents.search(
-            where=[q().rank > 1], sort={"rank": "DESC"}
-        )
-        assert [row.document.id for row in filtered] == ["c", "a", generated.id]
+        filtered = await documents.search(where=[q().rank > 1], sort={"rank": "DESC"})
+        # rank DESC is 4, 3, 2, so the generated rank-4 document comes first.
+        # The released 2.5 local API returns the same order for this fixture.
+        assert [row.document.id for row in filtered] == [generated.id, "c", "a"]
+        assert [row.document.body["rank"] for row in filtered] == [4, 3, 2]
         assert all(row.score is None for row in filtered)
 
         built = await (
@@ -1247,6 +1248,20 @@ async def test_remote_documents_filtering_ordering_model_and_cross_handle(wire):
         assert [row.document.id for row in built] == ["c"]
         streamed = [row.document.id async for row in documents.query().fts("alpha")]
         assert streamed == ["b", "a"]
+
+        # Random ids with tied ranks must not change the wire's ordering: the
+        # remote and native paths read the same rows with the same sort.
+        epsilon = await documents.index(body={"title": "epsilon", "rank": 3})
+        zeta = await documents.index(body={"title": "zeta", "rank": 2})
+        tied = await documents.search(where=[q().rank > 1], sort={"rank": "DESC"})
+        assert [row.document.body["rank"] for row in tied] == [4, 3, 3, 2, 2]
+        assert {row.document.id for row in tied} == {
+            generated.id,
+            epsilon.id,
+            zeta.id,
+            "a",
+            "c",
+        }
 
         typed = client.docs("typed", model=_Record)
         indexed = await typed.index(id="r", body=_Record(title="typed", rank=1))
@@ -1266,11 +1281,17 @@ async def test_remote_documents_filtering_ordering_model_and_cross_handle(wire):
             assert [row.document.id for row in local_fts] == [
                 row.document.id for row in fts
             ]
+            local_filtered = await local_docs.search(
+                where=[q().rank > 1], sort={"rank": "DESC"}
+            )
+            assert [row.document.id for row in local_filtered] == [
+                row.document.id for row in tied
+            ]
 
         await documents.drop("a")
         with pytest.raises(KeyError):
             await documents.get("a")
-        assert await documents.count() == 4
+        assert await documents.count() == 5
         await documents.clear()
         assert await documents.count() == 0
     finally:
@@ -1313,9 +1334,7 @@ async def test_remote_vectors_score_params_filters_metadata_and_cross_handle(wir
             [1.0, 0.0, 0.0], k=3, candidate_ids=["a", "c"], exact=True
         )
         assert [hit.id for hit in candidates] == ["a", "c"]
-        recalled, recall_stats = await vectors.near(
-            [1.0, 0.0, 0.0], k=2, recall=1.0
-        )
+        recalled, recall_stats = await vectors.near([1.0, 0.0, 0.0], k=2, recall=1.0)
         assert len(recalled) == 2
         assert recall_stats["recall"] == 1.0
 
@@ -1327,9 +1346,7 @@ async def test_remote_vectors_score_params_filters_metadata_and_cross_handle(wir
             local_vectors = local.vectors("vectors")
             local_item = await local_vectors.get("c")
             assert local_item.vector == item.vector or local_item.vector[0] > 0.8
-            local_hits, _ = await local_vectors.near(
-                [1.0, 0.0, 0.0], k=3, exact=True
-            )
+            local_hits, _ = await local_vectors.near([1.0, 0.0, 0.0], k=3, exact=True)
             assert [hit.id for hit in local_hits] == [hit.id for hit in hits]
             assert [round(hit.distance, 6) for hit in local_hits] == [
                 round(hit.distance, 6) for hit in hits
@@ -1370,9 +1387,7 @@ async def test_c14_is_system_route_accounting_and_no_fallback(wire):
 
         assert client.dict("__metadata__").is_system() is True
         assert client.dict("plain").is_system() is False
-        assert not any(
-            "is_system" in path for path in server.app.openapi()["paths"]
-        )
+        assert not any("is_system" in path for path in server.app.openapi()["paths"])
     finally:
         await client.close()
 
