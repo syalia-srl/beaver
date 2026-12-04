@@ -621,7 +621,7 @@ jobs:
           git fetch origin "$baseline"
           git restore --source="$baseline" -- src web/beaver.js
           cargo build --release --locked --target wasm32-unknown-unknown --lib
-          wasm-bindgen --target web --out-name beaver_db --out-dir web/pkg \
+          wasm-bindgen --target web --out-name beaver_dict --out-dir web/pkg \
             target/wasm32-unknown-unknown/release/beaver_db.wasm
           EXPECT_OLD_DRAIN_FAILURE=1 python tests/sql_browser.py
 
