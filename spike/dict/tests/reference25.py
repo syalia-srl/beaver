@@ -29,11 +29,17 @@ def python() -> str | None:
     return os.environ.get("BEAVER_25_PYTHON") or os.environ.get("REFERENCE_PYTHON")
 
 
+_checked: str | None = None
+
+
 def _inspect(interpreter: str):
     script = (
         "import json,pathlib,beaver;"
+        "location=pathlib.Path(beaver.__file__).resolve();"
+        "assert 'site-packages' in location.parts, location;"
+        "assert 'spike/dict/python' not in str(location), location;"
         "print(json.dumps({'version': beaver.__version__,"
-        "'path': str(pathlib.Path(beaver.__file__).resolve().parent)}))"
+        "'path': str(location.parent)}))"
     )
     result = subprocess.run(
         [interpreter, "-I", "-c", script], capture_output=True, text=True
@@ -44,6 +50,47 @@ def _inspect(interpreter: str):
         return json.loads(result.stdout)
     except json.JSONDecodeError:
         return None
+
+
+def interpreter() -> str | None:
+    """The interpreter whose installed ``beaver-db`` is exactly 2.5.0."""
+    global _checked
+    candidate = python()
+    if candidate is None:
+        return None
+    if _checked == candidate:
+        return candidate
+    source = _inspect(candidate)
+    if source is None or source.get("version") != "2.5.0":
+        return None
+    _checked = candidate
+    return candidate
+
+
+def run(script: str | os.PathLike, *arguments: object, cwd=None) -> str:
+    """Run a released-side script in a clean 2.5 process.
+
+    ``-E -s`` ignore ``PYTHONPATH`` and user site-packages; the script's own
+    directory is the only extra path, which keeps a source checkout from
+    shadowing the installed distribution.
+    """
+    released = interpreter()
+    if released is None:
+        raise RuntimeError(
+            "BEAVER_25_PYTHON must name an interpreter with beaver-db==2.5.0"
+        )
+    completed = subprocess.run(
+        [released, "-E", "-s", str(script), *map(str, arguments)],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        raise AssertionError(
+            f"released 2.5 child failed ({completed.returncode}): "
+            f"{completed.stdout}\n{completed.stderr}"
+        )
+    return completed.stdout
 
 
 def load():

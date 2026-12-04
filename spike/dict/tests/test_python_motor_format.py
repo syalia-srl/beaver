@@ -14,12 +14,20 @@ from pathlib import Path
 
 import pytest
 
+import reference25
+
 from beaver import (
     AsyncBeaverDB,
     BeaverIncompatibleSchemaError,
     BeaverReadOnlyError,
 )
 from beaver.migrate import recover_real_lists
+
+OPS = Path(__file__).with_name("released25_ops.py")
+needs_25 = pytest.mark.skipif(
+    reference25.interpreter() is None,
+    reason="the differential lane needs an interpreter with beaver-db==2.5.0",
+)
 
 
 def tables(path):
@@ -34,21 +42,30 @@ def tables(path):
 
 def lsh_rows(path):
     with closing(sqlite3.connect(path)) as c:
-        return (
-            c.execute(
-                "SELECT * FROM __beaver_lsh_config__ ORDER BY collection"
-            ).fetchall(),
-            c.execute(
-                "SELECT * FROM __beaver_lsh_index__ ORDER BY collection, bucket_id, item_id"
-            ).fetchall(),
-        )
+        return [
+            [
+                list(row)
+                for row in c.execute(
+                    "SELECT * FROM __beaver_lsh_config__ ORDER BY collection"
+                )
+            ],
+            [
+                list(row)
+                for row in c.execute(
+                    "SELECT * FROM __beaver_lsh_index__ "
+                    "ORDER BY collection, bucket_id, item_id"
+                )
+            ],
+        ]
 
 
+def released(*arguments):
+    return json.loads(reference25.run(OPS, *arguments))
+
+
+@needs_25
 @pytest.mark.asyncio
 async def test_released_25_vector_round_trips(tmp_path):
-    beaver = pytest.importorskip("beaver")
-    assert version("beaver-db") == "2.5.0"
-    assert "site-packages" in beaver.__file__, beaver.__file__
     path = tmp_path / "vectors.db"
     vector = [1.0, 0.0, 0.0]
     async with AsyncBeaverDB(path) as db:
@@ -58,17 +75,16 @@ async def test_released_25_vector_round_trips(tmp_path):
     before = tables(path)
     with closing(sqlite3.connect(path)) as c:
         assert c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
-    async with beaver.AsyncBeaverDB(str(path), read_only=True) as db:
+    async with AsyncBeaverDB(str(path), read_only=True) as db:
         assert (await db.vectors("native").near(vector, method="exact"))[
             0
         ].id == "motor"
     assert tables(path) == before
-    async with beaver.AsyncBeaverDB(str(path)) as db:
-        assert (await db.vectors("native").near(vector))[0].id == "motor"
-        await db.vectors("legacy").set("released", vector)
-        assert (await db.vectors("legacy").near(vector, method="lsh"))[
-            0
-        ].id == "released"
+    released(
+        "vector-legacy",
+        path,
+        json.dumps(vector),
+    )
     after = tables(path)
     added = sorted(after - before)
     assert added == [
@@ -103,33 +119,24 @@ async def test_released_25_vector_round_trips(tmp_path):
     assert lsh_rows(path) == original
     with closing(sqlite3.connect(path)) as c:
         assert c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
-    async with beaver.AsyncBeaverDB(str(path)) as db:
-        assert (await db.vectors("legacy").near(vector, method="lsh"))[
-            0
-        ].id == "released"
-    async with beaver.AsyncBeaverDB(str(path), read_only=True) as db:
-        assert (await db.vectors("legacy").near(vector, method="exact"))[
-            0
-        ].id == "released"
-        assert (await db.vectors("native").near(vector, method="exact"))[
-            0
-        ].id == "motor"
+    released(
+        "vector-read",
+        path,
+        json.dumps(vector),
+    )
     assert lsh_rows(path) == original
 
 
+@needs_25
 @pytest.mark.asyncio
 async def test_released_lsh_writes_refused_without_losing_candidates(tmp_path):
-    beaver = pytest.importorskip("beaver")
-    assert version("beaver-db") == "2.5.0"
     path = tmp_path / "mixed.db"
-    from pydantic import BaseModel
-
-    class Metadata(BaseModel):
-        label: str
-
     query = [1.0, -0.0, 0.0]
-    async with beaver.AsyncBeaverDB(str(path)) as db:
-        await db.vectors("shared", Metadata).set("a", query, Metadata(label="first"))
+    released(
+        "vector-shared",
+        path,
+        json.dumps(query),
+    )
 
     projection = lsh_rows(path)
     async with AsyncBeaverDB(path) as db:
@@ -149,20 +156,12 @@ async def test_released_lsh_writes_refused_without_losing_candidates(tmp_path):
         await db.vectors("native-only").set("motor", query)
     assert lsh_rows(path) == projection
 
-    # All opens use this process, including the released writer between reads.
-    async with beaver.AsyncBeaverDB(str(path)) as db:
-        shared = db.vectors("shared", Metadata)
-        await shared.set("b", query, Metadata(label="second"))
-        for method in ("exact", "lsh"):
-            assert {
-                hit.id for hit in await shared.near(query, k=10, method=method)
-            } == {
-                "a",
-                "b",
-            }
-        assert (await db.vectors("native-only").near(query, method="exact"))[
-            0
-        ].id == "motor"
+    # The released writer runs in its own clean 2.5 process between reads.
+    released(
+        "vector-shared-write",
+        path,
+        json.dumps(query),
+    )
     async with AsyncBeaverDB(path) as db:
         hits, _ = await db.vectors("shared").near(query, k=10, exact=True)
         assert {hit.id for hit in hits} == {"a", "b"}

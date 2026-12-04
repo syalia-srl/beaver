@@ -1,10 +1,14 @@
 import asyncio
+import base64
 import json
 import secrets
 import sqlite3
+from pathlib import Path
 
 import pytest
 from pydantic import create_model
+
+import reference25
 
 from beaver import (
     AsyncBeaverDB,
@@ -16,6 +20,16 @@ from beaver import (
 )
 from beaver.indexing import FieldIndex, QueryPlan
 from beaver.security import Cipher
+
+OPS = Path(__file__).with_name("released25_ops.py")
+needs_25 = pytest.mark.skipif(
+    reference25.interpreter() is None,
+    reason="the differential lane needs an interpreter with beaver-db==2.5.0",
+)
+
+
+def released(*arguments):
+    return json.loads(reference25.run(OPS, *arguments))
 
 
 @pytest.mark.asyncio
@@ -75,20 +89,13 @@ async def test_pubsub_engine_uses_native_channels(tmp_path):
         assert await db.pubsub_engine() is not engine
 
 
+@needs_25
 @pytest.mark.asyncio
-async def test_secret_values_round_trip_across_installed_versions():
-    ReleasedSecret = pytest.importorskip("beaver").Secret
-    ReleasedCipher = pytest.importorskip("beaver.security").Cipher
-
+async def test_secret_values_round_trip_across_installed_versions(tmp_path):
     candidate, incorrect = secrets.token_urlsafe(), secrets.token_urlsafe()
-    released = create_model("Released", password=(ReleasedSecret, ...))
     current = create_model("Current", password=(Secret, ...))
-    old = released(password=ReleasedSecret(candidate))
     new = current(password=Secret(candidate))
-    assert current.model_validate_json(old.model_dump_json()).password.verify(candidate)
-    assert released.model_validate_json(new.model_dump_json()).password == candidate
     assert not new.password.verify(incorrect)
-    assert (old.password == "\ud800") is False
     assert (new.password == "\ud800") is False
     assert not Secret(hash="?", salt="?").verify(candidate)
     assert set(new.password.model_dump()) == {"hash", "salt"}
@@ -100,9 +107,27 @@ async def test_secret_values_round_trip_across_installed_versions():
         assert (await accounts.get("synthetic")).password == candidate
 
     cipher = Cipher(candidate)
-    released_cipher = ReleasedCipher(candidate, cipher.salt)
-    assert cipher.decrypt(released_cipher.encrypt(b"fixture")) == b"fixture"
-    assert released_cipher.decrypt(cipher.encrypt(b"fixture")) == b"fixture"
+    request = tmp_path / "secret-request.json"
+    request.write_text(
+        json.dumps(
+            {
+                "secret": candidate,
+                "candidate_json": new.model_dump_json(),
+                "salt_b64": base64.b64encode(cipher.salt).decode(),
+                "candidate_cipher_b64": base64.b64encode(
+                    cipher.encrypt(b"fixture")
+                ).decode(),
+            }
+        )
+    )
+    bridged = released("secret-bridge", request)
+    assert bridged["accepted_candidate_json"] is True
+    assert current.model_validate_json(bridged["released_json"]).password.verify(
+        candidate
+    )
+    assert (
+        cipher.decrypt(base64.b64decode(bridged["released_cipher_b64"])) == b"fixture"
+    )
 
 
 def test_c12_star_exports():
@@ -113,31 +138,28 @@ def test_c12_star_exports():
     assert namespace["VectorHit"] is VectorHit
 
 
+@needs_25
 @pytest.mark.asyncio
 async def test_failed_first_projection_rolls_back_on_both_installed_versions(tmp_path):
-    released = pytest.importorskip("beaver")
-    from beaver.indexing import UnindexableFieldError as ReleasedError
+    released_path = tmp_path / "released.db"
+    assert released("failed-projection", released_path)["ok"] is True
+
+    path = tmp_path / "candidate.db"
     from beaver.indexing import UnindexableFieldError
 
-    for version, database, error in (
-        ("released", released.AsyncBeaverDB, ReleasedError),
-        ("candidate", AsyncBeaverDB, UnindexableFieldError),
-    ):
-        path = tmp_path / f"{version}.db"
-        async with database(path) as db:
-            audit = db.log("audit", indexed=["details.actor"])
-            with pytest.raises(error) as failure:
-                await audit.log({"details": {"actor": []}}, timestamp=2.0)
-            assert isinstance(failure.value, TypeError)
-            if version == "candidate":
-                assert failure.value.kind == "log"
-                assert failure.value.name == "audit"
-                assert float(failure.value.item_key) == 2.0
-                assert failure.value.field == "details.actor"
-                assert failure.value.value_type == "list"
-            assert await audit.count() == 0
-        async with database(path, read_only=True) as db:
-            assert await db.indexes() == {}
+    async with AsyncBeaverDB(path) as db:
+        audit = db.log("audit", indexed=["details.actor"])
+        with pytest.raises(UnindexableFieldError) as failure:
+            await audit.log({"details": {"actor": []}}, timestamp=2.0)
+        assert isinstance(failure.value, TypeError)
+        assert failure.value.kind == "log"
+        assert failure.value.name == "audit"
+        assert float(failure.value.item_key) == 2.0
+        assert failure.value.field == "details.actor"
+        assert failure.value.value_type == "list"
+        assert await audit.count() == 0
+    async with AsyncBeaverDB(path, read_only=True) as db:
+        assert await db.indexes() == {}
 
 
 @pytest.mark.asyncio
