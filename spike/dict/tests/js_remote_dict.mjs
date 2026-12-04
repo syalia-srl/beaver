@@ -2,7 +2,8 @@
 //
 // It packs spike/dict/web, installs the tarball into a clean temporary project,
 // imports the public subpath through Node's package resolver and drives the
-// eight dictionary operations against a real beaver 3.0 Python server.
+// eleven list and five queue operations, plus the eight dictionary operations,
+// against a real beaver 3.0 Python server.
 //
 // Run with: BEAVER_PYTHON=/path/to/venv/bin/python node spike/dict/tests/js_remote_dict.mjs
 
@@ -121,10 +122,16 @@ async function exercise(remote, base, apiKey) {
         AuthenticationError,
         BeaverRemoteError,
         KeyNotFoundError,
+        LIST_LOCAL_ONLY,
         LocalOnlyError,
+        QUEUE_LOCAL_ONLY,
+        RemoteTimeoutError,
         RemoteValueError,
         connect,
     } = remote;
+
+    assert.equal(Object.keys(remote.LIST_OPERATIONS).length, 11);
+    assert.equal(Object.keys(remote.QUEUE_OPERATIONS).length, 5);
 
     const db = connect(base, {apiKey});
     const records = db.dict("records");
@@ -153,6 +160,86 @@ async function exercise(remote, base, apiKey) {
     await records.set("cleared", true);
     await records.clear();
     assert.equal(await records.count(), 0);
+
+    // Eleven list operations: ordering, negative and out-of-range indexes.
+    const sequence = db.list("sequence");
+    assert.equal(await sequence.count(), 0);
+    assert.equal(await sequence.pop(), null);
+    assert.equal(await sequence.deque(), null);
+
+    assert.equal(await sequence.push(2), undefined);
+    await sequence.push(3);
+    assert.equal(await sequence.prepend(1), undefined);
+    assert.equal(await sequence.insert(1, 9), undefined);
+    assert.deepEqual(
+        [await sequence.get(0), await sequence.get(1), await sequence.get(2), await sequence.get(3)],
+        [1, 9, 2, 3],
+    );
+    assert.equal(await sequence.get(-1), 3);
+    assert.equal(await sequence.contains(9), true);
+    assert.equal(await sequence.contains(8), false);
+    assert.equal(await sequence.count(), 4);
+
+    assert.equal(await sequence.set(0, 7), undefined);
+    assert.equal(await sequence.get(0), 7);
+    assert.equal(await sequence.pop(), 3);
+    assert.equal(await sequence.deque(), 7);
+    assert.equal(await sequence.delete(0), undefined);
+    assert.equal(await sequence.count(), 1);
+    assert.equal(await sequence.get(0), 2);
+
+    // The native engine raises IndexError for any index outside the list; the
+    // wire carries it as a 500 envelope with the class name.
+    await assert.rejects(
+        () => sequence.get(1),
+        error => error instanceof BeaverRemoteError &&
+            error.code === "IndexError" && error.status === 500,
+    );
+    await assert.rejects(
+        () => sequence.get(-2),
+        error => error instanceof BeaverRemoteError && error.code === "IndexError",
+    );
+
+    await sequence.clear();
+    assert.equal(await sequence.count(), 0);
+
+    // Five queue operations: priority ordering, the default blocking get, an
+    // explicit non-blocking get and a timeout that expires.
+    const jobs = db.queue("jobs");
+    await jobs.clear();
+    assert.equal(await jobs.count(), 0);
+    assert.equal(await jobs.peek(), null);
+
+    await jobs.put({n: "second"}, 1);
+    await jobs.put({n: "first"}, 1);
+    await jobs.put({n: "high"}, 2);
+    const peeked = await jobs.peek();
+    assert.deepEqual(peeked.data, {n: "second"});
+    assert.equal(peeked.priority, 1);
+    assert.ok(Number.isFinite(peeked.timestamp) && peeked.timestamp > 0);
+    assert.equal(await jobs.count(), 3);
+
+    const first = await jobs.get();
+    assert.deepEqual(first.data, {n: "second"});
+    assert.equal(first.priority, 1);
+    const second = await jobs.get(false);
+    assert.deepEqual(second.data, {n: "first"});
+    assert.ok(second.timestamp >= first.timestamp);
+    const third = await jobs.get(true, null);
+    assert.deepEqual(third.data, {n: "high"});
+    assert.equal(third.priority, 2);
+
+    await assert.rejects(
+        () => jobs.get(false),
+        error => error instanceof BeaverRemoteError && error.code === "IndexError",
+    );
+    await assert.rejects(
+        () => jobs.get(true, 0.05),
+        error => error instanceof RemoteTimeoutError &&
+            error.code === "TimeoutError" && error.status === 409,
+    );
+    assert.equal(await jobs.count(), 0);
+    await jobs.clear();
 
     await assert.rejects(
         () => records.get("absent"),
@@ -189,12 +276,41 @@ async function exercise(remote, base, apiKey) {
         error => error instanceof LocalOnlyError &&
             error.message.includes("no streaming on the wire yet"),
     );
+    const observedList = observed.list("sequence");
+    const observedQueue = observed.queue("jobs");
+    for (const [method, message] of [
+        ["dump", LIST_LOCAL_ONLY.dump],
+        ["load", LIST_LOCAL_ONLY.load],
+        ["batched", LIST_LOCAL_ONLY.batched],
+    ]) {
+        await assert.rejects(
+            () => observedList[method](),
+            error => error instanceof LocalOnlyError && error.message === message,
+        );
+    }
+    for (const [method, message] of [
+        ["dump", QUEUE_LOCAL_ONLY.dump],
+        ["load", QUEUE_LOCAL_ONLY.load],
+    ]) {
+        await assert.rejects(
+            () => observedQueue[method](),
+            error => error instanceof LocalOnlyError && error.message === message,
+        );
+    }
     assert.equal(requests, 0);
 
     const aborted = new AbortController();
     aborted.abort();
     await assert.rejects(
         () => records.count({signal: aborted.signal}),
+        error => error.name === "AbortError",
+    );
+    await assert.rejects(
+        () => sequence.count({signal: aborted.signal}),
+        error => error.name === "AbortError",
+    );
+    await assert.rejects(
+        () => jobs.count({signal: aborted.signal}),
         error => error.name === "AbortError",
     );
     assert.equal(await records.count({signal: new AbortController().signal}), 0);
@@ -221,7 +337,7 @@ async function main() {
     try {
         await waitForServer(base, apiKey);
         await exercise(module, base, apiKey);
-        console.log("ok 8 dictionary operations, typed errors, secret header, abort");
+        console.log("ok 11 list + 5 queue operations, 8 dictionary operations, typed errors, local-only refusals, abort");
     } finally {
         server.kill("SIGTERM");
         await waitForExit(server);
