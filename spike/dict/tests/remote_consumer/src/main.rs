@@ -264,7 +264,8 @@ async fn check_docs(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
     let many = documents
         .get_many(vec!["c".to_owned(), "a".to_owned(), "b".to_owned()])
         .await?;
-    assert_eq!(doc_ids(&many), vec!["a", "b", "c"]);
+    let ids: Vec<_> = many.iter().map(|doc| doc.id.as_str()).collect();
+    assert_eq!(ids, vec!["a", "b", "c"]);
 
     let fts = documents.query().fts("alpha", Vec::new()).execute().await?;
     assert_eq!(doc_ids(&fts), vec!["b", "a"]);
@@ -370,7 +371,8 @@ async fn check_vectors(client: &Client) -> Result<(), Box<dyn std::error::Error>
         .await?;
     assert_eq!(vectors.count().await?, 3);
 
-    let item = vectors.get("a").await?;
+    assert_eq!(vectors.get("a").await?, vec![1.0, 0.0, 0.0]);
+    let item = vectors.fetch("a").await?;
     assert_eq!(item.id, "a");
     assert_eq!(item.vector, vec![1.0, 0.0, 0.0]);
     assert_eq!(
