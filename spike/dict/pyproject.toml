@@ -23,7 +23,23 @@ Repository = "https://github.com/syalia-srl/beaver"
 [project.optional-dependencies]
 cli = ["typer>=0.20"]
 security = ["cryptography>=41"]
-remote = ["fastapi[standard]>=0.118.0", "httpx>=0.27.0"]
+# The server imports fastapi and starlette and serves with uvicorn; the client
+# uses httpx. It does not use fastapi[standard]'s CLI, Jinja2, multipart,
+# email-validator or OpenTelemetry SDK/exporters.
+#
+# fastapi (every version from 0.155 through 0.165.1) calls
+# opentelemetry._logs.get_logger() with positional arguments, but
+# opentelemetry-api 1.46.0 moved the module to opentelemetry.logs and made
+# every argument after the name keyword-only. The first request then raises
+# "get_logger() takes 1 positional argument but 3 positional arguments (and 1
+# keyword-only argument) were given". 1.45.3 is the last release with the
+# signature fastapi calls. Drop the upper bound when fastapi declares 1.46.
+remote = [
+    "fastapi>=0.118.0",
+    "opentelemetry-api>=1.44.0,<1.46",
+    "uvicorn>=0.12.0",
+    "httpx>=0.27.0",
+]
 
 [project.scripts]
 beaver = "beaver.cli.main:app"

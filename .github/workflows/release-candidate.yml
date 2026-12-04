@@ -135,32 +135,39 @@ jobs:
           python3 spike/dict/scripts/release_candidate.py self-test \
             --kind wheel --artifact "$wheel" --sha256 "$EXPECTED" \
             --source "$SOURCE" --head "$(git rev-parse HEAD)"
-      - name: Install and smoke the retained wheel
+      - name: Install the retained wheel for every documented extra
         run: |
           set -euo pipefail
           wheel=$(find "$RUNNER_TEMP/candidate" -name '*.whl' -print -quit)
+          test -n "$wheel"
+          # One pristine environment per public install line, resolved from the
+          # retained wheel metadata alone: no constraints file, no --no-deps and
+          # no overlay, so this is the resolver a user gets.
+          uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/base"
+          uv pip install --python "$RUNNER_TEMP/base/bin/python" --no-cache "$wheel"
+          uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/cli-only"
+          uv pip install --python "$RUNNER_TEMP/cli-only/bin/python" --no-cache \
+            "beaver-db[cli] @ file://${wheel}"
+          uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/remote-only"
+          uv pip install --python "$RUNNER_TEMP/remote-only/bin/python" --no-cache \
+            "beaver-db[remote] @ file://${wheel}"
           uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/env"
-          {
-            echo 'opentelemetry-api==1.45.3'
-            echo 'opentelemetry-exporter-http-transport==0.66b3'
-            echo 'opentelemetry-exporter-otlp-common==0.66b3'
-            echo 'opentelemetry-exporter-otlp-proto-common==1.45.3'
-            echo 'opentelemetry-exporter-otlp-proto-http==1.45.3'
-            echo 'opentelemetry-proto==1.45.3'
-            echo 'opentelemetry-sdk==1.45.3'
-            echo 'opentelemetry-semantic-conventions==0.66b3'
-          } > "$RUNNER_TEMP/otel-constraints.txt"
           uv pip install --python "$RUNNER_TEMP/env/bin/python" --no-cache \
-            -c "$RUNNER_TEMP/otel-constraints.txt" "$wheel"
-          "$RUNNER_TEMP/env/bin/python" spike/dict/tests/rc_wheel_smoke.py \
+            "beaver-db[cli,remote] @ file://${wheel}" \
+            pytest pytest-asyncio pytest-timeout
+          uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/cli-reference"
+          uv pip install --python "$RUNNER_TEMP/cli-reference/bin/python" --no-cache \
+            'beaver-db==2.5.0'
+      - name: Install and smoke the base wheel
+        run: |
+          set -euo pipefail
+          wheel=$(find "$RUNNER_TEMP/candidate" -name '*.whl' -print -quit)
+          "$RUNNER_TEMP/base/bin/python" spike/dict/tests/rc_wheel_smoke.py \
             --wheel "$wheel" | tee "$RUNNER_TEMP/wheel-smoke.json"
       - name: Run the C2 client matrix against the retained wheel
         working-directory: spike/dict
         run: |
           set -euo pipefail
-          uv pip install --python "$RUNNER_TEMP/env/bin/python" --no-cache \
-            -c "$RUNNER_TEMP/otel-constraints.txt" \
-            pytest pytest-asyncio pytest-timeout fastapi uvicorn httpx
           # Fail if the checkout's reference package shadowed the wheel.
           "$RUNNER_TEMP/env/bin/python" - <<'PY'
           import pathlib, beaver
@@ -174,29 +181,47 @@ jobs:
         working-directory: spike/dict
         run: |
           set -euo pipefail
-          wheel=$(find "$RUNNER_TEMP/candidate" -name '*.whl' -print -quit)
-          test -n "$wheel"
-          # Resolve the CLI and remote extras from the retained wheel metadata.
-          uv pip install --python "$RUNNER_TEMP/env/bin/python" --no-cache \
-            -c "$RUNNER_TEMP/otel-constraints.txt" \
-            "beaver-db[cli,remote] @ file://${wheel}" \
-            pytest pytest-timeout
-          uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/cli-reference"
-          uv pip install --python "$RUNNER_TEMP/cli-reference/bin/python" --no-cache \
-            'beaver-db==2.5.0'
-          uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/cli-only"
-          uv pip install --python "$RUNNER_TEMP/cli-only/bin/python" --no-cache \
-            "beaver-db[cli] @ file://${wheel}"
-          uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/cli-base"
-          uv pip install --python "$RUNNER_TEMP/cli-base/bin/python" --no-cache \
-            "$wheel"
           export BEAVER_25_PYTHON="$RUNNER_TEMP/cli-reference/bin/python"
           export BEAVER_CLI_ONLY_PYTHON="$RUNNER_TEMP/cli-only/bin/python"
-          export BEAVER_BASE_PYTHON="$RUNNER_TEMP/cli-base/bin/python"
+          export BEAVER_BASE_PYTHON="$RUNNER_TEMP/base/bin/python"
           set -o pipefail
           "$RUNNER_TEMP/env/bin/python" -m pytest \
             tests/test_python_cli.py -q --timeout=180 \
             | tee "$RUNNER_TEMP/cli.txt"
+      - name: Exercise every documented extra through the retained wheel
+        run: |
+          set -euo pipefail
+          wheel=$(find "$RUNNER_TEMP/candidate" -name '*.whl' -print -quit)
+          mkdir -p "$RUNNER_TEMP/extras"
+          "$RUNNER_TEMP/base/bin/python" spike/dict/tests/rc_remote_install.py \
+            --mode base --wheel "$wheel" | tee "$RUNNER_TEMP/extras/base.json"
+          "$RUNNER_TEMP/cli-only/bin/python" spike/dict/tests/rc_remote_install.py \
+            --mode cli --wheel "$wheel" | tee "$RUNNER_TEMP/extras/cli.json"
+          "$RUNNER_TEMP/remote-only/bin/python" spike/dict/tests/rc_remote_install.py \
+            --mode remote --wheel "$wheel" \
+            --base-python "$RUNNER_TEMP/base/bin/python" \
+            | tee "$RUNNER_TEMP/extras/remote.json"
+          "$RUNNER_TEMP/env/bin/python" spike/dict/tests/rc_remote_install.py \
+            --mode cli-remote --wheel "$wheel" \
+            --base-python "$RUNNER_TEMP/base/bin/python" \
+            | tee "$RUNNER_TEMP/extras/cli-remote.json"
+      - name: Negative control for the OpenTelemetry bound
+        run: |
+          set -euo pipefail
+          # Same FastAPI, only the OpenTelemetry release differs. The excluded
+          # 1.46.0 must still reproduce the 500 and the selected 1.45.3 must
+          # answer 200, so a later default-resolver change cannot hide the
+          # reason this extra carries an upper bound.
+          uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/otel-bad"
+          uv pip install --python "$RUNNER_TEMP/otel-bad/bin/python" --no-cache \
+            "fastapi==0.165.1" "opentelemetry-api==1.46.0" uvicorn httpx
+          "$RUNNER_TEMP/otel-bad/bin/python" spike/dict/tests/rc_otel_control.py \
+            --expect fail | tee "$RUNNER_TEMP/otel-control.txt"
+          uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/otel-good"
+          uv pip install --python "$RUNNER_TEMP/otel-good/bin/python" --no-cache \
+            "fastapi==0.165.1" "opentelemetry-api==1.45.3" uvicorn httpx
+          "$RUNNER_TEMP/otel-good/bin/python" spike/dict/tests/rc_otel_control.py \
+            --expect pass | tee -a "$RUNNER_TEMP/otel-control.txt"
       - name: Record the platform limit
         run: |
           set -euo pipefail
@@ -211,6 +236,8 @@ jobs:
           path: |
             ${{ runner.temp }}/wheel-smoke.json
             ${{ runner.temp }}/cli.txt
+            ${{ runner.temp }}/extras
+            ${{ runner.temp }}/otel-control.txt
           if-no-files-found: error
 
   crate:
@@ -343,21 +370,9 @@ jobs:
           wheel=$(find server-wheel -name '*.whl' -print -quit)
           echo "$WHEEL_SHA  $wheel" | sha256sum --check
           uv venv --python "${{ env.PYTHON_VERSION }}" server-env
-          # FastAPI 0.165.1's telemetry calls get_logger() with the pre-1.46
-          # signature. Pin the OpenTelemetry stack that the server supports so
-          # this fixture tests beaver, not a fresh upstream resolution.
-          {
-            echo 'opentelemetry-api==1.45.3'
-            echo 'opentelemetry-exporter-http-transport==0.66b3'
-            echo 'opentelemetry-exporter-otlp-common==0.66b3'
-            echo 'opentelemetry-exporter-otlp-proto-common==1.45.3'
-            echo 'opentelemetry-exporter-otlp-proto-http==1.45.3'
-            echo 'opentelemetry-proto==1.45.3'
-            echo 'opentelemetry-sdk==1.45.3'
-            echo 'opentelemetry-semantic-conventions==0.66b3'
-          } > "$RUNNER_TEMP/otel-constraints.txt"
-          uv pip install --python server-env/bin/python \
-            -c "$RUNNER_TEMP/otel-constraints.txt" \
+          # The retained wheel's own metadata selects the server stack. No
+          # constraints file: this lane tests what a user installs.
+          uv pip install --python server-env/bin/python --no-cache \
             "beaver-db[cli,remote] @ file://$PWD/$wheel"
 
           auth_key=$(server-env/bin/python -c 'import secrets; print(secrets.token_hex(16))')
