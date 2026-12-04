@@ -24,6 +24,12 @@ Behavior by install set:
 | `[cli]` | works | works | exits 1 (`httpx` missing) | exits 1 naming the `remote` extra |
 | `[cli,remote]` | works | works | works | works |
 
+`[remote]` without `[cli]` installs the Python server and client but not the
+console script's argument parser; `beaver serve` needs both extras. `remote`
+resolves `fastapi`, `uvicorn` and `httpx`, not `fastapi[standard]`, plus the
+temporary `opentelemetry-api<1.46` bound described in
+[`PACKAGING.md`](PACKAGING.md).
+
 The base wheel keeps its single runtime dependency, `pydantic`; `typer`,
 `fastapi`/`uvicorn` and `httpx` are extras. The test suite asserts this metadata
 directly instead of relying on the install command.
@@ -215,9 +221,12 @@ from the environment. It covers:
 - the base wheel and the `[cli]`-only wheel, including the `serve` message that
   names the `remote` extra.
 
-`.github/workflows/release-candidate.yml` builds the three extra environments
-from the same retained wheel, runs this suite in the "Wheel identity, smoke and
-eligibility" job, and uploads `cli.txt` with the smoke result.
+`.github/workflows/release-candidate.yml` builds each documented extra
+environment from the same retained wheel, installs it with the normal resolver
+and no constraints file, runs this suite in the "Wheel identity, smoke and
+eligibility" job, and runs `tests/rc_remote_install.py` once per install line.
+The uploaded `cli.txt`, `extras/*.json` and `otel-control.txt` carry the
+evidence and the resolved versions.
 
 ## Limitations
 

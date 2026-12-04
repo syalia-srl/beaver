@@ -22,6 +22,11 @@ so no installed 2.5 client builds them. `beaver.api` records every C14 row:
 python -m pip install 'beaver_db-3.0.0rc1-...whl[remote]'
 ```
 
+The extra installs `fastapi`, `uvicorn` and `httpx`, not `fastapi[standard]`.
+It also caps `opentelemetry-api` below 1.46 while FastAPI still calls the old
+`get_logger()` signature; [`PACKAGING.md`](PACKAGING.md) records the pair and
+the removal condition.
+
 ```python
 from beaver import AsyncBeaverDB, connect, q
 from beaver.server import create_app

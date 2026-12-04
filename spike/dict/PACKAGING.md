@@ -63,6 +63,15 @@ bearer auth. The same job installs the base wheel, a `[cli]`-only wheel and
 extras and the released grammar are measured against the exact retained bytes.
 See [`CLI.md`](CLI.md).
 
+`tests/rc_remote_install.py` takes one mode per public install line (`base`,
+`cli`, `remote`, `cli-remote`) and measures only what that line promises: which
+imports exist, which commands work, and for the server modes a real uvicorn
+socket, `GET /openapi.json` with the right, wrong and missing bearer token, an
+authenticated dictionary write and read through the installed client, and a
+read of the same file by the base interpreter after the server stops. Every
+environment is a fresh venv resolved from the retained wheel with no
+constraints file, no `--no-deps` and no overlay.
+
 The release-candidate workflow builds each artifact once, retains it,
 validates the exact retained bytes, and only then records eligibility:
 
@@ -117,6 +126,22 @@ The base wheel is still the local database only. `beaver.server` and
 ```bash
 pip install 'beaver_db-...whl[remote]'
 ```
+
+`remote` installs `fastapi`, `uvicorn` and `httpx`, not `fastapi[standard]`.
+The server imports FastAPI, Starlette and httpx; `beaver serve` adds uvicorn.
+The `standard` extra's CLI, Jinja2, multipart, email-validator and
+OpenTelemetry SDK/exporters have no import in the wheel.
+
+The extra carries one temporary upper bound,
+`opentelemetry-api>=1.44.0,<1.46`. FastAPI 0.155 through 0.165.1 calls
+`opentelemetry._logs.get_logger()` with positional arguments. Version 1.46.0
+moved that module to `opentelemetry.logs` and made every parameter after the
+name keyword-only, so the first request raised `TypeError: get_logger() takes 1
+positional argument but 3 positional arguments (and 1 keyword-only argument)
+were given` and answered 500. 1.45.3 is the last release with the signature
+FastAPI calls. Remove the bound when FastAPI requires 1.46;
+`tests/rc_otel_control.py` pins both sides of the pair in CI so the reason
+survives a later resolver change.
 
 The `beaver.cli` package and the `beaver` console script ship beside it too,
 but `typer` is the optional `cli` extra:
