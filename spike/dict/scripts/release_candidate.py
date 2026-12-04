@@ -22,6 +22,7 @@ import shutil
 import sys
 import tarfile
 import tempfile
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -93,23 +94,39 @@ def _wheel_identity(path: Path):
         }
 
 
-def _tar_member(path: Path, suffix: str):
+def _top_directory(path: Path) -> str:
     with tarfile.open(path, "r:gz") as archive:
-        for member in archive.getmembers():
-            if member.name.endswith(suffix):
-                return archive.extractfile(member).read()
-    raise SystemExit(f"{path.name} has no {suffix}")
+        files = [member for member in archive.getmembers() if member.isfile()]
+        tops = {member.name.split("/", 1)[0] for member in files if "/" in member.name}
+    if len(tops) != 1:
+        raise SystemExit(f"{path.name} has {len(tops)} top-level directories")
+    return tops.pop()
+
+
+def _root_manifest(path: Path, filename: str, top: str | None = None) -> bytes:
+    if top is None:
+        top = _top_directory(path)
+    target = f"{top}/{filename}"
+    with tarfile.open(path, "r:gz") as archive:
+        matches = [
+            member
+            for member in archive.getmembers()
+            if member.isfile() and member.name == target
+        ]
+        if len(matches) != 1:
+            raise SystemExit(f"{path.name} has {len(matches)} {target} files")
+        return archive.extractfile(matches[0]).read()
 
 
 def _crate_identity(path: Path):
-    body = _tar_member(path, "/Cargo.toml").decode("utf-8")
+    body = _root_manifest(path, "Cargo.toml").decode("utf-8")
+    try:
+        manifest = tomllib.loads(body)
+    except tomllib.TOMLDecodeError as error:
+        raise SystemExit(f"crate Cargo.toml is not valid TOML: {error}")
+    package = manifest.get("package") or {}
+    name, version = package.get("name"), package.get("version")
     expected = EXPECTED["crate"]
-    name = version = None
-    for line in body.splitlines():
-        if line.startswith("name = "):
-            name = line.split('"')[1]
-        elif line.startswith("version = "):
-            version = line.split('"')[1]
     if (name, version) != (expected["name"], expected["version"]):
         raise SystemExit(
             f"crate is {name} {version}, expected {expected['name']} {expected['version']}"
@@ -118,7 +135,7 @@ def _crate_identity(path: Path):
 
 
 def _npm_identity(path: Path):
-    manifest = json.loads(_tar_member(path, "/package.json"))
+    manifest = json.loads(_root_manifest(path, "package.json", top="package"))
     expected = EXPECTED["npm"]
     if (
         manifest.get("name") != expected["name"]
@@ -173,6 +190,93 @@ def verify(kind: str, artifact: Path, expected_sha: str, source: str, head: str)
     return result
 
 
+def _read_members(path: Path):
+    with tarfile.open(path, "r:gz") as archive:
+        members = []
+        for member in archive.getmembers():
+            body = archive.extractfile(member).read() if member.isfile() else None
+            members.append((member, body))
+        return members
+
+
+def _member(name: str, body: bytes):
+    member = tarfile.TarInfo(name)
+    member.mode = 0o644
+    member.mtime = 0
+    return member, body
+
+
+def _repack(path: Path, destination: Path, edits: dict[str, bytes], extras: list):
+    entries = [
+        (member, edits.get(member.name, body)) for member, body in _read_members(path)
+    ]
+    entries.reverse()
+    entries = list(extras) + entries
+    with tarfile.open(destination, "w:gz") as archive:
+        for member, body in entries:
+            if body is None:
+                archive.addfile(member)
+            else:
+                member.size = len(body)
+                archive.addfile(member, io.BytesIO(body))
+
+
+def _identity_manifest(kind: str, name: str, version: str) -> bytes:
+    if kind == "crate":
+        return f'[package]\nname = "{name}"\nversion = "{version}"\n'.encode("utf-8")
+    return json.dumps({"name": name, "version": version}).encode("utf-8")
+
+
+def _identity_controls(
+    kind: str, artifact: Path, directory: Path, source: str, head: str
+):
+    top = _top_directory(artifact)
+    if kind == "crate":
+        root = f"{top}/Cargo.toml"
+        decoy = f"{top}/coverage/Cargo.toml"
+        decoy_identity = ("list_coverage_wasm", "0.61")
+    else:
+        root = "package/package.json"
+        decoy = "package/pkg/package.json"
+        decoy_identity = ("web", "0.0.2")
+    expected = EXPECTED[kind]
+    suffix = artifact.suffix
+
+    nested = directory / f"{kind}-nested-decoy{suffix}"
+    _repack(
+        artifact,
+        nested,
+        {},
+        [_member(decoy, _identity_manifest(kind, *decoy_identity))],
+    )
+    result = verify(kind, nested, sha256(nested), source, head)
+    actual = (result["identity"]["name"], result["identity"]["version"])
+    if actual != (expected["name"], expected["version"]):
+        raise SystemExit(
+            f"nested decoy control picked {actual[0]} {actual[1]} from {decoy}"
+        )
+
+    wrong = directory / f"{kind}-wrong-root{suffix}"
+    _repack(
+        artifact,
+        wrong,
+        {root: _identity_manifest(kind, *decoy_identity)},
+        [
+            _member(
+                decoy, _identity_manifest(kind, expected["name"], expected["version"])
+            )
+        ],
+    )
+    try:
+        verify(kind, wrong, sha256(wrong), source, head)
+    except SystemExit as error:
+        print(f"negative identity control passed: {error}")
+    else:
+        raise SystemExit(
+            "negative identity control failed: a wrong top-level manifest passed"
+        )
+
+
 def self_test(kind: str, artifact: Path, expected_sha: str, source: str, head: str):
     verify(kind, artifact, expected_sha, source, head)
     with tempfile.TemporaryDirectory(prefix="rc-negative-") as directory:
@@ -196,6 +300,8 @@ def self_test(kind: str, artifact: Path, expected_sha: str, source: str, head: s
             print(f"negative source control passed: {error}")
         else:
             raise SystemExit("negative source control failed: a foreign source passed")
+        if kind in ("crate", "npm"):
+            _identity_controls(kind, artifact, Path(directory), source, head)
 
 
 def main(argv):

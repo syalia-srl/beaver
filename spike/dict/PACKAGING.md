@@ -32,8 +32,11 @@ rustup target add wasm32-unknown-unknown
 cargo build --release --locked --target wasm32-unknown-unknown --lib
 wasm-bindgen --target web --out-name beaver_db --out-dir web/pkg \
   "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/beaver_db.wasm"
-npm pack --ignore-scripts --pack-destination dist web
+npm pack --ignore-scripts --pack-destination dist ./web
 ```
+
+The `./` matters: `npm pack web` resolves the unrelated registry package
+`web@0.0.2`, while `npm pack ./web` packs this directory's manifest.
 
 ## Validation
 
@@ -45,8 +48,13 @@ its exports and runs a dictionary round trip in Chromium inside a dedicated
 module worker.
 
 `scripts/release_candidate.py verify` checks an artifact's SHA-256, its
-`source.sha` identity and its platform tag. `scripts/release_candidate.py
-self-test` flips a byte in a copy and expects that check to fail.
+`source.sha` identity and its platform tag. It reads the crate's identity from
+the single top-level `Cargo.toml`'s `[package]` table and the npm identity from
+`package/package.json`, never from a nested fixture. `scripts/release_candidate.py
+self-test` flips a byte in a copy and expects that check to fail; for the crate
+and npm it also repacks the artifact with a nested decoy manifest in front of the
+root manifest and expects the root identity to win, then rewrites the root
+manifest to the decoy identity and expects rejection.
 
 The release-candidate workflow builds each artifact once, retains it,
 validates the exact retained bytes, and only then records eligibility:
