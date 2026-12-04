@@ -102,11 +102,14 @@ The base wheel is still the local database only. `beaver.server` and
 pip install 'beaver_db-...whl[remote]'
 ```
 
-The transport surface is the released 2.5 dictionary, list, queue and log
-subset: `create_app` mounts 29 operations and `AsyncBeaverClient`/`BeaverClient`
-call those 29. See [`TRANSPORT.md`](TRANSPORT.md) for the wire tables,
-invocation and the remaining endpoint families. `beaver.api` ships the explicit
-registry and local-only reasons; it does not restore the 2.5 `@expose`
+The transport surface is the reviewed 2.5 contract: `create_app` mounts 33
+operations over 29 paths (dict 8, list 11, queue 5, log 5, sketch 4) and
+`AsyncBeaverClient`/`BeaverClient` call those 33. Installed `beaver-db==2.5.0`
+carries 29 of them; the four sketch routes landed on 2.5 main after that
+release and #75 recorded the 33-operation registry. See
+[`TRANSPORT.md`](TRANSPORT.md) for the wire tables, invocation and the
+remaining endpoint families. `beaver.api` ships the explicit registry and
+verbatim local-only reasons; it does not restore the 2.5 `@expose`
 introspection.
 
 These released 2.5 modules still have no 3.0 implementation here and their
