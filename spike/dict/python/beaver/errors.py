@@ -39,6 +39,7 @@ class ErrorEnvelope(BaseModel):
 
 _REGISTRY: dict[str, type[Exception]] = {
     "AuthError": PermissionError,
+    "IndexError": IndexError,
     "KeyError": KeyError,
     "ValueError": ValueError,
     "TypeError": TypeError,
