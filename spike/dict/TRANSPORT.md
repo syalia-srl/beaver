@@ -281,13 +281,13 @@ route. `dump`, `load` and `batched` stay local, as the table below records.
 
 | Operation | Method | Path | Arguments |
 |---|---|---|---|
-| `clear` | POST | `/documents/{name}/clear` | empty object |
-| `count` | GET | `/documents/{name}/count` | none |
-| `get_many` | POST | `/documents/{name}/get_many` | body `{"ids": [...]}` |
-| `index` | POST | `/documents/{name}/index` | body `{"document"?, "id"?, "body"?, "fts", "fuzzy"}` |
-| `search` | POST | `/documents/{name}/search` | body `{"query", "on", "fuzzy", "fuzzy_query", "filters", "sort", "limit", "offset"}` |
-| `drop` | DELETE | `/documents/{name}/{id}` | path id |
-| `get` | GET | `/documents/{name}/{id}` | path id |
+| `clear` | POST | `/docs/{name}/clear` | empty object |
+| `count` | GET | `/docs/{name}/count` | none |
+| `get_many` | POST | `/docs/{name}/get_many` | body `{"ids": [...]}` |
+| `index` | POST | `/docs/{name}/index` | body `{"document"?, "id"?, "body"?, "fts", "fuzzy"}` |
+| `search` | POST | `/docs/{name}/search` | body `{"query", "on", "fuzzy", "fuzzy_query", "filters", "sort", "limit", "offset"}` |
+| `drop` | DELETE | `/docs/{name}/{id}` | path id |
+| `get` | GET | `/docs/{name}/{id}` | path id |
 
 `index` returns the stored `Document`; omitting `id` lets the native manager
 generate one. `get_many` returns the existing documents in id order, skipping
@@ -342,13 +342,13 @@ disposition: a route, a local-only refusal, the `search` route through the
 | `blob.dump` | local-only | `LocalOnlyError`, recorded reason | `test_local_only_methods_refuse_remotely` |
 | `blob.load` | local-only | same | same |
 | `blob.batched` | local-only | same | same |
-| `documents.clear` | wire | `POST /documents/{name}/clear` | `test_remote_documents_filtering_ordering_model_and_cross_handle` |
-| `documents.count` | wire | `GET /documents/{name}/count` | same |
-| `documents.get_many` | wire | `POST /documents/{name}/get_many` | same |
-| `documents.index` | wire | `POST /documents/{name}/index` | same |
-| `documents.search` | wire | `POST /documents/{name}/search` | same |
-| `documents.drop` | wire | `DELETE /documents/{name}/{id}` | same |
-| `documents.get` | wire | `GET /documents/{name}/{id}` | same |
+| `documents.clear` | wire | `POST /docs/{name}/clear` | `test_remote_documents_filtering_ordering_model_and_cross_handle` |
+| `documents.count` | wire | `GET /docs/{name}/count` | same |
+| `documents.get_many` | wire | `POST /docs/{name}/get_many` | same |
+| `documents.index` | wire | `POST /docs/{name}/index` | same |
+| `documents.search` | wire | `POST /docs/{name}/search` | same |
+| `documents.drop` | wire | `DELETE /docs/{name}/{id}` | same |
+| `documents.get` | wire | `GET /docs/{name}/{id}` | same |
 | `documents.query` | builder over `search` | no separate path | same, plus `built`/`streamed` assertions |
 | `documents.dump` | local-only | `LocalOnlyError`, recorded reason | `test_local_only_methods_refuse_remotely` |
 | `documents.load` | local-only | same | same |

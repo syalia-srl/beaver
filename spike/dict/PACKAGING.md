@@ -72,20 +72,29 @@ eligibility outputs; it is deliberately not part of this workflow.
 
 ## Platform and ABI limits
 
-* The reviewed wheel is
-  `beaver_db-3.0.0rc1-cp312-cp312-linux_x86_64.whl` (SHA-256
-  `1f23836b0a40b853c1f64dd106d23355f4897ae0e9d3b4242cf78470863f1363`).
-  It is tagged `cp312-cp312-linux_x86_64` because `pyproject.toml` pins
-  `compatibility = "linux"`. It is not manylinux, not Windows, not macOS and
-  not abi3. Other interpreters and platforms need their own build and C9 run.
-* `readelf --version-info beaver/_native.cpython-312-x86_64-linux-gnu.so` on
-  that wheel reports `GLIBC_2.34` as the highest symbol version, including the
-  `pthread_create`, `pthread_join`, `pthread_key_*`, `pthread_attr_*` and
-  `pthread_setname_np` symbols that glibc 2.34 moved into libc. A Linux x86_64
-  host therefore needs glibc 2.34 or newer. This is an observed symbol floor,
-  not a manylinux certification: the wheel keeps the `linux_x86_64` tag, has no
-  `auditwheel` repair step and no vendored `.libs` directory, and no claim is
-  made for older glibc, another libc or another architecture.
+* The reviewed #123 artifact is
+  `beaver_db-3.0.0rc1-cp312-cp312-linux_x86_64.whl`, built from head
+  `34a4b931703b94f2e6f4463acdbeee8503d0ae8e` by
+  [run 47257659367](https://github.com/syalia-srl/beaver/actions/runs/47257659367)
+  and retained there with SHA-256
+  `1f23836b0a40b853c1f64dd106d23355f4897ae0e9d3b4242cf78470863f1363`.
+  That digest identifies those historical bytes only. Wheel builds are not
+  byte-reproducible, so every later head has its own wheel identity; PR #133
+  records the wheel it validated, with its head, run and job, in its own
+  evidence. The tag is `cp312-cp312-linux_x86_64` because `pyproject.toml`
+  pins `compatibility = "linux"`. It is not manylinux, not Windows, not macOS
+  and not abi3. Other interpreters and platforms need their own build and C9
+  run.
+* On that same #123 artifact, `readelf --version-info
+  beaver/_native.cpython-312-x86_64-linux-gnu.so` reports `GLIBC_2.34` as the
+  highest symbol version, including the `pthread_create`, `pthread_join`,
+  `pthread_key_*`, `pthread_attr_*` and `pthread_setname_np` symbols that glibc
+  2.34 moved into libc. A Linux x86_64 host therefore needs glibc 2.34 or newer
+  for that artifact. This is an observed symbol floor on the #123 bytes, not a
+  manylinux certification and not a claim about every later wheel: the wheel
+  keeps the `linux_x86_64` tag, has no `auditwheel` repair step and no vendored
+  `.libs` directory, and no claim is made for older glibc, another libc or
+  another architecture.
 * The native crate links the host SQLite through `rusqlite`; a build needs a C
   compiler and SQLite development headers. The `wasm32-unknown-unknown` target
   bundles SQLite instead and has no native test lane.
