@@ -388,3 +388,63 @@ def test_external_loop_transaction_keeps_task_and_leaves_loop_running():
         thread.join(2)
         assert not thread.is_alive()
         loop.close()
+
+
+@pytest.mark.parametrize("entry", ["context", "bound"])
+def test_external_bridge_close_retires_abandoned_transaction(tmp_path, entry):
+    path = tmp_path / f"external-abandoned-{entry}.db"
+    loop = asyncio.new_event_loop()
+    ready = threading.Event()
+    loop.call_soon(ready.set)
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    assert ready.wait(2)
+
+    def run(coro):
+        return asyncio.run_coroutine_threadsafe(coro, loop).result(5)
+
+    db = run(AsyncBeaverDB(path).connect())
+    bridge = BeaverBridge(db, loop)
+    entries = bridge.dict("entries")
+
+    def abandon():
+        scopes = [bridge.transaction(timeout=1), bridge.transaction()]
+        scopes[0].__enter__()
+        entries["outer"] = 1
+        scopes[1].__enter__()
+        entries["inner"] = 2
+
+    caller = threading.Thread(target=abandon, daemon=True)
+    try:
+        if entry == "context":
+            with bridge:
+                caller.start()
+                caller.join(3)
+        else:
+            close = bridge.close  # bind before the abandoning caller exits
+            caller.start()
+            caller.join(3)
+            close()
+        assert not caller.is_alive()
+        assert db._db is None
+
+        async def pending():
+            return [
+                task
+                for task in asyncio.all_tasks()
+                if task is not asyncio.current_task()
+            ]
+
+        assert run(pending()) == []
+        assert not bridge._reactor.workers and not bridge._reactor.retiring
+        assert not db._orphan_rollbacks
+        assert not loop.is_closed() and thread.is_alive()
+    finally:
+        if thread.is_alive():
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join(2)
+        if not loop.is_closed():
+            loop.close()
+
+    with BeaverDB(path) as reopened:
+        assert dict(reopened.dict("entries").items()) == {}

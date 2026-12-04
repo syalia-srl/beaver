@@ -546,7 +546,10 @@ scope, allowing a different caller to transact while the database stays open.
 Closing still refuses a transaction held by a live caller.
 
 `BeaverBridge(async_db, running_loop)` keeps the transaction on one task of
-that loop until scope exit. The loop stays owned by the application.
+that loop until scope exit. Closing the bridge or using `with bridge` retires
+callers whose threads exited and waits for the rollback and cursor cleanup of
+any scope they abandoned before it closes the database. A scope still held by
+a live caller still refuses close. The loop stays owned by the application.
 
 As with 2.5, calls can run on a thread that already has an asyncio loop,
 but they block that thread. To keep an application loop responsive, use

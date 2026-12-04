@@ -25,6 +25,25 @@ async def _invoke(call):
         return False, error
 
 
+async def _close_database(callers, db):
+    """Retire dead callers and finish abandoned scopes before closing.
+
+    A caller thread that exited inside a transaction leaves its worker task
+    owning the scope. Cancelling that task runs the engine's orphan callback,
+    which pops the scope and schedules the rollback, and both must finish
+    before db.close, which refuses to run while a scope is registered.
+    """
+    callers._reap()
+    if callers.retiring:
+        await asyncio.gather(*tuple(callers.retiring), return_exceptions=True)
+    if db._orphan_rollbacks:
+        await asyncio.gather(*tuple(db._orphan_rollbacks), return_exceptions=True)
+    ok, value = await _invoke(db.close)
+    if ok:
+        callers._cancel_reaper()
+    return ok, value
+
+
 class _Callers:
     """Loop-owned worker tasks keyed by Thread objects, whose IDs can be reused."""
 
@@ -48,6 +67,11 @@ class _Callers:
     def _reap_idle(self):
         self.reaper = None
         self._reap()
+
+    def _cancel_reaper(self):
+        if self.reaper is not None:
+            self.reaper.cancel()
+            self.reaper = None
 
     def _dispatch(self, owner, operation, future):
         self._reap()
@@ -138,13 +162,8 @@ class _Reactor(_Callers):
         self._check_thread()
 
         async def shutdown():
-            self._reap()
-            if self.retiring:
-                # Completion invokes the engine's orphan callback, which
-                # removes the scope and starts rollback. db.close awaits it.
-                await asyncio.gather(*self.retiring, return_exceptions=True)
-            result = await _invoke(db.close)
-            return db._db is None, result
+            ok, value = await _close_database(self, db)
+            return db._db is None, (ok, value)
 
         with self.state:
             if self.closed:
@@ -200,6 +219,22 @@ class _ExternalLoop(_Callers):
             self._dispatch, threading.current_thread(), operation, future
         )
         return self._result(future)
+
+    def close(self, db):
+        try:
+            caller_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            caller_loop = None
+        if caller_loop is self.loop:
+            raise RuntimeError(
+                "synchronous Beaver calls cannot run on their own reactor"
+            )
+        if not self.loop.is_running():
+            raise SessionClosedError("bridge event loop is not running")
+        future = asyncio.run_coroutine_threadsafe(_close_database(self, db), self.loop)
+        ok, value = future.result()
+        if not ok:
+            raise value
 
 
 class _SyncIteratorBridge:
@@ -307,6 +342,11 @@ class BeaverBridge:
         except (RuntimeError, SessionClosedError):
             return f"<BeaverBridge wrapping {type(self._async_obj).__name__}>"
 
+    def close(self):
+        if isinstance(self._async_obj, AsyncBeaverDB):
+            return self._reactor.close(self._async_obj)
+        return self._run(lambda: self._async_obj.close())
+
     def __enter__(self):
         if not hasattr(self._async_obj, "__aenter__"):
             raise TypeError(
@@ -315,6 +355,14 @@ class BeaverBridge:
         return self._run(self._async_obj.__aenter__)
 
     def __exit__(self, exc_type, exc_val, exc_tb):
+        if isinstance(self._async_obj, AsyncBeaverDB):
+            try:
+                self.close()
+            except Exception as error:
+                if exc_val is None:
+                    raise
+                exc_val.add_note(f"database close also failed: {error}")
+            return False
         return self._run(lambda: self._async_obj.__aexit__(exc_type, exc_val, exc_tb))
 
     def __len__(self):
