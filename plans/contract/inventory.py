@@ -145,15 +145,19 @@ EXPECTED_RUST_MAPPING = {
     "events": 3,
 }
 
-# Rust: public (bare ``pub``) functions only. Scope is the nearest top-level
-# impl block; cfg-gated functions are counted in their own column.
+# Rust: public (bare ``pub``) functions only, in the twelve local manager
+# modules scanned by ``RUST_FILES``. Scope is the nearest top-level impl block;
+# cfg-gated functions are counted in their own column. The optional remote
+# client (``src/client.rs``, behind the ``remote`` feature) is a separate
+# transport surface and is not part of these local-module counts. ``helper``
+# includes the new ``SketchOptions::is_raw``; the other columns are unchanged.
 EXPECTED_RUST = {
     "manager": 176,
     "factory": 33,
-    "helper": 44,
+    "helper": 45,
     "free": 2,
     "nested": 0,
-    "total": 255,
+    "total": 256,
     "cfg": 4,
 }
 
