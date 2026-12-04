@@ -76,9 +76,8 @@ async def test_released_25_vector_round_trips(tmp_path):
     with closing(sqlite3.connect(path)) as c:
         assert c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
     async with AsyncBeaverDB(str(path), read_only=True) as db:
-        assert (await db.vectors("native").near(vector, method="exact"))[
-            0
-        ].id == "motor"
+        hits, _ = await db.vectors("native").near(vector, exact=True)
+        assert hits[0].id == "motor"
     assert tables(path) == before
     released(
         "vector-legacy",
