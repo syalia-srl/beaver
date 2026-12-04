@@ -1,8 +1,10 @@
 // Async HTTP client for a running beaver 3.0 server.
 //
 // This entry point imports no WASM, OPFS or worker code: it works in a modern
-// browser and in Node with the platform's `fetch`. The operation table mirrors
-// `beaver.api.DICT_OPERATIONS`; every request travels through one transport.
+// browser and in Node with the platform's `fetch`. The operation tables mirror
+// `beaver.api.DICT_OPERATIONS`, `LIST_OPERATIONS` and `QUEUE_OPERATIONS`; every
+// request travels through one transport. Methods that have no wire operation
+// refuse locally with `LocalOnlyError` and never touch the network.
 
 const DICT_OPERATIONS = Object.freeze({
     clear: {method: "POST", path: "/clear"},
@@ -30,6 +32,38 @@ const DICT_OPERATIONS = Object.freeze({
     },
 });
 
+const LIST_OPERATIONS = Object.freeze({
+    clear: {method: "POST", path: "/clear"},
+    contains: {method: "GET", path: "/contains", query_fields: ["value"]},
+    count: {method: "GET", path: "/count"},
+    delete: {method: "DELETE", path: "/item/{index}", path_fields: ["index"]},
+    deque: {method: "POST", path: "/deque"},
+    get: {method: "GET", path: "/item/{index}", path_fields: ["index"]},
+    insert: {
+        method: "POST",
+        path: "/insert/{index}",
+        path_fields: ["index"],
+        body_fields: ["value"],
+    },
+    pop: {method: "POST", path: "/pop"},
+    prepend: {method: "POST", path: "/prepend", body_fields: ["value"]},
+    push: {method: "POST", path: "/push", body_fields: ["value"]},
+    set: {
+        method: "PUT",
+        path: "/item/{index}",
+        path_fields: ["index"],
+        body_fields: ["value"],
+    },
+});
+
+const QUEUE_OPERATIONS = Object.freeze({
+    clear: {method: "POST", path: "/clear"},
+    count: {method: "GET", path: "/count"},
+    get: {method: "POST", path: "/get", body_fields: ["block", "timeout"]},
+    peek: {method: "GET", path: "/peek"},
+    put: {method: "POST", path: "/put", body_fields: ["data", "priority"]},
+});
+
 const DICT_LOCAL_ONLY = Object.freeze({
     keys: "dict.keys() is only available on local databases (no streaming on the wire yet)",
     values: "dict.values() is only available on local databases",
@@ -37,6 +71,17 @@ const DICT_LOCAL_ONLY = Object.freeze({
     dump: "dict.dump() is only available on local databases (no chunked transfer yet)",
     load: "dict.load() is only available on local databases (no chunked transfer yet)",
     batched: "dict.batched() is only available on local databases (transactional session cannot cross HTTP)",
+});
+
+const LIST_LOCAL_ONLY = Object.freeze({
+    batched: "list.batched() is only available on local databases (transactional session cannot cross HTTP)",
+    dump: "list.dump() is only available on local databases (no chunked transfer yet)",
+    load: "list.load() is only available on local databases (no chunked transfer yet)",
+});
+
+const QUEUE_LOCAL_ONLY = Object.freeze({
+    dump: "queue.dump() is only available on local databases (no chunked transfer yet)",
+    load: "queue.load() is only available on local databases (no chunked transfer yet)",
 });
 
 // The server envelope's `error` is the Python class name. Each known class
@@ -156,6 +201,11 @@ function argument(value, label) {
     return value;
 }
 
+function integer(value, label) {
+    if (!Number.isInteger(value)) throw new TypeError(`${label} must be an integer`);
+    return value;
+}
+
 function combine(...signals) {
     const present = signals.filter(signal => signal !== undefined && signal !== null);
     if (present.length === 0) return undefined;
@@ -238,6 +288,7 @@ class Transport {
 
     send(operations, family, operation, name, {
         key,
+        index,
         body,
         query,
         headers,
@@ -248,6 +299,9 @@ class Transport {
         let path = entry.path;
         if (entry.path_fields?.includes("key")) {
             path = path.replace("{key}", component(argument(key, "key")));
+        }
+        if (entry.path_fields?.includes("index")) {
+            path = path.replace("{index}", String(integer(index, "index")));
         }
         return this.request(entry.method, `/${family}/${component(argument(name, "name"))}${path}`, {
             body,
@@ -350,6 +404,122 @@ export class RemoteDict {
     }
 }
 
+export class RemoteList {
+    #transport;
+    #name;
+
+    constructor(transport, name) {
+        this.#transport = transport;
+        this.#name = name;
+    }
+
+    #request(operation, options) {
+        return this.#transport.send(LIST_OPERATIONS, "lists", operation, this.#name, options);
+    }
+
+    async clear({signal} = {}) {
+        await this.#request("clear", {body: {}, signal});
+    }
+
+    async contains(value, {signal} = {}) {
+        return this.#request("contains", {query: {value}, signal});
+    }
+
+    async count({signal} = {}) {
+        return this.#request("count", {signal});
+    }
+
+    async delete(index, {signal} = {}) {
+        await this.#request("delete", {index, signal});
+    }
+
+    async deque({signal} = {}) {
+        return this.#request("deque", {body: {}, signal});
+    }
+
+    async get(index, {signal} = {}) {
+        return this.#request("get", {index, signal});
+    }
+
+    async insert(index, value, {signal} = {}) {
+        await this.#request("insert", {index, body: {value}, signal});
+    }
+
+    async pop({signal} = {}) {
+        return this.#request("pop", {body: {}, signal});
+    }
+
+    async prepend(value, {signal} = {}) {
+        await this.#request("prepend", {body: {value}, signal});
+    }
+
+    async push(value, {signal} = {}) {
+        await this.#request("push", {body: {value}, signal});
+    }
+
+    async set(index, value, {signal} = {}) {
+        await this.#request("set", {index, body: {value}, signal});
+    }
+
+    // The published local-only refusals. These methods never send a request.
+
+    async dump() {
+        throw new LocalOnlyError(LIST_LOCAL_ONLY.dump);
+    }
+
+    async load() {
+        throw new LocalOnlyError(LIST_LOCAL_ONLY.load);
+    }
+
+    async batched() {
+        throw new LocalOnlyError(LIST_LOCAL_ONLY.batched);
+    }
+}
+
+export class RemoteQueue {
+    #transport;
+    #name;
+
+    constructor(transport, name) {
+        this.#transport = transport;
+        this.#name = name;
+    }
+
+    #request(operation, options) {
+        return this.#transport.send(QUEUE_OPERATIONS, "queues", operation, this.#name, options);
+    }
+
+    async clear({signal} = {}) {
+        await this.#request("clear", {body: {}, signal});
+    }
+
+    async count({signal} = {}) {
+        return this.#request("count", {signal});
+    }
+
+    async get(block = true, timeout = null, {signal} = {}) {
+        return this.#request("get", {body: {block, timeout}, signal});
+    }
+
+    async peek({signal} = {}) {
+        return this.#request("peek", {signal});
+    }
+
+    async put(data, priority, {signal} = {}) {
+        await this.#request("put", {body: {data, priority}, signal});
+    }
+
+    // The published local-only refusals. These methods never send a request.
+
+    async dump() {
+        throw new LocalOnlyError(QUEUE_LOCAL_ONLY.dump);
+    }
+
+    async load() {
+        throw new LocalOnlyError(QUEUE_LOCAL_ONLY.load);
+    }
+}
+
 export class RemoteDatabase {
     #transport;
 
@@ -360,10 +530,18 @@ export class RemoteDatabase {
     dict(name, {secret} = {}) {
         return new RemoteDict(this.#transport, argument(name, "name"), {secret});
     }
+
+    list(name) {
+        return new RemoteList(this.#transport, argument(name, "name"));
+    }
+
+    queue(name) {
+        return new RemoteQueue(this.#transport, argument(name, "name"));
+    }
 }
 
 export function connect(url, {apiKey, headers, fetch, signal} = {}) {
     return new RemoteDatabase(new Transport(baseUrl(url), {apiKey, headers, fetch, signal}));
 }
 
-export {DICT_OPERATIONS, DICT_LOCAL_ONLY};
+export {DICT_OPERATIONS, DICT_LOCAL_ONLY, LIST_OPERATIONS, LIST_LOCAL_ONLY, QUEUE_OPERATIONS, QUEUE_LOCAL_ONLY};
