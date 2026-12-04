@@ -227,6 +227,32 @@ def request_wire(tmp_path):
         server.stop()
 
 
+def test_server_publishes_openapi_behind_bearer_auth(wire):
+    """The documented GET /openapi.json works on the installed server.
+
+    This is the request that failed with a 500 when FastAPI and
+    opentelemetry-api disagreed on get_logger(): the ASGI application raised
+    before routing, so every request — including the OpenAPI document —
+    returned 500.
+    """
+    import beaver
+
+    server, base_url = wire
+    with httpx.Client(base_url=base_url, timeout=10) as client:
+        assert client.get("/openapi.json").status_code == 401
+        wrong = {"Authorization": "Bearer not-the-key"}
+        assert client.get("/openapi.json", headers=wrong).status_code == 401
+
+        document = client.get(
+            "/openapi.json", headers={"Authorization": f"Bearer {API_KEY}"}
+        )
+        assert document.status_code == 200, document.text[:500]
+        schema = document.json()
+        assert schema["info"]["title"] == "beaver"
+        assert schema["info"]["version"] == beaver.__version__
+        assert "/dicts/{name}/{key}" in schema["paths"]
+
+
 @pytest.mark.asyncio
 async def test_remote_dict_roundtrip_reaches_native_storage(wire):
     server, base_url = wire

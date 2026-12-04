@@ -282,11 +282,33 @@ def test_wheel_metadata_declares_the_extras():
     assert typer and all(
         re.search(r"extra\s*==\s*['\"]cli['\"]", row) for row in typer
     ), typer
-    for dependency in ("fastapi", "httpx"):
-        rows = [row for row in requirements if row.startswith(dependency)]
+
+    def named(name: str) -> list[str]:
+        pattern = re.compile(rf"^{re.escape(name)}(?![A-Za-z0-9_.-])")
+        return [row for row in requirements if pattern.match(row)]
+
+    for dependency in ("fastapi", "uvicorn", "httpx", "opentelemetry-api"):
+        rows = named(dependency)
         assert rows and all(
             re.search(r"extra\s*==\s*['\"]remote['\"]", row) for row in rows
         ), rows
+        assert all("standard" not in row for row in rows), rows
+
+    # The server needs FastAPI, uvicorn and httpx only. fastapi[standard]
+    # would add fastapi-cli, the OpenTelemetry SDK/exporters and web helpers.
+    inherited = [
+        row
+        for row in requirements
+        if row.startswith(
+            ("fastapi-cli", "opentelemetry-sdk", "opentelemetry-exporter")
+        )
+    ]
+    assert inherited == [], inherited
+
+    # The upper bound excludes the opentelemetry-api release that made
+    # get_logger() keyword-only while FastAPI still calls it positionally.
+    otel = named("opentelemetry-api")
+    assert otel and any("<1.46" in row for row in otel), otel
 
     entry_points = importlib.metadata.entry_points(group="console_scripts")
     installed = [point for point in entry_points if point.name == "beaver"]
