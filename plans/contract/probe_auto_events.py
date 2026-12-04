@@ -35,15 +35,21 @@ ID_HEX = re.compile(r"^[0-9a-f]{32}$")
 
 
 def load(impl: str):
+    import beaver
+    from importlib.metadata import version
+    import pathlib
+
+    location = pathlib.Path(beaver.__file__).resolve()
+    installed = version("beaver-db")
     if impl == "25":
-        import beaver
-
-        return beaver
-    if impl == "30":
-        import beaver
-
-        return beaver
-    raise SystemExit(f"unknown impl {impl!r}")
+        assert installed == "2.5.0", installed
+    elif impl == "30":
+        assert installed != "2.5.0", installed
+    else:
+        raise SystemExit(f"unknown impl {impl!r}")
+    assert "site-packages" in location.parts, location
+    assert "spike/dict/python" not in str(location), location
+    return beaver
 
 
 def events(path):
