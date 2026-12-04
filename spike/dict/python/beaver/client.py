@@ -27,14 +27,18 @@ from ._native import is_system_name
 from .api import (
     BLOB_BY_NAME,
     BLOB_LOCAL_ONLY,
+    CHANNEL_LOCAL_ONLY,
     DICT_BY_NAME,
     DICT_LOCAL_ONLY,
     DOCS_BY_NAME,
     DOCS_LOCAL_ONLY,
+    EVENTS_LOCAL_ONLY,
+    GRAPH_LOCAL_ONLY,
     LIST_BY_NAME,
     LIST_LOCAL_ONLY,
     LOG_BY_NAME,
     LOG_LOCAL_ONLY,
+    LOCK_LOCAL_ONLY,
     QUEUE_BY_NAME,
     QUEUE_LOCAL_ONLY,
     SKETCH_BY_NAME,
@@ -924,6 +928,132 @@ class RemoteVectors:
         return hits, payload["stats"]
 
 
+class RemoteGraph:
+    """C2 refusal proxy for :class:`beaver.AsyncBeaverGraph`.
+
+    Graph storage is ported, but graph coordination is process-local: decision
+    C2 keeps all nine operations off the wire. Every method names itself in a
+    typed refusal and none carries an HTTP client or a local engine.
+    """
+
+    _LOCAL_ONLY: ClassVar[dict[str, str]] = GRAPH_LOCAL_ONLY
+
+    def __init__(self, name: str, model=None):
+        self._name = name
+        self._model = model
+
+    async def link(self, source: str, target: str, label: str, metadata=None) -> None:
+        raise LocalOnlyError(self._LOCAL_ONLY["link"])
+
+    async def unlink(self, source: str, target: str, label: str) -> None:
+        raise LocalOnlyError(self._LOCAL_ONLY["unlink"])
+
+    async def linked(self, source: str, target: str, label: str) -> bool:
+        raise LocalOnlyError(self._LOCAL_ONLY["linked"])
+
+    async def get(self, source: str, target: str, label: str):
+        raise LocalOnlyError(self._LOCAL_ONLY["get"])
+
+    async def children(self, source: str, label: str | None = None):
+        raise LocalOnlyError(self._LOCAL_ONLY["children"])
+        yield  # noqa: makes this an async generator for `async for`
+
+    async def parents(self, target: str, label: str | None = None):
+        raise LocalOnlyError(self._LOCAL_ONLY["parents"])
+        yield  # noqa
+
+    async def edges(self, source: str, label: str | None = None):
+        raise LocalOnlyError(self._LOCAL_ONLY["edges"])
+        yield  # noqa
+
+    async def count(self) -> int:
+        raise LocalOnlyError(self._LOCAL_ONLY["count"])
+
+    async def clear(self) -> None:
+        raise LocalOnlyError(self._LOCAL_ONLY["clear"])
+
+
+class RemoteChannel:
+    """C2 refusal proxy for :class:`beaver.AsyncBeaverChannel`."""
+
+    _LOCAL_ONLY: ClassVar[dict[str, str]] = CHANNEL_LOCAL_ONLY
+
+    def __init__(self, name: str, model=None):
+        self._name = name
+        self._model = model
+
+    async def publish(self, payload) -> None:
+        raise LocalOnlyError(self._LOCAL_ONLY["publish"])
+
+    async def history(self, limit: int = 100):
+        raise LocalOnlyError(self._LOCAL_ONLY["history"])
+
+    async def count(self) -> int:
+        raise LocalOnlyError(self._LOCAL_ONLY["count"])
+
+    async def clear(self) -> None:
+        raise LocalOnlyError(self._LOCAL_ONLY["clear"])
+
+    async def listen(self):
+        raise LocalOnlyError(self._LOCAL_ONLY["listen"])
+        yield  # noqa: makes this an async generator for `async for`
+
+
+class RemoteLock:
+    """C2 refusal proxy for :class:`beaver.AsyncBeaverLock`."""
+
+    _LOCAL_ONLY: ClassVar[dict[str, str]] = LOCK_LOCAL_ONLY
+
+    def __init__(
+        self,
+        name: str,
+        timeout: float | None = None,
+        lock_ttl: float = 60.0,
+        poll_interval: float = 0.1,
+    ):
+        self._name = name
+        self._timeout = timeout
+        self._lock_ttl = lock_ttl
+        self._poll_interval = poll_interval
+
+    async def acquire(
+        self,
+        timeout: float | None = None,
+        lock_ttl: float | None = None,
+        poll_interval: float | None = None,
+        block: bool = True,
+    ) -> bool:
+        raise LocalOnlyError(self._LOCAL_ONLY["acquire"])
+
+    async def release(self) -> None:
+        raise LocalOnlyError(self._LOCAL_ONLY["release"])
+
+    async def renew(self, lock_ttl: float | None = None) -> bool:
+        raise LocalOnlyError(self._LOCAL_ONLY["renew"])
+
+    async def clear(self) -> bool:
+        raise LocalOnlyError(self._LOCAL_ONLY["clear"])
+
+
+class RemoteEvents:
+    """C2 refusal proxy for :class:`beaver.AsyncBeaverEvents`."""
+
+    _LOCAL_ONLY: ClassVar[dict[str, str]] = EVENTS_LOCAL_ONLY
+
+    def __init__(self, name: str, model=None):
+        self._name = name
+        self._model = model
+
+    async def attach(self, event: str, callback):
+        raise LocalOnlyError(self._LOCAL_ONLY["attach"])
+
+    async def detach(self, event: str, callback) -> None:
+        raise LocalOnlyError(self._LOCAL_ONLY["detach"])
+
+    async def emit(self, event: str, payload) -> None:
+        raise LocalOnlyError(self._LOCAL_ONLY["emit"])
+
+
 class AsyncBeaverClient:
     """Remote equivalent of :class:`beaver.AsyncBeaverDB` for this slice."""
 
@@ -976,6 +1106,28 @@ class AsyncBeaverClient:
     ) -> RemoteSketch:
         return RemoteSketch(
             self._http, name, capacity=capacity, error_rate=error_rate, model=model
+        )
+
+    # --- decision C2: public factories, typed local-only refusals ---
+
+    def graph(self, name: str, model=None) -> RemoteGraph:
+        return RemoteGraph(name, model=model)
+
+    def channel(self, name: str, model=None) -> RemoteChannel:
+        return RemoteChannel(name, model=model)
+
+    def events(self, name: str, model=None) -> RemoteEvents:
+        return RemoteEvents(name, model=model)
+
+    def lock(
+        self,
+        name: str,
+        timeout: float | None = None,
+        lock_ttl: float = 60.0,
+        poll_interval: float = 0.1,
+    ) -> RemoteLock:
+        return RemoteLock(
+            name, timeout=timeout, lock_ttl=lock_ttl, poll_interval=poll_interval
         )
 
     async def close(self):
@@ -1063,6 +1215,33 @@ class BeaverClient:
             )
         )
 
+    # --- decision C2: public factories, typed local-only refusals ---
+
+    def graph(self, name: str, model=None):
+        return self._bridge(lambda: self._async.graph(name, model=model))
+
+    def channel(self, name: str, model=None):
+        return self._bridge(lambda: self._async.channel(name, model=model))
+
+    def events(self, name: str, model=None):
+        return self._bridge(lambda: self._async.events(name, model=model))
+
+    def lock(
+        self,
+        name: str,
+        timeout: float | None = None,
+        lock_ttl: float = 60.0,
+        poll_interval: float = 0.1,
+    ):
+        return self._bridge(
+            lambda: self._async.lock(
+                name,
+                timeout=timeout,
+                lock_ttl=lock_ttl,
+                poll_interval=poll_interval,
+            )
+        )
+
     def close(self):
         if self._closed:
             return
@@ -1083,11 +1262,15 @@ __all__ = [
     "AsyncBeaverClient",
     "BeaverClient",
     "RemoteBlob",
+    "RemoteChannel",
     "RemoteDict",
     "RemoteDocuments",
     "RemoteDocumentQuery",
+    "RemoteEvents",
+    "RemoteGraph",
     "RemoteList",
     "RemoteLog",
+    "RemoteLock",
     "RemoteQueue",
     "RemoteSketch",
     "RemoteVectors",

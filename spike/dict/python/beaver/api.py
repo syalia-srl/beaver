@@ -320,6 +320,44 @@ DOCS_LOCAL_ONLY: dict[str, str] = {
     "load": "docs.load() is only available on local databases (no chunked transfer yet)",
 }
 
+
+def _c2_local_only(manager: str, operations: tuple[str, ...]) -> dict[str, str]:
+    """Refusal reasons for decision C2: process-local coordination.
+
+    The client still exposes the factory and every operation it did on a local
+    handle, so a caller gets a typed refusal that names the operation instead
+    of an ``AttributeError``. These four families have no wire route by
+    decision, not because a route is missing.
+    """
+    return {
+        operation: (
+            f"{manager}.{operation}() is only available on local databases "
+            "(process-local coordination, decision C2)"
+        )
+        for operation in operations
+    }
+
+
+GRAPH_LOCAL_ONLY = _c2_local_only(
+    "graph",
+    (
+        "link",
+        "unlink",
+        "linked",
+        "get",
+        "children",
+        "parents",
+        "edges",
+        "count",
+        "clear",
+    ),
+)
+CHANNEL_LOCAL_ONLY = _c2_local_only(
+    "channel", ("publish", "listen", "history", "clear", "count")
+)
+LOCK_LOCAL_ONLY = _c2_local_only("lock", ("renew", "clear", "acquire", "release"))
+EVENTS_LOCAL_ONLY = _c2_local_only("events", ("attach", "detach", "emit"))
+
 # ``dict.is_system`` is C14 local introspection. The remote proxy answers it
 # from the same reserved-name predicate the engine uses; it has no route and is
 # not in ``DICT_LOCAL_ONLY`` because it is not refused.
