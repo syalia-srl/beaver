@@ -331,17 +331,48 @@ jobs:
           echo "$WHEEL_SHA  $wheel" | sha256sum --check
           uv venv --python "${{ env.PYTHON_VERSION }}" server-env
           uv pip install --python server-env/bin/python "beaver-db[cli,remote] @ file://$PWD/$wheel"
+
+          auth_key=$(server-env/bin/python -c 'import secrets; print(secrets.token_hex(16))')
+          readonly_key=$(server-env/bin/python -c 'import secrets; print(secrets.token_hex(16))')
+          export CONSUMER_API_KEY="$auth_key"
+          export CONSUMER_READ_ONLY_KEY="$readonly_key"
+
+          wait_for_status() {
+            local url=$1 expected=$2
+            for _ in $(seq 1 40); do
+              status=$(curl --silent --output /dev/null --write-out '%{http_code}' "$url" || true)
+              if [ "$status" = "$expected" ]; then
+                return 0
+              fi
+              sleep 1
+            done
+            echo "server at $url did not reach HTTP $expected" >&2
+            return 1
+          }
+
           server-env/bin/beaver serve --db "$PWD/service.db" --port 18763 &
-          server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-          curl --silent --show-error --fail --retry 20 --retry-connrefused --retry-delay 1 \
-            http://127.0.0.1:18763/openapi.json -o /dev/null
-          cargo run --manifest-path remote-consumer/Cargo.toml -- http://127.0.0.1:18763
+          service_pid=$!
+          BEAVER_API_KEY="$auth_key" \
+            server-env/bin/beaver serve --db "$PWD/auth.db" --port 18764 &
+          auth_pid=$!
+          BEAVER_API_KEY="$readonly_key" \
+            server-env/bin/python remote-consumer/serve_read_only.py \
+              --db "$PWD/readonly.db" --port 18765 &
+          readonly_pid=$!
+          trap 'kill "$service_pid" "$auth_pid" "$readonly_pid" 2>/dev/null || true' EXIT
+
+          wait_for_status http://127.0.0.1:18763/openapi.json 200
+          wait_for_status http://127.0.0.1:18764/openapi.json 401
+          wait_for_status http://127.0.0.1:18765/openapi.json 401
+          cargo run --manifest-path remote-consumer/Cargo.toml -- \
+            http://127.0.0.1:18763 http://127.0.0.1:18764 http://127.0.0.1:18765
           test "$(server-env/bin/beaver --db "$PWD/service.db" dict remote-consumer get value)" = 42
       - uses: actions/upload-artifact@v4
         with:
           name: rc-crate-eligibility-${{ needs.crate.outputs.source }}
-          path: ${{ runner.temp }}/crate-tests.txt
+          path: |
+            ${{ runner.temp }}/crate-tests.txt
+            ${{ runner.temp }}/crate-remote-example.txt
           if-no-files-found: error
 
   javascript:

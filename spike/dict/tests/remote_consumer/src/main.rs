@@ -1,13 +1,23 @@
 use beaver_db::{
-    Client, Doc, Filter, Metric, Near, Operator, Order, ScoredDoc, SketchOptions, VectorOptions,
+    C2_OPERATIONS, Client, Doc, Error, Filter, Metric, Near, Operator, Order, ScoredDoc,
+    SketchOptions, VectorOptions,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
+use tokio::sync::oneshot;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let url = std::env::args().nth(1).expect("server URL");
+    let mut args = std::env::args().skip(1);
+    let url = args.next().expect("server URL");
+    let auth_url = args.next().expect("authenticated server URL");
+    let read_only_url = args.next().expect("read-only server URL");
+    let api_key = std::env::var("CONSUMER_API_KEY").expect("CONSUMER_API_KEY");
+    let read_only_key = std::env::var("CONSUMER_READ_ONLY_KEY").expect("CONSUMER_READ_ONLY_KEY");
+
     let client = Client::new(url)?;
 
     check_dict(&client).await?;
@@ -18,6 +28,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     check_sketch(&client).await?;
     check_docs(&client).await?;
     check_vectors(&client).await?;
+    check_auth(&auth_url, &api_key).await?;
+    check_read_only(&read_only_url, &read_only_key).await?;
+    check_c2_refusals().await?;
+    check_cancellation().await?;
 
     // The installed CLI reads this value directly from the server's SQLite file.
     client
@@ -25,7 +39,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .set("value", json!(42), None)
         .await?;
 
-    println!("remote consumer: every family route passed");
+    println!(
+        "remote consumer: every family route, bearer auth, read-only denial, \
+         C2 refusal and cancellation passed"
+    );
     Ok(())
 }
 
@@ -446,6 +463,290 @@ async fn check_vectors(client: &Client) -> Result<(), Box<dyn std::error::Error>
     vectors.clear().await?;
     assert_eq!(vectors.count().await?, 0);
     Ok(())
+}
+
+async fn check_auth(url: &str, api_key: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let authorized = Client::with_api_key(url, api_key)?;
+    let dict = authorized.dict("remote-consumer-auth");
+    dict.clear().await?;
+    dict.set("guarded", json!("original"), None).await?;
+    assert_eq!(dict.get("guarded").await?, json!("original"));
+    assert_eq!(dict.count().await?, 1);
+
+    let wrong = Client::with_api_key(url, "wrong-consumer-key")?;
+    let absent = Client::new(url)?;
+    for client in [&wrong, &absent] {
+        let dict = client.dict("remote-consumer-auth");
+        assert_auth_refusal(
+            dict.set("guarded", json!("tampered"), None)
+                .await
+                .unwrap_err(),
+        );
+        assert_auth_refusal(dict.get("guarded").await.unwrap_err());
+        assert_auth_refusal(dict.clear().await.unwrap_err());
+    }
+
+    assert_eq!(dict.get("guarded").await?, json!("original"));
+    assert_eq!(dict.count().await?, 1);
+    Ok(())
+}
+
+fn assert_auth_refusal(error: Error) {
+    match error {
+        Error::Remote {
+            status,
+            error,
+            message,
+            detail,
+        } => {
+            assert_eq!(status, 401, "wrong refusal status");
+            assert_eq!(error, "AuthError");
+            assert!(message.contains("bearer token"), "message: {message}");
+            assert!(detail.is_none());
+        }
+        other => panic!("expected a clean 401 AuthError refusal, got {other:?}"),
+    }
+}
+
+async fn check_read_only(url: &str, api_key: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::with_api_key(url, api_key)?;
+    let dict = client.dict("remote-consumer-readonly");
+    assert_eq!(dict.get("seed").await?, json!("seed-value"));
+    assert_eq!(dict.count().await?, 1);
+
+    match dict.set("seed", json!("changed"), None).await.unwrap_err() {
+        Error::Remote {
+            status,
+            error,
+            message,
+            ..
+        } => {
+            assert_eq!(status, 500, "wrong read-only refusal status");
+            assert_eq!(error, "BeaverReadOnlyError");
+            assert!(message.contains("read_only"), "message: {message}");
+        }
+        other => panic!("expected a typed read-only refusal, got {other:?}"),
+    }
+
+    assert_eq!(dict.get("seed").await?, json!("seed-value"));
+    assert_eq!(dict.count().await?, 1);
+    Ok(())
+}
+
+async fn check_c2_refusals() -> Result<(), Box<dyn std::error::Error>> {
+    // Port 1 refuses connections. A C2 proxy that tried the wire would return
+    // Error::Http here instead of the typed local-only refusal.
+    let client = Client::builder("http://127.0.0.1:1")
+        .timeout(Duration::from_millis(250))
+        .build()?;
+    let graph = client.graph("remote-consumer-c2")?;
+    let channel = client.channel("remote-consumer-c2")?;
+    let lock = client.lock("remote-consumer-c2")?;
+    let events = client.events("remote-consumer-c2")?;
+
+    // detach needs a handle from a local bus, so open one disposable local
+    // database. The remote proxy must refuse before it looks at the handle.
+    let local_path = std::env::temp_dir().join(format!("beaver-c2-{}.db", std::process::id()));
+    let local_path = local_path.to_string_lossy().into_owned();
+    let local = beaver_db::Database::open(local_path.clone()).await?;
+    let local_events = local.events("remote-consumer-c2")?;
+    let handler = local_events.attach("probe", |_| {}).await?;
+
+    type PendingCall<'a> =
+        std::pin::Pin<Box<dyn std::future::Future<Output = beaver_db::Result<()>> + 'a>>;
+    let checks: Vec<(&str, PendingCall<'_>)> = vec![
+        (
+            "graph.link",
+            Box::pin(async {
+                graph
+                    .link("a".into(), "b".into(), "edge".into(), None)
+                    .await
+                    .map(|_| ())
+            }),
+        ),
+        (
+            "graph.unlink",
+            Box::pin(async { graph.unlink("a", "b", "edge").await.map(|_| ()) }),
+        ),
+        (
+            "graph.linked",
+            Box::pin(async { graph.linked("a", "b", "edge").await.map(|_| ()) }),
+        ),
+        (
+            "graph.get",
+            Box::pin(async { graph.get("a", "b", "edge").await.map(|_| ()) }),
+        ),
+        (
+            "graph.children",
+            Box::pin(async { graph.children("a", None).await.map(|_| ()) }),
+        ),
+        (
+            "graph.parents",
+            Box::pin(async { graph.parents("b", None).await.map(|_| ()) }),
+        ),
+        (
+            "graph.edges",
+            Box::pin(async { graph.edges("a", None).await.map(|_| ()) }),
+        ),
+        (
+            "graph.count",
+            Box::pin(async { graph.count().await.map(|_| ()) }),
+        ),
+        (
+            "graph.clear",
+            Box::pin(async { graph.clear().await.map(|_| ()) }),
+        ),
+        (
+            "channel.publish",
+            Box::pin(async { channel.publish(&json!({"n": 1})).await.map(|_| ()) }),
+        ),
+        (
+            "channel.listen",
+            Box::pin(async { channel.listen().await.map(|_| ()) }),
+        ),
+        (
+            "channel.history",
+            Box::pin(async { channel.history(10).await.map(|_| ()) }),
+        ),
+        (
+            "channel.clear",
+            Box::pin(async { channel.clear().await.map(|_| ()) }),
+        ),
+        (
+            "channel.count",
+            Box::pin(async { channel.count().await.map(|_| ()) }),
+        ),
+        (
+            "lock.renew",
+            Box::pin(async { lock.renew(None).await.map(|_| ()) }),
+        ),
+        (
+            "lock.clear",
+            Box::pin(async { lock.clear().await.map(|_| ()) }),
+        ),
+        (
+            "lock.acquire",
+            Box::pin(async { lock.acquire(false).await.map(|_| ()) }),
+        ),
+        (
+            "lock.release",
+            Box::pin(async { lock.release().await.map(|_| ()) }),
+        ),
+        (
+            "events.attach",
+            Box::pin(async { events.attach("probe", |_| {}).await.map(|_| ()) }),
+        ),
+        (
+            "events.detach",
+            Box::pin(async { events.detach(&handler).await.map(|_| ()) }),
+        ),
+        (
+            "events.emit",
+            Box::pin(async { events.emit("probe", &json!({"n": 1})).await.map(|_| ()) }),
+        ),
+    ];
+
+    assert_eq!(checks.len(), C2_OPERATIONS.len());
+    for (manager, operation) in C2_OPERATIONS {
+        let expected = format!("{manager}.{operation}");
+        assert!(
+            checks.iter().any(|(name, _)| *name == expected.as_str()),
+            "C2 matrix is missing {expected}"
+        );
+    }
+    for (name, call) in checks {
+        assert_c2_refusal(name, call.await);
+    }
+
+    handler.off();
+    local_events.close();
+    drop(local);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{local_path}{suffix}"));
+    }
+    Ok(())
+}
+
+fn assert_c2_refusal(name: &str, result: beaver_db::Result<()>) {
+    let (manager, operation) = name.split_once('.').expect("manager.operation");
+    match result {
+        Err(Error::LocalOnly(message)) => {
+            assert!(message.contains("decision C2"), "{name}: {message}");
+            assert!(message.contains(manager), "{name}: {message}");
+            assert!(message.contains(operation), "{name}: {message}");
+        }
+        Err(other) => panic!("{name} reached the wire or failed unexpectedly: {other:?}"),
+        Ok(()) => panic!("{name} unexpectedly succeeded"),
+    }
+}
+
+async fn check_cancellation() -> Result<(), Box<dyn std::error::Error>> {
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let address = listener.local_addr()?;
+    let (in_flight_tx, in_flight_rx) = oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+    let gate = std::thread::spawn(move || -> std::io::Result<()> {
+        let (mut first, _) = listener.accept()?;
+        first.set_read_timeout(Some(Duration::from_secs(5)))?;
+        read_request(&mut first)?;
+        let _ = in_flight_tx.send(());
+        let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        drop(first);
+
+        let (mut second, _) = listener.accept()?;
+        second.set_read_timeout(Some(Duration::from_secs(5)))?;
+        read_request(&mut second)?;
+        write_json(&mut second, "7")
+    });
+
+    let client = Client::builder(format!("http://{address}"))
+        .timeout(Duration::from_secs(10))
+        .build()?;
+    let dict = client.dict("remote-consumer-cancel");
+    let mut pending = Box::pin(dict.count());
+    tokio::select! {
+        result = &mut pending => panic!("request completed before cancellation: {result:?}"),
+        seen = in_flight_rx => seen.expect("the gate saw the outstanding request"),
+    }
+    drop(pending);
+    release_tx.send(())?;
+
+    let reused = tokio::time::timeout(Duration::from_secs(5), dict.count()).await??;
+    assert_eq!(reused, 7);
+    match gate.join() {
+        Ok(result) => result?,
+        Err(_) => panic!("cancellation gate thread panicked"),
+    }
+    Ok(())
+}
+
+fn read_request(stream: &mut TcpStream) -> std::io::Result<()> {
+    let mut buffer = [0u8; 1024];
+    let mut seen = Vec::new();
+    loop {
+        let read = stream.read(&mut buffer)?;
+        if read == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "request ended before its headers",
+            ));
+        }
+        seen.extend_from_slice(&buffer[..read]);
+        if seen.windows(4).any(|window| window == b"\r\n\r\n") {
+            return Ok(());
+        }
+    }
+}
+
+fn write_json(stream: &mut TcpStream, body: &str) -> std::io::Result<()> {
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+         content-length: {}\r\nconnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    )
 }
 
 fn doc_body(document: &Doc) -> Value {

@@ -7,4 +7,4 @@ publish = false
 [dependencies]
 beaver-db = { path = "../unpacked/beaver-db-3.0.0-rc.1", features = ["remote"] }
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
