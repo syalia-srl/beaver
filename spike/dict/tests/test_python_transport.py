@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import os
+import socket
 import sqlite3
 import subprocess
 import threading
@@ -26,11 +27,17 @@ uvicorn = pytest.importorskip("uvicorn")
 from beaver import (
     AsyncBeaverDB,
     BeaverReadOnlyError,
+    BlobItem,
+    Document,
     FieldIndex,
     LocalOnlyError,
     LogEntry,
     QueueItem,
+    ScoredDocument,
+    VectorHit,
+    VectorItem,
     connect,
+    q,
 )
 from beaver.api import (
     DICT_LOCAL_ONLY,
@@ -845,6 +852,8 @@ async def test_local_only_methods_refuse_remotely(wire):
     queue = client.queue("local")
     log = client.log("local")
     sketch = client.sketch("local")
+    blob = client.blob("local")
+    documents = client.docs("local")
     try:
         with pytest.raises(LocalOnlyError):
             async for _ in remote.keys():
@@ -890,44 +899,33 @@ async def test_local_only_methods_refuse_remotely(wire):
         with pytest.raises(LocalOnlyError):
             sketch.batched()
 
+        with pytest.raises(LocalOnlyError):
+            await blob.dump()
+        with pytest.raises(LocalOnlyError):
+            await blob.load(io.StringIO(""))
+        with pytest.raises(LocalOnlyError):
+            blob.batched()
+
+        with pytest.raises(LocalOnlyError):
+            await documents.dump()
+        with pytest.raises(LocalOnlyError):
+            await documents.load(io.StringIO(""))
+        with pytest.raises(LocalOnlyError):
+            documents.batched()
+
+        # C14's is_system is local introspection, not a refusal and not a route.
+        assert remote.is_system() is False
+        assert client.dict("__metadata__").is_system() is True
+
         paths = set(server.app.openapi()["paths"])
-        assert paths == {
-            "/dicts/{name}/clear",
-            "/dicts/{name}/count",
-            "/dicts/{name}/{key}",
-            "/dicts/{name}/{key}/contains",
-            "/dicts/{name}/{key}/fetch",
-            "/dicts/{name}/{key}/pop",
-            "/lists/{name}/clear",
-            "/lists/{name}/contains",
-            "/lists/{name}/count",
-            "/lists/{name}/deque",
-            "/lists/{name}/insert/{index}",
-            "/lists/{name}/item/{index}",
-            "/lists/{name}/pop",
-            "/lists/{name}/prepend",
-            "/lists/{name}/push",
-            "/queues/{name}/clear",
-            "/queues/{name}/count",
-            "/queues/{name}/get",
-            "/queues/{name}/peek",
-            "/queues/{name}/put",
-            "/logs/{name}/clear",
-            "/logs/{name}/count",
-            "/logs/{name}/indexes",
-            "/logs/{name}/log",
-            "/logs/{name}/range",
-            "/sketches/{name}/item/add",
-            "/sketches/{name}/item/contains",
-            "/sketches/{name}/count",
-            "/sketches/{name}/clear",
-        }
+        assert paths == _EXPECTED_PATHS
         operations = sum(
             len([m for m in item if m in {"get", "put", "post", "delete"}])
             for item in server.app.openapi()["paths"].values()
         )
-        assert operations == 33
-        assert len(server.app.openapi()["paths"]) == 29
+        assert operations == 56
+        assert len(server.app.openapi()["paths"]) == 47
+        assert not any("is_system" in path for path in paths)
     finally:
         await client.close()
 
@@ -1067,3 +1065,328 @@ async def test_installed_25_client_drives_the_30_server(wire):
     assert result.returncode == 0, result.stderr
     payload = json.loads(result.stdout.strip().splitlines()[-1])
     assert payload["checks"] and all(payload["checks"].values()), payload
+
+
+_EXPECTED_PATHS = {
+    "/dicts/{name}/clear",
+    "/dicts/{name}/count",
+    "/dicts/{name}/{key}",
+    "/dicts/{name}/{key}/contains",
+    "/dicts/{name}/{key}/fetch",
+    "/dicts/{name}/{key}/pop",
+    "/lists/{name}/clear",
+    "/lists/{name}/contains",
+    "/lists/{name}/count",
+    "/lists/{name}/deque",
+    "/lists/{name}/insert/{index}",
+    "/lists/{name}/item/{index}",
+    "/lists/{name}/pop",
+    "/lists/{name}/prepend",
+    "/lists/{name}/push",
+    "/queues/{name}/clear",
+    "/queues/{name}/count",
+    "/queues/{name}/get",
+    "/queues/{name}/peek",
+    "/queues/{name}/put",
+    "/logs/{name}/clear",
+    "/logs/{name}/count",
+    "/logs/{name}/indexes",
+    "/logs/{name}/log",
+    "/logs/{name}/range",
+    "/sketches/{name}/item/add",
+    "/sketches/{name}/item/contains",
+    "/sketches/{name}/count",
+    "/sketches/{name}/clear",
+    "/blobs/{name}/clear",
+    "/blobs/{name}/count",
+    "/blobs/{name}/keys",
+    "/blobs/{name}/items",
+    "/blobs/{name}/{key}",
+    "/blobs/{name}/{key}/contains",
+    "/blobs/{name}/{key}/fetch",
+    "/blobs/{name}/{key}/set",
+    "/docs/{name}/clear",
+    "/docs/{name}/count",
+    "/docs/{name}/get_many",
+    "/docs/{name}/index",
+    "/docs/{name}/search",
+    "/docs/{name}/{id}",
+    "/vectors/{name}/clear",
+    "/vectors/{name}/count",
+    "/vectors/{name}/near",
+    "/vectors/{name}/{id}",
+}
+
+
+class _Record(BaseModel):
+    title: str
+    rank: int
+
+
+class _Meta(BaseModel):
+    tag: str
+    n: int
+
+
+@pytest.mark.asyncio
+async def test_remote_blob_exact_binary_metadata_iteration_and_cross_handle(wire):
+    server, base_url = wire
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    blob = client.blob("binary")
+    payloads = {
+        "empty": b"",
+        "controls": b"\x00\x01\xff\xfe\x00binary\x00",
+        "all": bytes(range(256)) * 3,
+    }
+    try:
+        for key, data in payloads.items():
+            await blob.put(key, data, {"key": key, "size": len(data)})
+        await blob.set("plain", b"plain")
+
+        assert await blob.count() == 4
+        assert await blob.contains("controls") is True
+        assert await blob.contains("missing") is False
+        assert [key async for key in blob.keys()] == [
+            "empty",
+            "controls",
+            "all",
+            "plain",
+        ]
+        for key, data in payloads.items():
+            assert await blob.get(key) == data
+            item = await blob.fetch(key)
+            assert isinstance(item, BlobItem)
+            assert item.key == key
+            assert item.data == data
+            assert item.metadata == {"key": key, "size": len(data)}
+        assert await blob.fetch("plain") == BlobItem("plain", b"plain", None)
+        assert [(key, data) async for key, data in blob.items()] == [
+            ("empty", b""),
+            ("controls", payloads["controls"]),
+            ("all", payloads["all"]),
+            ("plain", b"plain"),
+        ]
+
+        # The server wrote the native row; a second local native handle reads
+        # the same bytes and metadata, and its write is visible remotely.
+        async with AsyncBeaverDB(server.path) as local:
+            local_blob = local.blob("binary")
+            assert await local_blob.get("controls") == payloads["controls"]
+            assert (await local_blob.fetch("all")).metadata == {
+                "key": "all",
+                "size": len(payloads["all"]),
+            }
+            await local_blob.put("from-local", b"\x00local\xff", {"side": "local"})
+        assert await blob.get("from-local") == b"\x00local\xff"
+        assert (await blob.fetch("from-local")).metadata == {"side": "local"}
+
+        with pytest.raises(KeyError):
+            await blob.get("missing")
+        with pytest.raises(KeyError):
+            await blob.fetch("missing")
+        with pytest.raises(KeyError):
+            await blob.delete("missing")
+        await blob.delete("plain")
+        assert await blob.contains("plain") is False
+        await blob.clear()
+        assert await blob.count() == 0
+        assert [key async for key in blob.keys()] == []
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_remote_documents_filtering_ordering_model_and_cross_handle(wire):
+    server, base_url = wire
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    documents = client.docs("docs")
+    try:
+        alpha = await documents.index(
+            id="a", body={"title": "alpha beta", "rank": 2}, fuzzy=True
+        )
+        assert isinstance(alpha, Document)
+        assert alpha.id == "a"
+        assert alpha.body == {"title": "alpha beta", "rank": 2}
+        await documents.index(id="b", body={"title": "alpha", "rank": 1})
+        await documents.index(id="c", body={"title": "beta gamma", "rank": 3})
+        generated = await documents.index(body={"title": "delta", "rank": 4})
+        assert generated.id and generated.id != "a"
+
+        assert (await documents.get("a")).body == {
+            "title": "alpha beta",
+            "rank": 2,
+        }
+        assert [doc.id for doc in await documents.get_many(["c", "a", "b"])] == [
+            "a",
+            "b",
+            "c",
+        ]
+
+        fts = await documents.search("alpha")
+        assert [row.document.id for row in fts] == ["b", "a"]
+        assert all(isinstance(row, ScoredDocument) for row in fts)
+        fuzzy = await documents.search("alpa", fuzzy=True)
+        assert [row.document.id for row in fuzzy] == ["a"]
+        assert fuzzy[0].score == 1.0
+
+        filtered = await documents.search(
+            where=[q().rank > 1], sort={"rank": "DESC"}
+        )
+        assert [row.document.id for row in filtered] == ["c", "a", generated.id]
+        assert all(row.score is None for row in filtered)
+
+        built = await (
+            documents.query()
+            .fts("beta")
+            .where(q().rank >= 2)
+            .sort(rank="ASC")
+            .limit(1)
+            .offset(1)
+        )
+        assert [row.document.id for row in built] == ["c"]
+        streamed = [row.document.id async for row in documents.query().fts("alpha")]
+        assert streamed == ["b", "a"]
+
+        typed = client.docs("typed", model=_Record)
+        indexed = await typed.index(id="r", body=_Record(title="typed", rank=1))
+        assert isinstance(indexed.body, _Record)
+        assert indexed.body.title == "typed"
+        assert isinstance((await typed.get("r")).body, _Record)
+
+        # Same file, second native handle: remote and local reads agree.
+        async with AsyncBeaverDB(server.path) as local:
+            local_docs = local.docs("docs")
+            assert [doc.id for doc in await local_docs.get_many(["a", "b"])] == [
+                "a",
+                "b",
+            ]
+            local_fts = await local_docs.search("alpha")
+            assert [row.document.id for row in local_fts] == ["b", "a"]
+            assert [row.document.id for row in local_fts] == [
+                row.document.id for row in fts
+            ]
+
+        await documents.drop("a")
+        with pytest.raises(KeyError):
+            await documents.get("a")
+        assert await documents.count() == 4
+        await documents.clear()
+        assert await documents.count() == 0
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_remote_vectors_score_params_filters_metadata_and_cross_handle(wire):
+    server, base_url = wire
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    vectors = client.vectors("vectors", dim=3, metric="cosine")
+    try:
+        await vectors.set("a", [1.0, 0.0, 0.0], {"n": 1})
+        await vectors.set("b", [0.0, 1.0, 0.0], {"n": 2})
+        await vectors.set("c", [0.9, 0.1, 0.0], {"n": 3})
+        assert await vectors.count() == 3
+        item = await vectors.get("a")
+        assert isinstance(item, VectorItem)
+        assert item.id == "a"
+        assert item.vector == [1.0, 0.0, 0.0]
+        assert item.metadata == {"n": 1}
+        assert item.score == 0.0
+
+        hits, stats = await vectors.near([1.0, 0.0, 0.0], k=3, exact=True)
+        assert all(isinstance(hit, VectorHit) for hit in hits)
+        assert [hit.id for hit in hits] == ["a", "c", "b"]
+        assert hits[0].distance == 0.0
+        assert hits[0].score == 0.0
+        assert hits[1].distance > 0.0
+        assert hits[1].score > 0.0
+        assert hits[1].vector[0] > 0.8
+        assert {"exact", "visited", "recall", "saturated", "millis"} <= set(stats)
+        assert stats["exact"] is True
+
+        filtered, _ = await vectors.near(
+            [1.0, 0.0, 0.0], k=3, filters=[q().n >= 2], exact=True
+        )
+        assert [hit.id for hit in filtered] == ["c", "b"]
+        candidates, _ = await vectors.near(
+            [1.0, 0.0, 0.0], k=3, candidate_ids=["a", "c"], exact=True
+        )
+        assert [hit.id for hit in candidates] == ["a", "c"]
+        recalled, recall_stats = await vectors.near(
+            [1.0, 0.0, 0.0], k=2, recall=1.0
+        )
+        assert len(recalled) == 2
+        assert recall_stats["recall"] == 1.0
+
+        typed = client.vectors("typed", model=_Meta, dim=2)
+        await typed.set("m", [1.0, 0.0], _Meta(tag="one", n=1))
+        assert isinstance((await typed.get("m")).metadata, _Meta)
+
+        async with AsyncBeaverDB(server.path) as local:
+            local_vectors = local.vectors("vectors")
+            local_item = await local_vectors.get("c")
+            assert local_item.vector == item.vector or local_item.vector[0] > 0.8
+            local_hits, _ = await local_vectors.near(
+                [1.0, 0.0, 0.0], k=3, exact=True
+            )
+            assert [hit.id for hit in local_hits] == [hit.id for hit in hits]
+            assert [round(hit.distance, 6) for hit in local_hits] == [
+                round(hit.distance, 6) for hit in hits
+            ]
+
+        with pytest.raises(ValueError, match="holds 3 dimensions"):
+            await vectors.set("bad", [1.0, 2.0])
+        with pytest.raises(KeyError):
+            await vectors.get("missing")
+        await vectors.delete("b")
+        assert await vectors.count() == 2
+        assert [hit.id for hit in (await vectors.near([1.0, 0.0, 0.0], k=3))[0]] == [
+            "a",
+            "c",
+        ]
+        await vectors.clear()
+        assert await vectors.count() == 0
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_c14_is_system_route_accounting_and_no_fallback(wire):
+    server, base_url = wire
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    try:
+        local = await AsyncBeaverDB(server.path).connect()
+        try:
+            for name in (
+                "__metadata__",
+                "__security__",
+                "__beaver_event_registry__",
+                "plain",
+            ):
+                assert client.dict(name).is_system() is local.dict(name).is_system()
+        finally:
+            await local.close()
+
+        assert client.dict("__metadata__").is_system() is True
+        assert client.dict("plain").is_system() is False
+        assert not any(
+            "is_system" in path for path in server.app.openapi()["paths"]
+        )
+    finally:
+        await client.close()
+
+    # A missing server is a typed connection error, never a local fallback.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    absent = AsyncBeaverClient(f"http://127.0.0.1:{port}", api_key=API_KEY)
+    try:
+        with pytest.raises(httpx.ConnectError):
+            await absent.dict("x").count()
+    finally:
+        await absent.close()
+
+    import beaver.client as client_module
+
+    assert not hasattr(client_module, "AsyncBeaverDB")
+    assert not hasattr(client_module, "BeaverDB")
