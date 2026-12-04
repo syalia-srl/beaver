@@ -264,7 +264,7 @@ jobs:
 
   crate-validate:
     name: Unpack and test the exact crate
-    needs: crate
+    needs: [crate, wheel]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -309,6 +309,32 @@ jobs:
           test ! -e python
           cargo test --locked --lib | tee "$RUNNER_TEMP/crate-tests.txt"
           cargo check --locked --lib --features remote
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.wheel.outputs.artifact }}
+          path: ${{ runner.temp }}/server-wheel
+      - name: Run an external Rust consumer against the installed Python server
+        env:
+          WHEEL_SHA: ${{ needs.wheel.outputs.sha256 }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/crate-target
+        run: |
+          set -euo pipefail
+          cp -R spike/dict/tests/remote_consumer "$RUNNER_TEMP/remote-consumer"
+          cd "$RUNNER_TEMP"
+          wheel=$(find server-wheel -name '*.whl' -print -quit)
+          echo "$WHEEL_SHA  $wheel" | sha256sum --check
+          uv venv --python "${{ env.PYTHON_VERSION }}" server-env
+          uv pip install --python server-env/bin/python "beaver-db[cli,remote] @ file://$PWD/$wheel"
+          server-env/bin/beaver serve --db "$PWD/service.db" --port 18763 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          curl --silent --show-error --fail --retry 20 --retry-connrefused --retry-delay 1 \
+            http://127.0.0.1:18763/openapi.json -o /dev/null
+          cargo run --manifest-path remote-consumer/Cargo.toml -- http://127.0.0.1:18763
+          test "$(server-env/bin/beaver --db "$PWD/service.db" dict remote-consumer get value)" = 42
       - uses: actions/upload-artifact@v4
         with:
           name: rc-crate-eligibility-${{ needs.crate.outputs.source }}
