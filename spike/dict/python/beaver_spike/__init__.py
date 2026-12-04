@@ -56,6 +56,9 @@ from .cache import DummyCache as _DummyCache
 
 __all__ = [
     "AsyncBeaverDB",
+    "BeaverDB",
+    "BeaverBridge",
+    "connect",
     "AsyncBeaverConnection",
     "AsyncBeaverCursor",
     "AsyncBeaverDict",
@@ -861,3 +864,6 @@ class AsyncDictBatch[T: BaseModel]:
 
 
 Dictionary = AsyncBeaverDict
+
+
+from .sync import BeaverBridge, BeaverDB, connect

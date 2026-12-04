@@ -508,3 +508,101 @@ It cannot detect alternate mount names, a removed alias that left sidecars
 behind, or path/link changes concurrent with an open or backup. Coordinate
 renames, linking and unlinking with all users of the database. Sealed mode
 still requires the caller to guarantee that the source stays writer-free.
+
+### Blocking local Python
+
+The development wheel (`beaver-dict-spike`) exposes `beaver_spike.BeaverDB`,
+`beaver_spike.BeaverBridge`, and `beaver_spike.connect`. Install the wheel
+before running this example:
+
+```python
+from beaver_spike import BeaverDB
+
+with BeaverDB("notes.db") as db:
+    notes = db.dict("notes")
+    with db.transaction():
+        notes["first"] = {"text": "Stored by the native engine"}
+    print(dict(notes.items()))
+```
+
+The facade opens immediately and runs the same native async client on one
+private reactor thread per handle. Close the handle explicitly or use
+`with`. Managers and iterators belong to the handle and calls after close
+raise `SessionClosedError`. Close a partially consumed stream with
+`iterator.close()`. Closing the database cancels remaining reactor work and
+joins its thread. Asynchronous tasks that cooperate with cancellation can
+run cleanup before close returns.
+
+Threads can share a handle. A transaction and its reentrant nested scopes belong
+to the thread that entered it. As with 2.5, the outer scope controls
+commit or rollback. An exception that leaves the outer scope rolls back
+the entire transaction, including nested writes. A caught inner
+exception leaves those writes in the outer scope. Use the same thread for the
+entire scope, including iterators or SQL cursors opened in it. Other callers
+have separate tasks and lock owners and follow native contention and timeout
+rules. The reactor retires workers when their caller threads exit. The native
+engine closes the abandoned transaction's SQL cursors and rolls back its root
+scope, allowing a different caller to transact while the database stays open.
+Closing still refuses a transaction held by a live caller.
+
+`BeaverBridge(async_db, running_loop)` keeps the transaction on one task of
+that loop until scope exit. Closing the bridge or using `with bridge` retires
+callers whose threads exited and waits for the rollback and cursor cleanup of
+any scope they abandoned before it closes the database. A scope still held by
+a live caller still refuses close. The loop stays owned by the application.
+
+As with 2.5, calls can run on a thread that already has an asyncio loop,
+but they block that thread. To keep an application loop responsive, use
+`AsyncBeaverDB` or run a whole synchronous unit of work in an executor.
+Event callbacks run on the reactor. A blocking call back into the same
+handle from one of those callbacks raises `RuntimeError`. Both
+`db.events(name).attach(...).off()` and `manager.on(...).off()` are blocking.
+`db.events(name).on(event, callback)` and `.off(event, callback)` address the
+`events:<name>` topic, as in 2.5. Use `attach` and `detach` for the bus's own
+topic. The installed 2.5 bridge exposes generic `(*args, **kwargs)` wrappers
+and returns a handler with an async `off()` from `on()`. The native bridge
+exposes `(event, callback)` and wraps the handler's `off()` as a blocking call.
+Document query builders remain fluent and `execute()` returns their rows
+synchronously.
+
+`connect(path)` selects the local blocking facade, and `connect(path,
+sync=False)` selects the async client. HTTP(S) sources are rejected.
+The package retains its development distribution and import names.
+The constructor accepts the released default cache, WAL, temp-memory and
+mmap options. Custom values for those four options raise `ValueError`
+because the native engine owns those policies. `read_only` uses the native
+live-file semantics. For immutable snapshots use `read_only=True,
+sealed=True`.
+
+Native manager behavior also applies to the blocking API, including its
+error classes, bounded raw-SQL interface and file format restrictions.
+Connection and cursor properties use the native SQL implementation. For
+example, `connection.row_factory` is inherited by new cursors, and
+`cursor.arraysize` controls the default size of `fetchmany()`.
+
+Sketches use native raw or JSON encoding, with JSON selected by default
+when a legacy `model` argument is supplied. The installed 2.5.0 probe writes
+one archived string, `"old"`. Both native Python clients recover count `1`,
+but find the archived member using the bytes `b'"old"'`. Both native encodings
+pass strings as UTF-8 bytes, so choosing `encoding="json"` still misses the
+archived string. The probe checks live and sealed read-only access and verifies
+that the database bytes stay identical. Restoring transparent archived
+membership requires a shared encoding decision and fixtures for strings, bytes
+and models across fresh and archived collections.
+
+Blocking vector search returns a list of vector
+items. It accepts `method="auto"` and `method="exact"` with the collection
+metric. Legacy LSH forcing and per-query Python metric callbacks are
+unsupported. The native async vector API returns hits and search statistics.
+See the contract inventory in `plans/` for the
+native migration boundaries.
+
+Run `bash spike/dict/tests/verify_python_sync.sh /tmp/beaver-sync-check` from
+the repository root to build the wheel, install it and released 2.5.0 into
+separate environments, compare 103 manager operation assertions, run the
+existing sync consumer smoke and check reactor behavior. The 103 assertions
+cover the inventory's direct manager operations. The review probe separately
+measures event routing, signatures and archived membership. The output
+directory contains both reports and the verified wheel identity. Constructor
+options, vector callback metrics and LSH, and the full released SQL and
+manager signatures still need separate parity work.

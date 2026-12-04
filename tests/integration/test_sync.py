@@ -1,6 +1,12 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import pytest
 from pydantic import BaseModel
-from beaver import BeaverDB
+
+if TYPE_CHECKING:
+    from beaver import BeaverDB
 
 # This is a synchronous test file
 pytestmark = pytest.mark.integration
