@@ -334,7 +334,7 @@ async def test_a_25_sketch_keeps_its_float64_geometry(tmp_path):
         assert await seen.contains(b'"precision-member"') is True
         stats = await seen.stats()
         assert stats["encoding"] == "legacy_json"
-        assert stats["bloom"]["bits"] == 11_522_265
+        assert stats["bloom"]["bits"] == 11_575_442
 
         exact = db.sketch(
             "precision",

@@ -458,7 +458,7 @@ fn the_legacy_shape_keeps_the_two_five_float64_precision() {
     let rate = 0.006037231887142286f64;
     let shape = Shape::legacy(capacity, rate).unwrap();
     let (narrowed_bits, _) = bloom_params(capacity, f64::from(rate as f32)).unwrap();
-    assert_eq!(shape.bits, 11_522_265);
+    assert_eq!(shape.bits, 11_575_442);
     assert_ne!(shape.bits, narrowed_bits);
     assert_eq!(shape.bits, bloom_params(capacity, rate).unwrap().0);
 

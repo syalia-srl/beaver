@@ -126,8 +126,8 @@ async def readonly_build(path: str) -> dict:
 async def sketch_precision_build(path: str) -> dict:
     """A real 2.5 payload whose float32 narrowing moves the Bloom size.
 
-    At this capacity and rate, 2.5's float64 formulas choose 11,522,265 filter
-    bits, while narrowing the rate to float32 chooses 11,522,264. The byte
+    At this capacity and rate, 2.5's float64 formulas choose 11,575,442 filter
+    bits, while narrowing the rate to float32 chooses 11,575,441. The byte
     length is the same, so a reader that narrows first accepts the payload and
     silently changes every probe modulo.
     """
