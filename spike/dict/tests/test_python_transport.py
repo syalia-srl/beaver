@@ -1,4 +1,4 @@
-"""Contract tests for the 3.0 remote dictionary slice.
+"""Contract tests for the 3.0 remote collection slice.
 
 These run against the wheel installed in the test interpreter. The server is a
 real uvicorn process on a loopback socket, not an in-process ASGI transport, so
@@ -22,7 +22,25 @@ pytest.importorskip("fastapi")
 httpx = pytest.importorskip("httpx")
 uvicorn = pytest.importorskip("uvicorn")
 
-from beaver import AsyncBeaverDB, BeaverReadOnlyError, LocalOnlyError, connect
+from beaver import (
+    AsyncBeaverDB,
+    BeaverReadOnlyError,
+    FieldIndex,
+    LocalOnlyError,
+    LogEntry,
+    QueueItem,
+    connect,
+)
+from beaver.api import (
+    DICT_LOCAL_ONLY,
+    DICT_OPERATIONS,
+    LIST_LOCAL_ONLY,
+    LIST_OPERATIONS,
+    LOG_LOCAL_ONLY,
+    LOG_OPERATIONS,
+    QUEUE_LOCAL_ONLY,
+    QUEUE_OPERATIONS,
+)
 from beaver.client import AsyncBeaverClient, BeaverClient
 from beaver.server import create_app
 
@@ -138,6 +156,193 @@ async def test_remote_dict_roundtrip_reaches_native_storage(wire):
 
 
 @pytest.mark.asyncio
+async def test_remote_list_roundtrip_ordering_and_storage(wire):
+    server, base_url = wire
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    values = client.list("remote-list")
+    try:
+        assert await values.count() == 0
+        assert await values.pop() is None
+        assert await values.deque() is None
+
+        await values.push(2)
+        await values.push(3)
+        await values.prepend(1)
+        await values.insert(1, 9)
+        assert [await values.get(index) for index in range(4)] == [1, 9, 2, 3]
+        assert await values.get(-1) == 3
+        assert await values.contains(9) is True
+        assert await values.contains(8) is False
+        assert await values.count() == 4
+
+        await values.set(0, 7)
+        assert await values.get(0) == 7
+        assert await values.pop() == 3
+        assert await values.deque() == 7
+        await values.delete(0)
+        assert await values.count() == 1
+        assert await values.get(0) == 2
+
+        with sqlite3.connect(server.path, timeout=5) as raw:
+            rows = raw.execute(
+                "SELECT item_value FROM __beaver_lists__ "
+                "WHERE list_name = ? ORDER BY item_order",
+                ("remote-list",),
+            ).fetchall()
+        assert [json.loads(row[0]) for row in rows] == [2]
+
+        await values.clear()
+        assert await values.count() == 0
+        assert await values.pop() is None
+        assert await values.deque() is None
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_remote_queue_roundtrip_ordering_empty_and_storage(wire):
+    server, base_url = wire
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    queue = client.queue("remote-queue")
+    try:
+        await queue.clear()
+        assert await queue.count() == 0
+        assert await queue.peek() is None
+
+        await queue.put({"n": "second"}, 1)
+        await queue.put({"n": "first"}, 1)
+        await queue.put({"n": "high"}, 2)
+        peeked = await queue.peek()
+        assert isinstance(peeked, QueueItem)
+        assert peeked.priority == 1.0
+        assert peeked.timestamp > 0
+        assert peeked.data == {"n": "second"}
+        assert await queue.count() == 3
+
+        received = [await queue.get(), await queue.get(block=False)]
+        assert [item.data for item in received] == [
+            {"n": "second"},
+            {"n": "first"},
+        ]
+        assert received[0].timestamp <= received[1].timestamp
+        with sqlite3.connect(server.path, timeout=5) as raw:
+            rows = raw.execute(
+                "SELECT priority, data FROM __beaver_priority_queues__ "
+                "WHERE queue_name = ? ORDER BY priority, timestamp, rowid",
+                ("remote-queue",),
+            ).fetchall()
+        assert [(row[0], json.loads(row[1])) for row in rows] == [(2.0, {"n": "high"})]
+
+        assert (await queue.get(block=False)).data == {"n": "high"}
+        with pytest.raises(IndexError):
+            await queue.get(block=False)
+        with pytest.raises(TimeoutError):
+            await queue.get(timeout=0.05)
+        await queue.clear()
+        assert await queue.count() == 0
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_remote_log_fields_ordering_range_and_storage(wire):
+    server, base_url = wire
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    log = client.log("remote-log")
+    try:
+        await log.clear()
+        assert await log.count() == 0
+        assert await log.range() == []
+        assert await log.indexes() == []
+
+        await log.log({"n": 2}, timestamp=20.0)
+        await log.log({"n": 1}, timestamp=10.0)
+        rows = await log.range()
+        assert rows == [
+            LogEntry(10.0, {"n": 1}),
+            LogEntry(20.0, {"n": 2}),
+        ]
+        limited = await log.range(start=10.0, end=20.0, limit=1)
+        assert limited == [LogEntry(10.0, {"n": 1})]
+        assert await log.count() == 2
+
+        with sqlite3.connect(server.path, timeout=5) as raw:
+            stored = raw.execute(
+                "SELECT timestamp, data FROM __beaver_logs__ "
+                "WHERE log_name = ? ORDER BY timestamp",
+                ("remote-log",),
+            ).fetchall()
+        assert [(row[0], json.loads(row[1])) for row in stored] == [
+            (10.0, {"n": 1}),
+            (20.0, {"n": 2}),
+        ]
+
+        await log.clear()
+        assert await log.count() == 0
+        assert await log.range() == []
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_remote_log_indexes_read_the_declared_manifest(tmp_path):
+    path = tmp_path / "indexed.db"
+    async with AsyncBeaverDB(str(path)) as db:
+        seeded = db.log("remote-indexed", indexed=["actor"])
+        await seeded.log({"actor": "ada", "n": 1})
+
+    server = LoopbackServer(path)
+    base_url = server.start()
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    try:
+        indexes = await client.log("remote-indexed").indexes()
+        assert [(index.field, index.declared, index.rows) for index in indexes] == [
+            ("actor", True, 1)
+        ]
+        assert isinstance(indexes[0], FieldIndex)
+    finally:
+        await client.close()
+        server.stop()
+
+
+def test_registry_matches_installed_25_metadata():
+    reference = os.environ.get("REFERENCE_PYTHON")
+    if not reference:
+        pytest.skip("REFERENCE_PYTHON is not configured")
+    probe = Path(__file__).with_name("probe_transport_registry_25.py")
+    result = subprocess.run(
+        [reference, str(probe)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    measured = json.loads(result.stdout.strip().splitlines()[-1])
+    assert measured["version"] == "2.5.0", measured
+
+    expected = {
+        "dict": (DICT_OPERATIONS, DICT_LOCAL_ONLY),
+        "list": (LIST_OPERATIONS, LIST_LOCAL_ONLY),
+        "queue": (QUEUE_OPERATIONS, QUEUE_LOCAL_ONLY),
+        "log": (LOG_OPERATIONS, LOG_LOCAL_ONLY),
+    }
+    for family, (operations, local_only) in expected.items():
+        exposed = measured["families"][family]["exposed"]
+        assert set(exposed) == {op.name for op in operations}
+        for op in operations:
+            assert exposed[op.name]["path"] == op.path
+            assert exposed[op.name]["method"] == op.method
+        assert set(measured["families"][family]["local_only"]) == set(local_only)
+        if family != "dict":
+            assert measured["families"][family]["local_only"] == local_only
+
+    assert (
+        sum(len(families["exposed"]) for families in measured["families"].values())
+        == 29
+    )
+
+
+@pytest.mark.asyncio
 async def test_wire_shape_and_typed_failures(wire):
     server, base_url = wire
     headers = {"Authorization": f"Bearer {API_KEY}"}
@@ -195,6 +400,12 @@ async def test_auth_permissions_and_native_refusals(wire):
             await anonymous.dict("auth").count()
         with pytest.raises(PermissionError):
             await wrong.dict("auth").count()
+        with pytest.raises(PermissionError):
+            await anonymous.list("auth").count()
+        with pytest.raises(PermissionError):
+            await anonymous.queue("auth").count()
+        with pytest.raises(PermissionError):
+            await anonymous.log("auth").count()
         reserved = client.dict("__metadata__")
         with pytest.raises(ValueError, match="reserved dictionary namespace"):
             await reserved.set("k", 1)
@@ -250,6 +461,9 @@ async def test_local_only_methods_refuse_remotely(wire):
     server, base_url = wire
     client = AsyncBeaverClient(base_url, api_key=API_KEY)
     remote = client.dict("local")
+    values = client.list("local")
+    queue = client.queue("local")
+    log = client.log("local")
     try:
         with pytest.raises(LocalOnlyError):
             async for _ in remote.keys():
@@ -267,6 +481,32 @@ async def test_local_only_methods_refuse_remotely(wire):
         with pytest.raises(LocalOnlyError):
             remote.batched()
 
+        with pytest.raises(LocalOnlyError):
+            await values.dump()
+        with pytest.raises(LocalOnlyError):
+            await values.load(io.StringIO(""))
+        with pytest.raises(LocalOnlyError):
+            values.batched()
+
+        with pytest.raises(LocalOnlyError):
+            await queue.dump()
+        with pytest.raises(LocalOnlyError):
+            await queue.load(io.StringIO(""))
+
+        with pytest.raises(LocalOnlyError):
+            async for _ in log.live():
+                pass
+        with pytest.raises(LocalOnlyError):
+            await log.dump()
+        with pytest.raises(LocalOnlyError):
+            await log.load(io.StringIO(""))
+        with pytest.raises(LocalOnlyError):
+            log.batched()
+        with pytest.raises(LocalOnlyError):
+            log.explain([])
+        with pytest.raises(LocalOnlyError):
+            log.reindex()
+
         paths = set(server.app.openapi()["paths"])
         assert paths == {
             "/dicts/{name}/clear",
@@ -275,12 +515,31 @@ async def test_local_only_methods_refuse_remotely(wire):
             "/dicts/{name}/{key}/contains",
             "/dicts/{name}/{key}/fetch",
             "/dicts/{name}/{key}/pop",
+            "/lists/{name}/clear",
+            "/lists/{name}/contains",
+            "/lists/{name}/count",
+            "/lists/{name}/deque",
+            "/lists/{name}/insert/{index}",
+            "/lists/{name}/item/{index}",
+            "/lists/{name}/pop",
+            "/lists/{name}/prepend",
+            "/lists/{name}/push",
+            "/queues/{name}/clear",
+            "/queues/{name}/count",
+            "/queues/{name}/get",
+            "/queues/{name}/peek",
+            "/queues/{name}/put",
+            "/logs/{name}/clear",
+            "/logs/{name}/count",
+            "/logs/{name}/indexes",
+            "/logs/{name}/log",
+            "/logs/{name}/range",
         }
         operations = sum(
             len([m for m in item if m in {"get", "put", "post", "delete"}])
             for item in server.app.openapi()["paths"].values()
         )
-        assert operations == 8
+        assert operations == 29
     finally:
         await client.close()
 
@@ -293,6 +552,14 @@ async def test_sync_facade_and_connect(wire):
     try:
         await async_client.dict("async-connect").set("k", 1)
         assert await async_client.dict("async-connect").get("k") == 1
+        await async_client.list("async-connect").push(1)
+        assert await async_client.list("async-connect").get(0) == 1
+        await async_client.queue("async-connect").put("a", 1)
+        assert (await async_client.queue("async-connect").get()).data == "a"
+        await async_client.log("async-connect").log({"n": 1}, timestamp=1.0)
+        assert await async_client.log("async-connect").range() == [
+            LogEntry(1.0, {"n": 1})
+        ]
     finally:
         await async_client.close()
 
@@ -305,6 +572,24 @@ async def test_sync_facade_and_connect(wire):
         assert remote.count() == 1
         remote.clear()
         assert remote.count() == 0
+
+        values = client.list("sync")
+        values.push(2)
+        values.prepend(1)
+        assert [values.get(index) for index in range(2)] == [1, 2]
+        assert values.pop() == 2
+        values.clear()
+
+        queue = client.queue("sync")
+        queue.put({"n": 1}, 1)
+        assert queue.peek().data == {"n": 1}
+        assert queue.get().data == {"n": 1}
+        queue.clear()
+
+        log = client.log("sync")
+        log.log({"n": 1}, timestamp=1.0)
+        assert log.range() == [LogEntry(1.0, {"n": 1})]
+        log.clear()
     finally:
         client.close()
 
@@ -314,6 +599,9 @@ async def test_read_only_server_denies_writes(tmp_path):
     path = tmp_path / "readonly.db"
     async with AsyncBeaverDB(str(path)) as db:
         await db.dict("d").set("k", 1)
+        await db.list("l").push(1)
+        await db.queue("q").put("a", 1)
+        await db.log("g").log({"n": 1}, timestamp=1.0)
 
     server = LoopbackServer(path, read_only=True)
     base_url = server.start()
@@ -323,6 +611,15 @@ async def test_read_only_server_denies_writes(tmp_path):
         assert await remote.get("k") == 1
         with pytest.raises(BeaverReadOnlyError):
             await remote.set("k", 2)
+        assert await client.list("l").get(0) == 1
+        with pytest.raises(BeaverReadOnlyError):
+            await client.list("l").push(2)
+        assert (await client.queue("q").peek()).data == "a"
+        with pytest.raises(BeaverReadOnlyError):
+            await client.queue("q").put("b", 1)
+        assert await client.log("g").range() == [LogEntry(1.0, {"n": 1})]
+        with pytest.raises(BeaverReadOnlyError):
+            await client.log("g").log({"n": 2}, timestamp=2.0)
         async with httpx.AsyncClient(base_url=base_url) as http:
             response = await http.put(
                 "/dicts/d/k",
