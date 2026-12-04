@@ -448,10 +448,6 @@ fn parse_json(raw: &str) -> Result<Value, serde_json::Error> {
     serde_json::from_str(raw)
 }
 
-fn plain_doc_ids(rows: &[Doc]) -> Vec<&str> {
-    rows.iter().map(|row| row.id.as_str()).collect()
-}
-
 fn doc_ids(rows: &[ScoredDoc]) -> Vec<&str> {
     rows.iter().map(|row| row.id.as_str()).collect()
 }
