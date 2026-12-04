@@ -1,7 +1,7 @@
 use beaver_db::{
     Client, Doc, Filter, Metric, Near, Operator, Order, ScoredDoc, SketchOptions, VectorOptions,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -32,7 +32,10 @@ async fn check_dict(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(dict.get("value").await?, json!(42));
     assert!(dict.contains("value").await?);
     assert_eq!(dict.count().await?, 1);
-    assert_eq!(dict.fetch("missing", json!("fallback")).await?, json!("fallback"));
+    assert_eq!(
+        dict.fetch("missing", json!("fallback")).await?,
+        json!("fallback")
+    );
     assert_eq!(dict.pop("missing", json!(7)).await?, json!(7));
 
     dict.set("short", json!("lived"), Some(60.0)).await?;
@@ -143,10 +146,12 @@ async fn check_queue(client: &Client) -> Result<(), Box<dyn std::error::Error>> 
     assert_eq!(queue.get(false, None).await?.data, json!({"n": "high"}));
 
     assert!(queue.get(false, None).await.is_err());
-    assert!(queue
-        .get(true, Some(Duration::from_millis(50)))
-        .await
-        .is_err());
+    assert!(
+        queue
+            .get(true, Some(Duration::from_millis(50)))
+            .await
+            .is_err()
+    );
 
     queue.clear().await?;
     assert_eq!(queue.count().await?, 0);
@@ -277,10 +282,7 @@ async fn check_docs(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
         .sort("rank", Order::Desc)
         .execute()
         .await?;
-    assert_eq!(
-        doc_ids(&filtered),
-        vec![generated.id.as_str(), "c", "a"]
-    );
+    assert_eq!(doc_ids(&filtered), vec![generated.id.as_str(), "c", "a"]);
     assert_eq!(doc_ranks(&filtered), vec![4, 3, 2]);
     assert!(filtered.iter().all(|row| row.score.is_none()));
 
@@ -371,7 +373,10 @@ async fn check_vectors(client: &Client) -> Result<(), Box<dyn std::error::Error>
     let item = vectors.get("a").await?;
     assert_eq!(item.id, "a");
     assert_eq!(item.vector, vec![1.0, 0.0, 0.0]);
-    assert_eq!(item.metadata.as_deref().map(parse_json).transpose()?, Some(json!({"n": 1})));
+    assert_eq!(
+        item.metadata.as_deref().map(parse_json).transpose()?,
+        Some(json!({"n": 1}))
+    );
     assert_eq!(item.score, 0.0);
 
     let search = vectors.near(vec![1.0, 0.0, 0.0], Near::exact(3)).await?;
