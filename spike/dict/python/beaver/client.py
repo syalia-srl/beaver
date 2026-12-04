@@ -610,6 +610,9 @@ class RemoteDocumentQuery:
     the native query, so a remote query is not a reduced dialect.
     """
 
+    # The sync bridge must return this builder unexecuted; see beaver.sync.
+    _beaver_builder = True
+
     def __init__(self, documents: "RemoteDocuments"):
         self._documents = documents
         self._search_query: str | None = None
