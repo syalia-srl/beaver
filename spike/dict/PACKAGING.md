@@ -102,15 +102,19 @@ The base wheel is still the local database only. `beaver.server` and
 pip install 'beaver_db-...whl[remote]'
 ```
 
-The transport surface is the reviewed 2.5 contract: `create_app` mounts 33
-operations over 29 paths (dict 8, list 11, queue 5, log 5, sketch 4) and
-`AsyncBeaverClient`/`BeaverClient` call those 33. Installed `beaver-db==2.5.0`
-carries 29 of them; the four sketch routes landed on 2.5 main after that
-release and #75 recorded the 33-operation registry. See
-[`TRANSPORT.md`](TRANSPORT.md) for the wire tables, invocation and the
-remaining endpoint families. `beaver.api` ships the explicit registry and
-verbatim local-only reasons; it does not restore the 2.5 `@expose`
-introspection.
+The transport surface is the reviewed 2.5 contract plus the #75 C14
+decision: `create_app` mounts 56 operations over 47 paths (dict 8, list 11,
+queue 5, log 5, sketch 4, blob 10, documents 7, vectors 6) and
+`AsyncBeaverClient`/`BeaverClient` call those 56. Installed
+`beaver-db==2.5.0` carries 29 of the first five families; the four sketch
+routes landed on 2.5 main after that release, and #75 recorded the
+33-operation registry. The 23 C14 routes are new in 3.0 and have no installed
+2.5 client. The 31 C14 rows comprise those 23 routes, six local-only refusals,
+the `documents.query` builder served by `search`, and the local
+`dict.is_system` predicate. See [`TRANSPORT.md`](TRANSPORT.md) for the wire
+tables, the per-row accounting, invocation and the remaining endpoint
+families. `beaver.api` ships the explicit registry and verbatim local-only
+reasons; it does not restore the 2.5 `@expose` introspection.
 
 These released 2.5 modules still have no 3.0 implementation here and their
 imports still fail:

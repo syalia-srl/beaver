@@ -1,23 +1,38 @@
 # Remote collection transport (3.0 slice)
 
-This is the third bounded delivery of #125. It serves the 33 operations on the
-reviewed 2.5 contract across dictionaries, lists, queues, logs and sketches,
-over a real HTTP socket, and nothing else. It links to #125 without closing it.
+This is the fourth bounded delivery of #125. It serves the 56 operations on
+the reviewed 2.5 contract plus the #75 C14 decision across dictionaries, lists,
+queues, logs, sketches, blobs, documents and vectors, over a real HTTP socket,
+and nothing else. It links to #125 without closing it.
 
 The first slice (#127) served the eight dictionary operations. The second
 (#129) added the eleven list, five queue and five log operations measured from
-installed `beaver-db==2.5.0`. This slice adds the four sketch operations. Those
-landed on 2.5 main after the 2.5.0 release; installed 2.5.0 has neither the
-sketch routes nor a `RemoteSketch` client. #75 recorded the resulting registry
-as 33 operations over 29 paths on 2.5 main versus 29 over 25 installed.
+installed `beaver-db==2.5.0`. The third (#131) added the four sketch operations.
+Those landed on 2.5 main after the 2.5.0 release; installed 2.5.0 has neither
+the sketch routes nor a `RemoteSketch` client. #75 recorded the resulting
+registry as 33 operations over 29 paths on 2.5 main versus 29 over 25 installed.
+This fourth slice (#132) adds the 23 C14 routes for blob, documents and
+vectors. No released 2.5 client builds them, so there is no installed-wheel
+counterpart to compare; the wire is tested with the 3.0 async and sync clients
+against a second native handle on the same file.
 
-| Family | Operations | Installed 2.5.0 |
-|---|---|---|
-| dict | 8 | yes |
-| list | 11 | yes |
-| queue | 5 | yes |
-| log | 5 | yes (`indexes` route exists) |
-| sketch | 4 | no (2.5 main only) |
+| Family | Operations | Paths | Installed 2.5.0 |
+|---|---|---|---|
+| dict | 8 | 8 | yes |
+| list | 11 | 8 | yes |
+| queue | 5 | 5 | yes |
+| log | 5 | 4 | yes (`indexes` route exists) |
+| sketch | 4 | 4 | no (2.5 main only) |
+| blob | 10 | 8 | no (C14, new in 3.0) |
+| documents | 7 | 6 | no (C14, new in 3.0) |
+| vectors | 6 | 4 | no (C14, new in 3.0) |
+| total | 56 | 47 | 29 over 25 on installed 2.5.0 |
+
+The C14 decision settles 31 undecorated 2.5 rows, not 31 routes. This slice
+accounts for every one: 23 routes above, six local-only refusals (`blob` and
+`documents` `dump`/`load`/`batched`), one `documents.query` builder served by
+the `search` route, and `dict.is_system`, a pure local predicate with no route.
+Vectors have no local-only row.
 
 ## Install and run
 
@@ -94,7 +109,7 @@ the typed exceptions the server sends back.
 
 ## Wire surface
 
-The server mounts exactly these 33 operations over 29 paths.
+The server mounts exactly these 56 operations over 47 paths.
 
 ### Dictionary (8)
 
@@ -239,6 +254,116 @@ the stored shape, and `clear()` resets to that shape rather than to a default.
 The original requested rate is not reconstructed from the payload; the row's
 column or the 3.0 header is the only record.
 
+### Blob (10)
+
+| Operation | Method | Path | Arguments |
+|---|---|---|---|
+| `clear` | POST | `/blobs/{name}/clear` | empty object |
+| `count` | GET | `/blobs/{name}/count` | none |
+| `keys` | GET | `/blobs/{name}/keys` | none |
+| `items` | GET | `/blobs/{name}/items` | none |
+| `contains` | GET | `/blobs/{name}/{key}/contains` | path key |
+| `delete` | DELETE | `/blobs/{name}/{key}` | path key |
+| `fetch` | GET | `/blobs/{name}/{key}/fetch` | path key |
+| `get` | GET | `/blobs/{name}/{key}` | path key |
+| `put` | PUT | `/blobs/{name}/{key}` | body `{"data": <base64>, "metadata": ...}` |
+| `set` | PUT | `/blobs/{name}/{key}/set` | body `{"data": <base64>}` |
+
+`data` is strict standard base64 with padding, never a lossy text string. The
+server rejects anything that is not a base64 string with `ValueError`, so NUL
+bytes, byte values above 0x7f and every other byte round-trip exactly. `get`
+answers `{"data": <base64>}`, `fetch` answers `{"key", "data", "metadata"}`, and
+`items` answers the same `key`/`data` shape as a snapshot list. `keys` and
+`items` are the C14 wire form of native iteration; they have no streaming
+route. `dump`, `load` and `batched` stay local, as the table below records.
+
+### Documents (7)
+
+| Operation | Method | Path | Arguments |
+|---|---|---|---|
+| `clear` | POST | `/documents/{name}/clear` | empty object |
+| `count` | GET | `/documents/{name}/count` | none |
+| `get_many` | POST | `/documents/{name}/get_many` | body `{"ids": [...]}` |
+| `index` | POST | `/documents/{name}/index` | body `{"document"?, "id"?, "body"?, "fts", "fuzzy"}` |
+| `search` | POST | `/documents/{name}/search` | body `{"query", "on", "fuzzy", "fuzzy_query", "filters", "sort", "limit", "offset"}` |
+| `drop` | DELETE | `/documents/{name}/{id}` | path id |
+| `get` | GET | `/documents/{name}/{id}` | path id |
+
+`index` returns the stored `Document`; omitting `id` lets the native manager
+generate one. `get_many` returns the existing documents in id order, skipping
+missing ids. `search` answers `{"document", "score"}` objects; `score` is
+`null` for a filter-only query and a number for FTS or fuzzy queries. Filters
+are the shared `Filter` JSON objects, never SQL text. `sort` is a list of
+`[field, "ASC"|"DESC"]` pairs and uses the same `json_extract` order as the
+native builder. Ties keep SQLite's row order, so a remote query and a local
+native handle over the same file return the same sequence; the C14 test checks
+that with tied ranks and generated random ids. The local `query()` builder is
+served by this one `search` route and has no separate path. `dump`, `load` and
+`batched` stay local.
+
+### Vectors (6)
+
+| Operation | Method | Path | Arguments |
+|---|---|---|---|
+| `clear` | POST | `/vectors/{name}/clear` | empty object |
+| `count` | GET | `/vectors/{name}/count` | none |
+| `near` | POST | `/vectors/{name}/near` | body `{"query", "k", "candidate_ids", "filters", "recall", "exact"}` |
+| `delete` | DELETE | `/vectors/{name}/{id}` | path id |
+| `get` | GET | `/vectors/{name}/{id}` | path id |
+| `set` | PUT | `/vectors/{name}/{id}` | body `{"vector": [...], "metadata": ...}` |
+
+`dim`, `metric` and `exact_bytes` configure the collection and travel as
+JSON-encoded query parameters on every call, so the server opens the shape the
+caller asked for; a different stored shape is refused by the native manager.
+Vectors travel as JSON float arrays and metadata as JSON. `near` answers both
+`hits` (id, vector, distance, score, metadata) and the native `stats`
+(`exact`, `visited`, `recall`, `saturated`, `millis`), including candidate-id
+and filter restrictions. No vector operation is local-only.
+
+### C14 operation accounting
+
+The #75 decision settles 31 undecorated 2.5 rows. Every row has exactly one
+disposition: a route, a local-only refusal, the `search` route through the
+`query` builder, or the local `is_system` predicate.
+
+| Row | Decision | Wire shape | Test |
+|---|---|---|---|
+| `dict.is_system` | local predicate | no route; remote answers the native reserved-name predicate | `test_c14_is_system_route_accounting_and_no_fallback` |
+| `blob.clear` | wire | `POST /blobs/{name}/clear` | `test_remote_blob_exact_binary_metadata_iteration_and_cross_handle` |
+| `blob.count` | wire | `GET /blobs/{name}/count` | same |
+| `blob.keys` | wire | `GET /blobs/{name}/keys` | same |
+| `blob.items` | wire | `GET /blobs/{name}/items` | same |
+| `blob.contains` | wire | `GET /blobs/{name}/{key}/contains` | same |
+| `blob.delete` | wire | `DELETE /blobs/{name}/{key}` | same |
+| `blob.fetch` | wire | `GET /blobs/{name}/{key}/fetch` | same |
+| `blob.get` | wire | `GET /blobs/{name}/{key}` | same |
+| `blob.put` | wire | `PUT /blobs/{name}/{key}` | same |
+| `blob.set` | wire | `PUT /blobs/{name}/{key}/set` | same |
+| `blob.dump` | local-only | `LocalOnlyError`, recorded reason | `test_local_only_methods_refuse_remotely` |
+| `blob.load` | local-only | same | same |
+| `blob.batched` | local-only | same | same |
+| `documents.clear` | wire | `POST /documents/{name}/clear` | `test_remote_documents_filtering_ordering_model_and_cross_handle` |
+| `documents.count` | wire | `GET /documents/{name}/count` | same |
+| `documents.get_many` | wire | `POST /documents/{name}/get_many` | same |
+| `documents.index` | wire | `POST /documents/{name}/index` | same |
+| `documents.search` | wire | `POST /documents/{name}/search` | same |
+| `documents.drop` | wire | `DELETE /documents/{name}/{id}` | same |
+| `documents.get` | wire | `GET /documents/{name}/{id}` | same |
+| `documents.query` | builder over `search` | no separate path | same, plus `built`/`streamed` assertions |
+| `documents.dump` | local-only | `LocalOnlyError`, recorded reason | `test_local_only_methods_refuse_remotely` |
+| `documents.load` | local-only | same | same |
+| `documents.batched` | local-only | same | same |
+| `vectors.clear` | wire | `POST /vectors/{name}/clear` | `test_remote_vectors_score_params_filters_metadata_and_cross_handle` |
+| `vectors.count` | wire | `GET /vectors/{name}/count` | same |
+| `vectors.near` | wire | `POST /vectors/{name}/near` | same |
+| `vectors.delete` | wire | `DELETE /vectors/{name}/{id}` | same |
+| `vectors.get` | wire | `GET /vectors/{name}/{id}` | same |
+| `vectors.set` | wire | `PUT /vectors/{name}/{id}` | same |
+
+That is 23 routes, six local-only refusals, one builder row and one local
+predicate: 31 rows. The route-set test asserts 56 operations over 47 paths in
+the served OpenAPI document and refuses any `is_system` path.
+
 ## Authentication and read-only servers
 
 `api_key` enables `Authorization: Bearer <key>` on every route. An encrypted
@@ -265,6 +390,9 @@ Errors use the 2.5 envelope:
 | reserved native name | 400 | `ValueError` | `ValueError` |
 | JSON item sent to a raw sketch | 400 | `TypeError` | `TypeError` |
 | sketch shape differs from the stored one | 400 | `ValueError` | `ValueError` |
+| blob data that is not strict base64 | 400 | `ValueError` | `ValueError` |
+| vector length differs from the stored dimension | 400 | `ValueError` | `ValueError` |
+| missing blob or document | 404 | `KeyError` | `KeyError` |
 | read-only server write | 403 | `BeaverReadOnlyError` | `BeaverReadOnlyError` |
 | missing/wrong bearer token | 401 | `AuthError` | `PermissionError` |
 | unregistered server failure | 500 | class name | registered class or `BeaverRemoteError` |
@@ -287,6 +415,9 @@ request, with the same reason the 2.5 source publishes:
 | queue | `dump`, `load` |
 | log | `live`, `dump`, `load`, `batched`, `explain`, `reindex` |
 | sketch | `batched` |
+| blob | `dump`, `load`, `batched` |
+| documents | `dump`, `load`, `batched` |
+| vectors | none |
 
 They remain available on a local `AsyncBeaverDB`/`BeaverDB` handle. The server
 has no raw SQL endpoint and no endpoint that accepts an internal manager or an
@@ -296,15 +427,21 @@ calls each operation explicitly and the client calls the same names.
 ## Compatibility evidence
 
 `tests/test_python_transport.py` starts a real uvicorn server on a loopback
-socket and checks all 33 operations, list and queue ordering, empty and timeout
+socket and checks all 56 operations, list and queue ordering, empty and timeout
 cases, log fields and ordering, sketch membership/count/clear and the native
-sketch row, the wire bodies, typed failures, authentication, encrypted secrets,
-reserved names, read-only denial, the route set (33 operations over 29 paths)
-and the local-only refusals. It also reads the native SQLite tables
-independently to prove remote writes reached storage.
+sketch row, blob base64 round-trips for every byte value, document filtering
+and ordering, vector distances/scores/parameters/candidate ids/filters, the
+wire bodies, typed failures, authentication, encrypted secrets, reserved names,
+read-only denial, the route set (56 operations over 47 paths) and the
+local-only refusals. It also opens a second native handle on the same file and
+proves remote writes reach storage and native reads agree, including the
+document sequence with tied ranks and generated random ids.
 
-The registry is compared verbatim, refusal strings included, against two
-interpreter lanes:
+The C14 families are new in 3.0, so there is no installed 2.5 operation table
+or client to compare them with. Their exact accounting is the 31-row table
+above, and their wire evidence is the 3.0 async and sync clients against the
+native handle. The first five families keep the released metadata comparison,
+which is verbatim, refusal strings included, against two interpreter lanes:
 
 - Installed `beaver-db==2.5.0` (`REFERENCE_PYTHON`) measures 29 operations over
   the four families that release shipped.
@@ -323,9 +460,9 @@ the 3.0 async and sync clients and the two metadata lanes above; the released
 
 ## Remaining endpoint families
 
-Blob, document, vector, graph, lock, channel, event and CLI transports are not
-in this slice. They remain local-only under #125, together with the full
-conformance matrix and the async/sync parity checks across every manager. The
-umbrella's C14 additions (blob, docs, vectors and `dict.is_system`), its
-local-only semantics, the clients for the other managers and the CLI are not
-complete.
+Graph, lock, channel and event transports, the CLI and the full conformance
+matrix are not in this slice. They remain local-only under #125, together with
+the async/sync parity checks across every manager. The C14 slice is complete
+for blob, documents, vectors and `dict.is_system`; the six local-only C14 rows
+are refused with the recorded reason and never fall back to a local engine.
+Registry publication, tagging, a release and a main merge stay out of scope.

@@ -8,18 +8,22 @@ operations, codecs, cancellation, and file interchange.
 ## Remote collection slice
 
 The base wheel remains local-only. Installing the `remote` extra adds
-`beaver.server.create_app` and the async/sync clients for the 33 operations on
-the reviewed 2.5 contract: eight dictionary, eleven list, five queue, five log
-and four sketch. Installed `beaver-db==2.5.0` carries 29 of them; the sketch
-routes landed on 2.5 main after that release and #75 recorded the 33-operation
-registry.
+`beaver.server.create_app` and the async/sync clients for 56 operations over 47
+paths: the reviewed 2.5 contract of eight dictionary, eleven list, five queue,
+five log and four sketch, plus the #75 C14 additions of ten blob, seven
+document and six vector routes. Installed `beaver-db==2.5.0` carries 29 of the
+first five families; the sketch routes landed on 2.5 main after that release
+and #75 recorded the 33-operation registry. The 23 C14 routes are new in 3.0,
+so no installed 2.5 client builds them. `beaver.api` records every C14 row:
+23 routes, six local-only refusals, the `documents.query` builder over
+`search`, and the local `dict.is_system` predicate.
 
 ```bash
 python -m pip install 'beaver_db-3.0.0rc1-...whl[remote]'
 ```
 
 ```python
-from beaver import AsyncBeaverDB, connect
+from beaver import AsyncBeaverDB, connect, q
 from beaver.server import create_app
 
 db = await AsyncBeaverDB("app.db").connect()
@@ -47,6 +51,24 @@ async with connect("http://127.0.0.1:8000", sync=False,
     await seen.add("member@example.com")
     assert await seen.contains("member@example.com") is True
     assert await seen.count() >= 1
+
+    files = remote.blob("files")
+    await files.put("raw", b"\x00\xffbinary\x00", {"kind": "bytes"})
+    assert await files.get("raw") == b"\x00\xffbinary\x00"
+    assert (await files.fetch("raw")).metadata == {"kind": "bytes"}
+
+    notes = remote.docs("notes")
+    await notes.index(id="a", body={"title": "alpha beta", "rank": 2}, fuzzy=True)
+    await notes.index(id="b", body={"title": "alpha", "rank": 1})
+    hits = await notes.search("alpha")
+    assert [hit.document.id for hit in hits] == ["b", "a"]
+    ordered = await notes.search(where=[q().rank > 0], sort={"rank": "DESC"})
+    assert [hit.document.id for hit in ordered] == ["a", "b"]
+
+    items = remote.vectors("items", dim=3, metric="cosine")
+    await items.set("a", [1.0, 0.0, 0.0], {"n": 1})
+    nearest, stats = await items.near([1.0, 0.0, 0.0], k=1, exact=True)
+    assert nearest[0].id == "a" and stats["exact"] is True
 ```
 
 The remote sketch is raw: a string is hashed as its UTF-8 bytes, without the
@@ -59,10 +81,11 @@ bytes to pass.
 The local-only declarations stay local and raise `LocalOnlyError` through the
 remote proxies: dict `keys`, `values`, `items`, `dump`, `load`, `batched`; list
 `dump`, `load`, `batched`; queue `dump`, `load`; log `live`, `dump`, `load`,
-`batched`, `explain`, `reindex`; sketch `batched`. The server has no raw SQL or
-internal-manager route. [`TRANSPORT.md`](TRANSPORT.md) has the wire tables,
-typed failures, authentication, encrypted-dictionary header and the remaining
-endpoint families under #125.
+`batched`, `explain`, `reindex`; sketch `batched`; blob and documents `dump`,
+`load`, `batched`. Vectors have no local-only row. The server has no raw SQL or
+internal-manager route. [`TRANSPORT.md`](TRANSPORT.md) has the wire tables, the
+31-row C14 accounting, typed failures, authentication, encrypted-dictionary
+header and the remaining endpoint families under #125.
 
 
 Build from this directory on Linux with CPython 3.12 or newer, Cargo, a C
