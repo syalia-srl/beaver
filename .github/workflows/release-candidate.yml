@@ -140,7 +140,18 @@ jobs:
           set -euo pipefail
           wheel=$(find "$RUNNER_TEMP/candidate" -name '*.whl' -print -quit)
           uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/env"
-          uv pip install --python "$RUNNER_TEMP/env/bin/python" --no-cache "$wheel"
+          {
+            echo 'opentelemetry-api==1.45.3'
+            echo 'opentelemetry-exporter-http-transport==0.66b3'
+            echo 'opentelemetry-exporter-otlp-common==0.66b3'
+            echo 'opentelemetry-exporter-otlp-proto-common==1.45.3'
+            echo 'opentelemetry-exporter-otlp-proto-http==1.45.3'
+            echo 'opentelemetry-proto==1.45.3'
+            echo 'opentelemetry-sdk==1.45.3'
+            echo 'opentelemetry-semantic-conventions==0.66b3'
+          } > "$RUNNER_TEMP/otel-constraints.txt"
+          uv pip install --python "$RUNNER_TEMP/env/bin/python" --no-cache \
+            -c "$RUNNER_TEMP/otel-constraints.txt" "$wheel"
           "$RUNNER_TEMP/env/bin/python" spike/dict/tests/rc_wheel_smoke.py \
             --wheel "$wheel" | tee "$RUNNER_TEMP/wheel-smoke.json"
       - name: Run the C2 client matrix against the retained wheel
@@ -148,6 +159,7 @@ jobs:
         run: |
           set -euo pipefail
           uv pip install --python "$RUNNER_TEMP/env/bin/python" --no-cache \
+            -c "$RUNNER_TEMP/otel-constraints.txt" \
             pytest pytest-asyncio pytest-timeout fastapi uvicorn httpx
           # Fail if the checkout's reference package shadowed the wheel.
           "$RUNNER_TEMP/env/bin/python" - <<'PY'
@@ -166,6 +178,7 @@ jobs:
           test -n "$wheel"
           # Resolve the CLI and remote extras from the retained wheel metadata.
           uv pip install --python "$RUNNER_TEMP/env/bin/python" --no-cache \
+            -c "$RUNNER_TEMP/otel-constraints.txt" \
             "beaver-db[cli,remote] @ file://${wheel}" \
             pytest pytest-timeout
           uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/cli-reference"
