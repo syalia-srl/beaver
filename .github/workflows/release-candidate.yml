@@ -310,6 +310,7 @@ jobs:
           wasm-bindgen --target web --out-name beaver_db --out-dir web/pkg \
             "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/beaver_db.wasm"
       - name: Pack the one tarball
+        id: retain
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/dist"
