@@ -312,7 +312,7 @@ async def native(path, graph, oracle, released_write):
         assert (await near(1, ids, filters))[0].id == "orthogonal"
         # Prime the real unfiltered cache before the 2.5 process writes.
         assert len(await near(10, None, [])) == 5
-        released_hits = await released_write(path)
+        released_hits = released_write(path)
         hits, stats = await vectors.near(QUERY, 1, ids, filters)
         assert len(hits) == len(released_hits) == 1
         current, reference = item(hits[0]), released_hits[0]
