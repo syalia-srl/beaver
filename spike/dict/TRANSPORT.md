@@ -418,11 +418,25 @@ request, with the same reason the 2.5 source publishes:
 | blob | `dump`, `load`, `batched` |
 | documents | `dump`, `load`, `batched` |
 | vectors | none |
+| graph | `link`, `unlink`, `linked`, `get`, `children`, `parents`, `edges`, `count`, `clear` |
+| channel | `publish`, `listen`, `history`, `clear`, `count` |
+| lock | `renew`, `clear`, `acquire`, `release` |
+| events | `attach`, `detach`, `emit` |
 
 They remain available on a local `AsyncBeaverDB`/`BeaverDB` handle. The server
 has no raw SQL endpoint and no endpoint that accepts an internal manager or an
 arbitrary attribute name. `beaver/api.py` holds the operation tables; the server
 calls each operation explicitly and the client calls the same names.
+
+Decision C2 (21 operations: graph 9, channel 5, lock 4, events 3) is different
+from the C14 refusals above: those families have no 2.5 route and no 3.0 route
+by decision, but they are public on both remote clients. `AsyncBeaverClient`
+and `BeaverClient` therefore expose `graph(name)`, `channel(name)`,
+`events(name)` and `lock(name, ...)` factories. Each returns a client-side
+manager with the local signatures whose every operation raises
+`LocalOnlyError` naming the operation and decision C2; none holds an HTTP
+client and none opens a local database. No server route, OpenAPI operation or
+CLI command was added for the four families.
 
 ## Compatibility evidence
 
@@ -433,7 +447,11 @@ sketch row, blob base64 round-trips for every byte value, document filtering
 and ordering, vector distances/scores/parameters/candidate ids/filters, the
 wire bodies, typed failures, authentication, encrypted secrets, reserved names,
 read-only denial, the route set (56 operations over 47 paths) and the
-local-only refusals. It also opens a second native handle on the same file and
+local-only refusals. The C2 matrix runs the 21 graph/channel/lock/event
+operations through both remote clients against the recorded request log,
+proves no request reaches the server and no local file appears, then exercises
+a remote dict write as the positive control. It also opens a second native
+handle on the same file and
 proves remote writes reach storage and native reads agree, including the
 document sequence with tied ranks and generated random ids.
 
@@ -461,8 +479,10 @@ the 3.0 async and sync clients and the two metadata lanes above; the released
 ## Remaining endpoint families
 
 Graph, lock, channel and event transports, the CLI and the full conformance
-matrix are not in this slice. They remain local-only under #125, together with
-the async/sync parity checks across every manager. The C14 slice is complete
-for blob, documents, vectors and `dict.is_system`; the six local-only C14 rows
-are refused with the recorded reason and never fall back to a local engine.
-Registry publication, tagging, a release and a main merge stay out of scope.
+matrix are not in this slice. Decision C2 keeps the four families local-only on
+the wire, with public client factories that refuse all 21 operations; the
+async/sync parity checks across every manager remain open under #125. The C14
+slice is complete for blob, documents, vectors and `dict.is_system`; the six
+local-only C14 rows are refused with the recorded reason and never fall back to
+a local engine. Registry publication, tagging, a release and a main merge stay
+out of scope.
