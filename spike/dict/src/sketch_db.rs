@@ -369,9 +369,7 @@ impl SketchStore {
             let mut value =
                 sketch_schema::load(c, &name)?.unwrap_or_else(|| state.value.empty_like());
             let shape = value.shape();
-            if options.explicit && !fits(&options, shape)? {
-                return Err(mismatch(&name, shape));
-            }
+            ensure_fits(&name, &options, shape)?;
             if let Some(delta) = &state.delta {
                 value.merge(delta)?;
             }
@@ -419,9 +417,7 @@ impl SketchStore {
             let empty = match &stored {
                 Some(value) => {
                     let shape = value.shape();
-                    if options.explicit && !fits(&options, shape)? {
-                        return Err(mismatch(&name, shape));
-                    }
+                    ensure_fits(&name, &options, shape)?;
                     value.empty_like()
                 }
                 // Omitted options adopt the shape the arena already holds.
@@ -521,9 +517,7 @@ impl SketchStore {
                 match sketch_schema::load(c, &name)? {
                     Some(value) => {
                         let shape = value.shape();
-                        if options.explicit && !fits(&options, shape)? {
-                            return Err(mismatch(&name, shape));
-                        }
+                        ensure_fits(&name, &options, shape)?;
                         Ok((value, revision, true))
                     }
                     None if read_only => {
@@ -533,9 +527,7 @@ impl SketchStore {
                         match sketch_schema::load_legacy(c, &name)? {
                             Some(value) => {
                                 let shape = value.shape();
-                                if options.explicit && !fits(&options, shape)? {
-                                    return Err(mismatch(&name, shape));
-                                }
+                                ensure_fits(&name, &options, shape)?;
                                 Ok((value, revision, true))
                             }
                             None => Ok((Sketch::new(options)?, revision, false)),
@@ -573,9 +565,7 @@ impl SketchStore {
                 let mut value = match stored {
                     Some(value) => {
                         let shape = value.shape();
-                        if options.explicit && !fits(&options, shape)? {
-                            return Err(mismatch(&arena.name, shape));
-                        }
+                        ensure_fits(&arena.name, &options, shape)?;
                         value
                     }
                     None => state.value.empty_like(),
@@ -594,10 +584,7 @@ impl SketchStore {
 
     fn check_options(&self, shape: Shape) -> Result<()> {
         // The caller only asks when the options are explicit.
-        if !fits(&self.options, shape)? {
-            return Err(mismatch(&self.name, shape));
-        }
-        Ok(())
+        ensure_fits(&self.name, &self.options, shape)
     }
 
     async fn run<T: Send + 'static>(
@@ -634,6 +621,13 @@ fn bump_revision(c: &rusqlite::Connection, name: &str) -> Result<i64> {
     )?)
 }
 
+fn ensure_fits(name: &str, options: &SketchOptions, shape: Shape) -> Result<()> {
+    if options.explicit && !fits(options, shape)? {
+        return Err(mismatch(name, shape));
+    }
+    Ok(())
+}
+
 fn mismatch(name: &str, shape: Shape) -> Error {
     Error::Invalid(format!(
         "sketch {name:?} was created with different options: {} registers, {} bits, capacity {}",
@@ -651,7 +645,7 @@ fn mismatch(name: &str, shape: Shape) -> Error {
 /// geometry from that value, so its shape is rebuilt from the full float64 and
 /// its item contract (`ENCODING_JSON_25`) is not interchangeable with a 3.0
 /// canonical-JSON request.
-fn fits(options: &SketchOptions, shape: Shape) -> Result<bool> {
+pub(crate) fn fits(options: &SketchOptions, shape: Shape) -> Result<bool> {
     let requested = if shape.hash == HASH_LEGACY_SHA1_MD5 {
         if options.encoding != ENCODING_RAW {
             return Ok(false);

@@ -3,6 +3,7 @@
 //! instrumented sources.
 
 use crate::sketch::{Sketch, SketchOptions, rank_of};
+use crate::sketch_db::fits;
 use crate::sketch_format::{
     ENCODING_JSON, ENCODING_JSON_25, ENCODING_RAW, FLAG_FILTER, FLAG_REGISTERS,
     HASH_LEGACY_SHA1_MD5, HEADER_BYTES, Shape, bloom_params, bloom_rate, decode,
@@ -468,6 +469,79 @@ fn the_legacy_shape_keeps_the_two_five_float64_precision() {
     assert_eq!(sketch.shape().bits, shape.bits);
     let narrowed = Sketch::from_legacy(capacity, f64::from(rate as f32), &payload).unwrap();
     assert_ne!(narrowed.shape().bits, shape.bits);
+}
+
+#[test]
+fn fits_compares_every_geometry_field_and_the_legacy_contract() {
+    let options = SketchOptions {
+        capacity: 50_000,
+        membership: Some(0.01),
+        count: Some(0.01),
+        ..Default::default()
+    }
+    .explicit();
+    let shape = Shape::new(
+        options.capacity,
+        options.membership,
+        options.count,
+        options.encoding,
+    )
+    .unwrap();
+    assert!(fits(&options, shape).unwrap());
+
+    let mut different = shape;
+    different.flags = FLAG_FILTER;
+    assert!(!fits(&options, different).unwrap());
+
+    let mut different = shape;
+    different.encoding = ENCODING_JSON;
+    assert!(!fits(&options, different).unwrap());
+
+    let mut different = shape;
+    different.m *= 2;
+    assert!(!fits(&options, different).unwrap());
+
+    let mut different = shape;
+    different.bits += 1;
+    assert!(!fits(&options, different).unwrap());
+
+    let mut different = shape;
+    different.k += 1;
+    assert!(!fits(&options, different).unwrap());
+
+    let mut different = shape;
+    different.capacity += 1;
+    assert!(!fits(&options, different).unwrap());
+
+    let rate = 0.01;
+    let legacy = Shape::legacy(50_000, rate).unwrap();
+    let legacy_options = SketchOptions {
+        capacity: 50_000,
+        membership: Some(rate),
+        count: Some(rate),
+        ..Default::default()
+    }
+    .explicit();
+    assert!(fits(&legacy_options, legacy).unwrap());
+
+    let canonical = SketchOptions {
+        encoding: ENCODING_JSON,
+        ..legacy_options
+    };
+    assert!(!fits(&canonical, legacy).unwrap());
+
+    let missing = SketchOptions {
+        count: None,
+        ..legacy_options
+    };
+    assert!(!fits(&missing, legacy).unwrap());
+
+    let different_dials = SketchOptions {
+        membership: Some(0.02),
+        count: Some(0.01),
+        ..legacy_options
+    };
+    assert!(!fits(&different_dials, legacy).unwrap());
 }
 
 #[test]
@@ -1551,6 +1625,74 @@ mod store {
         let stored = db.sketch_value("seen").await.unwrap().unwrap();
         assert!(stored.contains(b"kept").unwrap());
         assert!(!stored.contains(b"refused").unwrap());
+    }
+
+    async fn replace_with_rate(path: &str, name: &str, rate: f64) {
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .execute("DELETE FROM __beaver_sketches__ WHERE name = ?1", [name])
+            .unwrap();
+        let other = Database::open(path.to_string()).await.unwrap();
+        let sketch = other.sketch(name, full(50_000, rate)).unwrap();
+        sketch.add(b"other").await.unwrap();
+        sketch.flush().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn clear_on_an_absent_sketch_uses_the_arena_shape() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let path = path(&file);
+        let db = Database::open(path.clone()).await.unwrap();
+        let absent = db.sketch("absent", SketchOptions::default()).unwrap();
+        absent.clear().await.unwrap();
+        assert!(db.sketch_value("absent").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_pending_flush_refuses_a_shape_changed_under_it() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let path = path(&file);
+        let db = Database::open(path.clone()).await.unwrap();
+        let seen = db.sketch("seen", full(50_000, 0.005)).unwrap();
+        seen.add(b"kept").await.unwrap();
+        replace_with_rate(&path, "seen", 0.02).await;
+
+        let error = seen.flush().await.unwrap_err().to_string();
+        assert!(error.contains("different options"), "{error}");
+        let other = Database::open(path.clone()).await.unwrap();
+        let stored = other.sketch_value("seen").await.unwrap().unwrap();
+        assert!(stored.contains(b"other").unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_clear_refuses_a_shape_changed_under_it() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let path = path(&file);
+        let db = Database::open(path.clone()).await.unwrap();
+        let seen = db.sketch("seen", full(50_000, 0.005)).unwrap();
+        seen.add(b"kept").await.unwrap();
+        seen.flush().await.unwrap();
+        replace_with_rate(&path, "seen", 0.02).await;
+
+        let error = seen.clear().await.unwrap_err().to_string();
+        assert!(error.contains("different options"), "{error}");
+        let other = Database::open(path.clone()).await.unwrap();
+        let stored = other.sketch_value("seen").await.unwrap().unwrap();
+        assert!(stored.contains(b"other").unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_read_refuses_a_shape_changed_under_it() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let path = path(&file);
+        let db = Database::open(path.clone()).await.unwrap();
+        let seen = db.sketch("seen", full(50_000, 0.005)).unwrap();
+        seen.add(b"kept").await.unwrap();
+        seen.flush().await.unwrap();
+        replace_with_rate(&path, "seen", 0.02).await;
+
+        let error = seen.contains(b"kept", false).await.unwrap_err().to_string();
+        assert!(error.contains("different options"), "{error}");
     }
 
     #[tokio::test]
