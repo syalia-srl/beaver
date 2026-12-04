@@ -72,7 +72,7 @@ eligibility outputs; it is deliberately not part of this workflow.
 
 ## Platform and ABI limits
 
-* The retained wheel is
+* The reviewed wheel is
   `beaver_db-3.0.0rc1-cp312-cp312-linux_x86_64.whl` (SHA-256
   `1f23836b0a40b853c1f64dd106d23355f4897ae0e9d3b4242cf78470863f1363`).
   It is tagged `cp312-cp312-linux_x86_64` because `pyproject.toml` pins
