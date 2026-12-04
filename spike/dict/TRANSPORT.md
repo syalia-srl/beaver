@@ -18,10 +18,10 @@ against a second native handle on the same file.
 
 | Family | Operations | Paths | Installed 2.5.0 |
 |---|---|---|---|
-| dict | 8 | 8 | yes |
-| list | 11 | 8 | yes |
+| dict | 8 | 6 | yes |
+| list | 11 | 9 | yes |
 | queue | 5 | 5 | yes |
-| log | 5 | 4 | yes (`indexes` route exists) |
+| log | 5 | 5 | yes (`indexes` route exists) |
 | sketch | 4 | 4 | no (2.5 main only) |
 | blob | 10 | 8 | no (C14, new in 3.0) |
 | documents | 7 | 6 | no (C14, new in 3.0) |
