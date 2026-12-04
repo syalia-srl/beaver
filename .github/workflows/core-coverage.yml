@@ -135,12 +135,18 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: false
-      - name: Create the wheel environment
+      - name: Create the candidate and reference environments
         run: |
           uv venv "$RUNNER_TEMP/wheel" --python "${{ env.REFERENCE_PYTHON_VERSION }}"
+          # The 2.5 package is copied under the name beaver25 for the
+          # differential lanes, so the candidate interpreter needs its runtime
+          # dependencies but not the 2.5 distribution itself.
           VIRTUAL_ENV="$RUNNER_TEMP/wheel" uv pip install --no-cache \
             "pytest>=8.4.2" "pytest-asyncio>=1.2.0" "pytest-timeout>=2.4.0" \
-            pydantic "${{ env.REFERENCE_BEAVER }}"
+            pydantic aiosqlite numpy rich typer
+          uv venv "$RUNNER_TEMP/beaver25" --python "${{ env.REFERENCE_PYTHON_VERSION }}"
+          VIRTUAL_ENV="$RUNNER_TEMP/beaver25" uv pip install --no-cache \
+            "${{ env.REFERENCE_BEAVER }}"
       - name: Build the wheel
         run: uv build --wheel --out-dir "$RUNNER_TEMP/dist" .
       - name: Record the wheel provenance
@@ -172,18 +178,22 @@ jobs:
       - name: Prove the tests import the installed wheel, not the source tree
         run: |
           "$RUNNER_TEMP/wheel/bin/python" - <<'PY'
+          import importlib.util
           import pathlib
 
-          import beaver_spike
+          import beaver
 
-          location = pathlib.Path(beaver_spike.__file__).resolve()
-          print("beaver_spike:", location)
+          location = pathlib.Path(beaver.__file__).resolve()
+          print("beaver:", location, beaver.__version__)
+          assert beaver.__version__ == "3.0.0rc1", beaver.__version__
           assert "site-packages" in location.parts, location
           assert "spike/dict/python" not in str(location), location
+          assert importlib.util.find_spec("beaver_spike") is None
           PY
       - name: Python wheel suite
         env:
-          REFERENCE_PYTHON: ${{ runner.temp }}/wheel/bin/python
+          REFERENCE_PYTHON: ${{ runner.temp }}/beaver25/bin/python
+          BEAVER_25_PYTHON: ${{ runner.temp }}/beaver25/bin/python
         run: |
           set -o pipefail
           "$RUNNER_TEMP/wheel/bin/python" -m pytest -q \
@@ -194,7 +204,8 @@ jobs:
             | tee "$RUNNER_TEMP/pytest30.txt"
       - name: SQL and manager lifecycle integration evidence
         env:
-          REFERENCE_PYTHON: ${{ runner.temp }}/wheel/bin/python
+          REFERENCE_PYTHON: ${{ runner.temp }}/beaver25/bin/python
+          BEAVER_25_PYTHON: ${{ runner.temp }}/beaver25/bin/python
         run: |
           set -o pipefail
           "$RUNNER_TEMP/wheel/bin/python" -m pytest -v \
@@ -203,7 +214,8 @@ jobs:
             | tee "$RUNNER_TEMP/pytest30_sql_lifecycle.txt"
       - name: Full wheel suite
         env:
-          REFERENCE_PYTHON: ${{ runner.temp }}/wheel/bin/python
+          REFERENCE_PYTHON: ${{ runner.temp }}/beaver25/bin/python
+          BEAVER_25_PYTHON: ${{ runner.temp }}/beaver25/bin/python
         run: |
           set -o pipefail
           "$RUNNER_TEMP/wheel/bin/python" -m pytest -q tests/test_*.py \
@@ -240,8 +252,8 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           wheel_python="$RUNNER_TEMP/wheel/bin/python"
-          "$wheel_python" plans/contract/probe_auto_events.py --impl 25 \
-            --json "$RUNNER_TEMP/probe_auto_events_25.json"
+          "$RUNNER_TEMP/beaver25/bin/python" plans/contract/probe_auto_events.py \
+            --impl 25 --json "$RUNNER_TEMP/probe_auto_events_25.json"
           "$wheel_python" plans/contract/probe_auto_events.py --impl 30 \
             --json "$RUNNER_TEMP/probe_auto_events_30.json"
           python3 plans/contract/compare_auto_events.py \
@@ -282,7 +294,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: beaver-spike-wheel-${{ github.event.pull_request.head.sha || github.sha }}
+          name: beaver-rc-wheel-${{ github.event.pull_request.head.sha || github.sha }}
           if-no-files-found: warn
           path: |
             ${{ runner.temp }}/dist/*.whl
@@ -360,9 +372,9 @@ jobs:
         run: |
           "$RUNNER_TEMP/faults/bin/python" - <<'PY'
           import pathlib
-          import beaver_spike
-          location = pathlib.Path(beaver_spike.__file__).resolve()
-          print("beaver_spike:", location)
+          import beaver
+          location = pathlib.Path(beaver.__file__).resolve()
+          print("beaver:", location)
           assert "site-packages" in location.parts, location
           assert "spike/dict/python" not in str(location), location
           PY
@@ -409,7 +421,7 @@ jobs:
       - name: Download the installed wheel
         uses: actions/download-artifact@v4
         with:
-          name: beaver-spike-wheel-${{ github.event.pull_request.head.sha || github.sha }}
+          name: beaver-rc-wheel-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/installed
       - name: Download the fault-lane wheel
         uses: actions/download-artifact@v4
@@ -542,8 +554,8 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
           cargo build --release --locked --target wasm32-unknown-unknown --lib
-          wasm-bindgen --target web --out-name beaver_dict --out-dir web/pkg \
-            target/wasm32-unknown-unknown/release/beaver_dict.wasm
+          wasm-bindgen --target web --out-name beaver_db --out-dir web/pkg \
+            target/wasm32-unknown-unknown/release/beaver_db.wasm
           python tests/sql_browser.py
           python tests/docs_browser.py
           python tests/vectors_browser.py
@@ -568,8 +580,8 @@ jobs:
           git fetch origin "$baseline"
           git restore --source="$baseline" -- src web/beaver.js
           cargo build --release --locked --target wasm32-unknown-unknown --lib
-          wasm-bindgen --target web --out-name beaver_dict --out-dir web/pkg \
-            target/wasm32-unknown-unknown/release/beaver_dict.wasm
+          wasm-bindgen --target web --out-name beaver_db --out-dir web/pkg \
+            target/wasm32-unknown-unknown/release/beaver_db.wasm
           EXPECT_OLD_DRAIN_FAILURE=1 python tests/sql_browser.py
 
   evidence:
@@ -616,7 +628,7 @@ jobs:
       - name: Download the wheel this run tested
         uses: actions/download-artifact@v4
         with:
-          name: beaver-spike-wheel-${{ github.event.pull_request.head.sha || github.sha }}
+          name: beaver-rc-wheel-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/dist
       - name: Create the 3.0 interpreter from the tested wheel
         run: |
@@ -626,7 +638,6 @@ jobs:
           uv venv "$RUNNER_TEMP/beaver30" \
             --python "${{ env.REFERENCE_PYTHON_VERSION }}"
           VIRTUAL_ENV="$RUNNER_TEMP/beaver30" uv pip install --no-cache \
-            "${{ env.REFERENCE_BEAVER }}" \
             "pytest>=8.4.2" "pytest-asyncio>=1.2.0" "pytest-timeout>=2.4.0" \
             "pytest-cov>=7.0.0" pydantic
           VIRTUAL_ENV="$RUNNER_TEMP/beaver30" uv pip install --no-cache "$wheel"
@@ -637,8 +648,8 @@ jobs:
           set -euo pipefail
           cd spike/dict
           cargo build --release --locked --target wasm32-unknown-unknown --lib
-          wasm-bindgen --target web --out-name beaver_dict --out-dir web/pkg \
-            "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/beaver_dict.wasm"
+          wasm-bindgen --target web --out-name beaver_db --out-dir web/pkg \
+            "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/beaver_db.wasm"
       - name: Run the full evidence script
         env:
           PY25: ${{ runner.temp }}/beaver25/bin/python
@@ -696,7 +707,7 @@ jobs:
       - name: Download the wheel this run tested
         uses: actions/download-artifact@v4
         with:
-          name: beaver-spike-wheel-${{ github.event.pull_request.head.sha || github.sha }}
+          name: beaver-rc-wheel-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/dist
       - name: Compare native channel and event endpoints with current-main baseline
         if: contains(toJSON(github.event.pull_request.labels), 'clock-order-benchmark')
@@ -756,7 +767,7 @@ jobs:
       - name: 3.0 wheel benchmark
         run: |
           "$RUNNER_TEMP/beaver30/bin/python" benchmarks/events_python.py \
-            beaver_spike 0.1.0 "$RUNNER_TEMP/events-30.db" 2000 \
+            beaver 3.0.0rc1 "$RUNNER_TEMP/events-30.db" 2000 \
             "$WHEEL" | tee -a "$RUNNER_TEMP/events.jsonl"
       - name: 2.5 wheel benchmark
         run: |
