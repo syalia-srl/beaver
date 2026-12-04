@@ -21,8 +21,12 @@ Homepage = "https://github.com/syalia-srl/beaver"
 Repository = "https://github.com/syalia-srl/beaver"
 
 [project.optional-dependencies]
+cli = ["typer>=0.20"]
 security = ["cryptography>=41"]
 remote = ["fastapi[standard]>=0.118.0", "httpx>=0.27.0"]
+
+[project.scripts]
+beaver = "beaver.cli.main:app"
 
 [tool.maturin]
 compatibility = "linux"
