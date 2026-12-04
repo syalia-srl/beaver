@@ -15,6 +15,7 @@ Install the optional ``remote`` extra for FastAPI and httpx.
 from __future__ import annotations
 
 import json
+from base64 import b64decode, b64encode
 from typing import TYPE_CHECKING, Any, Callable
 
 from fastapi import APIRouter, FastAPI, Request
@@ -23,13 +24,18 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from . import __version__
 from .api import (
+    BLOB_OPERATIONS,
     DICT_OPERATIONS,
+    DOCS_OPERATIONS,
     LIST_OPERATIONS,
     LOG_OPERATIONS,
     QUEUE_OPERATIONS,
     SKETCH_OPERATIONS,
+    VECTOR_OPERATIONS,
     Operation,
 )
+from .docs import Document
+from .queries import Filter
 from .errors import (
     ErrorEnvelope,
     envelope_from_exception,
@@ -95,14 +101,56 @@ async def _body_arguments(op: Operation, request: Request) -> dict[str, Any]:
 
 
 def _jsonify_result(result):
-    """Return the released JSON shape: named tuples become objects."""
+    """Return the released JSON shape: named tuples become objects.
+
+    Nested containers are walked so a hit inside a result list keeps its field
+    names instead of becoming a positional JSON array.
+    """
     if result is None:
         return None
     if isinstance(result, tuple) and hasattr(result, "_asdict"):
         return {key: _jsonify_result(value) for key, value in result._asdict().items()}
-    if isinstance(result, list):
+    if isinstance(result, dict):
+        return {key: _jsonify_result(value) for key, value in result.items()}
+    if isinstance(result, (list, tuple)):
         return [_jsonify_result(value) for value in result]
     return result
+
+
+def _encode_bytes(value: bytes) -> str:
+    """Carry arbitrary bytes as strict base64 inside a JSON document."""
+    return b64encode(value).decode("ascii")
+
+
+def _decode_bytes(value: Any, field: str) -> bytes:
+    """Decode one wire field, refusing anything that is not strict base64."""
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a base64 string")
+    try:
+        return b64decode(value.encode("ascii"), validate=True)
+    except Exception as error:
+        raise ValueError(f"{field} is not valid base64") from error
+
+
+def _filters_from_wire(value: Any) -> list[Filter] | None:
+    """Rebuild native filters from the ``Filter`` JSON shape, never SQL text."""
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise ValueError("filters must be a list")
+    filters = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError("each filter must be an object")
+        try:
+            filters.append(
+                Filter(
+                    path=item["path"], operator=item["operator"], value=item["value"]
+                )
+            )
+        except (KeyError, TypeError) as error:
+            raise ValueError("each filter needs path, operator and value") from error
+    return filters
 
 
 async def _invoke_dict(manager, op: Operation, arguments: dict[str, Any]):
@@ -205,6 +253,140 @@ async def _invoke_sketch(manager, op: Operation, arguments: dict[str, Any]):
     raise AssertionError(f"unregistered sketch operation: {op.name}")
 
 
+async def _invoke_blob(manager, op: Operation, arguments: dict[str, Any]):
+    """Call one C14 blob operation explicitly over the native manager."""
+    if op.name == "put":
+        if "data" not in arguments:
+            raise ValueError("blob.put() requires a data field")
+        return await manager.put(
+            arguments["key"],
+            _decode_bytes(arguments["data"], "data"),
+            arguments.get("metadata"),
+        )
+    if op.name == "set":
+        if "data" not in arguments:
+            raise ValueError("blob.set() requires a data field")
+        return await manager.set(
+            arguments["key"], _decode_bytes(arguments["data"], "data")
+        )
+    if op.name == "fetch":
+        item = await manager.fetch(arguments["key"])
+        return {
+            "key": item.key,
+            "data": _encode_bytes(item.data),
+            "metadata": item.metadata,
+        }
+    if op.name == "get":
+        return {"data": _encode_bytes(await manager.get(arguments["key"]))}
+    if op.name == "delete":
+        return await manager.delete(arguments["key"])
+    if op.name == "count":
+        return await manager.count()
+    if op.name == "contains":
+        return await manager.contains(arguments["key"])
+    if op.name == "clear":
+        return await manager.clear()
+    if op.name == "keys":
+        return [key async for key in manager.keys()]
+    if op.name == "items":
+        return [
+            {"key": key, "data": _encode_bytes(data)}
+            async for key, data in manager.items()
+        ]
+    raise AssertionError(f"unregistered blob operation: {op.name}")
+
+
+async def _invoke_docs(manager, op: Operation, arguments: dict[str, Any]):
+    """Call one C14 document operation explicitly over the native manager."""
+    if op.name == "index":
+        document = arguments.get("document")
+        if document is not None:
+            if not isinstance(document, dict) or set(document) != {"id", "body"}:
+                raise ValueError("document needs exactly an id and a body")
+            document = Document(id=document["id"], body=document["body"])
+        return await manager.index(
+            document=document,
+            id=arguments.get("id"),
+            body=arguments.get("body"),
+            fts=arguments.get("fts", True),
+            fuzzy=arguments.get("fuzzy", False),
+        )
+    if op.name == "get":
+        return await manager.get(arguments["id"])
+    if op.name == "get_many":
+        if "ids" not in arguments:
+            raise ValueError("docs.get_many() requires an ids field")
+        return await manager.get_many(arguments["ids"])
+    if op.name == "drop":
+        return await manager.drop(arguments["id"])
+    if op.name == "search":
+        sort = arguments.get("sort")
+        if sort is not None:
+            if not isinstance(sort, list):
+                raise ValueError("sort must be a list of field/order pairs")
+            try:
+                sort = {field: order for field, order in sort}
+            except (TypeError, ValueError) as error:
+                raise ValueError("sort must be a list of field/order pairs") from error
+        builder = manager.query()
+        query = arguments.get("query")
+        fuzzy_query = arguments.get("fuzzy_query")
+        if query is not None:
+            builder = builder.fts(query, on=arguments.get("on"))
+        if fuzzy_query is not None:
+            builder = builder.fuzzy(fuzzy_query)
+        elif arguments.get("fuzzy", False) and query is not None:
+            builder = builder.fuzzy(query)
+        filters = _filters_from_wire(arguments.get("filters"))
+        if filters:
+            builder = builder.where(*filters)
+        if sort:
+            builder = builder.sort(**sort)
+        if arguments.get("limit") is not None:
+            builder = builder.limit(arguments["limit"])
+        if arguments.get("offset") is not None:
+            builder = builder.offset(arguments["offset"])
+        return await builder.execute()
+    if op.name == "count":
+        return await manager.count()
+    if op.name == "clear":
+        return await manager.clear()
+    raise AssertionError(f"unregistered document operation: {op.name}")
+
+
+async def _invoke_vector(manager, op: Operation, arguments: dict[str, Any]):
+    """Call one C14 vector operation explicitly over the native manager."""
+    if op.name == "set":
+        if "vector" not in arguments:
+            raise ValueError("vectors.set() requires a vector field")
+        return await manager.set(
+            arguments["id"],
+            arguments["vector"],
+            arguments.get("metadata"),
+        )
+    if op.name == "get":
+        return await manager.get(arguments["id"])
+    if op.name == "delete":
+        return await manager.delete(arguments["id"])
+    if op.name == "count":
+        return await manager.count()
+    if op.name == "clear":
+        return await manager.clear()
+    if op.name == "near":
+        if "query" not in arguments:
+            raise ValueError("vectors.near() requires a query field")
+        hits, stats = await manager.near(
+            arguments["query"],
+            arguments.get("k", 10),
+            arguments.get("candidate_ids"),
+            _filters_from_wire(arguments.get("filters")),
+            recall=arguments.get("recall"),
+            exact=arguments.get("exact", False),
+        )
+        return {"hits": hits, "stats": stats}
+    raise AssertionError(f"unregistered vector operation: {op.name}")
+
+
 async def _invoke_log(manager, op: Operation, arguments: dict[str, Any]):
     """Call one released log operation explicitly."""
     if op.name == "clear":
@@ -265,6 +447,28 @@ def _queue_manager(db, name: str, request: Request):
 
 def _log_manager(db, name: str, request: Request):
     return db.log(name)
+
+
+def _blob_manager(db, name: str, request: Request):
+    return db.blob(name)
+
+
+def _docs_manager(db, name: str, request: Request):
+    return db.docs(name)
+
+
+def _vector_manager(db, name: str, request: Request):
+    # The collection's shape travels as JSON-encoded query parameters on every
+    # call, so the server opens the same dimension, metric and exact budget the
+    # caller asked for; the native engine refuses a stored mismatch.
+    factory: dict[str, Any] = {}
+    for field in ("dim", "metric", "exact_bytes"):
+        if field in request.query_params:
+            try:
+                factory[field] = json.loads(request.query_params[field])
+            except json.JSONDecodeError as error:
+                raise ValueError(f"query field {field!r} is not JSON") from error
+    return db.vectors(name, **factory)
 
 
 def _sketch_manager(db, name: str, request: Request):
@@ -334,6 +538,21 @@ def create_app(db: "AsyncBeaverDB", *, api_key: str | None = None) -> FastAPI:
         _router("sketch", SKETCH_OPERATIONS, _sketch_manager, _invoke_sketch),
         prefix="/sketches",
         tags=["sketches"],
+    )
+    app.include_router(
+        _router("blob", BLOB_OPERATIONS, _blob_manager, _invoke_blob),
+        prefix="/blobs",
+        tags=["blobs"],
+    )
+    app.include_router(
+        _router("docs", DOCS_OPERATIONS, _docs_manager, _invoke_docs),
+        prefix="/docs",
+        tags=["docs"],
+    )
+    app.include_router(
+        _router("vector", VECTOR_OPERATIONS, _vector_manager, _invoke_vector),
+        prefix="/vectors",
+        tags=["vectors"],
     )
     return app
 
