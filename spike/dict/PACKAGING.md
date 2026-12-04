@@ -56,6 +56,13 @@ and npm it also repacks the artifact with a nested decoy manifest in front of th
 root manifest and expects the root identity to win, then rewrites the root
 manifest to the decoy identity and expects rejection.
 
+`tests/test_python_cli.py` runs the installed console script as a subprocess
+against a real SQLite file and a real `beaver serve` loopback process with
+bearer auth. The same job installs the base wheel, a `[cli]`-only wheel and
+`beaver-db==2.5.0` into separate interpreters, so the CLI matrix, the optional
+extras and the released grammar are measured against the exact retained bytes.
+See [`CLI.md`](CLI.md).
+
 The release-candidate workflow builds each artifact once, retains it,
 validates the exact retained bytes, and only then records eligibility:
 
@@ -111,6 +118,19 @@ The base wheel is still the local database only. `beaver.server` and
 pip install 'beaver_db-...whl[remote]'
 ```
 
+The `beaver.cli` package and the `beaver` console script ship beside it too,
+but `typer` is the optional `cli` extra:
+
+```bash
+pip install 'beaver_db-...whl[cli]'          # local commands
+pip install 'beaver_db-...whl[cli,remote]'   # local commands, serve, --url
+```
+
+Without `[cli]` the installed script exits 1 with `No module named 'typer'`.
+With `[cli]` and without `[remote]`, local commands work while `--url` exits 1
+on the missing client dependency and `serve` exits 1 naming the `remote` extra.
+The exact command matrix and those limits are in [`CLI.md`](CLI.md).
+
 The transport surface is the reviewed 2.5 contract plus the #75 C14
 decision: `create_app` mounts 56 operations over 47 paths (dict 8, list 11,
 queue 5, log 5, sketch 4, blob 10, documents 7, vectors 6) and
@@ -128,7 +148,6 @@ reasons; it does not restore the 2.5 `@expose` introspection.
 These released 2.5 modules still have no 3.0 implementation here and their
 imports still fail:
 
-* `beaver.cli` and the `beaver` console script;
 * `beaver.interfaces` (the `IBeaver*` protocols);
 * `beaver.manager`.
 
@@ -138,9 +157,11 @@ imports still fail:
 was the 1.x table name, split into documents and vectors during migration. Do
 not expect a `beaver.collections` import in either 2.5 or 3.0.
 
-The wheel exposes 29 module files. Twenty-seven import on a base install
+The wheel exposes 32 Python files. Twenty-seven import on a base install
 (including `bridge`, `api` and the compiled `_native` extension);
-`beaver.server` and `beaver.client` import only when `remote` is installed.
-`beaver.migrate` and `beaver.indexing` exist but expose the native report and
-index types, not every 2.5 helper. The manager lifecycle lives on the managers
-themselves. The remaining endpoint families and the CLI are tracked in #125.
+`beaver.server` and `beaver.client` import only when `remote` is installed,
+and the three `beaver.cli` modules import only when `cli` is installed because
+they import `typer`. `beaver.migrate` and `beaver.indexing` exist but expose
+the native report and index types, not every 2.5 helper. The manager lifecycle
+lives on the managers themselves. The C2 endpoint families and full async/sync
+parity remain under #125; the CLI delivery is #136.

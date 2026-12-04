@@ -478,11 +478,13 @@ the 3.0 async and sync clients and the two metadata lanes above; the released
 
 ## Remaining endpoint families
 
-Graph, lock, channel and event transports, the CLI and the full conformance
-matrix are not in this slice. Decision C2 keeps the four families local-only on
-the wire, with public client factories that refuse all 21 operations; the
-async/sync parity checks across every manager remain open under #125. The C14
-slice is complete for blob, documents, vectors and `dict.is_system`; the six
-local-only C14 rows are refused with the recorded reason and never fall back to
-a local engine. Registry publication, tagging, a release and a main merge stay
-out of scope.
+Graph, lock, channel and event transports and the full conformance matrix are
+not in this slice. Decision C2 keeps the four families local-only on the wire,
+with public client factories that refuse all 21 operations; the async/sync
+parity checks across every manager remain open under #125. The installed
+console script covers the 56 wire operations plus local `blob`/`docs`
+dump/load; [`CLI.md`](CLI.md) records its matrix, its optional-extra behavior
+and its remaining gaps. The C14 slice is complete for blob, documents, vectors
+and `dict.is_system`; the six local-only C14 rows are refused with the recorded
+reason and never fall back to a local engine. Registry publication, tagging, a
+release and a main merge stay out of scope.
