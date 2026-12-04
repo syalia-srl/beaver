@@ -140,7 +140,18 @@ jobs:
           set -euo pipefail
           wheel=$(find "$RUNNER_TEMP/candidate" -name '*.whl' -print -quit)
           uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/env"
-          uv pip install --python "$RUNNER_TEMP/env/bin/python" --no-cache "$wheel"
+          {
+            echo 'opentelemetry-api==1.45.3'
+            echo 'opentelemetry-exporter-http-transport==0.66b3'
+            echo 'opentelemetry-exporter-otlp-common==0.66b3'
+            echo 'opentelemetry-exporter-otlp-proto-common==1.45.3'
+            echo 'opentelemetry-exporter-otlp-proto-http==1.45.3'
+            echo 'opentelemetry-proto==1.45.3'
+            echo 'opentelemetry-sdk==1.45.3'
+            echo 'opentelemetry-semantic-conventions==0.66b3'
+          } > "$RUNNER_TEMP/otel-constraints.txt"
+          uv pip install --python "$RUNNER_TEMP/env/bin/python" --no-cache \
+            -c "$RUNNER_TEMP/otel-constraints.txt" "$wheel"
           "$RUNNER_TEMP/env/bin/python" spike/dict/tests/rc_wheel_smoke.py \
             --wheel "$wheel" | tee "$RUNNER_TEMP/wheel-smoke.json"
       - name: Run the C2 client matrix against the retained wheel
@@ -148,6 +159,7 @@ jobs:
         run: |
           set -euo pipefail
           uv pip install --python "$RUNNER_TEMP/env/bin/python" --no-cache \
+            -c "$RUNNER_TEMP/otel-constraints.txt" \
             pytest pytest-asyncio pytest-timeout fastapi uvicorn httpx
           # Fail if the checkout's reference package shadowed the wheel.
           "$RUNNER_TEMP/env/bin/python" - <<'PY'
@@ -166,6 +178,7 @@ jobs:
           test -n "$wheel"
           # Resolve the CLI and remote extras from the retained wheel metadata.
           uv pip install --python "$RUNNER_TEMP/env/bin/python" --no-cache \
+            -c "$RUNNER_TEMP/otel-constraints.txt" \
             "beaver-db[cli,remote] @ file://${wheel}" \
             pytest pytest-timeout
           uv venv --python "${{ env.PYTHON_VERSION }}" "$RUNNER_TEMP/cli-reference"
@@ -264,7 +277,7 @@ jobs:
 
   crate-validate:
     name: Unpack and test the exact crate
-    needs: crate
+    needs: [crate, wheel]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -308,10 +321,86 @@ jobs:
           grep -q '^version = "3.0.0-rc.1"' Cargo.toml
           test ! -e python
           cargo test --locked --lib | tee "$RUNNER_TEMP/crate-tests.txt"
+          cargo test --locked --lib --features remote wire_stats \
+            | tee "$RUNNER_TEMP/crate-remote-tests.txt"
+          cargo check --locked --example remote_client --features remote \
+            | tee "$RUNNER_TEMP/crate-remote-example.txt"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.wheel.outputs.artifact }}
+          path: ${{ runner.temp }}/server-wheel
+      - name: Run an external Rust consumer against the installed Python server
+        env:
+          WHEEL_SHA: ${{ needs.wheel.outputs.sha256 }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/crate-target
+        run: |
+          set -euo pipefail
+          cp -R spike/dict/tests/remote_consumer "$RUNNER_TEMP/remote-consumer"
+          cd "$RUNNER_TEMP"
+          wheel=$(find server-wheel -name '*.whl' -print -quit)
+          echo "$WHEEL_SHA  $wheel" | sha256sum --check
+          uv venv --python "${{ env.PYTHON_VERSION }}" server-env
+          # FastAPI 0.165.1's telemetry calls get_logger() with the pre-1.46
+          # signature. Pin the OpenTelemetry stack that the server supports so
+          # this fixture tests beaver, not a fresh upstream resolution.
+          {
+            echo 'opentelemetry-api==1.45.3'
+            echo 'opentelemetry-exporter-http-transport==0.66b3'
+            echo 'opentelemetry-exporter-otlp-common==0.66b3'
+            echo 'opentelemetry-exporter-otlp-proto-common==1.45.3'
+            echo 'opentelemetry-exporter-otlp-proto-http==1.45.3'
+            echo 'opentelemetry-proto==1.45.3'
+            echo 'opentelemetry-sdk==1.45.3'
+            echo 'opentelemetry-semantic-conventions==0.66b3'
+          } > "$RUNNER_TEMP/otel-constraints.txt"
+          uv pip install --python server-env/bin/python \
+            -c "$RUNNER_TEMP/otel-constraints.txt" \
+            "beaver-db[cli,remote] @ file://$PWD/$wheel"
+
+          auth_key=$(server-env/bin/python -c 'import secrets; print(secrets.token_hex(16))')
+          readonly_key=$(server-env/bin/python -c 'import secrets; print(secrets.token_hex(16))')
+          export CONSUMER_API_KEY="$auth_key"
+          export CONSUMER_READ_ONLY_KEY="$readonly_key"
+
+          wait_for_status() {
+            local url=$1 expected=$2
+            for _ in $(seq 1 40); do
+              status=$(curl --silent --output /dev/null --write-out '%{http_code}' "$url" || true)
+              if [ "$status" = "$expected" ]; then
+                return 0
+              fi
+              sleep 1
+            done
+            echo "server at $url did not reach HTTP $expected" >&2
+            return 1
+          }
+
+          server-env/bin/beaver serve --db "$PWD/service.db" --port 18763 &
+          service_pid=$!
+          BEAVER_API_KEY="$auth_key" \
+            server-env/bin/beaver serve --db "$PWD/auth.db" --port 18764 &
+          auth_pid=$!
+          BEAVER_API_KEY="$readonly_key" \
+            server-env/bin/python remote-consumer/serve_read_only.py \
+              --db "$PWD/readonly.db" --port 18765 &
+          readonly_pid=$!
+          trap 'kill "$service_pid" "$auth_pid" "$readonly_pid" 2>/dev/null || true' EXIT
+
+          wait_for_status http://127.0.0.1:18763/openapi.json 200
+          wait_for_status http://127.0.0.1:18764/openapi.json 401
+          wait_for_status http://127.0.0.1:18765/openapi.json 401
+          cargo run --manifest-path remote-consumer/Cargo.toml -- \
+            http://127.0.0.1:18763 http://127.0.0.1:18764 http://127.0.0.1:18765
+          test "$(server-env/bin/beaver --db "$PWD/service.db" dict remote-consumer get value)" = 42
       - uses: actions/upload-artifact@v4
         with:
           name: rc-crate-eligibility-${{ needs.crate.outputs.source }}
-          path: ${{ runner.temp }}/crate-tests.txt
+          path: |
+            ${{ runner.temp }}/crate-tests.txt
+            ${{ runner.temp }}/crate-remote-example.txt
           if-no-files-found: error
 
   javascript:

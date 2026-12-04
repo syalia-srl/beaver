@@ -6,6 +6,8 @@ mod blob;
 mod blob_schema;
 mod channel;
 mod channel_schema;
+#[cfg(all(feature = "remote", not(target_arch = "wasm32")))]
+mod client;
 mod dictionary;
 mod docs;
 mod docs_schema;
@@ -42,6 +44,16 @@ mod vectors_schema;
 pub use backup::{CheckpointMode, CheckpointResult, restore_database, restore_database_with};
 pub use blob::{Blob, BlobItem};
 pub use channel::{Channel, ChannelMessage, Subscription};
+#[cfg(all(feature = "remote", not(target_arch = "wasm32")))]
+pub use client::{
+    BLOB_OPERATIONS as REMOTE_BLOB_OPERATIONS, C2_OPERATIONS, Client, ClientBuilder,
+    DICT_OPERATIONS as REMOTE_DICT_OPERATIONS, DOCS_OPERATIONS as REMOTE_DOCS_OPERATIONS,
+    LIST_OPERATIONS as REMOTE_LIST_OPERATIONS, LOG_OPERATIONS as REMOTE_LOG_OPERATIONS,
+    Operation as RemoteOperation, QUEUE_OPERATIONS as REMOTE_QUEUE_OPERATIONS, RemoteBlob,
+    RemoteChannel, RemoteDict, RemoteDocQuery, RemoteDocs, RemoteEvents, RemoteGraph, RemoteList,
+    RemoteLock, RemoteLog, RemoteQueue, RemoteSketch, RemoteVectors,
+    SKETCH_OPERATIONS as REMOTE_SKETCH_OPERATIONS, VECTOR_OPERATIONS as REMOTE_VECTOR_OPERATIONS,
+};
 pub use dictionary::{Dictionary, ItemCursor, ItemPage, PageSize, SetEntry, is_system_name};
 pub use docs::{Doc, DocQuery, Docs, ScoredDoc};
 pub use events::{EventFailure, EventHandler, EventRecord, EventStream, Events};
@@ -177,6 +189,25 @@ pub enum Error {
     UnusableConnection,
     #[error("database worker failed: {0}")]
     Worker(String),
+    /// A method that only exists on a local handle. The message is the
+    /// reviewed declaration, so a remote caller learns why instead of
+    /// receiving a plausible empty result.
+    #[error("{0}")]
+    LocalOnly(String),
+    /// The request never produced an HTTP response: DNS, connect, TLS, read or
+    /// body failure. A dropped future cancels the request and leaves the
+    /// shared connection pool usable.
+    #[error("remote request failed: {0}")]
+    Http(String),
+    /// The server answered with the reviewed `{error, message, detail}`
+    /// envelope. `error` is the server's class name, preserved verbatim.
+    #[error("remote server returned {status} {error}: {message}")]
+    Remote {
+        status: u16,
+        error: String,
+        message: String,
+        detail: Option<serde_json::Value>,
+    },
 }
 
 impl From<rusqlite::Error> for Error {

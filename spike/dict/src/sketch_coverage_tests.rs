@@ -22,6 +22,8 @@ fn contained(sketch: &Sketch, prefix: &str, from: usize, to: usize) -> bool {
 
 #[test]
 fn default_shape_is_the_documented_size() {
+    assert!(SketchOptions::default().is_raw());
+    assert!(!SketchOptions::default().json().is_raw());
     let sketch = Sketch::new(SketchOptions::default()).unwrap();
     let bytes = sketch.to_bytes();
     assert_eq!(bytes.len(), 1_214_581);

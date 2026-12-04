@@ -103,7 +103,7 @@ EXPECTED_PLANNED = 261
 EVIDENCE = CONTRACT / "evidence"
 EXPECTED_CARGO_LIB = {"suites": 1, "passed": 527, "failed": 0, "ignored": 1}
 EXPECTED_CARGO_TESTS = {"suites": 24, "passed": 731, "failed": 0, "ignored": 26}
-EXPECTED_SHARED = {"lines": 10435, "branches": 1568, "modules": 33}
+EXPECTED_SHARED = {"lines": 10447, "branches": 1568, "modules": 33}
 
 # Decisions C14 and C2 partition the 52 undecorated 2.5 operations. The page
 # prints these totals in prose, so they are derived and checked here too.
@@ -145,15 +145,19 @@ EXPECTED_RUST_MAPPING = {
     "events": 3,
 }
 
-# Rust: public (bare ``pub``) functions only. Scope is the nearest top-level
-# impl block; cfg-gated functions are counted in their own column.
+# Rust: public (bare ``pub``) functions only, in the twelve local manager
+# modules scanned by ``RUST_FILES``. Scope is the nearest top-level impl block;
+# cfg-gated functions are counted in their own column. The optional remote
+# client (``src/client.rs``, behind the ``remote`` feature) is a separate
+# transport surface and is not part of these local-module counts. ``helper``
+# includes the new ``SketchOptions::is_raw``; the other columns are unchanged.
 EXPECTED_RUST = {
     "manager": 176,
     "factory": 33,
-    "helper": 44,
+    "helper": 45,
     "free": 2,
     "nested": 0,
-    "total": 255,
+    "total": 256,
     "cfg": 4,
 }
 
