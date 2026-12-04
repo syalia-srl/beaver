@@ -550,7 +550,7 @@ async fn check_c2_refusals() -> Result<(), Box<dyn std::error::Error>> {
     let local_path = local_path.to_string_lossy().into_owned();
     let local = beaver_db::Database::open(local_path.clone()).await?;
     let local_events = local.events("remote-consumer-c2")?;
-    let handler = local_events.attach("probe", |_| {}).await?;
+    let handler = local_events.attach("probe", |_| Ok(())).await?;
 
     type PendingCall<'a> =
         std::pin::Pin<Box<dyn std::future::Future<Output = beaver_db::Result<()>> + 'a>>;
