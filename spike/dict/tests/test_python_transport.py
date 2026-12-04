@@ -19,6 +19,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel
 
 pytest.importorskip("fastapi")
 httpx = pytest.importorskip("httpx")
