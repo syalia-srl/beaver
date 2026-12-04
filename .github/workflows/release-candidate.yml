@@ -330,7 +330,22 @@ jobs:
           wheel=$(find server-wheel -name '*.whl' -print -quit)
           echo "$WHEEL_SHA  $wheel" | sha256sum --check
           uv venv --python "${{ env.PYTHON_VERSION }}" server-env
-          uv pip install --python server-env/bin/python "beaver-db[cli,remote] @ file://$PWD/$wheel"
+          # FastAPI 0.165.1's telemetry calls get_logger() with the pre-1.46
+          # signature. Pin the OpenTelemetry stack that the server supports so
+          # this fixture tests beaver, not a fresh upstream resolution.
+          {
+            echo 'opentelemetry-api==1.45.3'
+            echo 'opentelemetry-exporter-http-transport==0.66b3'
+            echo 'opentelemetry-exporter-otlp-common==0.66b3'
+            echo 'opentelemetry-exporter-otlp-proto-common==1.45.3'
+            echo 'opentelemetry-exporter-otlp-proto-http==1.45.3'
+            echo 'opentelemetry-proto==1.45.3'
+            echo 'opentelemetry-sdk==1.45.3'
+            echo 'opentelemetry-semantic-conventions==0.66b3'
+          } > "$RUNNER_TEMP/otel-constraints.txt"
+          uv pip install --python server-env/bin/python \
+            -c "$RUNNER_TEMP/otel-constraints.txt" \
+            "beaver-db[cli,remote] @ file://$PWD/$wheel"
 
           auth_key=$(server-env/bin/python -c 'import secrets; print(secrets.token_hex(16))')
           readonly_key=$(server-env/bin/python -c 'import secrets; print(secrets.token_hex(16))')
