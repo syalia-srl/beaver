@@ -103,7 +103,7 @@ EXPECTED_PLANNED = 261
 EVIDENCE = CONTRACT / "evidence"
 EXPECTED_CARGO_LIB = {"suites": 1, "passed": 527, "failed": 0, "ignored": 1}
 EXPECTED_CARGO_TESTS = {"suites": 24, "passed": 731, "failed": 0, "ignored": 26}
-EXPECTED_SHARED = {"lines": 10435, "branches": 1568, "modules": 33}
+EXPECTED_SHARED = {"lines": 10447, "branches": 1568, "modules": 33}
 
 # Decisions C14 and C2 partition the 52 undecorated 2.5 operations. The page
 # prints these totals in prose, so they are derived and checked here too.
