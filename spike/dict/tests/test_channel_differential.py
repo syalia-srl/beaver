@@ -175,7 +175,7 @@ async def cancellation(db, module_name):
         "payload": payload,
         "listeners": (
             channel._listener_count
-            if module_name != "beaver"
+            if module_name == "beaver"
             else len((await db.pubsub_engine())._listeners.get("cancel", []))
         ),
     }
