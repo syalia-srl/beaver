@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import os
 import sys
 from base64 import b64decode, b64encode
 from contextlib import asynccontextmanager
@@ -596,11 +597,20 @@ def _dump_command(family: str):
             _emit(ctx, _invoke(ctx, family, "dump", **kwargs))
             return
 
+        target = Path(output)
+        temporary = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+
         async def run():
-            async with _connection(ctx) as db:
-                manager = getattr(db, family)(ctx.obj["instance"])
-                with Path(output).open("w", encoding="utf-8") as stream:
-                    await manager.dump(fp=stream, **kwargs)
+            # Write beside the target and publish only a complete dump, so a
+            # refused remote dump leaves no file behind.
+            try:
+                async with _connection(ctx) as db:
+                    manager = getattr(db, family)(ctx.obj["instance"])
+                    with temporary.open("w", encoding="utf-8") as stream:
+                        await manager.dump(fp=stream, **kwargs)
+                temporary.replace(target)
+            finally:
+                temporary.unlink(missing_ok=True)
 
         _run(run())
 

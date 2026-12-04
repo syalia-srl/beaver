@@ -749,6 +749,9 @@ def test_remote_auth_and_refusals_leave_state(server):
         emitted("--url", server.url, "--api-key", API_KEY, "docs", "refuse", "count")
         == docs_before
     )
+    # A refused dump publishes nothing, not even an empty output file.
+    assert not (server.directory / "refused-blob.json").exists()
+    assert not (server.directory / "refused-docs.json").exists()
 
 
 # --- 2.5 legacy grammar and runtime --------------------------------------
