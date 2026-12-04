@@ -47,6 +47,9 @@ def _serialize(body):
 class DocumentQuery(Generic[T]):
     """A fluent query builder: full text, fuzzy, filters, sort and paging."""
 
+    # The sync bridge must not auto-await this builder; see beaver.sync.
+    _beaver_builder = True
+
     def __init__(self, manager: AsyncBeaverDocuments[T]):
         self._manager = manager
         self._search_query: str | None = None

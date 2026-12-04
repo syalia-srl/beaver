@@ -12,12 +12,14 @@ import hashlib
 import io
 import json
 import os
+import socket
 import sqlite3
 import subprocess
 import threading
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel
 
 pytest.importorskip("fastapi")
 httpx = pytest.importorskip("httpx")
@@ -26,15 +28,25 @@ uvicorn = pytest.importorskip("uvicorn")
 from beaver import (
     AsyncBeaverDB,
     BeaverReadOnlyError,
+    BlobItem,
+    Document,
     FieldIndex,
     LocalOnlyError,
     LogEntry,
     QueueItem,
+    ScoredDocument,
+    VectorHit,
+    VectorItem,
     connect,
+    q,
 )
 from beaver.api import (
+    BLOB_LOCAL_ONLY,
+    BLOB_OPERATIONS,
     DICT_LOCAL_ONLY,
     DICT_OPERATIONS,
+    DOCS_LOCAL_ONLY,
+    DOCS_OPERATIONS,
     LIST_LOCAL_ONLY,
     LIST_OPERATIONS,
     LOG_LOCAL_ONLY,
@@ -43,6 +55,7 @@ from beaver.api import (
     QUEUE_OPERATIONS,
     SKETCH_LOCAL_ONLY,
     SKETCH_OPERATIONS,
+    VECTOR_OPERATIONS,
 )
 from beaver.client import AsyncBeaverClient, BeaverClient
 from beaver.server import create_app
@@ -73,13 +86,35 @@ def _reference_root() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
+class _SearchCounter:
+    """ASGI wrapper that records document search requests reaching the server."""
+
+    def __init__(self, app):
+        self.app = app
+        self.paths: list[str] = []
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].endswith("/search"):
+            self.paths.append(scope["path"])
+        await self.app(scope, receive, send)
+
+
 class LoopbackServer:
     """A real uvicorn server on its own event loop and loopback port."""
 
-    def __init__(self, path: Path, *, api_key: str | None = API_KEY, read_only=False):
+    def __init__(
+        self,
+        path: Path,
+        *,
+        api_key: str | None = API_KEY,
+        read_only=False,
+        record_search=False,
+    ):
         self.path = Path(path)
         self.api_key = api_key
         self.read_only = read_only
+        self.record_search = record_search
+        self.counter: _SearchCounter | None = None
         self.base_url: str | None = None
         self.app = None
         self.server = None
@@ -98,8 +133,12 @@ class LoopbackServer:
         db = await AsyncBeaverDB(str(self.path), read_only=self.read_only).connect()
         try:
             self.app = create_app(db, api_key=self.api_key)
+            app = self.app
+            if self.record_search:
+                self.counter = _SearchCounter(self.app)
+                app = self.counter
             config = uvicorn.Config(
-                self.app,
+                app,
                 host="127.0.0.1",
                 port=0,
                 log_level="error",
@@ -140,6 +179,16 @@ class LoopbackServer:
 @pytest.fixture
 def wire(tmp_path):
     server = LoopbackServer(tmp_path / "wire.db")
+    base_url = server.start()
+    try:
+        yield server, base_url
+    finally:
+        server.stop()
+
+
+@pytest.fixture
+def counted_wire(tmp_path):
+    server = LoopbackServer(tmp_path / "counted-wire.db", record_search=True)
     base_url = server.start()
     try:
         yield server, base_url
@@ -718,6 +767,24 @@ def test_registry_matches_25_main_source_with_sketch():
     assert sum(len(family["exposed"]) for family in measured["families"].values()) == 33
 
 
+def test_c14_operation_accounting_is_exact():
+    assert len(BLOB_OPERATIONS) == 10
+    assert len(DOCS_OPERATIONS) == 7
+    assert len(VECTOR_OPERATIONS) == 6
+    assert set(BLOB_LOCAL_ONLY) == {"batched", "dump", "load"}
+    assert set(DOCS_LOCAL_ONLY) == {"batched", "dump", "load"}
+    assert {op.name for op in BLOB_OPERATIONS}.isdisjoint(BLOB_LOCAL_ONLY)
+    assert {op.name for op in DOCS_OPERATIONS}.isdisjoint(DOCS_LOCAL_ONLY)
+    # documents.query is a builder over search, not a route or a refusal;
+    # dict.is_system is a pure local predicate with no route.
+    assert "query" not in {op.name for op in DOCS_OPERATIONS}
+    assert "query" not in DOCS_LOCAL_ONLY
+    routes = len(BLOB_OPERATIONS) + len(DOCS_OPERATIONS) + len(VECTOR_OPERATIONS)
+    assert routes == 23
+    # 23 routes + six local-only refusals + query + is_system = 31 C14 rows.
+    assert routes + len(BLOB_LOCAL_ONLY) + len(DOCS_LOCAL_ONLY) + 2 == 31
+
+
 @pytest.mark.asyncio
 async def test_wire_shape_and_typed_failures(wire):
     server, base_url = wire
@@ -845,6 +912,8 @@ async def test_local_only_methods_refuse_remotely(wire):
     queue = client.queue("local")
     log = client.log("local")
     sketch = client.sketch("local")
+    blob = client.blob("local")
+    documents = client.docs("local")
     try:
         with pytest.raises(LocalOnlyError):
             async for _ in remote.keys():
@@ -890,44 +959,56 @@ async def test_local_only_methods_refuse_remotely(wire):
         with pytest.raises(LocalOnlyError):
             sketch.batched()
 
+        with pytest.raises(LocalOnlyError):
+            await blob.dump()
+        with pytest.raises(LocalOnlyError):
+            await blob.load(io.StringIO(""))
+        with pytest.raises(LocalOnlyError):
+            blob.batched()
+
+        with pytest.raises(LocalOnlyError):
+            await documents.dump()
+        with pytest.raises(LocalOnlyError):
+            await documents.load(io.StringIO(""))
+        with pytest.raises(LocalOnlyError):
+            documents.batched()
+
+        # C14's is_system is local introspection, not a refusal and not a route.
+        assert remote.is_system() is False
+        assert client.dict("__metadata__").is_system() is True
+
         paths = set(server.app.openapi()["paths"])
-        assert paths == {
-            "/dicts/{name}/clear",
-            "/dicts/{name}/count",
-            "/dicts/{name}/{key}",
-            "/dicts/{name}/{key}/contains",
-            "/dicts/{name}/{key}/fetch",
-            "/dicts/{name}/{key}/pop",
-            "/lists/{name}/clear",
-            "/lists/{name}/contains",
-            "/lists/{name}/count",
-            "/lists/{name}/deque",
-            "/lists/{name}/insert/{index}",
-            "/lists/{name}/item/{index}",
-            "/lists/{name}/pop",
-            "/lists/{name}/prepend",
-            "/lists/{name}/push",
-            "/queues/{name}/clear",
-            "/queues/{name}/count",
-            "/queues/{name}/get",
-            "/queues/{name}/peek",
-            "/queues/{name}/put",
-            "/logs/{name}/clear",
-            "/logs/{name}/count",
-            "/logs/{name}/indexes",
-            "/logs/{name}/log",
-            "/logs/{name}/range",
-            "/sketches/{name}/item/add",
-            "/sketches/{name}/item/contains",
-            "/sketches/{name}/count",
-            "/sketches/{name}/clear",
-        }
+        assert paths == _EXPECTED_PATHS
         operations = sum(
             len([m for m in item if m in {"get", "put", "post", "delete"}])
             for item in server.app.openapi()["paths"].values()
         )
-        assert operations == 33
-        assert len(server.app.openapi()["paths"]) == 29
+        assert operations == 56
+        assert len(server.app.openapi()["paths"]) == 47
+        # The family counts in TRANSPORT.md (and PACKAGING.md) are measured
+        # from this same OpenAPI document, not from the operation tables.
+        families = {
+            "dicts": 8,
+            "lists": 11,
+            "queues": 5,
+            "logs": 5,
+            "sketches": 4,
+            "blobs": 10,
+            "docs": 7,
+            "vectors": 6,
+        }
+        measured = {
+            family: sum(
+                1
+                for path, item in server.app.openapi()["paths"].items()
+                if path.startswith(f"/{family}/")
+                for method in item
+                if method in {"get", "put", "post", "delete"}
+            )
+            for family in families
+        }
+        assert measured == families
+        assert not any("is_system" in path for path in paths)
     finally:
         await client.close()
 
@@ -991,6 +1072,117 @@ async def test_sync_facade_and_connect(wire):
         assert sketch.count() >= 1
         sketch.clear()
         assert sketch.count() == 0
+
+        blob = client.blob("sync-binary")
+        blob.put("payload", b"\x00\xffsync\x00")
+        assert blob.get("payload") == b"\x00\xffsync\x00"
+        assert blob.contains("payload") is True
+        assert blob.count() == 1
+        assert list(blob.keys()) == ["payload"]
+        blob.delete("payload")
+        assert blob.count() == 0
+
+        vectors = client.vectors("sync-vectors", dim=2, metric="cosine")
+        vectors.set("first", [1.0, 0.0], {"tag": "first"})
+        vectors.set("second", [0.0, 1.0])
+        hits, stats = vectors.near([1.0, 0.0], k=1)
+        assert [hit.id for hit in hits] == ["first"]
+        assert hits[0].distance == 0.0
+        assert hits[0].score == 0.0
+        assert stats["exact"] is True
+        assert vectors.get("first").metadata == {"tag": "first"}
+        assert vectors.count() == 2
+        vectors.delete("second")
+        assert vectors.count() == 1
+    finally:
+        client.close()
+
+
+@pytest.mark.asyncio
+async def test_sync_document_builder_stays_lazy_through_chain_execution_and_reuse(
+    counted_wire,
+):
+    server, base_url = counted_wire
+    async_client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    try:
+        documents = async_client.docs("lazy")
+        for rank in range(9):
+            await documents.index(
+                id=f"d{rank}",
+                body={
+                    "title": "alpha" if rank % 2 == 0 else "beta",
+                    "rank": rank,
+                },
+            )
+    finally:
+        await async_client.close()
+    assert server.counter is not None
+    assert server.counter.paths == []
+
+    client = connect(base_url, sync=True, api_key=API_KEY)
+    assert isinstance(client, BeaverClient)
+    try:
+        builder = client.docs("lazy").query()
+        assert not isinstance(builder, list)
+        chained = builder.where(q().rank >= 2).sort(rank="DESC").limit(2).offset(1)
+        # Creating and chaining a builder is local work: no search may reach
+        # the server before execution.
+        assert not isinstance(chained, list)
+        assert server.counter.paths == []
+
+        rows = chained.execute()
+        assert isinstance(rows, list)
+        # Filtered ranks 2..8 sorted DESC, then paged: 8, 7, 6, 5, 4, 3, 2
+        # with offset 1 and limit 2 yields ranks 7 and 6.
+        assert [row.document.id for row in rows] == ["d7", "d6"]
+        assert [row.document.body["rank"] for row in rows] == [7, 6]
+        assert all(row.score is None for row in rows)
+        assert server.counter.paths == ["/docs/lazy/search"]
+
+        fts_builder = client.docs("lazy").query().fts("alpha", on=["title"])
+        assert server.counter.paths == ["/docs/lazy/search"]
+        assert [row.document.id for row in fts_builder.execute()] == [
+            "d0",
+            "d2",
+            "d4",
+            "d6",
+            "d8",
+        ]
+        assert server.counter.paths == ["/docs/lazy/search"] * 2
+
+        # Synchronous iteration executes once and keeps the builder's order.
+        iterated = client.docs("lazy").query().where(q().rank < 3).sort(rank="ASC")
+        assert [row.document.id for row in iterated] == ["d0", "d1", "d2"]
+        assert server.counter.paths == ["/docs/lazy/search"] * 3
+
+        # Reusing the same builder after a write observes the mutation and
+        # re-applies every accumulated clause.
+        client.docs("lazy").index(id="d9", body={"title": "alpha", "rank": 9})
+        assert [row.document.id for row in chained.execute()] == ["d8", "d7"]
+        assert server.counter.paths == ["/docs/lazy/search"] * 4
+
+        # The same fluent surface stays lazy on the synchronous local handle,
+        # and it never reaches the remote server.
+        local = connect(str(server.path), sync=True)
+        try:
+            local_builder = (
+                local.docs("lazy").query().where(q().rank >= 8).sort(rank="ASC")
+            )
+            assert server.counter.paths == ["/docs/lazy/search"] * 4
+            assert [row.document.id for row in local_builder.execute()] == ["d8", "d9"]
+            assert server.counter.paths == ["/docs/lazy/search"] * 4
+        finally:
+            local.close()
+
+        # The async remote path still awaits the builder directly.
+        async_client = AsyncBeaverClient(base_url, api_key=API_KEY)
+        try:
+            async_builder = async_client.docs("lazy").query().where(q().rank == 9)
+            assert server.counter.paths == ["/docs/lazy/search"] * 4
+            assert [row.document.id for row in await async_builder] == ["d9"]
+            assert server.counter.paths == ["/docs/lazy/search"] * 5
+        finally:
+            await async_client.close()
     finally:
         client.close()
 
@@ -1067,3 +1259,343 @@ async def test_installed_25_client_drives_the_30_server(wire):
     assert result.returncode == 0, result.stderr
     payload = json.loads(result.stdout.strip().splitlines()[-1])
     assert payload["checks"] and all(payload["checks"].values()), payload
+
+
+_EXPECTED_PATHS = {
+    "/dicts/{name}/clear",
+    "/dicts/{name}/count",
+    "/dicts/{name}/{key}",
+    "/dicts/{name}/{key}/contains",
+    "/dicts/{name}/{key}/fetch",
+    "/dicts/{name}/{key}/pop",
+    "/lists/{name}/clear",
+    "/lists/{name}/contains",
+    "/lists/{name}/count",
+    "/lists/{name}/deque",
+    "/lists/{name}/insert/{index}",
+    "/lists/{name}/item/{index}",
+    "/lists/{name}/pop",
+    "/lists/{name}/prepend",
+    "/lists/{name}/push",
+    "/queues/{name}/clear",
+    "/queues/{name}/count",
+    "/queues/{name}/get",
+    "/queues/{name}/peek",
+    "/queues/{name}/put",
+    "/logs/{name}/clear",
+    "/logs/{name}/count",
+    "/logs/{name}/indexes",
+    "/logs/{name}/log",
+    "/logs/{name}/range",
+    "/sketches/{name}/item/add",
+    "/sketches/{name}/item/contains",
+    "/sketches/{name}/count",
+    "/sketches/{name}/clear",
+    "/blobs/{name}/clear",
+    "/blobs/{name}/count",
+    "/blobs/{name}/keys",
+    "/blobs/{name}/items",
+    "/blobs/{name}/{key}",
+    "/blobs/{name}/{key}/contains",
+    "/blobs/{name}/{key}/fetch",
+    "/blobs/{name}/{key}/set",
+    "/docs/{name}/clear",
+    "/docs/{name}/count",
+    "/docs/{name}/get_many",
+    "/docs/{name}/index",
+    "/docs/{name}/search",
+    "/docs/{name}/{id}",
+    "/vectors/{name}/clear",
+    "/vectors/{name}/count",
+    "/vectors/{name}/near",
+    "/vectors/{name}/{id}",
+}
+
+
+class _Record(BaseModel):
+    title: str
+    rank: int
+
+
+class _Meta(BaseModel):
+    tag: str
+    n: int
+
+
+@pytest.mark.asyncio
+async def test_remote_blob_exact_binary_metadata_iteration_and_cross_handle(wire):
+    server, base_url = wire
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    blob = client.blob("binary")
+    payloads = {
+        "empty": b"",
+        "controls": b"\x00\x01\xff\xfe\x00binary\x00",
+        "all": bytes(range(256)) * 3,
+    }
+    try:
+        for key, data in payloads.items():
+            await blob.put(key, data, {"key": key, "size": len(data)})
+        await blob.set("plain", b"plain")
+
+        assert await blob.count() == 4
+        assert await blob.contains("controls") is True
+        assert await blob.contains("missing") is False
+        assert [key async for key in blob.keys()] == [
+            "empty",
+            "controls",
+            "all",
+            "plain",
+        ]
+        for key, data in payloads.items():
+            assert await blob.get(key) == data
+            item = await blob.fetch(key)
+            assert isinstance(item, BlobItem)
+            assert item.key == key
+            assert item.data == data
+            assert item.metadata == {"key": key, "size": len(data)}
+        assert await blob.fetch("plain") == BlobItem("plain", b"plain", None)
+        assert [(key, data) async for key, data in blob.items()] == [
+            ("empty", b""),
+            ("controls", payloads["controls"]),
+            ("all", payloads["all"]),
+            ("plain", b"plain"),
+        ]
+
+        # The server wrote the native row; a second local native handle reads
+        # the same bytes and metadata, and its write is visible remotely.
+        async with AsyncBeaverDB(server.path) as local:
+            local_blob = local.blob("binary")
+            assert await local_blob.get("controls") == payloads["controls"]
+            assert (await local_blob.fetch("all")).metadata == {
+                "key": "all",
+                "size": len(payloads["all"]),
+            }
+            await local_blob.put("from-local", b"\x00local\xff", {"side": "local"})
+        assert await blob.get("from-local") == b"\x00local\xff"
+        assert (await blob.fetch("from-local")).metadata == {"side": "local"}
+
+        with pytest.raises(KeyError):
+            await blob.get("missing")
+        with pytest.raises(KeyError):
+            await blob.fetch("missing")
+        with pytest.raises(KeyError):
+            await blob.delete("missing")
+        await blob.delete("plain")
+        assert await blob.contains("plain") is False
+        await blob.clear()
+        assert await blob.count() == 0
+        assert [key async for key in blob.keys()] == []
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_remote_documents_filtering_ordering_model_and_cross_handle(wire):
+    server, base_url = wire
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    documents = client.docs("docs")
+    try:
+        alpha = await documents.index(
+            id="a", body={"title": "alpha beta", "rank": 2}, fuzzy=True
+        )
+        assert isinstance(alpha, Document)
+        assert alpha.id == "a"
+        assert alpha.body == {"title": "alpha beta", "rank": 2}
+        await documents.index(id="b", body={"title": "alpha", "rank": 1})
+        await documents.index(id="c", body={"title": "beta gamma", "rank": 3})
+        generated = await documents.index(body={"title": "delta", "rank": 4})
+        assert generated.id and generated.id != "a"
+
+        assert (await documents.get("a")).body == {
+            "title": "alpha beta",
+            "rank": 2,
+        }
+        assert [doc.id for doc in await documents.get_many(["c", "a", "b"])] == [
+            "a",
+            "b",
+            "c",
+        ]
+
+        fts = await documents.search("alpha")
+        assert [row.document.id for row in fts] == ["b", "a"]
+        assert all(isinstance(row, ScoredDocument) for row in fts)
+        fuzzy = await documents.search("alpa", fuzzy=True)
+        assert [row.document.id for row in fuzzy] == ["a"]
+        assert fuzzy[0].score == 1.0
+
+        filtered = await documents.search(where=[q().rank > 1], sort={"rank": "DESC"})
+        # rank DESC is 4, 3, 2, so the generated rank-4 document comes first.
+        # The released 2.5 local API returns the same order for this fixture.
+        assert [row.document.id for row in filtered] == [generated.id, "c", "a"]
+        assert [row.document.body["rank"] for row in filtered] == [4, 3, 2]
+        assert all(row.score is None for row in filtered)
+
+        built = await (
+            documents.query()
+            .fts("beta")
+            .where(q().rank >= 2)
+            .sort(rank="ASC")
+            .limit(1)
+            .offset(1)
+        )
+        assert [row.document.id for row in built] == ["c"]
+        streamed = [row.document.id async for row in documents.query().fts("alpha")]
+        assert streamed == ["b", "a"]
+
+        # Random ids with tied ranks must not change the wire's ordering: the
+        # remote and native paths read the same rows with the same sort.
+        epsilon = await documents.index(body={"title": "epsilon", "rank": 3})
+        zeta = await documents.index(body={"title": "zeta", "rank": 2})
+        tied = await documents.search(where=[q().rank > 1], sort={"rank": "DESC"})
+        assert [row.document.body["rank"] for row in tied] == [4, 3, 3, 2, 2]
+        assert {row.document.id for row in tied} == {
+            generated.id,
+            epsilon.id,
+            zeta.id,
+            "a",
+            "c",
+        }
+
+        typed = client.docs("typed", model=_Record)
+        indexed = await typed.index(id="r", body=_Record(title="typed", rank=1))
+        assert isinstance(indexed.body, _Record)
+        assert indexed.body.title == "typed"
+        assert isinstance((await typed.get("r")).body, _Record)
+
+        # Same file, second native handle: remote and local reads agree.
+        async with AsyncBeaverDB(server.path) as local:
+            local_docs = local.docs("docs")
+            assert [doc.id for doc in await local_docs.get_many(["a", "b"])] == [
+                "a",
+                "b",
+            ]
+            local_fts = await local_docs.search("alpha")
+            assert [row.document.id for row in local_fts] == ["b", "a"]
+            assert [row.document.id for row in local_fts] == [
+                row.document.id for row in fts
+            ]
+            local_filtered = await local_docs.search(
+                where=[q().rank > 1], sort={"rank": "DESC"}
+            )
+            assert [row.document.id for row in local_filtered] == [
+                row.document.id for row in tied
+            ]
+
+        await documents.drop("a")
+        with pytest.raises(KeyError):
+            await documents.get("a")
+        assert await documents.count() == 5
+        await documents.clear()
+        assert await documents.count() == 0
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_remote_vectors_score_params_filters_metadata_and_cross_handle(wire):
+    server, base_url = wire
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    vectors = client.vectors("vectors", dim=3, metric="cosine")
+    try:
+        await vectors.set("a", [1.0, 0.0, 0.0], {"n": 1})
+        await vectors.set("b", [0.0, 1.0, 0.0], {"n": 2})
+        await vectors.set("c", [0.9, 0.1, 0.0], {"n": 3})
+        assert await vectors.count() == 3
+        item = await vectors.get("a")
+        assert isinstance(item, VectorItem)
+        assert item.id == "a"
+        assert item.vector == [1.0, 0.0, 0.0]
+        assert item.metadata == {"n": 1}
+        assert item.score == 0.0
+
+        hits, stats = await vectors.near([1.0, 0.0, 0.0], k=3, exact=True)
+        assert all(isinstance(hit, VectorHit) for hit in hits)
+        assert [hit.id for hit in hits] == ["a", "c", "b"]
+        assert hits[0].distance == 0.0
+        assert hits[0].score == 0.0
+        assert hits[1].distance > 0.0
+        assert hits[1].score > 0.0
+        assert hits[1].vector[0] > 0.8
+        assert {"exact", "visited", "recall", "saturated", "millis"} <= set(stats)
+        assert stats["exact"] is True
+
+        filtered, _ = await vectors.near(
+            [1.0, 0.0, 0.0], k=3, filters=[q().n >= 2], exact=True
+        )
+        assert [hit.id for hit in filtered] == ["c", "b"]
+        candidates, _ = await vectors.near(
+            [1.0, 0.0, 0.0], k=3, candidate_ids=["a", "c"], exact=True
+        )
+        assert [hit.id for hit in candidates] == ["a", "c"]
+        recalled, recall_stats = await vectors.near([1.0, 0.0, 0.0], k=2, recall=1.0)
+        assert len(recalled) == 2
+        assert recall_stats["recall"] == 1.0
+
+        typed = client.vectors("typed", model=_Meta, dim=2)
+        await typed.set("m", [1.0, 0.0], _Meta(tag="one", n=1))
+        assert isinstance((await typed.get("m")).metadata, _Meta)
+
+        async with AsyncBeaverDB(server.path) as local:
+            local_vectors = local.vectors("vectors")
+            local_item = await local_vectors.get("c")
+            assert local_item.vector == item.vector or local_item.vector[0] > 0.8
+            local_hits, _ = await local_vectors.near([1.0, 0.0, 0.0], k=3, exact=True)
+            assert [hit.id for hit in local_hits] == [hit.id for hit in hits]
+            assert [round(hit.distance, 6) for hit in local_hits] == [
+                round(hit.distance, 6) for hit in hits
+            ]
+
+        with pytest.raises(ValueError, match="holds 3 dimensions"):
+            await vectors.set("bad", [1.0, 2.0])
+        with pytest.raises(KeyError):
+            await vectors.get("missing")
+        await vectors.delete("b")
+        assert await vectors.count() == 2
+        assert [hit.id for hit in (await vectors.near([1.0, 0.0, 0.0], k=3))[0]] == [
+            "a",
+            "c",
+        ]
+        await vectors.clear()
+        assert await vectors.count() == 0
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_c14_is_system_route_accounting_and_no_fallback(wire):
+    server, base_url = wire
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    try:
+        local = await AsyncBeaverDB(server.path).connect()
+        try:
+            for name in (
+                "__metadata__",
+                "__security__",
+                "__beaver_event_registry__",
+                "plain",
+            ):
+                assert client.dict(name).is_system() is local.dict(name).is_system()
+        finally:
+            await local.close()
+
+        assert client.dict("__metadata__").is_system() is True
+        assert client.dict("plain").is_system() is False
+        assert not any("is_system" in path for path in server.app.openapi()["paths"])
+    finally:
+        await client.close()
+
+    # A missing server is a typed connection error, never a local fallback.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    absent = AsyncBeaverClient(f"http://127.0.0.1:{port}", api_key=API_KEY)
+    try:
+        with pytest.raises(httpx.ConnectError):
+            await absent.dict("x").count()
+    finally:
+        await absent.close()
+
+    import beaver.client as client_module
+
+    assert not hasattr(client_module, "AsyncBeaverDB")
+    assert not hasattr(client_module, "BeaverDB")

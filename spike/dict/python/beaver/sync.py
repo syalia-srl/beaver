@@ -8,15 +8,25 @@ import threading
 from concurrent.futures import Future
 from functools import wraps
 
-from . import AsyncBeaverDB, DocumentQuery, EventHandler, SessionClosedError, VectorItem
+from . import AsyncBeaverDB, EventHandler, SessionClosedError, VectorItem
 from .events import AsyncBeaverEvents
 from .sql import AsyncBeaverConnection, AsyncBeaverCursor
+
+#: Fluent builders set this marker. They implement ``__await__`` for async
+#: callers, but the sync bridge must return them unexecuted so they can be
+#: chained and iterated. Both the native DocumentQuery and the remote client's
+#: builder carry it, which keeps this module free of an httpx import.
+BUILDER_MARKER = "_beaver_builder"
+
+
+def _is_builder(value):
+    return getattr(value, BUILDER_MARKER, False) is True
 
 
 async def _invoke(call):
     try:
         result = call()
-        if inspect.isawaitable(result) and not isinstance(result, DocumentQuery):
+        if inspect.isawaitable(result) and not _is_builder(result):
             result = await result
         return True, result
     except BaseException as error:
@@ -286,7 +296,8 @@ class BeaverBridge:
         if isinstance(value, AsyncBeaverEvents):
             return _SyncEvents(value, self._reactor)
         if (
-            isinstance(value, (DocumentQuery, EventHandler))
+            _is_builder(value)
+            or isinstance(value, EventHandler)
             or hasattr(value, "__aenter__")
             and not inspect.isasyncgen(value)
         ):

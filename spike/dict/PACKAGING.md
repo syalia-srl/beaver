@@ -72,20 +72,29 @@ eligibility outputs; it is deliberately not part of this workflow.
 
 ## Platform and ABI limits
 
-* The reviewed wheel is
-  `beaver_db-3.0.0rc1-cp312-cp312-linux_x86_64.whl` (SHA-256
-  `1f23836b0a40b853c1f64dd106d23355f4897ae0e9d3b4242cf78470863f1363`).
-  It is tagged `cp312-cp312-linux_x86_64` because `pyproject.toml` pins
-  `compatibility = "linux"`. It is not manylinux, not Windows, not macOS and
-  not abi3. Other interpreters and platforms need their own build and C9 run.
-* `readelf --version-info beaver/_native.cpython-312-x86_64-linux-gnu.so` on
-  that wheel reports `GLIBC_2.34` as the highest symbol version, including the
-  `pthread_create`, `pthread_join`, `pthread_key_*`, `pthread_attr_*` and
-  `pthread_setname_np` symbols that glibc 2.34 moved into libc. A Linux x86_64
-  host therefore needs glibc 2.34 or newer. This is an observed symbol floor,
-  not a manylinux certification: the wheel keeps the `linux_x86_64` tag, has no
-  `auditwheel` repair step and no vendored `.libs` directory, and no claim is
-  made for older glibc, another libc or another architecture.
+* The reviewed #123 artifact is
+  `beaver_db-3.0.0rc1-cp312-cp312-linux_x86_64.whl`, built from head
+  `34a4b931703b94f2e6f4463acdbeee8503d0ae8e` by
+  [run 47257659367](https://github.com/syalia-srl/beaver/actions/runs/47257659367)
+  and retained there with SHA-256
+  `1f23836b0a40b853c1f64dd106d23355f4897ae0e9d3b4242cf78470863f1363`.
+  That digest identifies those historical bytes only. Wheel builds are not
+  byte-reproducible, so every later head has its own wheel identity; PR #133
+  records the wheel it validated, with its head, run and job, in its own
+  evidence. The tag is `cp312-cp312-linux_x86_64` because `pyproject.toml`
+  pins `compatibility = "linux"`. It is not manylinux, not Windows, not macOS
+  and not abi3. Other interpreters and platforms need their own build and C9
+  run.
+* On that same #123 artifact, `readelf --version-info
+  beaver/_native.cpython-312-x86_64-linux-gnu.so` reports `GLIBC_2.34` as the
+  highest symbol version, including the `pthread_create`, `pthread_join`,
+  `pthread_key_*`, `pthread_attr_*` and `pthread_setname_np` symbols that glibc
+  2.34 moved into libc. A Linux x86_64 host therefore needs glibc 2.34 or newer
+  for that artifact. This is an observed symbol floor on the #123 bytes, not a
+  manylinux certification and not a claim about every later wheel: the wheel
+  keeps the `linux_x86_64` tag, has no `auditwheel` repair step and no vendored
+  `.libs` directory, and no claim is made for older glibc, another libc or
+  another architecture.
 * The native crate links the host SQLite through `rusqlite`; a build needs a C
   compiler and SQLite development headers. The `wasm32-unknown-unknown` target
   bundles SQLite instead and has no native test lane.
@@ -102,15 +111,19 @@ The base wheel is still the local database only. `beaver.server` and
 pip install 'beaver_db-...whl[remote]'
 ```
 
-The transport surface is the reviewed 2.5 contract: `create_app` mounts 33
-operations over 29 paths (dict 8, list 11, queue 5, log 5, sketch 4) and
-`AsyncBeaverClient`/`BeaverClient` call those 33. Installed `beaver-db==2.5.0`
-carries 29 of them; the four sketch routes landed on 2.5 main after that
-release and #75 recorded the 33-operation registry. See
-[`TRANSPORT.md`](TRANSPORT.md) for the wire tables, invocation and the
-remaining endpoint families. `beaver.api` ships the explicit registry and
-verbatim local-only reasons; it does not restore the 2.5 `@expose`
-introspection.
+The transport surface is the reviewed 2.5 contract plus the #75 C14
+decision: `create_app` mounts 56 operations over 47 paths (dict 8, list 11,
+queue 5, log 5, sketch 4, blob 10, documents 7, vectors 6) and
+`AsyncBeaverClient`/`BeaverClient` call those 56. Installed
+`beaver-db==2.5.0` carries 29 of the first five families; the four sketch
+routes landed on 2.5 main after that release, and #75 recorded the
+33-operation registry. The 23 C14 routes are new in 3.0 and have no installed
+2.5 client. The 31 C14 rows comprise those 23 routes, six local-only refusals,
+the `documents.query` builder served by `search`, and the local
+`dict.is_system` predicate. See [`TRANSPORT.md`](TRANSPORT.md) for the wire
+tables, the per-row accounting, invocation and the remaining endpoint
+families. `beaver.api` ships the explicit registry and verbatim local-only
+reasons; it does not restore the 2.5 `@expose` introspection.
 
 These released 2.5 modules still have no 3.0 implementation here and their
 imports still fail:

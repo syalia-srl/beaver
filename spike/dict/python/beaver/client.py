@@ -15,14 +15,22 @@ typed exceptions. Local-only methods refuse with
 from __future__ import annotations
 
 import json
+import uuid
+from base64 import b64decode, b64encode
 from typing import Any, ClassVar
 from urllib.parse import quote
 
 import httpx
+from pydantic import BaseModel
 
+from ._native import is_system_name
 from .api import (
+    BLOB_BY_NAME,
+    BLOB_LOCAL_ONLY,
     DICT_BY_NAME,
     DICT_LOCAL_ONLY,
+    DOCS_BY_NAME,
+    DOCS_LOCAL_ONLY,
     LIST_BY_NAME,
     LIST_LOCAL_ONLY,
     LOG_BY_NAME,
@@ -31,16 +39,21 @@ from .api import (
     QUEUE_LOCAL_ONLY,
     SKETCH_BY_NAME,
     SKETCH_LOCAL_ONLY,
+    VECTOR_BY_NAME,
     Operation,
 )
+from .blobs import BlobItem
 from .errors import (
     BeaverRemoteError,
     ErrorEnvelope,
     LocalOnlyError,
     raise_from_envelope,
 )
+from .docs import Document, ScoredDocument
 from .logs import FieldIndex, LogEntry
+from .queries import Filter
 from .queues import QueueItem
+from .vectors import VectorHit, VectorItem
 
 _MISSING = object()
 
@@ -60,6 +73,49 @@ def _typed_value(model, value, default=_MISSING):
     return _model_value(model, value)
 
 
+def _encode_bytes(value: bytes) -> str:
+    if not isinstance(value, bytes):
+        raise TypeError("Blob data must be bytes.")
+    return b64encode(value).decode("ascii")
+
+
+def _decode_bytes(value, field: str = "data") -> bytes:
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a base64 string")
+    try:
+        return b64decode(value.encode("ascii"), validate=True)
+    except Exception as error:
+        raise ValueError(f"{field} is not valid base64") from error
+
+
+def _document_model(model):
+    return Document[model] if model is not None else Document[Any]
+
+
+def _jsonable(value):
+    """Turn a model or a nested container into the JSON the wire carries."""
+    if isinstance(value, BaseModel):
+        return value.model_dump(mode="json")
+    if isinstance(value, dict):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    return value
+
+
+def _filters_wire(filters):
+    if not filters:
+        return None
+    return [
+        {
+            "path": item.path,
+            "operator": item.operator,
+            "value": _jsonable(item.value),
+        }
+        for item in filters
+    ]
+
+
 async def _send(
     http: httpx.AsyncClient,
     prefix: str,
@@ -69,6 +125,7 @@ async def _send(
     *,
     key: str | None = None,
     index: int | None = None,
+    item_id: str | None = None,
     body: dict[str, Any] | None = None,
     query: dict[str, Any] | None = None,
     factory: dict[str, Any] | None = None,
@@ -84,6 +141,10 @@ async def _send(
         if index is None:
             raise ValueError(f"{prefix[1:]}.{operation}() requires an index")
         path = path.replace("{index}", quote(str(index), safe=""))
+    if "id" in op.path_fields:
+        if item_id is None:
+            raise ValueError(f"{prefix[1:]}.{operation}() requires an id")
+        path = path.replace("{id}", quote(item_id, safe=""))
     url = f"{prefix}/{quote(name, safe='')}{path}"
 
     # A manager's own shape (a sketch's capacity and error rate) travels as
@@ -183,6 +244,10 @@ class RemoteDict:
 
     async def clear(self):
         return await self._request("clear", body={})
+
+    def is_system(self) -> bool:
+        """The C14 local-introspection predicate, with no wire route."""
+        return is_system_name(self._name)
 
     # --- local-only methods ---
 
@@ -465,6 +530,400 @@ class RemoteSketch:
         raise LocalOnlyError(self._LOCAL_ONLY["batched"])
 
 
+class RemoteBlob:
+    """Remote proxy for :class:`beaver.AsyncBeaverBlob`.
+
+    Binary values travel as strict base64 inside JSON; a byte sequence therefore
+    round-trips exactly, including NUL bytes and values above 0x7f. Iteration
+    answers a snapshot list, which is the same snapshot the native manager
+    reads. Dump/load and batched writes stay local.
+    """
+
+    _LOCAL_ONLY: ClassVar[dict[str, str]] = BLOB_LOCAL_ONLY
+
+    def __init__(self, http: httpx.AsyncClient, name: str):
+        self._http = http
+        self._name = name
+
+    async def _request(self, operation: str, **kwargs):
+        return await _send(
+            self._http, "/blobs", BLOB_BY_NAME, operation, self._name, **kwargs
+        )
+
+    async def put(self, key: str, data: bytes, metadata: dict | None = None):
+        return await self._request(
+            "put", key=key, body={"data": _encode_bytes(data), "metadata": metadata}
+        )
+
+    async def fetch(self, key: str) -> BlobItem:
+        payload = await self._request("fetch", key=key)
+        return BlobItem(
+            payload["key"],
+            _decode_bytes(payload["data"]),
+            payload["metadata"],
+        )
+
+    async def get(self, key: str) -> bytes:
+        payload = await self._request("get", key=key)
+        return _decode_bytes(payload["data"])
+
+    async def set(self, key: str, data: bytes):
+        return await self._request("set", key=key, body={"data": _encode_bytes(data)})
+
+    async def delete(self, key: str):
+        return await self._request("delete", key=key)
+
+    async def count(self) -> int:
+        return await self._request("count")
+
+    async def contains(self, key: str) -> bool:
+        return await self._request("contains", key=key)
+
+    async def clear(self):
+        return await self._request("clear", body={})
+
+    async def keys(self):
+        for key in await self._request("keys"):
+            yield key
+
+    async def items(self):
+        for row in await self._request("items"):
+            yield row["key"], _decode_bytes(row["data"])
+
+    # --- local-only methods ---
+
+    async def dump(self, *args, **kwargs):
+        raise LocalOnlyError(self._LOCAL_ONLY["dump"])
+
+    async def load(self, *args, **kwargs):
+        raise LocalOnlyError(self._LOCAL_ONLY["load"])
+
+    def batched(self):
+        raise LocalOnlyError(self._LOCAL_ONLY["batched"])
+
+
+class RemoteDocumentQuery:
+    """The remote form of :class:`beaver.DocumentQuery`.
+
+    It accumulates the same clauses and executes them through the one
+    ``docs.search`` route. Filters and sort order use the same JSON encoding as
+    the native query, so a remote query is not a reduced dialect.
+    """
+
+    # The sync bridge must return this builder unexecuted; see beaver.sync.
+    _beaver_builder = True
+
+    def __init__(self, documents: "RemoteDocuments"):
+        self._documents = documents
+        self._search_query: str | None = None
+        self._search_fields: list[str] | None = None
+        self._fuzzy_query: str | None = None
+        self._filters: list[Filter] = []
+        self._sort_fields: list[tuple[str, str]] = []
+        self._limit: int | None = None
+        self._offset: int | None = None
+
+    def fts(self, query: str, on: list[str] | None = None) -> "RemoteDocumentQuery":
+        self._search_query = query
+        self._search_fields = on
+        return self
+
+    def fuzzy(self, query: str) -> "RemoteDocumentQuery":
+        self._fuzzy_query = query
+        return self
+
+    def where(self, *expressions) -> "RemoteDocumentQuery":
+        for expression in expressions:
+            if not isinstance(expression, Filter):
+                raise TypeError(
+                    f"Expression {expression} is invalid. "
+                    "Use `query(Model)` to create valid filters."
+                )
+        self._filters.extend(expressions)
+        return self
+
+    def sort(self, **kwargs: str) -> "RemoteDocumentQuery":
+        self._sort_fields.extend(kwargs.items())
+        return self
+
+    def limit(self, limit: int) -> "RemoteDocumentQuery":
+        self._limit = limit
+        return self
+
+    def offset(self, offset: int) -> "RemoteDocumentQuery":
+        self._offset = offset
+        return self
+
+    async def execute(self) -> list[ScoredDocument]:
+        return await self._documents._search(
+            self._search_query,
+            self._search_fields,
+            self._fuzzy_query is not None,
+            self._fuzzy_query,
+            self._filters,
+            self._sort_fields,
+            self._limit,
+            self._offset,
+        )
+
+    def __await__(self):
+        return self.execute().__await__()
+
+    async def __aiter__(self):
+        for document in await self.execute():
+            yield document
+
+
+class RemoteDocuments:
+    """Remote proxy for :class:`beaver.AsyncBeaverDocuments`.
+
+    Only the seven operations in :data:`beaver.api.DOCS_OPERATIONS` exist over
+    the wire; ``query()`` returns a remote builder over the shared ``search``
+    route. Dump/load and batched writes stay local.
+    """
+
+    _LOCAL_ONLY: ClassVar[dict[str, str]] = DOCS_LOCAL_ONLY
+
+    def __init__(self, http: httpx.AsyncClient, name: str, model=None):
+        self._http = http
+        self._name = name
+        self._model = model
+        self._doc_model = _document_model(model)
+
+    async def _request(self, operation: str, **kwargs):
+        return await _send(
+            self._http, "/docs", DOCS_BY_NAME, operation, self._name, **kwargs
+        )
+
+    def _document(self, payload) -> Document:
+        return self._doc_model(id=payload["id"], body=payload["body"])
+
+    def _scored(self, payload) -> ScoredDocument:
+        document = self._document(payload["document"])
+        if self._model is None:
+            return ScoredDocument(document=document, score=payload["score"])
+        return ScoredDocument[self._model](document=document, score=payload["score"])
+
+    async def index(
+        self,
+        document: Document | None = None,
+        id: str | None = None,
+        body=None,
+        fts: bool = True,
+        fuzzy: bool = False,
+    ) -> Document:
+        wire: dict[str, Any] = {"fts": fts, "fuzzy": fuzzy}
+        if document is not None:
+            if isinstance(document, Document):
+                wire["document"] = {
+                    "id": document.id,
+                    "body": _jsonable(document.body),
+                }
+            else:
+                wire["id"] = id or uuid.uuid4().hex
+                wire["body"] = _jsonable(document)
+        else:
+            wire["id"] = id
+            wire["body"] = _jsonable(body)
+        return self._document(await self._request("index", body=wire))
+
+    async def get(self, id: str) -> Document:
+        return self._document(await self._request("get", item_id=id))
+
+    async def get_many(self, ids: list[str]) -> list[Document]:
+        rows = await self._request("get_many", body={"ids": list(ids)})
+        return [self._document(row) for row in rows]
+
+    async def drop(self, id_or_document: str | Document):
+        item_id = (
+            id_or_document.id
+            if isinstance(id_or_document, Document)
+            else id_or_document
+        )
+        return await self._request("drop", item_id=item_id)
+
+    def query(self) -> RemoteDocumentQuery:
+        return RemoteDocumentQuery(self)
+
+    async def _search(
+        self,
+        query: str | None,
+        on: list[str] | None,
+        fuzzy: bool,
+        fuzzy_query: str | None,
+        filters: list[Filter],
+        sort_fields: list[tuple[str, str]],
+        limit: int | None,
+        offset: int | None,
+    ) -> list[ScoredDocument]:
+        rows = await self._request(
+            "search",
+            body={
+                "query": query,
+                "on": on,
+                "fuzzy": fuzzy,
+                "fuzzy_query": fuzzy_query,
+                "filters": _filters_wire(filters),
+                "sort": [list(pair) for pair in sort_fields] if sort_fields else None,
+                "limit": limit,
+                "offset": offset,
+            },
+        )
+        return [self._scored(row) for row in rows]
+
+    async def search(
+        self,
+        query: str | None = None,
+        on: list[str] | None = None,
+        fuzzy: bool = False,
+        *,
+        where: list | None = None,
+        sort: dict | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[ScoredDocument]:
+        builder = self.query()
+        if query is not None:
+            builder = builder.fuzzy(query) if fuzzy else builder.fts(query, on=on)
+        if where:
+            builder = builder.where(*where)
+        if sort:
+            builder = builder.sort(**sort)
+        if limit is not None:
+            builder = builder.limit(limit)
+        if offset is not None:
+            builder = builder.offset(offset)
+        return await builder.execute()
+
+    async def count(self) -> int:
+        return await self._request("count")
+
+    async def clear(self):
+        return await self._request("clear", body={})
+
+    # --- local-only methods ---
+
+    async def dump(self, *args, **kwargs):
+        raise LocalOnlyError(self._LOCAL_ONLY["dump"])
+
+    async def load(self, *args, **kwargs):
+        raise LocalOnlyError(self._LOCAL_ONLY["load"])
+
+    def batched(self):
+        raise LocalOnlyError(self._LOCAL_ONLY["batched"])
+
+
+class RemoteVectors:
+    """Remote proxy for :class:`beaver.AsyncBeaverVectors`.
+
+    The collection's ``dim``, ``metric`` and ``exact_bytes`` travel as
+    JSON-encoded query parameters on every call, so the server opens the shape
+    the caller asked for. ``near`` answers the native distance, compatibility
+    score and the search statistics, not a reduced tuple.
+    """
+
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        name: str,
+        model=None,
+        *,
+        dim: int | None = None,
+        metric: str | None = None,
+        exact_bytes: int | None = None,
+    ):
+        self._http = http
+        self._name = name
+        self._model = model
+        self._factory = {
+            key: value
+            for key, value in (
+                ("dim", dim),
+                ("metric", metric),
+                ("exact_bytes", exact_bytes),
+            )
+            if value is not None
+        }
+
+    async def _request(self, operation: str, **kwargs):
+        return await _send(
+            self._http,
+            "/vectors",
+            VECTOR_BY_NAME,
+            operation,
+            self._name,
+            factory=self._factory,
+            **kwargs,
+        )
+
+    def _metadata(self, value):
+        if value is None or self._model is None:
+            return value
+        if isinstance(value, self._model):
+            return value
+        return self._model.model_validate(value)
+
+    async def set(self, id: str, vector, metadata=None):
+        return await self._request(
+            "set",
+            item_id=id,
+            body={"vector": list(vector), "metadata": _jsonable(metadata)},
+        )
+
+    async def get(self, id: str) -> VectorItem:
+        payload = await self._request("get", item_id=id)
+        return VectorItem(
+            id=payload["id"],
+            vector=payload["vector"],
+            metadata=self._metadata(payload["metadata"]),
+            score=payload["score"],
+        )
+
+    async def delete(self, id: str):
+        return await self._request("delete", item_id=id)
+
+    async def count(self) -> int:
+        return await self._request("count")
+
+    async def clear(self):
+        return await self._request("clear", body={})
+
+    async def near(
+        self,
+        query,
+        k: int = 10,
+        candidate_ids=None,
+        filters=None,
+        *,
+        recall: float | None = None,
+        exact: bool = False,
+    ):
+        payload = await self._request(
+            "near",
+            body={
+                "query": list(query),
+                "k": k,
+                "candidate_ids": (
+                    list(candidate_ids) if candidate_ids is not None else None
+                ),
+                "filters": _filters_wire(filters),
+                "recall": recall,
+                "exact": exact,
+            },
+        )
+        hits = [
+            VectorHit(
+                hit["id"],
+                hit["distance"],
+                self._metadata(hit["metadata"]),
+                hit["vector"],
+                hit["score"],
+            )
+            for hit in payload["hits"]
+        ]
+        return hits, payload["stats"]
+
+
 class AsyncBeaverClient:
     """Remote equivalent of :class:`beaver.AsyncBeaverDB` for this slice."""
 
@@ -483,6 +942,30 @@ class AsyncBeaverClient:
 
     def log(self, name: str, model=None) -> RemoteLog:
         return RemoteLog(self._http, name, model)
+
+    def blob(self, name: str) -> RemoteBlob:
+        return RemoteBlob(self._http, name)
+
+    def docs(self, name: str, model=None) -> RemoteDocuments:
+        return RemoteDocuments(self._http, name, model)
+
+    def vectors(
+        self,
+        name: str,
+        model=None,
+        *,
+        dim: int | None = None,
+        metric: str | None = None,
+        exact_bytes: int | None = None,
+    ) -> RemoteVectors:
+        return RemoteVectors(
+            self._http,
+            name,
+            model,
+            dim=dim,
+            metric=metric,
+            exact_bytes=exact_bytes,
+        )
 
     def sketch(
         self,
@@ -542,6 +1025,31 @@ class BeaverClient:
     def log(self, name: str, model=None):
         return self._bridge(lambda: self._async.log(name, model=model))
 
+    def blob(self, name: str):
+        return self._bridge(lambda: self._async.blob(name))
+
+    def docs(self, name: str, model=None):
+        return self._bridge(lambda: self._async.docs(name, model=model))
+
+    def vectors(
+        self,
+        name: str,
+        model=None,
+        *,
+        dim: int | None = None,
+        metric: str | None = None,
+        exact_bytes: int | None = None,
+    ):
+        return self._bridge(
+            lambda: self._async.vectors(
+                name,
+                model=model,
+                dim=dim,
+                metric=metric,
+                exact_bytes=exact_bytes,
+            )
+        )
+
     def sketch(
         self,
         name: str,
@@ -574,9 +1082,13 @@ class BeaverClient:
 __all__ = [
     "AsyncBeaverClient",
     "BeaverClient",
+    "RemoteBlob",
     "RemoteDict",
+    "RemoteDocuments",
+    "RemoteDocumentQuery",
     "RemoteList",
     "RemoteLog",
     "RemoteQueue",
     "RemoteSketch",
+    "RemoteVectors",
 ]
