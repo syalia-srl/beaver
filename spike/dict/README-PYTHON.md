@@ -49,6 +49,13 @@ async with connect("http://127.0.0.1:8000", sync=False,
     assert await seen.count() >= 1
 ```
 
+The remote sketch is raw: a string is hashed as its UTF-8 bytes, without the
+JSON quotes 2.5's server added, and `encoding="json"` is local-only. Membership
+written through this wire is therefore not hash-compatible with data written
+by a 2.5 server; the archived payload stays readable, and
+[`TRANSPORT.md`](TRANSPORT.md#sketch-item-bytes-and-older-payloads) states which
+bytes to pass.
+
 The local-only declarations stay local and raise `LocalOnlyError` through the
 remote proxies: dict `keys`, `values`, `items`, `dump`, `load`, `batched`; list
 `dump`, `load`, `batched`; queue `dump`, `load`; log `live`, `dump`, `load`,
@@ -346,7 +353,10 @@ only compatible rows. A 3.0 native sketch payload is incompatible with 2.5.
 Path restore preserves the original 2.5 sketch format in its original table.
 A 3.0 read-only handle over an upgraded private 2.5 view retains the old
 payloads in `__beaver_sketches_v2__`; 3.0 can query those archived sketches in
-read-only mode using the legacy format.
+read-only mode using the legacy format. The payload hashes the JSON text 2.5
+produced, so pass those bytes (for example `b'"member"'`); the item encoding is
+reported as `legacy_json`. See
+[`TRANSPORT.md`](TRANSPORT.md#sketch-item-bytes-and-older-payloads).
 
 
 ### Recover a released 2.0 RC list database

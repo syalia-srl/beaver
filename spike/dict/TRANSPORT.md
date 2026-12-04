@@ -182,12 +182,62 @@ of another shape is refused by name with `ValueError` instead of being read
 with the wrong dials. The four 3.0 remote operations map one-to-one to the 2.5
 main decorators (`/item/add`, `/item/contains`, `/count`, `/clear`).
 
-The native engine hashes raw bytes by default, so the wire accepts strings,
-bytes (as JSON text on this transport) and canonical JSON only when the stored
-sketch was created with `encoding="json"`. A JSON object sent to a raw sketch
-raises `TypeError`. Additions are buffered in the server process and become
-durable when the server flushes or closes, as the native manager already
-specifies; the roundtrip test closes the server and reads the SQLite row.
+The wire always opens the native sketch with its default `raw` encoding. There
+is no `encoding` query parameter in the reviewed 2.5 contract, so a JSON-encoded
+sketch is **local-only** and cannot be created or reached through these routes.
+A string is hashed as its UTF-8 bytes, without the JSON quotes a 2.5 server
+added; a JSON object or array sent to a raw sketch raises `TypeError`. Plain
+`bytes` cannot travel in a JSON body or query.
+
+That is a storage difference, not a compatibility claim. Beaver 2.5's server
+serialized each item with Python `json.dumps` (or `model_dump_json()` for a
+Pydantic model) and hashed those UTF-8 bytes, so a string `member` became
+`b'"member"'`. A 3.0 wire sketch hashes `b'member'`. Membership written by a
+2.5 server and membership written through this wire do not recognize each
+other, and the same item added through each path sets different bits. A 2.5
+client can drive these routes, but the 3.0 server hashes the wire value itself;
+that makes the client interoperable with this server, not with a 2.5 server's
+stored bytes. The archived 2.5 payload itself is preserved and readable; see
+the next section for which bytes to pass.
+
+Additions are buffered in the server process and become durable when the
+server flushes or closes, as the native manager already specifies; the
+roundtrip test closes the server and reads the SQLite row.
+
+#### Sketch item bytes and older payloads
+
+A 3.0 local handle has two item contracts:
+
+- `encoding="raw"` (default) hashes `str` as UTF-8 and `bytes` unchanged.
+- `encoding="json"` hashes canonical JSON with sorted keys and compact
+  separators, produced by the client before the native call.
+
+A 2.5 archive is a different, explicit contract. Its bare blob stores SHA-1
+HyperLogLog registers and MD5 Bloom probes over Python-produced JSON text:
+`json.dumps(value)` with its default `", "`/`": "` separators, or
+`model_dump_json()` for a Pydantic model. The payload does not record the
+original Python value or its type. A 3.0 read-only handle over an upgraded
+archive reads the payload with that legacy hash and reports
+`stats()["encoding"] == "legacy_json"`; pass the JSON text bytes 2.5 hashed,
+for example `b'"member"'` for the string `member` and
+`b'{"a": 1, "b": 2}'` for a dict. Requesting `encoding="json"` against a legacy
+payload is refused rather than silently treating canonical JSON and 2.5's
+`json.dumps` as the same bytes.
+
+A new 3.0 payload has the opposite shape: a 64-byte header records the parts,
+capacity, register count, filter bits and probes, encoding, and both requested
+rates as float32. The table's `capacity` and `error_rate` columns keep the 2.5
+names; for a 3.0 row `error_rate` records only the membership dial (as float32
+widened to REAL), and the count dial exists only in the header. A 2.5 row uses
+one SQLite REAL (float64) for both dials, and 3.0 rebuilds the legacy geometry
+from that float64; narrowing it to float32 first can move a filter bit and was
+fixed. Shape matching compares the derived geometry, not the float a caller
+passes: a rate that selects the same parts, capacity, register count, filter
+bits and probes is the same shape, and a rate that selects different geometry
+is refused before a read, add or clear touches the row. Omitted options adopt
+the stored shape, and `clear()` resets to that shape rather than to a default.
+The original requested rate is not reconstructed from the payload; the row's
+column or the 3.0 header is the only record.
 
 ## Authentication and read-only servers
 
