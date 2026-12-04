@@ -6,7 +6,7 @@ import sqlite3
 
 import pytest
 
-from beaver_spike import AsyncBeaverDB, BlobItem
+from beaver import AsyncBeaverDB, BlobItem
 
 
 def test_factory_and_item_shape(tmp_path):

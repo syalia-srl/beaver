@@ -1,4 +1,4 @@
-use beaver_dict::{
+use beaver_db::{
     CheckpointMode, Database, Error, MigrateCancellation, restore_database, restore_database_with,
 };
 use rusqlite::Connection;

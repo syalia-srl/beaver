@@ -10,7 +10,7 @@ import sys
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--package", choices=("beaver", "beaver_spike"), required=True)
+    parser.add_argument("--package", choices=("beaver",), required=True)
     parser.add_argument("--json")
     args = parser.parse_args()
     module = __import__(args.package)

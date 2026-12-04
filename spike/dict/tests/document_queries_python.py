@@ -17,8 +17,8 @@ async def main():
         assert version("beaver-db") == "2.5.0"
         errors = {"fts": sqlite3.OperationalError, "sqlite": sqlite3.OperationalError}
     else:
-        from beaver_spike import AsyncBeaverDB
-        from beaver_spike.queries import Filter
+        from beaver import AsyncBeaverDB
+        from beaver.queries import Filter
 
         errors = {"fts": ValueError, "sqlite": RuntimeError}
 

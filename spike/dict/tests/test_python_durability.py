@@ -7,7 +7,7 @@ so a change to either default fails here rather than in a benchmark.
 
 import pytest
 
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 
 pytestmark = pytest.mark.asyncio
 

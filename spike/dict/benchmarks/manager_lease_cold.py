@@ -16,7 +16,7 @@ from pathlib import Path
 
 
 async def sample(path, iterations, holds):
-    from beaver_spike import AsyncBeaverDB
+    from beaver import AsyncBeaverDB
 
     results = {}
     async with AsyncBeaverDB(path) as db, AsyncBeaverDB(path) as peer:

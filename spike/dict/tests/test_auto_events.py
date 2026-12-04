@@ -13,7 +13,7 @@ import pytest
 
 from pydantic import BaseModel
 
-from beaver_spike import AsyncBeaverDB, Document
+from beaver import AsyncBeaverDB, Document
 
 
 REFERENCE = Path(__file__).with_name("events_exchange_25.py")

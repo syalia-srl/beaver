@@ -54,7 +54,7 @@ Python and browser adapters use the typed dictionary and session methods below.
 
 ### JSON conversion at binding boundaries
 
-Use `beaver_dict::parse_json(&text)` or `beaver_dict::parse_json_slice(&bytes)`
+Use `beaver_db::parse_json(&text)` or `beaver_db::parse_json_slice(&bytes)`
 for a complete JSON value. These helpers preserve arbitrary object property
 names and use Serde JSON's arbitrary-precision numbers. Serialize engine
 values with `serde_json::to_string`, `to_vec`, or `to_writer`.
@@ -77,7 +77,7 @@ nonfinite Rust floats to null. Rust numeric targets still have their own
 range and precision limits.
 
 For typed reads, use `get` for a top-level `Value`. Add
-`#[serde(deserialize_with = "beaver_dict::deserialize_json_value")]` to a
+`#[serde(deserialize_with = "beaver_db::deserialize_json_value")]` to a
 `Value` field in a typed struct. This hook preserves nested arrays, objects,
 and exact numbers. Ordinary typed map or struct keys work directly. Serde
 JSON's upstream `Value::deserialize` still interprets its private number

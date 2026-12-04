@@ -7,7 +7,7 @@ from pathlib import Path
 if os.environ.get("BEAVER_REFERENCE"):
     from beaver import AsyncBeaverDB
 else:
-    from beaver_spike import AsyncBeaverDB
+    from beaver import AsyncBeaverDB
 
 CASES = json.loads(Path(__file__).with_name("cases.json").read_text())
 

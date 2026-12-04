@@ -9,7 +9,7 @@ import asyncio
 import sys
 from pathlib import Path
 
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 
 
 async def create(path):

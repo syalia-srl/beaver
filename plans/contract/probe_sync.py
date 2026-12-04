@@ -144,9 +144,9 @@ def main():
 
         assert version("beaver-db") == "2.5.0"
     else:
-        import beaver_spike as binding
+        import beaver as binding
 
-        assert version("beaver-dict-spike") == binding.__version__
+        assert version("beaver-db") == binding.__version__
     assert "site-packages" in Path(binding.__file__).parts
     results = {}
     with (

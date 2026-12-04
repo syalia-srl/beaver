@@ -1,8 +1,10 @@
 # Async transactional dictionaries, lists, queues, time logs, channels and events
 
-Migration work lives on the long-lived `rust-core` branch. Hold code changes to
-`main` until the migration decision. This directory is an independent package
-so the reference implementation and its released Python import can run beside it.
+This directory builds the 3.0 release candidate under the production identities
+in [PACKAGING.md](PACKAGING.md): crate `beaver-db` with lib `beaver_db`, wheel
+distribution `beaver-db`, import `beaver`, and npm package `beaver-db`. The
+published 2.5 release is still built from the repository root; the candidate
+does not change those jobs.
 
 One Rust crate owns SQLite operations, key identity, JSON values, TTL, batch
 savepoints, time-ordered logs, channels, events and transaction leases. Native calls use Tokio's blocking pool for
@@ -13,7 +15,7 @@ sync-access-handle pool persists the database across worker lifetimes.
 ## Python
 
 ```python
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 
 async def example(path):
     async with AsyncBeaverDB(path) as db:
@@ -26,7 +28,7 @@ async def example(path):
 ## Rust
 
 ```rust
-let db = beaver_dict::Database::open(path).await?;
+let db = beaver_db::Database::open(path).await?;
 let tx = db.transaction().await?;
 tx.dict("prefs").set("theme", serde_json::json!("dark"), None).await?;
 tx.finish(true).await?;
@@ -39,7 +41,7 @@ handle for calls inside its scope.
 ## Read-only opens
 
 ```rust
-let db = beaver_dict::Database::open_read_only(path).await?;
+let db = beaver_db::Database::open_read_only(path).await?;
 assert_eq!(db.dict("prefs").get("theme").await?, serde_json::json!("dark"));
 assert!(db.dict("prefs").set("theme", serde_json::json!("light"), None).await.is_err());
 ```
@@ -85,20 +87,20 @@ Raw SQL is a view over the one engine connection, not a second handle. It is
 for the application's own tables in the same `.db` as beaver's managers.
 
 ```rust
-let db = beaver_dict::Database::open(path).await?;
+let db = beaver_db::Database::open(path).await?;
 db.sql_execute(
     "CREATE TABLE app(id INTEGER PRIMARY KEY, label TEXT, data BLOB)",
-    beaver_dict::SqlArguments::default(),
+    beaver_db::SqlArguments::default(),
 ).await?;
 db.sql_execute(
     "INSERT INTO app(label, data) VALUES (?1, ?2)",
-    beaver_dict::SqlArguments::positional(vec![
-        beaver_dict::SqlParam::Text("one".into()),
-        beaver_dict::SqlParam::Blob(vec![0, 1, 2]),
+    beaver_db::SqlArguments::positional(vec![
+        beaver_db::SqlParam::Text("one".into()),
+        beaver_db::SqlParam::Blob(vec![0, 1, 2]),
     ]),
 ).await?;
 let rows = db
-    .sql_execute("SELECT label, data FROM app", beaver_dict::SqlArguments::default())
+    .sql_execute("SELECT label, data FROM app", beaver_db::SqlArguments::default())
     .await?;
 ```
 
@@ -165,7 +167,7 @@ python tests/python_contract.py
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
 CC_wasm32_unknown_unknown=clang cargo build --locked --target wasm32-unknown-unknown
-wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/debug/beaver_dict.wasm
+wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/debug/beaver_db.wasm
 playwright install chromium
 python tests/browser.py
 python tests/browser_exchange.py
@@ -197,7 +199,7 @@ JavaScript adapters.
 ```rust
 let log = db.indexed_log("audit", vec!["actor".into()])?;
 log.append_at(serde_json::json!({"actor": "reader"}), Some(1.0)).await?;
-let page = log.range(beaver_dict::LogRange::new().limit(10)).await?;
+let page = log.range(beaver_db::LogRange::new().limit(10)).await?;
 ```
 
 The log slice has no gate of its own: the shared-core gate covers its modules
@@ -221,7 +223,7 @@ the client API.
 let files = db.blob("files")?;
 files.put_raw("a".into(), vec![0, 255], Some(r#"{"kind":"raw"}"#.into())).await?;
 assert_eq!(files.get("a").await?, vec![0, 255]);
-let json = files.dump(beaver_dict::Format::Json, true, Vec::new()).await?;
+let json = files.dump(beaver_db::Format::Json, true, Vec::new()).await?;
 ```
 
 Blobs have no TTL and no encryption in 2.5, and this slice adds neither. A
@@ -241,7 +243,7 @@ the client API.
 ```rust
 let docs = db.docs("notes")?;
 docs.index_raw("a".into(), r#"{"title":"alpha beta"}"#.into(), true, true).await?;
-let hits = docs.query_raw(beaver_dict::DocQuery {
+let hits = docs.query_raw(beaver_db::DocQuery {
     fts: Some("alpha".into()),
     ..Default::default()
 }).await?;
@@ -264,12 +266,12 @@ covers the options, both bindings, transactions, the error mapping and the
 validation commands.
 
 ```rust
-let emb = db.vectors_with("emb", beaver_dict::VectorOptions {
+let emb = db.vectors_with("emb", beaver_db::VectorOptions {
     dim: Some(4),
     ..Default::default()
 })?;
 emb.set_with("a", vec![1.0, 0.0, 0.0, 0.0], Some(r#"{"kind":"a"}"#.into())).await?;
-let found = emb.near(vec![1.0, 0.0, 0.0, 0.0], beaver_dict::Near::k(2)).await?;
+let found = emb.near(vec![1.0, 0.0, 0.0, 0.0], beaver_db::Near::k(2)).await?;
 assert_eq!(found.hits[0].id, "a");
 ```
 
@@ -447,7 +449,7 @@ REFERENCE_PYTHON="$REFERENCE_PYTHON" cargo test --locked -- --include-ignored
 python -m pytest -q -o asyncio_mode=auto tests/test_python_slice.py tests/test_native_runtime.py
 ```
 
-The Python package is installed as beaver_spike so both implementations can
+The Python package is installed as beaver so both implementations can
 be tested independently. The browser uses one OPFS worker per origin and the
 JavaScript Number safe-integer range. Browser import and export stage full
 payloads in memory. Python typed JSON loads and formatted JSON dumps can
@@ -511,12 +513,12 @@ still requires the caller to guarantee that the source stays writer-free.
 
 ### Blocking local Python
 
-The development wheel (`beaver-dict-spike`) exposes `beaver_spike.BeaverDB`,
-`beaver_spike.BeaverBridge`, and `beaver_spike.connect`. Install the wheel
+The development wheel (`beaver-db`) exposes `beaver.BeaverDB`,
+`beaver.BeaverBridge`, and `beaver.connect`. Install the wheel
 before running this example:
 
 ```python
-from beaver_spike import BeaverDB
+from beaver import BeaverDB
 
 with BeaverDB("notes.db") as db:
     notes = db.dict("notes")

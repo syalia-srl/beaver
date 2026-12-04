@@ -1,4 +1,4 @@
-use beaver_dict::{Database, Error, Filter, Near, Operator, VectorOptions};
+use beaver_db::{Database, Error, Filter, Near, Operator, VectorOptions};
 
 async fn visibility(graph: bool) {
     let dir = tempfile::tempdir().unwrap();
@@ -20,7 +20,7 @@ async fn visibility(graph: bool) {
         assert_eq!(vectors.set_many(Vec::new()).await.unwrap(), 0);
     }
 
-    async fn ids(vectors: &beaver_dict::Vectors, graph: bool) -> Vec<String> {
+    async fn ids(vectors: &beaver_db::Vectors, graph: bool) -> Vec<String> {
         let search = vectors.near(vec![1.0, 0.0], Near::k(10)).await.unwrap();
         assert_eq!(search.stats.exact, !graph);
         search.hits.into_iter().map(|hit| hit.id).collect()
@@ -114,7 +114,7 @@ async fn graph_cache_visibility() {
 
 #[tokio::test]
 async fn exact_cache_reopen_and_read_snapshot() {
-    async fn ids(vectors: &beaver_dict::Vectors) -> Vec<String> {
+    async fn ids(vectors: &beaver_db::Vectors) -> Vec<String> {
         vectors
             .near(vec![1.0, 0.0], Near::exact(10))
             .await
@@ -175,7 +175,7 @@ async fn exact_cache_reopen_and_read_snapshot() {
 }
 
 async fn singleton_replacement() {
-    async fn check(vectors: &beaver_dict::Vectors, expected: &[(&str, [f32; 2])]) {
+    async fn check(vectors: &beaver_db::Vectors, expected: &[(&str, [f32; 2])]) {
         for (exact, options) in [(false, Near::k(10)), (true, Near::exact(10))] {
             let search = vectors.near(vec![1.0, 0.0], options).await.unwrap();
             assert_eq!(search.stats.exact, exact || expected.is_empty());

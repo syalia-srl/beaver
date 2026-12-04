@@ -7,7 +7,7 @@ from contextlib import closing
 
 import pytest
 
-from beaver_spike import AsyncBeaverDB, TransactionTimeoutError
+from beaver import AsyncBeaverDB, TransactionTimeoutError
 
 
 class RollBack(Exception):
@@ -76,7 +76,7 @@ def verify_joined():
         marker.write_text("joined")
 
 
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 
 atexit.register(release.set)
 
@@ -124,7 +124,7 @@ asyncio.run(main())
 
 @pytest.mark.asyncio
 async def test_snapshot_conflict_requires_a_fresh_transaction(tmp_path):
-    from beaver_spike import SnapshotConflictError
+    from beaver import SnapshotConflictError
 
     path = tmp_path / "snapshot.db"
     async with AsyncBeaverDB(path) as reader, AsyncBeaverDB(path) as writer:

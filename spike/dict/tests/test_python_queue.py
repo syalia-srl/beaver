@@ -11,7 +11,7 @@ import threading
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from beaver_spike import (
+from beaver import (
     AsyncBeaverDB,
     QueueItem,
     SessionClosedError,

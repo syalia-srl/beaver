@@ -1,4 +1,4 @@
-use beaver_dict::{Database, Error, Format, LoadStrategy};
+use beaver_db::{Database, Error, Format, LoadStrategy};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::{io::Cursor, path::Path, time::Duration};

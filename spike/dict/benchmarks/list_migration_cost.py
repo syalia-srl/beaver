@@ -181,7 +181,7 @@ def child_migrate(source: Path, destination: Path, result: Path) -> int:
     import asyncio
     import resource
 
-    from beaver_spike.migrate import migrate_database
+    from beaver.migrate import migrate_database
 
     started = time.perf_counter()
     report = asyncio.run(migrate_database(str(source), str(destination)))

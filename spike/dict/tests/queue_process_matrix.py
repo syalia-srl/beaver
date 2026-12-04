@@ -12,7 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 
 PEER = Path(__file__).with_name("queue_client_peer.py")
 RUST = Path(os.environ["BEAVER_PROCESS_BIN"])

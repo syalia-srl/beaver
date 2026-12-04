@@ -2,7 +2,7 @@
 
 import pytest
 
-from beaver_spike import AsyncBeaverDB, AsyncBeaverSketch
+from beaver import AsyncBeaverDB, AsyncBeaverSketch
 
 
 def test_factory_shape_and_validation(tmp_path):
@@ -326,7 +326,7 @@ async def test_close_drains_an_add_already_using_the_native_handle(
 ):
     import asyncio
 
-    from beaver_spike import SessionClosedError
+    from beaver import SessionClosedError
 
     path = tmp_path / "concurrent-close.db"
     db = await AsyncBeaverDB(path).connect()

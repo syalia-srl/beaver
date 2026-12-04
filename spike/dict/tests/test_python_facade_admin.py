@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 from pydantic import create_model
 
-from beaver_spike import (
+from beaver import (
     AsyncBeaverDB,
     AsyncSketchBatch,
     AsyncBeaverVectors,
@@ -14,8 +14,8 @@ from beaver_spike import (
     VectorHit,
     q,
 )
-from beaver_spike.indexing import FieldIndex, QueryPlan
-from beaver_spike.security import Cipher
+from beaver.indexing import FieldIndex, QueryPlan
+from beaver.security import Cipher
 
 
 @pytest.mark.asyncio
@@ -107,7 +107,7 @@ async def test_secret_values_round_trip_across_installed_versions():
 
 def test_c12_star_exports():
     namespace = {}
-    exec("from beaver_spike import *", namespace)
+    exec("from beaver import *", namespace)
     assert namespace["AsyncBeaverVectors"] is AsyncBeaverVectors
     assert namespace["AsyncSketchBatch"] is AsyncSketchBatch
     assert namespace["VectorHit"] is VectorHit
@@ -117,7 +117,7 @@ def test_c12_star_exports():
 async def test_failed_first_projection_rolls_back_on_both_installed_versions(tmp_path):
     released = pytest.importorskip("beaver")
     from beaver.indexing import UnindexableFieldError as ReleasedError
-    from beaver_spike.indexing import UnindexableFieldError
+    from beaver.indexing import UnindexableFieldError
 
     for version, database, error in (
         ("released", released.AsyncBeaverDB, ReleasedError),
@@ -142,7 +142,7 @@ async def test_failed_first_projection_rolls_back_on_both_installed_versions(tmp
 
 @pytest.mark.asyncio
 async def test_pubsub_restart_and_close_with_peer_publish(tmp_path):
-    from beaver_spike import SessionClosedError
+    from beaver import SessionClosedError
 
     path = tmp_path / "restart.db"
     async with AsyncBeaverDB(path) as peer:
@@ -213,7 +213,7 @@ async def test_pubsub_restart_and_close_with_peer_publish(tmp_path):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("sealed", [False, True])
 async def test_old_read_only_channel_keeps_history_and_refuses_live(tmp_path, sealed):
-    from beaver_spike import BeaverIncompatibleSchemaError
+    from beaver import BeaverIncompatibleSchemaError
 
     path = tmp_path / "pre-order.db"
     async with AsyncBeaverDB(path) as db:

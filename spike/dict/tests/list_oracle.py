@@ -9,7 +9,7 @@ from pathlib import Path
 if os.getenv("BEAVER_REFERENCE"):
     from beaver import AsyncBeaverDB
 else:
-    from beaver_spike import AsyncBeaverDB
+    from beaver import AsyncBeaverDB
 
 
 async def check(path, seed):

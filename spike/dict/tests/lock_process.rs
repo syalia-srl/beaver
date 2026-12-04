@@ -1,4 +1,4 @@
-use beaver_dict::{Database, LockOptions};
+use beaver_db::{Database, LockOptions};
 use rusqlite::Connection;
 use serde_json::json;
 use std::{

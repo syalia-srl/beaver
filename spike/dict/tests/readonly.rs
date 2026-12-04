@@ -1,6 +1,6 @@
 //! Read-only opens through the public Rust crate (issue #88, review #89).
 //!
-//! These tests are an external consumer: they link `beaver_dict` as a crate,
+//! These tests are an external consumer: they link `beaver_db` as a crate,
 //! build a fixture through the public writers, then reopen it. The default
 //! mode must use SQLite's own read-only connection, so a writer that is
 //! already open, one that starts after the open, a hot WAL and a checkpointed
@@ -10,7 +10,7 @@
 //! Cross-process cases re-exec this test binary as a writer. The source and
 //! every sidecar that carries user data are hashed before and after a read.
 
-use beaver_dict::{
+use beaver_db::{
     CancelToken, Database, Error, Filter, Format, LogRange, Operator, SketchOptions,
 };
 use rusqlite::Connection;
@@ -1091,7 +1091,7 @@ async fn backup_and_restore_keep_seeded_modalities_and_indexes() {
         .await
         .unwrap();
     db.backup(backup.clone()).await.unwrap();
-    beaver_dict::restore_database(&backup, &restored).unwrap();
+    beaver_db::restore_database(&backup, &restored).unwrap();
     for path in [backup, restored] {
         let copy = Database::open_read_only(path.display().to_string())
             .await

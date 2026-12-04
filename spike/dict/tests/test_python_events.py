@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from beaver_spike import (
+from beaver import (
     AsyncBeaverDB,
     Event,
     EventHandler,

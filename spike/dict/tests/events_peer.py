@@ -12,7 +12,7 @@ import json
 import sys
 from pathlib import Path
 
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 
 
 async def wait_for(path, timeout=30.0):

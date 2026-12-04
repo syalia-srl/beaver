@@ -1,8 +1,31 @@
 {
-  "name": "@beaver-internal/browser-candidate",
-  "version": "0.0.0",
-  "private": true,
+  "name": "beaver-db",
+  "version": "3.0.0-rc.1",
+  "description": "A local-first, embedded, multi-modal database on one SQLite file, in a browser worker",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/syalia-srl/beaver.git",
+    "directory": "spike/dict/web"
+  },
   "type": "module",
-  "exports": "./beaver.js",
-  "files": ["beaver.js", "pkg/beaver_dict.js", "pkg/beaver_dict_bg.wasm"]
+  "exports": {
+    ".": "./beaver.js",
+    "./pkg/*": "./pkg/*"
+  },
+  "files": [
+    "beaver.js",
+    "pkg/beaver_db.js",
+    "pkg/beaver_db.d.ts",
+    "pkg/beaver_db_bg.wasm",
+    "pkg/beaver_db_bg.wasm.d.ts"
+  ],
+  "keywords": [
+    "sqlite",
+    "database",
+    "embedded",
+    "local-first",
+    "wasm",
+    "opfs"
+  ]
 }

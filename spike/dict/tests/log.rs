@@ -1,4 +1,4 @@
-use beaver_dict::{
+use beaver_db::{
     CancelToken, Database, Error, Filter, Format, LoadStrategy, LogRange, Operator, Order,
 };
 use rusqlite::Connection;
@@ -433,7 +433,7 @@ async fn stale_index_from_a_foreign_writer_never_hides_rows() {
     }
 
     let query = || LogRange::new().filter(filter("kind", Operator::Eq, json!("match")));
-    let ids = |rows: Vec<beaver_dict::LogItem>| {
+    let ids = |rows: Vec<beaver_db::LogItem>| {
         rows.iter()
             .map(|row| row.data["id"].as_i64().unwrap())
             .collect::<Vec<_>>()
@@ -507,7 +507,7 @@ async fn an_already_stale_released_index_is_not_trusted() {
     let db = open(&path).await;
     let log = db.indexed_log("events", vec!["kind".into()]).unwrap();
     let query = || LogRange::new().filter(filter("kind", Operator::Eq, json!("match")));
-    let ids = |rows: Vec<beaver_dict::LogItem>| {
+    let ids = |rows: Vec<beaver_db::LogItem>| {
         rows.iter()
             .map(|row| row.data["id"].as_i64().unwrap())
             .collect::<Vec<_>>()
@@ -983,7 +983,7 @@ async fn installed_25_writer_cannot_hide_rows_from_a_rust_index() {
     assert!(status.success(), "the 2.5 writer failed");
 
     let query = || LogRange::new().filter(filter("kind", Operator::Eq, json!("match")));
-    let ids = |rows: Vec<beaver_dict::LogItem>| {
+    let ids = |rows: Vec<beaver_db::LogItem>| {
         rows.iter()
             .map(|row| row.data["id"].as_i64().unwrap())
             .collect::<Vec<_>>()
@@ -1152,7 +1152,7 @@ async fn selective_reindex_of_a_stale_released_file_keeps_scanning_until_a_full_
     let log = db
         .indexed_log("events", vec!["kind".into(), "state".into()])
         .unwrap();
-    let timestamps = |rows: Vec<beaver_dict::LogItem>| {
+    let timestamps = |rows: Vec<beaver_db::LogItem>| {
         rows.into_iter()
             .map(|row| row.timestamp)
             .collect::<Vec<_>>()
@@ -1289,7 +1289,7 @@ async fn repairing_a_python_keyed_row_drops_the_conflicting_float_alias() {
         .unwrap();
     let query =
         |field: &str, value: Value| LogRange::new().filter(filter(field, Operator::Eq, value));
-    let count = |rows: Vec<beaver_dict::LogItem>| rows.len();
+    let count = |rows: Vec<beaver_db::LogItem>| rows.len();
     let keys = |sqlite: &Connection, field: &str| {
         let mut statement = sqlite
             .prepare("SELECT item_key FROM __beaver_field_index__ WHERE field=? ORDER BY item_key")
@@ -1478,7 +1478,7 @@ async fn selective_reindex_completes_a_new_field_on_a_covered_index() {
         .unwrap();
     let query =
         |field: &str, value: Value| LogRange::new().filter(filter(field, Operator::Eq, value));
-    let timestamps = |rows: Vec<beaver_dict::LogItem>| {
+    let timestamps = |rows: Vec<beaver_db::LogItem>| {
         rows.into_iter()
             .map(|row| row.timestamp)
             .collect::<Vec<_>>()

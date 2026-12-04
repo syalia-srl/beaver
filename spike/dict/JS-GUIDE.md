@@ -210,7 +210,7 @@ runs a worker under localhost with a fresh browser profile.
 # Build the worker module and run the Chromium contract
 CC_wasm32_unknown_unknown=clang-18 cargo build --locked --target wasm32-unknown-unknown
 wasm-bindgen --target web --out-dir web/pkg \
-  "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/debug/beaver_dict.wasm"
+  "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/debug/beaver_db.wasm"
 python tests/browser.py
 ```
 

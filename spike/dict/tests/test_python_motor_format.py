@@ -14,12 +14,12 @@ from pathlib import Path
 
 import pytest
 
-from beaver_spike import (
+from beaver import (
     AsyncBeaverDB,
     BeaverIncompatibleSchemaError,
     BeaverReadOnlyError,
 )
-from beaver_spike.migrate import recover_real_lists
+from beaver.migrate import recover_real_lists
 
 
 def tables(path):
@@ -360,8 +360,8 @@ def test_recovery_sigint_publication_boundary(tmp_path, point, fail):
     code = """
 import sys
 from pathlib import Path
-from beaver_spike import PublishedNotDurable
-from beaver_spike import migrate
+from beaver import PublishedNotDurable
+from beaver import migrate
 
 OriginalCancel = migrate.MigrationCancel
 class ObservedCancel:

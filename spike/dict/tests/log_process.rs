@@ -1,4 +1,4 @@
-use beaver_dict::{Database, Error, LogRange};
+use beaver_db::{Database, Error, LogRange};
 use rusqlite::{Connection, params};
 use serde_json::json;
 use std::{

@@ -1,7 +1,7 @@
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub async fn exercise_list() {
-    use beaver_dict::Database;
+    use beaver_db::Database;
     use serde_json::json;
 
     let database = Database::open(":memory:".into()).await.unwrap();
@@ -35,7 +35,7 @@ pub async fn exercise_list() {
     assert_eq!(reopened.get("message").await.unwrap(), json!({"count": 7}));
     assert!(matches!(
         database.dict("sealed").get("message").await,
-        Err(beaver_dict::Error::CredentialsRequired)
+        Err(beaver_db::Error::CredentialsRequired)
     ));
 
     let held = database.transaction().await.unwrap();
@@ -43,7 +43,7 @@ pub async fn exercise_list() {
         database
             .session_with_timeout(None, std::time::Duration::from_millis(20))
             .await,
-        Err(beaver_dict::Error::LockTimeout)
+        Err(beaver_db::Error::LockTimeout)
     ));
     held.finish(false).await.unwrap();
     assert_eq!(list.count().await.unwrap(), 1);
@@ -51,7 +51,7 @@ pub async fn exercise_list() {
     let vectors = database
         .vectors_with(
             "emb",
-            beaver_dict::VectorOptions {
+            beaver_db::VectorOptions {
                 dim: Some(2),
                 exact_bytes: 8,
                 ..Default::default()
@@ -63,7 +63,7 @@ pub async fn exercise_list() {
     vectors.set("c", vec![0.7, 0.7]).await.unwrap();
     vectors.create_index().await.unwrap();
     let found = vectors
-        .near(vec![1.0, 0.0], beaver_dict::Near::k(2))
+        .near(vec![1.0, 0.0], beaver_db::Near::k(2))
         .await
         .unwrap();
     assert_eq!(found.hits.len(), 2);
@@ -74,7 +74,7 @@ pub async fn exercise_list() {
     let sketch = database
         .sketch(
             "seen",
-            beaver_dict::SketchOptions {
+            beaver_db::SketchOptions {
                 capacity: 1_000,
                 ..Default::default()
             },
@@ -107,8 +107,8 @@ pub async fn exercise_list() {
         Some(rusqlite::ErrorCode::DatabaseLocked)
     );
     assert!(matches!(
-        beaver_dict::Error::from(error),
-        beaver_dict::Error::LockTimeout
+        beaver_db::Error::from(error),
+        beaver_db::Error::LockTimeout
     ));
     drop(rows);
     sqlite.execute_batch("DROP TABLE t").unwrap();
@@ -117,7 +117,7 @@ pub async fn exercise_list() {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub async fn exercise_queue(path: Option<String>, mode: Option<String>) {
-    use beaver_dict::{Database, Error, Format, LoadStrategy};
+    use beaver_db::{Database, Error, Format, LoadStrategy};
     use futures_lite::{StreamExt, future};
     use serde_json::json;
     use std::{io::Cursor, time::Duration};
@@ -198,7 +198,7 @@ pub async fn exercise_queue(path: Option<String>, mode: Option<String>) {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub async fn exercise_log() {
-    use beaver_dict::{Database, Filter, Format, LoadStrategy, LogRange, Operator, Order};
+    use beaver_db::{Database, Filter, Format, LoadStrategy, LogRange, Operator, Order};
     use serde_json::json;
     use std::{io::Cursor, time::Duration};
 
@@ -355,7 +355,7 @@ pub async fn exercise_log() {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub async fn exercise_readonly() {
-    use beaver_dict::{Database, Error};
+    use beaver_db::{Database, Error};
     use std::time::Duration;
 
     assert!(matches!(
@@ -373,7 +373,7 @@ pub async fn exercise_readonly() {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub async fn exercise_lock() {
-    use beaver_dict::Database;
+    use beaver_db::Database;
 
     let database = Database::open(":memory:".into()).await.unwrap();
     let lock = database.lock("probe").unwrap();
@@ -394,7 +394,7 @@ pub async fn exercise_lock() {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub async fn exercise_channel() {
-    use beaver_dict::Database;
+    use beaver_db::Database;
     use futures_lite::future;
     use serde_json::json;
     use std::time::Duration;

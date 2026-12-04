@@ -17,7 +17,7 @@ from playwright.async_api import async_playwright
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
-PACKAGE = "@beaver-internal/browser-candidate"
+PACKAGE = "beaver-db"
 
 
 def run(args, cwd):
@@ -29,12 +29,12 @@ def install(web, scratch):
         run(["npm", "pack", "--ignore-scripts", "--json", str(web)], scratch)
     )
     tarball = scratch / entries[0]["filename"]
-    assert {item["path"] for item in entries[0]["files"]} == {
+    assert {
         "package.json",
         "beaver.js",
-        "pkg/beaver_dict.js",
-        "pkg/beaver_dict_bg.wasm",
-    }
+        "pkg/beaver_db.js",
+        "pkg/beaver_db_bg.wasm",
+    } <= {item["path"] for item in entries[0]["files"]}
     run(
         [
             "npm",

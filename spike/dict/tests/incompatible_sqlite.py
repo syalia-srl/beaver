@@ -6,7 +6,7 @@ from contextlib import closing
 
 import pytest
 
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 
 
 @pytest.mark.parametrize("existing", [False, True])

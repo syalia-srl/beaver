@@ -11,7 +11,7 @@ Windows uses a same-volume write-through move.
 
 Use it exactly like the released 2.5 module::
 
-    from beaver_spike.migrate import plan_migration, migrate_database
+    from beaver.migrate import plan_migration, migrate_database
 
     plan_migration("old.db")                    # report only
     await migrate_database("old.db", "new.db")  # write a 2.5 copy

@@ -1,4 +1,4 @@
-use beaver_dict::{Database, Error, LockOptions};
+use beaver_db::{Database, Error, LockOptions};
 use rusqlite::{Connection, types::ValueRef};
 use std::{
     path::{Path, PathBuf},

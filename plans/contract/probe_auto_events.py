@@ -40,9 +40,9 @@ def load(impl: str):
 
         return beaver
     if impl == "30":
-        import beaver_spike
+        import beaver
 
-        return beaver_spike
+        return beaver
     raise SystemExit(f"unknown impl {impl!r}")
 
 

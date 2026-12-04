@@ -11,8 +11,8 @@ import sys
 
 import pytest
 
-import beaver_spike
-from beaver_spike import (
+import beaver
+from beaver import (
     AmbiguousSourceError,
     AsyncBeaverDB,
     BeaverReadOnlyError,
@@ -20,7 +20,7 @@ from beaver_spike import (
     restore_database,
 )
 
-from beaver_spike.migrate import migrate_database
+from beaver.migrate import migrate_database
 
 pytestmark = pytest.mark.asyncio
 
@@ -213,7 +213,7 @@ async def test_checkpoint_faults_and_cancellation(tmp_path):
 
 
 async def test_installed_25_compatible_rows_and_sketch_formats(tmp_path):
-    assert "site-packages" in Path(beaver_spike.__file__).resolve().parts
+    assert "site-packages" in Path(beaver.__file__).resolve().parts
     reference_python = os.environ.get("C9_REFERENCE_PYTHON")
     if reference_python is None:
         try:
@@ -416,7 +416,7 @@ import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
-from beaver_spike import AsyncBeaverDB, PublishedNotDurable, restore_database
+from beaver import AsyncBeaverDB, PublishedNotDurable, restore_database
 
 async def run():
     output = Path(sys.argv[1])

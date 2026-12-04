@@ -299,16 +299,16 @@ def returns_cell(row: dict) -> str:
 
 def _py30() -> dict[str, dict[str, dict]]:
     files = {
-        "dict": (SPIKE / "python/beaver_spike/__init__.py", "AsyncBeaverDict"),
-        "list": (SPIKE / "python/beaver_spike/lists.py", "AsyncBeaverList"),
-        "queue": (SPIKE / "python/beaver_spike/queues.py", "AsyncBeaverQueue"),
-        "log": (SPIKE / "python/beaver_spike/logs.py", "AsyncBeaverLog"),
-        "blob": (SPIKE / "python/beaver_spike/blobs.py", "AsyncBeaverBlob"),
-        "docs": (SPIKE / "python/beaver_spike/docs.py", "AsyncBeaverDocuments"),
-        "vectors": (SPIKE / "python/beaver_spike/vectors.py", "AsyncBeaverVectors"),
-        "sketch": (SPIKE / "python/beaver_spike/sketches.py", "AsyncBeaverSketch"),
-        "graph": (SPIKE / "python/beaver_spike/graphs.py", "AsyncBeaverGraph"),
-        "channel": (SPIKE / "python/beaver_spike/channels.py", "AsyncBeaverChannel"),
+        "dict": (SPIKE / "python/beaver/__init__.py", "AsyncBeaverDict"),
+        "list": (SPIKE / "python/beaver/lists.py", "AsyncBeaverList"),
+        "queue": (SPIKE / "python/beaver/queues.py", "AsyncBeaverQueue"),
+        "log": (SPIKE / "python/beaver/logs.py", "AsyncBeaverLog"),
+        "blob": (SPIKE / "python/beaver/blobs.py", "AsyncBeaverBlob"),
+        "docs": (SPIKE / "python/beaver/docs.py", "AsyncBeaverDocuments"),
+        "vectors": (SPIKE / "python/beaver/vectors.py", "AsyncBeaverVectors"),
+        "sketch": (SPIKE / "python/beaver/sketches.py", "AsyncBeaverSketch"),
+        "graph": (SPIKE / "python/beaver/graphs.py", "AsyncBeaverGraph"),
+        "channel": (SPIKE / "python/beaver/channels.py", "AsyncBeaverChannel"),
     }
     out: dict[str, dict[str, dict]] = {}
     for manager, (path, cls_name) in files.items():

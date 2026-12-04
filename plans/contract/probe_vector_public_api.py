@@ -118,11 +118,11 @@ async def released(path):
 
 
 async def native(path, graph, oracle):
-    import beaver_spike
-    from beaver_spike.queries import Filter, q
+    import beaver
+    from beaver.queries import Filter, q
 
-    assert "site-packages" in Path(beaver_spike.__file__).parts
-    async with beaver_spike.AsyncBeaverDB(path) as db:
+    assert "site-packages" in Path(beaver.__file__).parts
+    async with beaver.AsyncBeaverDB(path) as db:
         vectors = db.vectors("items", Metadata, exact_bytes=1 if graph else None)
 
         async def near(k, ids, filters):
@@ -200,16 +200,16 @@ async def native(path, graph, oracle):
 
 
 async def broad_graph(reference_path, native_path):
-    import beaver_spike
+    import beaver
     from beaver.queries import q as released_q
-    from beaver_spike.queries import q
+    from beaver.queries import q
 
     dims = 16_384
     query = [1.0, 0.0] + [0.0] * (dims - 2)
     whitelist = [f"v{i:02}" for i in range(1, 80)] + ["missing"]
     async with (
         beaver.AsyncBeaverDB(reference_path) as old,
-        beaver_spike.AsyncBeaverDB(native_path) as current,
+        beaver.AsyncBeaverDB(native_path) as current,
     ):
         old_vectors = old.vectors("broad", Metadata)
         vectors = current.vectors("broad", Metadata, exact_bytes=1)
@@ -310,10 +310,10 @@ async def score_order(root, released_only):
     if released_only:
         return
 
-    import beaver_spike
-    from beaver_spike.queries import q
+    import beaver
+    from beaver.queries import q
 
-    async with beaver_spike.AsyncBeaverDB(root / "score-reference.db") as db:
+    async with beaver.AsyncBeaverDB(root / "score-reference.db") as db:
         legacy = db.vectors("scores", Metadata)
         for candidate_ids in (None, ["zero"]):
             hits, _ = await legacy.near([1e-5, 0], 3, candidate_ids, exact=True)
@@ -321,7 +321,7 @@ async def score_order(root, released_only):
                 legacy_zero[0]
             )
 
-    async with beaver_spike.AsyncBeaverDB(root / "score-native.db") as db:
+    async with beaver.AsyncBeaverDB(root / "score-native.db") as db:
         vectors = db.vectors("scores", Metadata, exact_bytes=1)
         for id_, vector in rows:
             await vectors.set(id_, vector, metadata)

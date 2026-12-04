@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from beaver_spike import (
+from beaver import (
     AsyncBeaverDB,
     BeaverIncompatibleSchemaError,
     BeaverReadOnlyError,

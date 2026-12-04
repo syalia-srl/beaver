@@ -19,7 +19,7 @@ pub(crate) fn initialize(c: &Connection, write: bool) -> Result<bool> {
     if !create && has_real_order(c)? {
         return Err(Error::UnsupportedSchema(format!(
             "{TABLE}: historical REAL ordering. Copy to a new file with Rust \
-             recover_real_lists or Python beaver_spike.migrate.recover_real_lists. \
+             recover_real_lists or Python beaver.migrate.recover_real_lists. \
              For a foreign schema, preserve the original and export from a SQLite \
              backup using the original application before importing into a new database."
         )));

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from beaver_spike import (
+from beaver import (
     AsyncBeaverDB,
     SessionClosedError,
     SnapshotConflictError,
@@ -236,7 +236,7 @@ async def test_deferred_snapshot_conflict_preserves_other_writer(tmp_path):
 
 
 async def test_canceled_reader_refuses_another_callback():
-    from beaver_spike._streams import _ImportReader
+    from beaver._streams import _ImportReader
 
     reader = _ImportReader(BrokenInput())
     reader.canceled = True

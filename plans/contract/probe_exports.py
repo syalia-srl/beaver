@@ -51,7 +51,7 @@ def main() -> int:
     try:
         installed = run(py25, "beaver", work / "i.json")
         main25 = run(py25, "beaver", work / "m.json", str(ROOT))
-        wheel = run(py30, "beaver_spike", work / "w.json")
+        wheel = run(py30, "beaver", work / "w.json")
     finally:
         import shutil
 

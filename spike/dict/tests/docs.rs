@@ -1,4 +1,4 @@
-use beaver_dict::{Database, Doc, DocQuery, Docs, Error, Format, LoadStrategy, Operator};
+use beaver_db::{Database, Doc, DocQuery, Docs, Error, Format, LoadStrategy, Operator};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::io::Cursor;
@@ -270,7 +270,7 @@ async fn filters_sort_and_pages_match_the_released_sql() {
     seed(&docs).await;
 
     let filtered = |operator, value| DocQuery {
-        filters: vec![beaver_dict::Filter {
+        filters: vec![beaver_db::Filter {
             path: "meta.n".into(),
             operator,
             value,
@@ -297,7 +297,7 @@ async fn filters_sort_and_pages_match_the_released_sql() {
     // Comparing a missing field is NULL, which no predicate accepts.
     let absent = docs
         .query_raw(DocQuery {
-            filters: vec![beaver_dict::Filter {
+            filters: vec![beaver_db::Filter {
                 path: "meta.tag".into(),
                 operator: Operator::Eq,
                 value: json!("x"),
@@ -313,7 +313,7 @@ async fn filters_sort_and_pages_match_the_released_sql() {
 
     let sorted = docs
         .query_raw(DocQuery {
-            sort: vec![("meta.n".into(), beaver_dict::Order::Desc)],
+            sort: vec![("meta.n".into(), beaver_db::Order::Desc)],
             ..DocQuery::default()
         })
         .await
@@ -350,12 +350,12 @@ async fn filters_sort_and_pages_match_the_released_sql() {
     let rows = docs
         .query_raw(DocQuery {
             fts: Some("x".into()),
-            filters: vec![beaver_dict::Filter {
+            filters: vec![beaver_db::Filter {
                 path: "meta.n".into(),
                 operator: Operator::Ge,
                 value: json!(1),
             }],
-            sort: vec![("meta.n".into(), beaver_dict::Order::Asc)],
+            sort: vec![("meta.n".into(), beaver_db::Order::Asc)],
             limit: Some(-1),
             offset: Some(1),
             ..DocQuery::default()
@@ -376,7 +376,7 @@ async fn filter_values_must_be_scalars() {
     for value in [json!([1]), json!({"a": 1})] {
         let error = docs
             .query_raw(DocQuery {
-                filters: vec![beaver_dict::Filter {
+                filters: vec![beaver_db::Filter {
                     path: "meta.n".into(),
                     operator: Operator::Eq,
                     value,

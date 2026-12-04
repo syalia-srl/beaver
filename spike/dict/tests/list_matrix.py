@@ -20,7 +20,7 @@ from threading import Thread
 if os.environ.get("BEAVER_REFERENCE"):
     from beaver import AsyncBeaverDB
 else:
-    from beaver_spike import AsyncBeaverDB
+    from beaver import AsyncBeaverDB
 
 VALUES = [
     None,

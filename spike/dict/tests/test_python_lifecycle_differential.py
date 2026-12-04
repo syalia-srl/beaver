@@ -20,13 +20,14 @@ import sys
 
 import pytest
 
-import beaver_spike
+import beaver
+import reference25
 
-beaver = pytest.importorskip("beaver")
+beaver25 = reference25.load()
 
 pytestmark = pytest.mark.skipif(
-    getattr(beaver, "__version__", None) != "2.5.0",
-    reason="the differential lane needs the installed 2.5.0 release",
+    beaver25 is None,
+    reason="the differential lane needs an interpreter with beaver-db==2.5.0",
 )
 
 KINDS = {
@@ -102,17 +103,17 @@ async def lifecycle(module, path, family):
 @pytest.mark.parametrize("family", sorted(FACTORIES))
 @pytest.mark.asyncio
 async def test_lifecycle_matches_installed_25(tmp_path, family):
-    expected = await lifecycle(beaver, tmp_path / f"25-{family}.db", family)
-    actual = await lifecycle(beaver_spike, tmp_path / f"30-{family}.db", family)
+    expected = await lifecycle(beaver25, tmp_path / f"25-{family}.db", family)
+    actual = await lifecycle(beaver, tmp_path / f"30-{family}.db", family)
     assert actual == expected
 
 
 @pytest.mark.asyncio
 async def test_is_system_matches_installed_25(tmp_path):
     names = ["__metadata__", "__security__", "__beaver_event_registry__", "plain"]
-    expected_db = beaver.AsyncBeaverDB(str(tmp_path / "25-system.db"))
+    expected_db = beaver25.AsyncBeaverDB(str(tmp_path / "25-system.db"))
     await expected_db.connect()
-    actual_db = beaver_spike.AsyncBeaverDB(str(tmp_path / "30-system.db"))
+    actual_db = beaver.AsyncBeaverDB(str(tmp_path / "30-system.db"))
     await actual_db.connect()
     try:
         expected = [expected_db.dict(name).is_system() for name in names]
@@ -125,9 +126,9 @@ async def test_is_system_matches_installed_25(tmp_path):
 
 @pytest.mark.asyncio
 async def test_reserved_names_are_the_documented_difference(tmp_path):
-    old = beaver.AsyncBeaverDB(str(tmp_path / "25-reserved.db"))
+    old = beaver25.AsyncBeaverDB(str(tmp_path / "25-reserved.db"))
     await old.connect()
-    new = beaver_spike.AsyncBeaverDB(str(tmp_path / "30-reserved.db"))
+    new = beaver.AsyncBeaverDB(str(tmp_path / "30-reserved.db"))
     await new.connect()
     try:
         # 2.5 writes a reserved row. This is the unsafe behaviour the 3.0
@@ -147,9 +148,9 @@ async def test_reserved_names_are_the_documented_difference(tmp_path):
 
 @pytest.mark.asyncio
 async def test_factory_cache_is_the_documented_difference(tmp_path):
-    old = beaver.AsyncBeaverDB(str(tmp_path / "25-factory.db"))
+    old = beaver25.AsyncBeaverDB(str(tmp_path / "25-factory.db"))
     await old.connect()
-    new = beaver_spike.AsyncBeaverDB(str(tmp_path / "30-factory.db"))
+    new = beaver.AsyncBeaverDB(str(tmp_path / "30-factory.db"))
     await new.connect()
     try:
         # Installed 2.5.0 keys only (cls, name), so the second shape silently
@@ -183,7 +184,7 @@ async def main():
 asyncio.run(main())
 """
     family = "dict" if kind == "expired_dict" else kind
-    async with beaver_spike.AsyncBeaverDB(path) as db:
+    async with beaver.AsyncBeaverDB(path) as db:
         manager = FACTORIES[family](db, "shared")
         if kind == "expired_dict":
             await manager.set("key", 1)
@@ -196,7 +197,7 @@ asyncio.run(main())
             "expired_dict": lambda: manager.fetch("key"),
         }
         process = await asyncio.create_subprocess_exec(
-            sys.executable,
+            reference25.python(),
             "-c",
             child,
             str(path),

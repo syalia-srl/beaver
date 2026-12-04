@@ -2,10 +2,10 @@
 
 Run with both distributions importable::
 
-    pip install beaver-db==2.5.0 beaver_dict_spike-*.whl
+    pip install beaver-db==2.5.0 beaver_db-*.whl
     pytest tests/test_channel_differential.py
 
-The two packages are imported side by side (``beaver`` and ``beaver_spike``)
+The two packages are imported side by side (``beaver25`` and ``beaver``)
 and every scenario runs twice on its own file. Timestamps are compared only for
 strict order, never for value. Registration and cleanup are waited for through
 each package's own bookkeeping, so a slow poll cannot turn an assertion into a
@@ -22,10 +22,12 @@ import asyncio
 import tempfile
 from pathlib import Path
 
+import reference25
+
 import pytest
 from pydantic import BaseModel
 
-PACKAGES = ["beaver", "beaver_spike"]
+PACKAGES = ["beaver25", "beaver"]
 
 
 class Message(BaseModel):
@@ -40,7 +42,7 @@ def factory(module_name):
 
 async def wait_registered(db, channel, module_name, count=1):
     """Block until `count` subscriptions on `channel` exist."""
-    if module_name == "beaver":
+    if module_name == "beaver25":
         engine = await db.pubsub_engine()
         deadline = asyncio.get_running_loop().time() + 10
         while len(engine._listeners.get(channel._name, [])) < count:
@@ -56,7 +58,7 @@ async def wait_registered(db, channel, module_name, count=1):
 
 
 async def wait_unregistered(db, channel, module_name):
-    if module_name == "beaver":
+    if module_name == "beaver25":
         engine = await db.pubsub_engine()
         deadline = asyncio.get_running_loop().time() + 10
         while engine._listeners.get(channel._name):
@@ -237,9 +239,9 @@ async def run(module_name):
 
 @pytest.mark.asyncio
 async def test_installed_25_and_30_agree():
-    pytest.importorskip("beaver")
-    pytest.importorskip("beaver_spike")
+    if reference25.load() is None:
+        pytest.skip("the differential lane needs an interpreter with beaver-db==2.5.0")
     results = {}
     for name in PACKAGES:
         results[name] = await run(name)
-    assert results["beaver"] == results["beaver_spike"]
+    assert results["beaver25"] == results["beaver"]

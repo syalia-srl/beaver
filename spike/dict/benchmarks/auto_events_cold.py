@@ -6,8 +6,8 @@ the event payload regardless, and the first 3.0 auto-events wheel did too. The
 comparison script runs a parent wheel and a head wheel alternately and hashes
 both inputs and outputs.
 
-    python benchmarks/auto_events_cold.py --package beaver_spike \
-      --artifact beaver_dict_spike-*.whl --label head --out head.jsonl
+    python benchmarks/auto_events_cold.py --package beaver \
+      --artifact beaver_db-*.whl --label head --out head.jsonl
 
 One JSON object per line; no host names, user names or database paths.
 """

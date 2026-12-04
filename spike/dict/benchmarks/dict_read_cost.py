@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 
 
 async def measure(directory, count):

@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from beaver_spike import (
+from beaver import (
     AsyncBeaverDB,
     FieldIndex,
     Filter,
@@ -26,7 +26,7 @@ from beaver_spike import (
     q,
 )
 
-from beaver_spike.indexing import UnindexableFieldError
+from beaver.indexing import UnindexableFieldError
 
 pytestmark = pytest.mark.asyncio
 

@@ -15,7 +15,7 @@ import json
 import tempfile
 from pathlib import Path
 
-import beaver_spike
+import beaver
 
 KINDS = {
     "dict": "dict",
@@ -49,7 +49,7 @@ BASE = ("locked", "cache", "acquire", "release", "renew", "__aenter__", "__aexit
 
 
 def inspect_surface():
-    db = beaver_spike.AsyncBeaverDB(tempfile.mktemp(suffix=".db"))
+    db = beaver.AsyncBeaverDB(tempfile.mktemp(suffix=".db"))
     rows = {}
     for name in ("singleton", "cache"):
         rows[f"db.{name}"] = callable(getattr(type(db), name, None))
@@ -71,14 +71,14 @@ def inspect_surface():
             )
     rows["dict.is_system"] = hasattr(db.dict("probe"), "is_system")
     signature = (
-        inspect.signature(beaver_spike.AsyncBeaverDB.singleton)
+        inspect.signature(beaver.AsyncBeaverDB.singleton)
         if rows.get("db.singleton")
         else None
     )
     return {
-        "implementation": "beaver_spike",
-        "version": getattr(beaver_spike, "__version__", None),
-        "file": "/".join(Path(beaver_spike.__file__).resolve().parts[-3:]),
+        "implementation": "beaver",
+        "version": getattr(beaver, "__version__", None),
+        "file": "/".join(Path(beaver.__file__).resolve().parts[-3:]),
         "singleton_signature": str(signature) if signature is not None else None,
         "rows": rows,
         "missing": sorted(name for name, present in rows.items() if not present),

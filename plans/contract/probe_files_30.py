@@ -10,7 +10,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from beaver_spike import AsyncBeaverDB
+from beaver import AsyncBeaverDB
 
 
 async def read_core(path: Path) -> dict:

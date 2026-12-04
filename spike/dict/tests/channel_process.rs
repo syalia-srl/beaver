@@ -5,7 +5,7 @@
 //! other direction. The wire is the released table, so this is the same path a
 //! second process uses in 2.5.
 
-use beaver_dict::Database;
+use beaver_db::Database;
 use serde_json::{Value, json};
 use std::{
     io::Write,

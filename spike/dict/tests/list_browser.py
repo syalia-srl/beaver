@@ -100,7 +100,7 @@ class BrowserCoverage:
                 "Runtime.evaluate",
                 {
                     "expression": f"""(async () => {{
-                    const module = await import(new URL("/web/pkg/beaver_dict.js", location.href));
+                    const module = await import(new URL("/web/pkg/beaver_db.js", location.href));
                     const {{memory}} = await module.default();
                     return {json.dumps(COUNTER_SPANS)}.map(([address, count]) =>
                         Array.from(new BigUint64Array(memory.buffer, address, count), String));
@@ -305,7 +305,7 @@ async def check_window(page, coverage):
     checks = await page.evaluate(
         """async () => {
         const {AsyncBeaverDB} = await import('/web/beaver.js');
-        const wasm = await import('/web/pkg/beaver_dict.js');
+        const wasm = await import('/web/pkg/beaver_db.js');
         let checks = 0;
         async function rejects(operation, message) {
             try { await operation(); }

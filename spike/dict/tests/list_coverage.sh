@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 mkdir -p "$LIST_COVERAGE_DIR"
 profile=$(realpath "$LIST_COVERAGE_DIR")
 llvm="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
-wasm="$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/beaver_dict.wasm"
+wasm="$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/beaver_db.wasm"
 
 # The browser reads the LLVM counters from linear memory. The stub satisfies
 # LLVM's link-time runtime symbol without pulling in a host profile writer.
@@ -23,7 +23,7 @@ RUSTC_BOOTSTRAP=1 cargo rustc --locked --target wasm32-unknown-unknown --lib -- 
 cp "$wasm" "$profile/coverage.wasm"
 "$LIST_PYTHON" tests/list_wasm_coverage.py prepare "$profile/coverage.wasm" "$profile/layout.json" \
   --objdump "$llvm/llvm-objdump"
-"$WASM_BINDGEN" --target web --out-name beaver_dict --out-dir web/pkg "$profile/coverage.wasm"
+"$WASM_BINDGEN" --target web --out-name beaver_db --out-dir web/pkg "$profile/coverage.wasm"
 for suite in list pool queue; do
   case "$suite" in
     queue) script=queue_client_browser.py ;;

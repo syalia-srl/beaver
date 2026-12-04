@@ -1,5 +1,5 @@
 import {AsyncBeaverDB} from "../web/beaver.js";
-import {inspect_list_input, open_db, Tx} from "../web/pkg/beaver_dict.js";
+import {inspect_list_input, open_db, Tx} from "../web/pkg/beaver_db.js";
 
 let checks = 0;
 function check(condition, message) {

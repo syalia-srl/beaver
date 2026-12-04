@@ -29,7 +29,7 @@ def run_side(args, side, round_number, root):
         python,
         str(args.script),
         "--package",
-        "beaver_spike",
+        "beaver",
         "--artifact",
         str(wheel),
         "--label",

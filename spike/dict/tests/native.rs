@@ -1,4 +1,4 @@
-use beaver_dict::{Database, Error};
+use beaver_db::{Database, Error};
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -52,7 +52,7 @@ async fn public_dictionary_contract() {
 
 #[tokio::test]
 async fn sketch_flush_unions_independent_opens() {
-    use beaver_dict::{Database, Sketch, SketchOptions};
+    use beaver_db::{Database, Sketch, SketchOptions};
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("sketch.db").to_string_lossy().into_owned();
@@ -116,7 +116,7 @@ async fn sketch_flush_unions_independent_opens() {
 
 #[tokio::test]
 async fn sketch_flush_cancellation_preserves_pending_through_rollback_and_retry() {
-    use beaver_dict::{Database, Error, Sketch, SketchOptions};
+    use beaver_db::{Database, Error, Sketch, SketchOptions};
     use std::time::Duration;
 
     let dir = tempfile::tempdir().unwrap();

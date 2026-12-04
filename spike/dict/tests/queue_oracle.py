@@ -83,7 +83,7 @@ if __name__ == "__main__":
     if parser.parse_args().reference:
         from beaver import AsyncBeaverDB
     else:
-        from beaver_spike import AsyncBeaverDB
+        from beaver import AsyncBeaverDB
 
     with TemporaryDirectory() as directory:
         for seed in (17, 71, 2026):

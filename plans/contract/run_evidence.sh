@@ -181,7 +181,7 @@ echo "== head-wheel provenance"
   echo "head=$(git -C "$ROOT" rev-parse HEAD)"
   echo "run=${GITHUB_RUN_ID:-local}"
   echo "job=${GITHUB_JOB:-local}"
-  "$PY30" -c 'import importlib.metadata as m; d=m.distribution("beaver_dict_spike"); print("package=" + d.metadata["Name"]); print("version=" + d.version)'
+  "$PY30" -c 'import importlib.metadata as m; d=m.distribution("beaver-db"); print("package=" + d.metadata["Name"]); print("version=" + d.version)'
   if [ -n "${PY30_WHEEL:-}" ]; then
     echo "wheel=$(basename "$PY30_WHEEL")"
     echo "sha256=$(sha256sum "$PY30_WHEEL" | cut -d' ' -f1)"
@@ -196,7 +196,7 @@ fi
 echo "== 3.0 Python adapter suite and coverage"
 ( cd "$ROOT/spike/dict" && REFERENCE_PYTHON="$PY30" "$PY30" -m pytest -q -o asyncio_mode=auto \
     tests/test_python_*.py tests/test_native_runtime.py \
-    --cov=beaver_spike --cov-report=term ) 2>&1 | sanitize | tee "$EVID/pytest30.txt"
+    --cov=beaver --cov-report=term ) 2>&1 | sanitize | tee "$EVID/pytest30.txt"
 echo "== 3.0 full wheel suite"
 ( cd "$ROOT/spike/dict" && REFERENCE_PYTHON="$PY30" \
     "$PY30" -m pytest -q tests/test_*.py ) 2>&1 | sanitize | tee "$EVID/pytest30_full.txt"

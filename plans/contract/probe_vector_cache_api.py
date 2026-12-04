@@ -19,7 +19,7 @@ async def probe(path, released):
         import beaver as package
         from beaver.queries import q
     else:
-        import beaver_spike as package
+        import beaver as package
 
     async with package.AsyncBeaverDB(path) as db:
         typed = "model" in inspect.signature(db.vectors).parameters
@@ -89,7 +89,7 @@ async def probe(path, released):
             ]
         if "filters" in parameters:
             if not released:
-                from beaver_spike.queries import q
+                from beaver.queries import q
 
             result["filters"] = [
                 hit.id for hit in await near(filters=[q().tag == "blue"])

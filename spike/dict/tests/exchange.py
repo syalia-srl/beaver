@@ -12,7 +12,7 @@ async def phase(package, path, previous, following):
     if package == "reference":
         from beaver import AsyncBeaverDB
     else:
-        from beaver_spike import AsyncBeaverDB
+        from beaver import AsyncBeaverDB
     db = AsyncBeaverDB(path)
     await db.connect()
     try:

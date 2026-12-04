@@ -7,7 +7,7 @@ import uuid
 
 import pytest
 
-from beaver_spike import (
+from beaver import (
     AsyncBeaverDB,
     Document,
     ScoredDocument,

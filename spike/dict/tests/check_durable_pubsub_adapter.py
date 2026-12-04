@@ -45,7 +45,7 @@ async def produce(path):
 
 
 async def check(reference):
-    from beaver_spike import AsyncBeaverDB
+    from beaver import AsyncBeaverDB
 
     with tempfile.TemporaryDirectory() as root:
         path = str(Path(root) / "shared.db")
@@ -187,7 +187,7 @@ async def memory_reference():
 
 
 async def memory_wheel():
-    from beaver_spike import AsyncBeaverDB
+    from beaver import AsyncBeaverDB
 
     await check_memory(AsyncBeaverDB, reference=False)
     print(

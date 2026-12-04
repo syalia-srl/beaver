@@ -48,7 +48,7 @@ def document(index: int) -> dict:
 
 def open_database(backend: str, path: Path):
     if backend.startswith("spike"):
-        from beaver_spike import AsyncBeaverDB
+        from beaver import AsyncBeaverDB
 
         return AsyncBeaverDB(str(path), pragma_synchronous=backend == "spike-full")
     from beaver import AsyncBeaverDB
