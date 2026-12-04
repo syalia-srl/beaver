@@ -5,11 +5,11 @@ transaction semantics, interoperability, and wheel verification. See the
 [Python priority queue client guide](QUEUE-PYTHON-GUIDE.html) for queue
 operations, codecs, cancellation, and file interchange.
 
-## Remote dictionary slice
+## Remote collection slice
 
 The base wheel remains local-only. Installing the `remote` extra adds
-`beaver.server.create_app` and the async/sync clients for the eight dictionary
-operations released in 2.5:
+`beaver.server.create_app` and the async/sync clients for the 29 dictionary,
+list, queue and log operations released in 2.5:
 
 ```bash
 python -m pip install 'beaver_db-3.0.0rc1-...whl[remote]'
@@ -27,13 +27,28 @@ async with connect("http://127.0.0.1:8000", sync=False,
     settings = remote.dict("settings")
     await settings.set("theme", "dark")
     assert await settings.get("theme") == "dark"
+
+    tasks = remote.list("tasks")
+    await tasks.push("write")
+    assert await tasks.get(0) == "write"
+
+    jobs = remote.queue("jobs")
+    await jobs.put({"id": 1}, priority=5)
+    assert (await jobs.get()).data == {"id": 1}
+
+    audit = remote.log("audit")
+    await audit.log({"actor": "ada"}, timestamp=1.0)
+    assert (await audit.range())[0].data == {"actor": "ada"}
 ```
 
-`keys`, `values`, `items`, `dump`, `load` and `batched` stay local and raise
-`LocalOnlyError` through the remote proxy. The server has no raw SQL or
-internal-manager route. [`TRANSPORT.md`](TRANSPORT.md) has the wire table,
-typed failures, authentication, encrypted-dictionary header and the remaining
-endpoint families under #125.
+The local-only declarations stay local and raise `LocalOnlyError` through the
+remote proxies: dict `keys`, `values`, `items`, `dump`, `load`, `batched`; list
+`dump`, `load`, `batched`; queue `dump`, `load`; log `live`, `dump`, `load`,
+`batched`, `explain`, `reindex`. The server has no raw SQL or internal-manager
+route. [`TRANSPORT.md`](TRANSPORT.md) has the wire tables, typed failures,
+authentication, encrypted-dictionary header and the remaining endpoint
+families under #125.
+
 
 Build from this directory on Linux with CPython 3.12 or newer, Cargo, a C
 linker, Maturin 1.8 or newer within the 1.x series, and the host SQLite shared
@@ -249,8 +264,9 @@ database commits at WAL's NORMAL level unless `pragma_synchronous=True` asks
 for FULL. Pydantic dictionaries validate and normalize values on
 writes and imports as well as reads. Invalid imports roll back atomically.
 Reserved namespaces, enabling encryption on populated plaintext dictionaries,
-and incompatible schemas are rejected. Events, the synchronous facade, remote
-APIs, other SQLite constructor tunables, and other modalities are outside this
+and incompatible schemas are rejected. Events, modalities beyond the four
+released remote families, and SQLite constructor tunables besides
+`connection_timeout`, `pragma_synchronous` and `read_only` remain outside this
 slice.
 
 ### Read-only opens
