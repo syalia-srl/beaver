@@ -392,11 +392,13 @@ async def test_close_retries_only_the_uncommitted_sketch(tmp_path):
     for sketch in sketches.values():
         await sketch.add("before-close")
     with sqlite3.connect(path) as sql:
-        sql.execute("""
+        sql.execute(
+            """
             CREATE TRIGGER reject_second BEFORE INSERT ON __beaver_sketches__
             WHEN EXISTS (SELECT 1 FROM __beaver_sketches__)
             BEGIN SELECT RAISE(ABORT, 'second sketch failed'); END
-        """)
+        """
+        )
         with pytest.raises(Exception, match="second sketch failed"):
             await db.close()
         [(committed,)] = sql.execute("SELECT name FROM __beaver_sketches__")
