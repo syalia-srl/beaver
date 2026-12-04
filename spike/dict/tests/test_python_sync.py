@@ -52,8 +52,15 @@ def test_factory_options_and_closed_lifecycle(tmp_path):
     with BeaverDB(path, pragma_synchronous=True) as db:
         assert db.synchronous() == 2
     assert isinstance(connect(path, sync=False), AsyncBeaverDB)
-    with pytest.raises(ValueError, match="local"):
-        connect("https://example.com")
+    try:
+        from beaver.client import BeaverClient
+
+        remote = connect("https://example.invalid", sync=True)
+    except ModuleNotFoundError:
+        pass  # the base wheel has no remote extra
+    else:
+        assert isinstance(remote, BeaverClient)
+        remote.close()
     with pytest.raises(ValueError, match="options"):
         BeaverDB(path, pragma_wal=False)
 

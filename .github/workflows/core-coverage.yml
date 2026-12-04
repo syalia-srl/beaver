@@ -143,6 +143,7 @@ jobs:
           # dependencies but not the 2.5 distribution itself.
           VIRTUAL_ENV="$RUNNER_TEMP/wheel" uv pip install --no-cache \
             "pytest>=8.4.2" "pytest-asyncio>=1.2.0" "pytest-timeout>=2.4.0" \
+            "fastapi[standard]>=0.118.0" "httpx>=0.27.0" \
             pydantic aiosqlite numpy rich typer
           uv venv "$RUNNER_TEMP/beaver25" --python "${{ env.REFERENCE_PYTHON_VERSION }}"
           VIRTUAL_ENV="$RUNNER_TEMP/beaver25" uv pip install --no-cache \
@@ -200,12 +201,41 @@ jobs:
           assert any(name.endswith("/security.py") for name in names), names
           print("wheel security extra: cryptography is declared and shipped")
           PY
-      - name: Install the wheel with its security extra
+      - name: Verify the wheel remote extra
+        run: |
+          set -euo pipefail
+          wheel=$(echo "$RUNNER_TEMP"/dist/*.whl)
+          python3 - "$wheel" <<'PY'
+          import sys
+          import zipfile
+
+          wheel = sys.argv[1]
+          with zipfile.ZipFile(wheel) as archive:
+              metadata_name = next(
+                  name
+                  for name in archive.namelist()
+                  if name.endswith(".dist-info/METADATA")
+              )
+              metadata = archive.read(metadata_name).decode("utf-8")
+              names = archive.namelist()
+          assert "Provides-Extra: remote" in metadata, metadata
+          for package in ("fastapi", "httpx"):
+              assert any(
+                  line.startswith(f"Requires-Dist: {package}")
+                  and "extra ==" in line
+                  and "remote" in line
+                  for line in metadata.splitlines()
+              ), metadata
+          for module in ("api.py", "client.py", "server.py"):
+              assert any(name.endswith(f"/{module}") for name in names), names
+          print("wheel remote extra: fastapi and httpx are declared; transport modules ship")
+          PY
+      - name: Install the wheel with its security and remote extras
         run: |
           set -euo pipefail
           wheel=$(echo "$RUNNER_TEMP"/dist/*.whl)
           VIRTUAL_ENV="$RUNNER_TEMP/wheel" uv pip install --no-cache \
-            "${wheel}[security]"
+            "${wheel}[security,remote]"
           "$RUNNER_TEMP/wheel/bin/python" - <<'PY'
           import importlib.metadata as metadata
           import importlib.util

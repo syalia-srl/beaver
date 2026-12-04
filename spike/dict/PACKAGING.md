@@ -92,14 +92,27 @@ eligibility outputs; it is deliberately not part of this workflow.
 * The npm package is browser-only: `AsyncBeaverDB.connect()` refuses anything
   that is not a dedicated module worker, and persistence uses OPFS.
 
-## What this candidate does not ship
+## What this candidate ships behind an extra
 
-The wheel is the local database only. These released 2.5 modules have no 3.0
-implementation here and their imports still fail:
+The base wheel is still the local database only. `beaver.server` and
+`beaver.client` ship beside it, but their FastAPI/httpx stack is the optional
+`remote` extra:
 
-* `beaver.server` and `beaver.client` (the HTTP server and remote client);
+```bash
+pip install 'beaver_db-...whl[remote]'
+```
+
+The transport surface is the released 2.5 dictionary subset only:
+`create_app` mounts eight operations and `AsyncBeaverClient`/`BeaverClient`
+call those eight. See [`TRANSPORT.md`](TRANSPORT.md) for the wire table,
+invocation and the remaining endpoint families. `beaver.api` ships the explicit
+registry and local-only reasons; it does not restore the 2.5 `@expose`
+introspection.
+
+These released 2.5 modules still have no 3.0 implementation here and their
+imports still fail:
+
 * `beaver.cli` and the `beaver` console script;
-* `beaver.api` (the `@expose` / `@local_only` decorators);
 * `beaver.interfaces` (the `IBeaver*` protocols);
 * `beaver.manager`.
 
@@ -109,8 +122,9 @@ implementation here and their imports still fail:
 was the 1.x table name, split into documents and vectors during migration. Do
 not expect a `beaver.collections` import in either 2.5 or 3.0.
 
-The wheel exposes 26 importable submodules (including `bridge` and the compiled
-`_native` extension) plus `beaver/__init__.py`. `beaver.migrate` and
-`beaver.indexing` exist but expose the native report and index types, not every
-2.5 helper. The manager lifecycle lives on the managers themselves. The remote
-client, transport and CLI are tracked as 3.0 follow-up work in #125.
+The wheel exposes 29 module files. Twenty-seven import on a base install
+(including `bridge`, `api` and the compiled `_native` extension);
+`beaver.server` and `beaver.client` import only when `remote` is installed.
+`beaver.migrate` and `beaver.indexing` exist but expose the native report and
+index types, not every 2.5 helper. The manager lifecycle lives on the managers
+themselves. The remaining endpoint families and the CLI are tracked in #125.

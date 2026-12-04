@@ -574,7 +574,17 @@ class BeaverDB:
 
 
 def connect(source, *, sync=True, api_key=None):
-    """Select the blocking or async client for a local SQLite path."""
+    """Select the client for a local path or an HTTP(S) URL.
+
+    Remote sources need the ``remote`` extra. The import stays lazy so the base
+    wheel never imports FastAPI or httpx.
+    """
     if str(source).startswith(("http://", "https://")):
-        raise ValueError("the native Python wheel supports local databases only")
+        from .client import AsyncBeaverClient, BeaverClient
+
+        return (
+            BeaverClient(str(source), api_key=api_key)
+            if sync
+            else AsyncBeaverClient(str(source), api_key=api_key)
+        )
     return BeaverDB(source) if sync else AsyncBeaverDB(source)
