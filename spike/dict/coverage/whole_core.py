@@ -51,6 +51,8 @@ ALL_SOURCES = (
     | SKETCH_SOURCES
 )
 EXCLUDED = {
+    # Native-only HTTP adapter, exercised by the external packaged-crate consumer.
+    "client.rs",
     "python.rs",
     "python_runtime.rs",
     "web.rs",

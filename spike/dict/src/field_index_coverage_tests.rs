@@ -82,6 +82,7 @@ fn operators_parse_and_render() {
     ] {
         assert_eq!(Operator::parse(text).unwrap(), operator);
         assert_eq!(operator.sql(), sql);
+        assert_eq!(operator.as_str(), text);
     }
     assert!(Operator::parse("LIKE").is_err());
 }
