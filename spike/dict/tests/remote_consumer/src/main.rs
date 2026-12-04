@@ -521,7 +521,7 @@ async fn check_read_only(url: &str, api_key: &str) -> Result<(), Box<dyn std::er
             message,
             ..
         } => {
-            assert_eq!(status, 500, "wrong read-only refusal status");
+            assert_eq!(status, 403, "wrong read-only refusal status");
             assert_eq!(error, "BeaverReadOnlyError");
             assert!(message.contains("read_only"), "message: {message}");
         }
