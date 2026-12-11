@@ -7,7 +7,10 @@
 `lock_schema`, `operation`, `queue`, `queue_schema`, `security`, `sketch`,
 `sketch_db`, `sketch_format`, `sketch_schema`, `legacy_hash`, `vector_graph`, `vectors`
 and `vectors_schema`. The Python, Python runtime and web binding
-modules and the test-only source modules are out of scope. `queue_core.sh`
+modules and the test-only source modules are out of scope. The optional native
+HTTP client (`src/client.rs`, behind the `remote` feature and excluded on
+`wasm32`) is native-only: the external packaged-crate consumer exercises it,
+not this shared union. `queue_core.sh`
 builds the native and Node worker lanes and enforces the exact queue-slice
 counters. The five-lane integration adds the two installed Python extensions
 and the Chromium worker through `core_manifest.py`.
@@ -47,7 +50,7 @@ LIST_COVERAGE_DIR=/path/to/new/core bash coverage/queue_core.sh
 #   llvm-cov export over src/log.rs src/field_index.rs src/log_schema.rs
 ```
 
-The current union gate pins 10,366/10,366 executable lines and 1,558/1,558
+The current union gate pins 10,447/10,447 executable lines and 1,568/1,568
 branch outcomes across 33 shared modules. The source digests and the native and
 Node WASM counters are recorded in
 [`channel_coverage.txt`](../../../plans/contract/evidence/channel_coverage.txt).

@@ -1,14 +1,14 @@
 beaver shared core: native + Node WASM union gate
-head: 76f37a895dd2a7cbb10bf6116243821501870f51
-run: 47367559309
+head: 3dc80807eb05f7cdfad258c954fa5e1507268de0
+run: 47368811803
 job: coverage
-run_url: https://github.com/syalia-srl/beaver/actions/runs/47367559309
-measured_at: 2026-12-04T15:45:52Z
-final_head: 76f37a895dd2a7cbb10bf6116243821501870f51
+run_url: https://github.com/syalia-srl/beaver/actions/runs/47368811803
+measured_at: 2026-12-04T15:54:21Z
+final_head: 3dc80807eb05f7cdfad258c954fa5e1507268de0
 modules: 33
 pin: 10447/10447 lines, 1568/1568 branches
 native lane: 10410/10413 lines, 1565/1566 branches
-wasm-probe lane: 5108/9965 lines, 555/1490 branches
+wasm-probe lane: 5099/9965 lines, 552/1490 branches
 combined: 10447/10447 lines, 1568/1568 branches
 migration lane: 1044/1097 lines, 139/176 branches
 backup lane: 247/262 lines, 25/30 branches

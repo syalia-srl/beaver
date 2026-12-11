@@ -48,9 +48,11 @@ followed by one marker.
 
 The shared-core coverage lane is separate from `run_evidence.sh`:
 `coverage/log_core.sh` includes the graph, lock, channel and events modules.
-The combined native plus Node WASM union pin is **10,366/10,366 lines and
-1,558/1,558 branches over 33 modules**, recorded with the source digests in
-`evidence/channel_coverage.txt`. The C9 lane validates the exact CI-built wheel. The shared coverage workflow
+The combined native plus Node WASM union pin is **10,447/10,447 lines and
+1,568/1,568 branches over 33 modules**, recorded with the source digests in
+`evidence/channel_coverage.txt`. The optional native HTTP client
+(`src/client.rs`, behind the `remote` feature) is outside this union and is
+exercised by the external packaged-crate consumer. The C9 lane validates the exact CI-built wheel. The shared coverage workflow
 also collects separate native backup and migration reports. Separate native SQL
 coverage is recorded in
 `evidence/sql_coverage.txt`. The installed-wheel SQL and manager lifecycle

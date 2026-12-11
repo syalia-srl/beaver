@@ -51,8 +51,6 @@ ALL_SOURCES = (
     | SKETCH_SOURCES
 )
 EXCLUDED = {
-    # Native-only HTTP adapter, exercised by the external packaged-crate consumer.
-    "client.rs",
     "python.rs",
     "python_runtime.rs",
     "web.rs",
@@ -76,9 +74,17 @@ EXCLUDED = {
     "readonly_coverage_tests.rs",
 }
 
-# Backup and migration are native-only. SQL is shared, but its Rust tests and coverage
-# report are in the native lane. The browser has its own integration test.
-NATIVE_MEASURED_SOURCES = {"backup.rs", "migrate.rs", "sql.rs", "sql/spool.rs"}
+# Native-only sources are compiled out on wasm32. Backup, migration and SQL are
+# measured by their own native lanes. The optional HTTP client exists only behind
+# the `remote` feature and is exercised by the external packaged-crate consumer,
+# not by the shared coverage union.
+NATIVE_ONLY_SOURCES = {
+    "backup.rs",
+    "migrate.rs",
+    "sql.rs",
+    "sql/spool.rs",
+    "client.rs",
+}
 
 
 def production_sources(root, names=None):
@@ -88,7 +94,7 @@ def production_sources(root, names=None):
         name = path.relative_to(root / "src").as_posix()
         if name in EXCLUDED or name.startswith(("python/", "web/")):
             continue
-        if name in NATIVE_MEASURED_SOURCES:
+        if name in NATIVE_ONLY_SOURCES:
             continue
         if name not in ALL_SOURCES:
             raise ValueError(f"unclassified shared source: {name}")
