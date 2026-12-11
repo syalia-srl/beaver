@@ -1779,3 +1779,78 @@ async def test_c14_is_system_route_accounting_and_no_fallback(wire):
 
     assert not hasattr(client_module, "AsyncBeaverDB")
     assert not hasattr(client_module, "BeaverDB")
+
+
+@pytest.mark.asyncio
+async def test_c14_typed_failures_auth_and_read_only(tmp_path):
+    path = tmp_path / "c14-readonly.db"
+    async with AsyncBeaverDB(str(path)) as db:
+        await db.blob("b").put("k", b"\x00seed\xff", {"n": 1})
+        await db.docs("d").index(id="a", body={"title": "alpha", "rank": 1})
+        await db.vectors("v", dim=2).set("a", [1.0, 0.0], {"n": 1})
+
+    server = LoopbackServer(path, read_only=True)
+    base_url = server.start()
+    client = AsyncBeaverClient(base_url, api_key=API_KEY)
+    anonymous = AsyncBeaverClient(base_url)
+    try:
+        assert await client.blob("b").get("k") == b"\x00seed\xff"
+        assert (await client.docs("d").get("a")).body["rank"] == 1
+        assert (await client.vectors("v", dim=2).get("a")).vector == [1.0, 0.0]
+
+        with pytest.raises(BeaverReadOnlyError):
+            await client.blob("b").put("k", b"x")
+        with pytest.raises(BeaverReadOnlyError):
+            await client.blob("b").set("k", b"x")
+        with pytest.raises(BeaverReadOnlyError):
+            await client.blob("b").delete("k")
+        with pytest.raises(BeaverReadOnlyError):
+            await client.blob("b").clear()
+        with pytest.raises(BeaverReadOnlyError):
+            await client.docs("d").index(id="b", body={"title": "beta"})
+        with pytest.raises(BeaverReadOnlyError):
+            await client.docs("d").drop("a")
+        with pytest.raises(BeaverReadOnlyError):
+            await client.docs("d").clear()
+        with pytest.raises(BeaverReadOnlyError):
+            await client.vectors("v", dim=2).set("b", [0.0, 1.0])
+        with pytest.raises(BeaverReadOnlyError):
+            await client.vectors("v", dim=2).delete("a")
+        with pytest.raises(BeaverReadOnlyError):
+            await client.vectors("v", dim=2).clear()
+
+        with pytest.raises(PermissionError):
+            await anonymous.blob("b").count()
+        with pytest.raises(PermissionError):
+            await anonymous.docs("d").count()
+        with pytest.raises(PermissionError):
+            await anonymous.vectors("v", dim=2).count()
+
+        headers = {"Authorization": f"Bearer {API_KEY}"}
+        async with httpx.AsyncClient(base_url=base_url) as http:
+            response = await http.put(
+                "/blobs/b/bad", headers=headers, json={"data": "not base64!!"}
+            )
+            assert response.status_code == 400
+            assert response.json()["error"] == "ValueError"
+            response = await http.put(
+                "/blobs/b/bad", headers=headers, json={"data": 12}
+            )
+            assert response.status_code == 400
+            assert response.json()["error"] == "ValueError"
+            response = await http.post(
+                "/docs/d/search",
+                headers=headers,
+                json={"filters": [{"path": "rank"}]},
+            )
+            assert response.status_code == 400
+            assert response.json()["error"] == "ValueError"
+            response = await http.post(
+                "/vectors/v/near", headers=headers, json={"query": [1.0]}
+            )
+            assert response.status_code == 400
+            assert response.json()["error"] == "ValueError"
+    finally:
+        await client.close()
+        await anonymous.close()
+        server.stop()
